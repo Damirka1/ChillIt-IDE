@@ -32,7 +32,8 @@ New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 
 # Compile .rc -> .res to embed ChillIt.ico and VERSIONINFO into ChillItIDE.exe.
 $LinkerFlags = @()
-$RcExe = Get-Command rc.exe -ErrorAction SilentlyContinue
+# Always a path string: Get-Command gives a CommandInfo (.Source), Get-ChildItem a FileInfo (.FullName).
+$RcExe = (Get-Command rc.exe -ErrorAction SilentlyContinue).Source
 if (-not $RcExe) {
     $KitsBin = "C:\Program Files (x86)\Windows Kits\10\bin"
     if (Test-Path $KitsBin) {
@@ -40,7 +41,7 @@ if (-not $RcExe) {
             Where-Object { $_.FullName -like "*\x64\rc.exe" } |
             Sort-Object FullName -Descending |
             Select-Object -First 1
-        if ($Found) { $RcExe = $Found }
+        if ($Found) { $RcExe = $Found.FullName }
     }
 }
 
@@ -49,8 +50,22 @@ if ($RcExe -and (Test-Path $RcFile)) {
     $Parts = ($Version -split '[^0-9]+' | Where-Object { $_ -ne "" })
     while ($Parts.Count -lt 4) { $Parts += "0" }
     $VersionCsv = ($Parts[0..3] -join ",")
-    & $RcExe.Source /nologo /d "CHILLIT_VERSION_CSV=$VersionCsv" /d "CHILLIT_VERSION_STR=`"$Version`"" /fo $ResFile $RcFile
-    if ($LASTEXITCODE -ne 0) { throw "rc.exe failed with exit code $LASTEXITCODE" }
+    Write-Host "    rc.exe: $RcExe"
+    # The version goes into a wrapper .rc (quoting /d values through PowerShell is fragile).
+    $VersionRc = Join-Path (Split-Path $RcFile) "ChillIt.version.rc"
+    @(
+        "#define CHILLIT_VERSION_CSV $VersionCsv",
+        "#define CHILLIT_VERSION_STR `"$Version`"",
+        "#include `"ChillIt.rc`""
+    ) | Set-Content -Path $VersionRc -Encoding ascii
+    Push-Location (Split-Path $RcFile)
+    try {
+        & $RcExe /nologo /fo $ResFile $VersionRc
+        if ($LASTEXITCODE -ne 0) { throw "rc.exe failed with exit code $LASTEXITCODE" }
+    } finally {
+        Pop-Location
+        Remove-Item -Force $VersionRc -ErrorAction SilentlyContinue
+    }
     $LinkerFlags = @("-Xlinker", $ResFile)
 } else {
     Write-Warning "rc.exe not found; ChillItIDE.exe will be built without embedded .rc icon resource."
@@ -100,19 +115,19 @@ Compress-Archive -Path (Join-Path $Stage "*") -DestinationPath $ZipPath -Compres
 Write-Host "    $ZipPath"
 
 if (-not $SkipInstaller) {
-    $Iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    $Iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
     if (-not $Iscc) {
         $Candidates = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
             "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
         )
         foreach ($c in $Candidates) {
-            if (Test-Path $c) { $Iscc = Get-Item $c; break }
+            if (Test-Path $c) { $Iscc = $c; break }
         }
     }
     if ($Iscc) {
         Step "Building Inno Setup installer"
-        & $Iscc.FullName `
+        & $Iscc `
             "/DMyAppVersion=$Version" `
             "/DMySourceDir=$Stage" `
             "/DMyOutputDir=$Dist" `

@@ -1,5 +1,6 @@
-#include <winver.h>
-
+// No #include <winver.h>: rc.exe then needs the Windows SDK include paths, which a
+// plain CI shell lacks. The VERSIONINFO constants below are its numeric values.
+// The icon path is relative to this file's folder; package-windows.ps1 runs rc.exe there.
 IDI_ICON1 ICON "../../Assets/AppIcon/windows/ChillIt.ico"
 
 #ifndef CHILLIT_VERSION_CSV
@@ -9,14 +10,14 @@ IDI_ICON1 ICON "../../Assets/AppIcon/windows/ChillIt.ico"
 #define CHILLIT_VERSION_STR "0.1.0"
 #endif
 
-VS_VERSION_INFO VERSIONINFO
+1 VERSIONINFO
 FILEVERSION     CHILLIT_VERSION_CSV
 PRODUCTVERSION  CHILLIT_VERSION_CSV
-FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
-FILEOS          VOS__WINDOWS32
-FILETYPE        VFT_APP
-FILESUBTYPE     VFT2_UNKNOWN
+FILEOS          0x4L
+FILETYPE        0x1L
+FILESUBTYPE     0x0L
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
