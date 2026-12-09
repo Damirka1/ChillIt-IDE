@@ -142,6 +142,32 @@ final class NumberStepper: Widget {
     }
 }
 
+/// A path text field; every edit is reported so closing the card never loses a value.
+final class PathField: Widget {
+    var onChange: (String) -> Void
+    private let field: TextField
+
+    init(_ renderer: TextRenderer, value: String, placeholder: String, accessibility: String,
+         onChange: @escaping (String) -> Void) {
+        self.onChange = onChange
+        field = TextField(textRenderer: renderer, placeholder: placeholder)
+        super.init()
+        clipsToBounds = true
+        field.text = value
+        field.fontSize = 12
+        field.accessibilityLabel = accessibility
+        addChild(field)
+        field.onChange = { [weak self] text in self?.onChange(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: min(300, max(160, proposed.width)), height: 28) }
+
+    override func layoutSubviews() {
+        field.frame = bounds
+        field.layout()
+    }
+}
+
 /// Modal Settings card: appearance, editor and file preferences. Every change
 /// is applied and saved immediately; Esc, the close button or a click outside closes it.
 final class SettingsOverlay: Widget {
@@ -163,12 +189,16 @@ final class SettingsOverlay: Widget {
     private let cardBg = RectangleWidget()
     private let title: Label
     private let closeButton: IconButton
-    private var items: [Item] = []
+    private var pages: [[Item]] = [[], []]
+    private var page = 0
+    private var pageControl: ChoiceControl!
+    private var items: [Item] { pages[page] }
     private var appearProgress: Float = 0
 
     init(renderer: TextRenderer, appearance: Appearance, settings: EditorSettings,
          onAppearance: @escaping (Appearance) -> Void,
          onSettings: @escaping (EditorSettings) -> Void,
+         sdks: SDKSettings, onSDKs: @escaping (SDKSettings) -> Void,
          onDismiss: @escaping () -> Void) {
         self.onDismiss = onDismiss
         title = Label(renderer, "Settings", size: 15, role: .primary)
@@ -193,11 +223,14 @@ final class SettingsOverlay: Widget {
             current.normalize()
             onSettings(current)
         }
-        func section(_ text: String) { items.append(.section(Label(renderer, text.uppercased(), size: 11, role: .muted))) }
-        func row(_ text: String, _ detail: String? = nil, _ control: Widget) {
-            items.append(.row(Row(title: Label(renderer, text, size: 13, role: .primary),
-                                  detail: detail.map { Label(renderer, $0, size: 12, role: .muted) },
-                                  control: control)))
+        var building = 0
+        func section(_ text: String) { pages[building].append(.section(Label(renderer, text.uppercased(), size: 11, role: .muted))) }
+        @discardableResult
+        func row(_ text: String, _ detail: String? = nil, _ control: Widget) -> Label? {
+            let detailLabel = detail.map { Label(renderer, $0, size: 12, role: .muted) }
+            pages[building].append(.row(Row(title: Label(renderer, text, size: 13, role: .primary),
+                                            detail: detailLabel, control: control)))
+            return detailLabel
         }
 
         section("Appearance")
@@ -239,21 +272,74 @@ final class SettingsOverlay: Widget {
             update { $0.autoSave = modes[index] }
         })
 
+        building = 1
+        var currentSDKs = sdks
+        section("SDKs")
+        func sdkRow(_ title: String, _ detail: String, tool: String, _ keyPath: WritableKeyPath<SDKSettings, String>) {
+            let detected = ProcessRunner.locate(tool, environment: ProcessInfo.processInfo.environment)
+            let placeholder = detected.map { "Auto · " + WorkspacePaths.display($0) } ?? "Not found on PATH"
+            var label: Label?
+            func describe(_ value: String) -> String {
+                value.isEmpty || FileManager.default.fileExists(atPath: (value as NSString).expandingTildeInPath)
+                    ? detail : detail + " · path not found"
+            }
+            let field = PathField(renderer, value: sdks[keyPath: keyPath], placeholder: placeholder, accessibility: title) { value in
+                currentSDKs[keyPath: keyPath] = value
+                label?.string = describe(value)
+                onSDKs(currentSDKs)
+            }
+            label = row(title, describe(sdks[keyPath: keyPath]), field)
+        }
+        #if os(Windows)
+        let pythonTool = "python"
+        #else
+        let pythonTool = "python3"
+        #endif
+        sdkRow("Python", "Interpreter for scripts, pytest and debugging", tool: pythonTool, \.python)
+        sdkRow(".NET SDK", "dotnet for C# builds, tests and NuGet", tool: "dotnet", \.dotnet)
+        sdkRow("JDK", "JDK home for Gradle (Java and Kotlin)", tool: "java", \.jdk)
+        sdkRow("CMake", "cmake and ctest for C++", tool: "cmake", \.cmake)
+        sdkRow("Swift / LLVM", "Toolchain folder with swift and lldb-dap", tool: "swift", \.swift)
+        section("Built-in tools")
+        let bundled = Toolchain.bundledRoot
+        row("Language servers and debuggers", bundled.map { WorkspacePaths.display($0) } ?? "Run Scripts/fetch-tools.swift",
+            Label(renderer, bundled == nil ? "Not installed" : "Installed", size: 12, role: bundled == nil ? .muted : .primary))
+
+        pageControl = ChoiceControl(renderer, options: ["General", "SDKs"], selectedIndex: 0) { [weak self] index in
+            self?.showPage(index)
+        }
+        addChild(pageControl)
+        attach(pages[0])
+    }
+
+    private func widgets(_ items: [Item]) -> [Widget] {
+        items.flatMap { item -> [Widget] in
+            switch item {
+            case .section(let label): [label]
+            case .row(let row): [row.title] + (row.detail.map { [$0] } ?? []) + [row.control]
+            }
+        }
+    }
+
+    private func attach(_ items: [Item]) {
         for item in items {
             switch item {
             case .section(let label):
                 label.isHitTestVisible = false
-                addChild(label)
             case .row(let row):
                 row.title.isHitTestVisible = false
-                addChild(row.title)
-                if let detail = row.detail {
-                    detail.isHitTestVisible = false
-                    addChild(detail)
-                }
-                addChild(row.control)
+                row.detail?.isHitTestVisible = false
             }
         }
+        for widget in widgets(items) { addChild(widget) }
+    }
+
+    private func showPage(_ index: Int) {
+        guard pages.indices.contains(index), index != page else { return }
+        for widget in widgets(pages[page]) { widget.removeFromParent() }
+        page = index
+        attach(pages[page])
+        setNeedsLayout()
     }
 
     private var cardFrame: CGRect {
@@ -304,6 +390,9 @@ final class SettingsOverlay: Widget {
         let titleSize = title.layoutSize(CGSize(width: card.width, height: 30))
         title.frame = CGRect(x: card.minX + inset, y: card.minY + 18, width: titleSize.width, height: 28)
         title.layout()
+        let pageSize = pageControl.sizeThatFits(CGSize(width: card.width, height: 28))
+        pageControl.frame = CGRect(x: title.frame.maxX + 16, y: card.minY + 18, width: pageSize.width, height: pageSize.height)
+        pageControl.layout()
         closeButton.frame = CGRect(x: card.maxX - 16 - 26, y: card.minY + 18, width: 26, height: 26)
         closeButton.layout()
 

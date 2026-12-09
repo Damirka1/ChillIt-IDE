@@ -253,11 +253,10 @@ private struct TestRunSession {
     private func python() -> String {
         #if os(Windows)
         let candidates = [".venv/Scripts/python.exe", "venv/Scripts/python.exe"]
-        let installed = ProcessRunner.locate("python") != nil ? "python" : "py"
         #else
         let candidates = [".venv/bin/python", "venv/bin/python"]
-        let installed = ProcessRunner.locate("python3") != nil ? "python3" : "python"
         #endif
+        let installed = Toolchain.python()
         return candidates.map { WorkspacePaths.display(target.directory.appendingPathComponent($0)) }
             .first(where: FileManager.default.isExecutableFile(atPath:)) ?? installed
     }

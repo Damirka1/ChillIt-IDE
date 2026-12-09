@@ -39,14 +39,26 @@ ChillIt IDE — нативная многоязычная IDE для macOS и Wi
 
 Для Xcode-проектов (только macOS) IDE показывает схемы и таргеты, собирает их через `xcodebuild`, а затем запускает или отлаживает исполняемый файл или приложение macOS, которое собирает схема.
 
-Языковые серверы, отладчики и SDK из таблицы — внешние инструменты. ChillIt ищет их в `PATH`. Если инструмента нет, IDE подскажет, как его установить. Нестандартные пути задаются переменными окружения:
+### SDK и встроенные инструменты
+
+SDK в поставку не входят. Их выбирают в **Настройки → SDKs**: интерпретатор Python, .NET SDK, JDK, CMake и инструментарий Swift или LLVM. Каждый процесс, который запускает IDE (терминал, сборка, тесты, отладка, NuGet, языковые серверы), получает выбранные SDK первыми в `PATH`, а также `JAVA_HOME` и `DOTNET_ROOT`. Если поле пустое, SDK ищется в `PATH`.
+
+Языковые серверы и отладчики встроены, отдельно ставить ничего не нужно: Pyright (вместе с Node.js), clangd, csharp-ls, Eclipse JDT LS с Java Debug Server, Kotlin Language Server и Kotlin Debug Adapter, debugpy и netcoredbg. JDT LS и инструменты Kotlin работают на встроенных Temurin JRE (25 для JDT LS, 21 для Kotlin), поэтому проект может использовать JDK любой версии. SourceKit-LSP и `lldb-dap` входят в инструментарий Swift или Xcode.
+
+Чтобы собрать набор инструментов, запустите скрипт ниже. Он скачивает закреплённые версии, сверяет контрольные суммы и распаковывает всё в `Tools/<платформа>` (`macos-arm64` или `windows-x64`). ChillIt находит эту папку при запуске из исходников, в `ChillItTools` рядом с исполняемым файлом или в `Contents/Resources/ChillItTools` пакета приложения.
+
+```bash
+swift Scripts/fetch-tools.swift
+```
+
+Если инструмента нет во встроенном наборе, ChillIt ищет его в `PATH`. Эти переменные окружения переопределяют поиск:
 
 | Переменная | Назначение |
 | --- | --- |
 | `CHILLIT_JDTLS` | Путь к запускающему скрипту `jdtls` |
 | `CHILLIT_JAVA_DEBUG_JAR` | JAR плагина Java Debug Server (`com.microsoft.java.debug.plugin-*.jar`) |
 | `CHILLIT_KOTLIN_DAP` | Путь к `kotlin-debug-adapter` |
-| `JAVA_HOME` | JDK для Gradle и JVM-отладчиков |
+| `CHILLIT_TOOLS` | Папка со встроенными инструментами |
 
 ## Сборка и запуск
 

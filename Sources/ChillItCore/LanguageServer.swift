@@ -201,10 +201,12 @@ public final class LanguageServerClient: @unchecked Sendable {
 
     public func start(initializationOptions: JSONValue = nil) throws {
         guard let tool = command.first else { throw ProcessRunner.Failure.toolNotFound("language server") }
+        let data = WorkspacePaths.display(Toolchain.workspaceData(tool: name, root: root))
+        let token = WorkspacePaths.display(URL(fileURLWithPath: LanguageServerCatalog.workspaceDataToken))
         let executable = tool.contains("/") || tool.contains("\\") ? URL(fileURLWithPath: tool) : ProcessRunner.locate(tool)
         guard let executable else { throw ProcessRunner.Failure.toolNotFound(tool) }
         process.executableURL = executable
-        process.arguments = Array(command.dropFirst())
+        process.arguments = command.dropFirst().map { $0.hasPrefix(token) ? data + $0.dropFirst(token.count) : $0 }
         process.currentDirectoryURL = root
 
         process.terminationHandler = { [weak self] proc in
@@ -426,29 +428,38 @@ public enum LanguageServerCatalog {
         switch language {
         case .swift:
             return Entry(name: "SourceKit-LSP", languageID: "swift", commands: [["sourcekit-lsp"]],
-                         installHint: "sourcekit-lsp comes with the Swift toolchain.")
+                         installHint: "sourcekit-lsp comes with the Swift toolchain. Set it in Settings → SDKs.")
         case .cpp:
             let isC = fileName.lowercased().hasSuffix(".c")
-            return Entry(name: "clangd", languageID: isC ? "c" : "cpp", commands: [["clangd"]],
-                         installHint: "Install clangd (LLVM) or the Swift toolchain, which includes it.")
+            return Entry(name: "clangd", languageID: isC ? "c" : "cpp",
+                         commands: [Toolchain.clangdCommand(), ["clangd"]].compactMap { $0 },
+                         installHint: "The bundled clangd is missing. Run Scripts/fetch-tools.swift.")
         case .python:
             return Entry(name: "Pyright", languageID: "python",
-                         commands: [["pyright-langserver", "--stdio"], ["basedpyright-langserver", "--stdio"], ["pylsp"]],
-                         installHint: "Install Pyright: npm install -g pyright")
+                         commands: [Toolchain.pyrightCommand(), ["pyright-langserver", "--stdio"],
+                                    ["basedpyright-langserver", "--stdio"], ["pylsp"]].compactMap { $0 },
+                         installHint: "The bundled Pyright is missing. Run Scripts/fetch-tools.swift.")
         case .csharp:
-            return Entry(name: "C# (csharp-ls)", languageID: "csharp", commands: [["csharp-ls"]],
-                         installHint: "Install csharp-ls: dotnet tool install --global csharp-ls")
+            return Entry(name: "C# (csharp-ls)", languageID: "csharp",
+                         commands: [Toolchain.csharpCommand(), ["csharp-ls"]].compactMap { $0 },
+                         installHint: "C# analysis runs on the .NET SDK. Set it in Settings → SDKs.")
         case .kotlin:
-            return Entry(name: "Kotlin Language Server", languageID: "kotlin", commands: [["kotlin-language-server"]],
-                         installHint: "Install kotlin-language-server and put it on PATH.")
+            return Entry(name: "Kotlin Language Server", languageID: "kotlin",
+                         commands: [Toolchain.kotlinServerCommand(), ["kotlin-language-server"]].compactMap { $0 },
+                         installHint: "The bundled Kotlin Language Server is missing. Run Scripts/fetch-tools.swift.")
         case .java:
             let custom = ProcessInfo.processInfo.environment["CHILLIT_JDTLS"]
-            return Entry(name: "Eclipse JDT LS", languageID: "java", commands: custom.map { [[$0], ["jdtls"]] } ?? [["jdtls"]],
-                         installHint: "Install Eclipse JDT Language Server (jdtls) and put it on PATH.")
+            let bundled = Toolchain.jdtlsCommand(data: URL(fileURLWithPath: workspaceDataToken))
+            return Entry(name: "Eclipse JDT LS", languageID: "java",
+                         commands: [custom.map { [$0] }, bundled, ["jdtls"]].compactMap { $0 },
+                         installHint: "The bundled JDT LS is missing. Run Scripts/fetch-tools.swift.")
         case .json, .markdown, .plainText:
             return nil
         }
     }
+
+    /// Stands for the per-workspace data folder in a command; the client replaces it at start.
+    public static let workspaceDataToken = "/chillit-workspace-data"
 
     /// The first available command for `entry`, or nil when none is installed.
     public static func availableCommand(for entry: Entry) -> [String]? {

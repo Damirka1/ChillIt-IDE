@@ -44,12 +44,16 @@ final class GradleDebugRuntime: Sendable {
             }
         }
         let environment = ProcessInfo.processInfo.environment
-        guard let bundle = environment["CHILLIT_JAVA_DEBUG_JAR"], FileManager.default.fileExists(atPath: bundle) else {
-            throw DebugPreparation.Failure("Set CHILLIT_JAVA_DEBUG_JAR to the Java Debug Server plugin JAR.")
+        let bundle = environment["CHILLIT_JAVA_DEBUG_JAR"].flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
+            ?? Toolchain.javaDebugPlugin.map(WorkspacePaths.display)
+        guard let bundle else {
+            throw DebugPreparation.Failure("The Java Debug Server is not bundled. Run Scripts/fetch-tools.swift or set CHILLIT_JAVA_DEBUG_JAR.")
         }
-        let jdt = environment["CHILLIT_JDTLS"] ?? "jdtls"
-        let server = LanguageServerClient(name: "Java Debug Server",
-                                          command: [jdt, "-data", WorkspacePaths.display(scratch.appendingPathComponent("jdt"))], root: root)
+        let data = scratch.appendingPathComponent("jdt", isDirectory: true)
+        let command = environment["CHILLIT_JDTLS"].map { [$0, "-data", WorkspacePaths.display(data)] }
+            ?? Toolchain.jdtlsCommand(data: data)
+            ?? ["jdtls", "-data", WorkspacePaths.display(data)]
+        let server = LanguageServerClient(name: "Java Debug Server", command: command, root: root)
         server.onExit = { [weak self] message in
             guard let self else { return }
             self.state.withLock { $0.serverExited = true }
@@ -92,7 +96,9 @@ final class GradleDebugRuntime: Sendable {
     }
 
     private func kotlinCommand() throws -> [String] {
-        let name = ProcessInfo.processInfo.environment["CHILLIT_KOTLIN_DAP"] ?? "kotlin-debug-adapter"
+        let custom = ProcessInfo.processInfo.environment["CHILLIT_KOTLIN_DAP"]
+        if custom == nil, let bundled = Toolchain.kotlinDebugCommand() { return bundled }
+        let name = custom ?? "kotlin-debug-adapter"
         let tool = name.contains("/") || name.contains("\\") ? URL(fileURLWithPath: name) : ProcessRunner.locate(name)
         guard let tool, FileManager.default.fileExists(atPath: tool.path) else {
             throw DebugPreparation.Failure("Install kotlin-debug-adapter or set CHILLIT_KOTLIN_DAP to its executable.")

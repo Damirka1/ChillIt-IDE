@@ -96,11 +96,7 @@ public enum RunConfigurations {
         if let file = activeFile {
             switch SourceLanguage(fileName: file.lastPathComponent) {
             case .python:
-                #if os(Windows)
-                let python = ProcessRunner.locate("python") != nil ? "python" : "py"
-                #else
-                let python = ProcessRunner.locate("python3") != nil ? "python3" : "python"
-                #endif
+                let python = Toolchain.python()
                 result.insert(RunConfiguration(name: file.lastPathComponent, kind: .python,
                                                command: [python, "-u", file.path], directory: file.deletingLastPathComponent(),
                                                file: file), at: 0)
@@ -115,14 +111,7 @@ public enum RunConfigurations {
         return result
     }
 
-    static func javaCommand() -> String {
-        guard let home = ProcessInfo.processInfo.environment["JAVA_HOME"], !home.isEmpty else { return "java" }
-        #if os(Windows)
-        return WorkspacePaths.display(URL(fileURLWithPath: home).appendingPathComponent("bin/java.exe"))
-        #else
-        return URL(fileURLWithPath: home).appendingPathComponent("bin/java").path
-        #endif
-    }
+    static func javaCommand() -> String { Toolchain.javaCommand() }
 
     /// Launch the wrapper directly when possible. On Windows, Java can invoke the wrapper without cmd.exe.
     static func gradleCommand(in folder: URL) -> [String] {

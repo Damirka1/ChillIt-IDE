@@ -16,3 +16,6 @@ Desktop.ini
 # Local project documents
 /ТЗ.md
 /План разработки.md
+
+# Bundled language servers and debuggers (Scripts/fetch-tools.swift)
+/Tools/

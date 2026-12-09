@@ -39,14 +39,26 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 
 Xcode projects (macOS only) list their schemes and targets, build through `xcodebuild`, and run or debug the macOS executable or app the scheme produces.
 
-The language servers, debug adapters, and SDKs above are external tools. ChillIt looks them up on `PATH`. If a tool is missing, ChillIt shows how to install it. You can point to custom locations with these variables:
+### SDKs and bundled tools
+
+ChillIt does not ship SDKs. Choose them in **Settings → SDKs**: the Python interpreter, the .NET SDK, the JDK, CMake, and a Swift or LLVM toolchain. Every process the IDE starts (terminal, builds, tests, debugging, NuGet, language servers) puts the chosen SDKs first on `PATH` and gets `JAVA_HOME` and `DOTNET_ROOT`. An empty field means the SDK is looked up on `PATH`.
+
+The language servers and debug adapters are bundled, so nothing has to be installed separately: Pyright (with Node.js), clangd, csharp-ls, Eclipse JDT LS with the Java Debug Server, the Kotlin Language Server and Debug Adapter, debugpy, and netcoredbg. JDT LS and the Kotlin tools run on bundled Temurin JREs (25 for JDT LS, 21 for the Kotlin tools), so projects can use any JDK version. SourceKit-LSP and `lldb-dap` come with the Swift toolchain or Xcode.
+
+To create the bundle, run the following script. It downloads pinned versions, checks their checksums, and unpacks them into `Tools/<platform>` (`macos-arm64` or `windows-x64`). ChillIt finds that folder when it runs from the checkout, in `ChillItTools` next to the executable, or in `Contents/Resources/ChillItTools` of an app bundle.
+
+```bash
+swift Scripts/fetch-tools.swift
+```
+
+If a tool is not bundled, ChillIt looks it up on `PATH`. These variables override the lookup:
 
 | Variable | Purpose |
 | --- | --- |
 | `CHILLIT_JDTLS` | Path to the `jdtls` launcher |
 | `CHILLIT_JAVA_DEBUG_JAR` | Java Debug Server plugin JAR (`com.microsoft.java.debug.plugin-*.jar`) |
 | `CHILLIT_KOTLIN_DAP` | Path to `kotlin-debug-adapter` |
-| `JAVA_HOME` | JDK used for Gradle and the JVM debuggers |
+| `CHILLIT_TOOLS` | Folder with bundled tools |
 
 ## Build and run
 

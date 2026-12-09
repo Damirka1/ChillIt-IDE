@@ -108,6 +108,10 @@ public final class PseudoTerminal: @unchecked Sendable {
         startup.StartupInfo.dwFlags |= DWORD(STARTF_USESTDHANDLES)
         var info = PROCESS_INFORMATION()
         var command = Array(commandLine.utf16) + [0]
+        // A UTF-16 environment block ("k=v\0...\0\0") so the shell sees the SDKs chosen in Settings.
+        var environmentBlock: [UInt16] = Toolchain.environment()
+            .sorted { $0.key.uppercased() < $1.key.uppercased() }
+            .flatMap { Array("\($0.key)=\($0.value)".utf16) + [0] } + [0]
         let directoryPath = directory.map { $0.withUnsafeFileSystemRepresentation { String(cString: $0!) } }
         // Pass the whole STARTUPINFOEXW: a pointer to the StartupInfo field alone may
         // point at a temporary copy, and Windows would not see lpAttributeList after it.
@@ -115,9 +119,11 @@ public final class PseudoTerminal: @unchecked Sendable {
           extended.withMemoryRebound(to: STARTUPINFOW.self, capacity: 1) { startupPointer in
             let call = { (cwd: UnsafePointer<WCHAR>?) -> Bool in
                 // bInheritHandles = false: the shell sees only its console, never our open files.
-                CreateProcessW(nil, &command, nil, nil, false,
-                               DWORD(EXTENDED_STARTUPINFO_PRESENT) | DWORD(CREATE_UNICODE_ENVIRONMENT),
-                               nil, cwd, startupPointer, &info)
+                environmentBlock.withUnsafeMutableBytes { block in
+                    CreateProcessW(nil, &command, nil, nil, false,
+                                   DWORD(EXTENDED_STARTUPINFO_PRESENT) | DWORD(CREATE_UNICODE_ENVIRONMENT),
+                                   block.baseAddress, cwd, startupPointer, &info)
+                }
             }
             if let directoryPath {
                 return directoryPath.withCString(encodedAs: UTF16.self) { call($0) }
@@ -291,7 +297,7 @@ public final class PseudoTerminal: @unchecked Sendable {
             argvStrings = ["/bin/sh", "-c", commandLine]
         }
 
-        var env = ProcessInfo.processInfo.environment
+        var env = Toolchain.environment()
         if env["TERM"] == nil { env["TERM"] = "xterm-256color" }
         if env["COLORTERM"] == nil { env["COLORTERM"] = "truecolor" }
         let envStrings = env.map { "\($0.key)=\($0.value)" }

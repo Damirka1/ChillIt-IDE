@@ -6,6 +6,7 @@ import Foundation
 final class WorkspaceWindow {
     static let recentKey = "workspace.recent"
     static let settingsKey = "settings.editor"
+    static let sdkSettingsKey = "settings.sdks"
     static let sessionKey = "workspace.session"
 
     let root = OverlayHost()
@@ -135,6 +136,7 @@ final class WorkspaceWindow {
     private var newProjectOverlay: NewProjectOverlay?
 
     init(context: AlloyAppContext, renderer: TextRenderer, appearance: Appearance) {
+        Toolchain.configure(SDKSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.sdkSettingsKey)))
         self.context = context
         self.renderer = renderer
         self.input = context.inputHandler
@@ -1266,6 +1268,14 @@ final class WorkspaceWindow {
         if let id = displayedID, let document = documents[id] { showStatus(for: document.saved) }
     }
 
+    /// New processes pick the SDKs up; running language servers keep the ones they started with.
+    private func updateSDKs(_ sdks: SDKSettings) {
+        guard sdks != Toolchain.sdks else { return }
+        Toolchain.configure(sdks)
+        Preferences.set(sdks.encoded(), forKey: Self.sdkSettingsKey)
+        refreshRunConfigurations()
+    }
+
     private func presentSettings() {
         dismissDropdown()
         dismissSearchEverywhere()
@@ -1274,6 +1284,8 @@ final class WorkspaceWindow {
             renderer: renderer, appearance: appearance, settings: settings,
             onAppearance: { [weak self] in self?.setAppearance($0) },
             onSettings: { [weak self] in self?.updateSettings($0) },
+            sdks: Toolchain.sdks,
+            onSDKs: { [weak self] in self?.updateSDKs($0) },
             onDismiss: { [weak self] in self?.dismissSettings() }
         )
         settingsOverlay = overlay

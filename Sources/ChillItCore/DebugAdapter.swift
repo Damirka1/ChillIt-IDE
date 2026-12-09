@@ -64,13 +64,11 @@ public struct DebugLaunch: Sendable {
     public var adapterCommand: [String]? {
         switch adapter {
         case .debugpy:
-            #if os(Windows)
-            let candidates = ["python", "py"]
-            #else
-            let candidates = ["python3", "python"]
-            #endif
-            let python = candidates.first { ProcessRunner.locate($0) != nil }
-            return python.map { [$0, "-m", "debugpy.adapter"] }
+            let python = Toolchain.python()
+            guard ProcessRunner.locate(python) != nil || FileManager.default.isExecutableFile(atPath: python) else { return nil }
+            // The bundled debugpy runs from its folder; an installed one is a fallback.
+            if let adapter = Toolchain.debugpyAdapter { return [python, WorkspacePaths.display(adapter)] }
+            return [python, "-m", "debugpy.adapter"]
         case .lldb:
             #if os(macOS)
             if let out = try? ProcessRunner.run("/usr/bin/xcrun", ["--find", "lldb-dap"]), out.succeeded {
@@ -80,6 +78,7 @@ public struct DebugLaunch: Sendable {
             #endif
             return ProcessRunner.locate("lldb-dap") == nil ? nil : ["lldb-dap"]
         case .netcoredbg:
+            if let bundled = Toolchain.netcoredbg { return [WorkspacePaths.display(bundled), "--interpreter=vscode"] }
             return ProcessRunner.locate("netcoredbg") == nil ? nil : ["netcoredbg", "--interpreter=vscode"]
         case .java, .kotlin:
             return nil // Gradle debugging attaches to a per-session JVM port.
