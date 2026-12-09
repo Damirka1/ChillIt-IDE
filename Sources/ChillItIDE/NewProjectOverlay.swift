@@ -193,9 +193,13 @@ private final class TemplateRow: Widget {
         case .cppCMake: "main.cpp"
         case .kotlinGradle: "Main.kt"
         case .javaGradle: "Main.java"
+        case .empty: ""
         }
-        let icon = ChillPalette.fileBadge(for: sample)
-        badge = AssetIcon(.file(sample), size: 16, fallbackSymbol: icon.icon)
+        if template == .empty {
+            badge = AssetIcon(.glyph("tool-project"), size: 16, fallbackSymbol: .folder)
+        } else {
+            badge = AssetIcon(.file(sample), size: 16, fallbackSymbol: ChillPalette.fileBadge(for: sample).icon)
+        }
         title = Label(renderer, template.title, size: 13, role: .primary)
         summary = Label(renderer, template.summary, size: 12, role: .muted)
         super.init()

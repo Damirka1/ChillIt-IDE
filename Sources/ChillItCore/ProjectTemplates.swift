@@ -3,7 +3,7 @@ import Foundation
 /// New Project wizard templates: each writes a minimal project its ecosystem's
 /// own tools open and build (swift build, python, dotnet, cmake, gradle).
 public enum ProjectTemplate: String, CaseIterable, Sendable {
-    case swiftPackage, python, csharpConsole, cppCMake, kotlinGradle, javaGradle
+    case swiftPackage, python, csharpConsole, cppCMake, kotlinGradle, javaGradle, empty
 
     public var title: String {
         switch self {
@@ -13,6 +13,7 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
         case .cppCMake: "C++ (CMake)"
         case .kotlinGradle: "Kotlin (Gradle)"
         case .javaGradle: "Java (Gradle)"
+        case .empty: "Empty Project"
         }
     }
 
@@ -24,6 +25,7 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
         case .cppCMake: "CMakeLists.txt and src/main.cpp"
         case .kotlinGradle: "JVM application with the Kotlin plugin"
         case .javaGradle: "JVM application with the application plugin"
+        case .empty: "Just a folder; add files from the Project tree"
         }
     }
 
@@ -60,6 +62,7 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
         if fm.fileExists(atPath: root.path), !((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).isEmpty {
             throw Failure.folderNotEmpty(WorkspacePaths.display(root))
         }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
         for (path, text) in files(name: name) {
             let url = root.appendingPathComponent(path)
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -73,6 +76,8 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
         let id = Self.identifier(name)
         let lower = id.lowercased()
         switch self {
+        case .empty:
+            return []
         case .swiftPackage:
             return [
                 ("Package.swift", """

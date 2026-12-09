@@ -29,7 +29,8 @@ struct ProjectTemplateTests {
         }
         let active = template == .python ? root.appendingPathComponent("main.py") : nil
         let configs = RunConfigurations.detect(in: root, activeFile: active, swiftExecutables: ["demo_app"])
-        if template != .csharpConsole {
+        #expect(FileManager.default.fileExists(atPath: root.path))
+        if template != .csharpConsole, template != .empty {
             // C# keeps the project in a subfolder of the solution; the others run from the root.
             #expect(!configs.isEmpty)
         }
