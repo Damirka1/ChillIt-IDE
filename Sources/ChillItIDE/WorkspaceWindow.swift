@@ -137,6 +137,7 @@ final class WorkspaceWindow {
 
     init(context: AlloyAppContext, renderer: TextRenderer, appearance: Appearance) {
         Toolchain.configure(SDKSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.sdkSettingsKey)))
+        Toolchain.loadLoginShellPath()
         self.context = context
         self.renderer = renderer
         self.input = context.inputHandler
@@ -174,7 +175,7 @@ final class WorkspaceWindow {
         #if os(macOS)
         searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (Cmd+O)") {}
         #else
-        searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (Ctrl+O)") {}
+        searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (\(ShortcutLabel.text("Ctrl+O")))") {}
         #endif
 
         tabs.style = .pill
@@ -771,26 +772,26 @@ final class WorkspaceWindow {
         let items: [DropdownMenuOverlay.Item] = [
             .action(icon: .folder, title: "Open Folder…") { [weak self] in self?.openFolderDialog() },
             .action(icon: .file, title: "Open File…") { [weak self] in self?.openFileDialog() },
-            .action(icon: .search, title: "Go to File…", shortcut: "Ctrl+O") { [weak self] in self?.presentSearchEverywhere(.files) },
-            .action(icon: .search, title: "Find in Files…", shortcut: "Ctrl+Shift+F") { [weak self] in
+            .action(icon: .search, title: "Go to File…", shortcut: ShortcutLabel.text("Ctrl+O")) { [weak self] in self?.presentSearchEverywhere(.files) },
+            .action(icon: .search, title: "Find in Files…", shortcut: ShortcutLabel.text("Ctrl+Shift+F")) { [weak self] in
                 self?.presentSearchEverywhere(.text)
             },
-            .action(icon: .check, title: "Save", shortcut: "Ctrl+S", enabled: hasDirty) { [weak self] in self?.saveSelected() },
+            .action(icon: .check, title: "Save", shortcut: ShortcutLabel.text("Ctrl+S"), enabled: hasDirty) { [weak self] in self?.saveSelected() },
             .separator,
-            .action(icon: .search, title: "Find…", shortcut: "Ctrl+F", enabled: displayedID != nil) { [weak self] in
+            .action(icon: .search, title: "Find…", shortcut: ShortcutLabel.text("Ctrl+F"), enabled: displayedID != nil) { [weak self] in
                 self?.openFind(replace: false)
             },
-            .action(icon: .pencil, title: "Replace…", shortcut: "Ctrl+H", enabled: displayedID != nil) { [weak self] in
+            .action(icon: .pencil, title: "Replace…", shortcut: ShortcutLabel.text("Ctrl+H"), enabled: displayedID != nil) { [weak self] in
                 self?.openFind(replace: true)
             },
             .separator,
-            .action(icon: .sidebar, title: sidebarVisible ? "Hide Project Panel" : "Show Project Panel", shortcut: "Ctrl+B") { [weak self] in
+            .action(icon: .sidebar, title: sidebarVisible ? "Hide Project Panel" : "Show Project Panel", shortcut: ShortcutLabel.text("Ctrl+B")) { [weak self] in
                 self?.toggleSidebar()
             },
             .action(icon: .warning, title: bottomVisible ? "Hide Problems Panel" : "Show Problems Panel") { [weak self] in
                 self?.toggleBottomPanel()
             },
-            .action(icon: .settings, title: "Settings…", shortcut: "Ctrl+Alt+S") { [weak self] in
+            .action(icon: .settings, title: "Settings…", shortcut: ShortcutLabel.text("Ctrl+Alt+S")) { [weak self] in
                 self?.presentSettings()
             },
             .separator,

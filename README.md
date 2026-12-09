@@ -83,6 +83,16 @@ swift test
 
 On macOS the shortcuts use `Cmd` instead of `Ctrl`.
 
+### macOS app
+
+The following script builds `dist/ChillIt.app` for Apple Silicon with the bundled tools and an icon, and signs it ad hoc. With `--dmg` it also creates a disk image. To sign for distribution, set `CODESIGN_IDENTITY` to a Developer ID identity. To notarize the image, also set `NOTARY_PROFILE` to a `notarytool` keychain profile.
+
+```bash
+Scripts/package-macos.sh --dmg
+```
+
+The script builds with `--build-system native`. The default `swiftbuild` engine ignores the platform conditions on AlloyUI's Vulkan dependencies and links MoltenVK into the macOS binary, although ChillIt renders with Metal.
+
 ## Roadmap
 
 - Android projects (Gradle with the Android Gradle Plugin) with launch and debugging on an emulator or a device, after 1.0.

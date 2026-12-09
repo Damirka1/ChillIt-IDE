@@ -104,4 +104,16 @@ struct ToolchainTests {
         #expect(first.lastPathComponent.hasPrefix("App-"))
         #expect(Toolchain.stableHash("abc") == "e71fa2190541574b")
     }
+
+    @Test
+    func prefersTheLoginShellPath() {
+        let separator = Toolchain.pathSeparator
+        let merged = Toolchain.mergePath(primary: ["/opt/homebrew/bin", "/usr/bin"].joined(separator: separator),
+                                         fallback: ["/usr/bin", "/bin"].joined(separator: separator))
+        #expect(merged == ["/opt/homebrew/bin", "/usr/bin", "/bin"].joined(separator: separator))
+        #expect(Toolchain.parseShellPath("motd\n__CHILLIT_PATH__/a:/b__CHILLIT_END__") == "/a:/b")
+        #expect(Toolchain.parseShellPath("no marker") == nil)
+        let env = Toolchain.environment(base: ["PATH": "/usr/bin"], sdks: SDKSettings(), shellPath: "/opt/homebrew/bin")
+        #expect(env["PATH"] == ["/opt/homebrew/bin", "/usr/bin"].joined(separator: separator))
+    }
 }

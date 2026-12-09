@@ -45,6 +45,8 @@ public struct SDKSettings: Codable, Equatable, Sendable {
 /// Where tools come from: SDKs the user configured, the tools bundled with the IDE, then PATH.
 public enum Toolchain {
     private static let configured = Mutex(SDKSettings())
+    /// PATH from the user's login shell; apps started from Finder get only a minimal one.
+    private static let shellPath = Mutex<String?>(nil)
 
     public static var sdks: SDKSettings { configured.withLock { $0 } }
 
@@ -57,11 +59,20 @@ public enum Toolchain {
     /// The environment for every process the IDE starts: configured SDK folders first on PATH,
     /// plus JAVA_HOME and DOTNET_ROOT when those SDKs are set.
     public static func environment(base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
-        environment(base: base, sdks: sdks)
+        environment(base: base, sdks: sdks, shellPath: shellPath.withLock { $0 })
     }
 
-    static func environment(base: [String: String], sdks: SDKSettings) -> [String: String] {
+    /// The environment without the configured SDKs: what auto-detection sees.
+    public static func detectionEnvironment() -> [String: String] {
+        environment(base: ProcessInfo.processInfo.environment, sdks: SDKSettings(), shellPath: shellPath.withLock { $0 })
+    }
+
+    static func environment(base: [String: String], sdks: SDKSettings, shellPath: String? = nil) -> [String: String] {
         var env = base
+        if let shellPath, !shellPath.isEmpty {
+            let key = env.keys.first { $0.caseInsensitiveCompare("PATH") == .orderedSame } ?? "PATH"
+            env[key] = mergePath(primary: shellPath, fallback: env[key] ?? "")
+        }
         let folders = binFolders(sdks)
         if !folders.isEmpty {
             let key = env.keys.first { $0.caseInsensitiveCompare("PATH") == .orderedSame } ?? "PATH"
@@ -73,6 +84,43 @@ public enum Toolchain {
             env["DOTNET_ROOT"] = WorkspacePaths.display(isDirectory(dotnet) ? dotnet : dotnet.deletingLastPathComponent())
         }
         return env
+    }
+
+    /// The entries of `primary`, then those of `fallback` that it lacks.
+    static func mergePath(primary: String, fallback: String) -> String {
+        var seen: Set<String> = []
+        let entries = (primary.split(separator: Character(pathSeparator)) + fallback.split(separator: Character(pathSeparator)))
+            .map(String.init).filter { !$0.isEmpty && seen.insert($0).inserted }
+        return entries.joined(separator: pathSeparator)
+    }
+
+    /// Reads PATH from the user's login shell in the background, as a terminal would see it.
+    /// Processes started before it finishes use the inherited PATH.
+    public static func loadLoginShellPath() {
+        #if os(macOS)
+        DispatchQueue.global(qos: .utility).async {
+            let shell = ProcessInfo.processInfo.environment["SHELL"].flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/zsh"
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: shell)
+            process.arguments = ["-ilc", "printf '\\n__CHILLIT_PATH__%s__CHILLIT_END__' \"$PATH\""]
+            process.environment = ProcessInfo.processInfo.environment
+            guard let pipes = try? FileIOGate.launch(process, input: false, captureError: false) else { return }
+            // A slow or interactive shell profile must not hold the IDE up.
+            let timeout = DispatchWorkItem { if process.isRunning { process.terminate() } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timeout)
+            let output = String(decoding: pipes.output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            timeout.cancel()
+            if let path = parseShellPath(output) { shellPath.withLock { $0 = path } }
+        }
+        #endif
+    }
+
+    static func parseShellPath(_ output: String) -> String? {
+        guard let start = output.range(of: "__CHILLIT_PATH__", options: .backwards),
+              let end = output.range(of: "__CHILLIT_END__", range: start.upperBound..<output.endIndex) else { return nil }
+        let path = String(output[start.upperBound..<end.lowerBound])
+        return path.isEmpty ? nil : path
     }
 
     /// Folders holding the configured SDK executables, in priority order.

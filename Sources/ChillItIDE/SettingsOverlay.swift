@@ -276,12 +276,12 @@ final class SettingsOverlay: Widget {
         var currentSDKs = sdks
         section("SDKs")
         func sdkRow(_ title: String, _ detail: String, tool: String, _ keyPath: WritableKeyPath<SDKSettings, String>) {
-            let detected = ProcessRunner.locate(tool, environment: ProcessInfo.processInfo.environment)
+            let detected = ProcessRunner.locate(tool, environment: Toolchain.detectionEnvironment())
             let placeholder = detected.map { "Auto · " + WorkspacePaths.display($0) } ?? "Not found on PATH"
             var label: Label?
             func describe(_ value: String) -> String {
                 value.isEmpty || FileManager.default.fileExists(atPath: (value as NSString).expandingTildeInPath)
-                    ? detail : detail + " · path not found"
+                    ? detail : "Path not found"
             }
             let field = PathField(renderer, value: sdks[keyPath: keyPath], placeholder: placeholder, accessibility: title) { value in
                 currentSDKs[keyPath: keyPath] = value
@@ -295,11 +295,11 @@ final class SettingsOverlay: Widget {
         #else
         let pythonTool = "python3"
         #endif
-        sdkRow("Python", "Interpreter for scripts, pytest and debugging", tool: pythonTool, \.python)
-        sdkRow(".NET SDK", "dotnet for C# builds, tests and NuGet", tool: "dotnet", \.dotnet)
-        sdkRow("JDK", "JDK home for Gradle (Java and Kotlin)", tool: "java", \.jdk)
+        sdkRow("Python", "Scripts, pytest and debugging", tool: pythonTool, \.python)
+        sdkRow(".NET SDK", "C# builds, tests and NuGet", tool: "dotnet", \.dotnet)
+        sdkRow("JDK", "JDK home for Gradle builds", tool: "java", \.jdk)
         sdkRow("CMake", "cmake and ctest for C++", tool: "cmake", \.cmake)
-        sdkRow("Swift / LLVM", "Toolchain folder with swift and lldb-dap", tool: "swift", \.swift)
+        sdkRow("Swift / LLVM", "Folder with swift and lldb-dap", tool: "swift", \.swift)
         section("Built-in tools")
         let bundled = Toolchain.bundledRoot
         row("Language servers and debuggers", bundled.map { WorkspacePaths.display($0) } ?? "Run Scripts/fetch-tools.swift",

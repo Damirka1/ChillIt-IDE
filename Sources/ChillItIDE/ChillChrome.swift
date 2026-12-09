@@ -1992,3 +1992,18 @@ final class WelcomeView: Widget {
         newProjectCard.layout()
     }
 }
+
+/// Shortcut labels are written Windows-style ("Ctrl+Shift+F"); on macOS the primary
+/// modifier is Command, so they are shown with the Mac symbols ("⇧⌘F").
+enum ShortcutLabel {
+    static func text(_ windows: String) -> String {
+        #if os(macOS)
+        var parts = windows.split(separator: "+").map(String.init)
+        guard let key = parts.popLast() else { return windows }
+        let symbols: [(String, String)] = [("Alt", "⌥"), ("Shift", "⇧"), ("Ctrl", "⌘")]
+        return symbols.filter { parts.contains($0.0) }.map(\.1).joined() + key
+        #else
+        return windows
+        #endif
+    }
+}
