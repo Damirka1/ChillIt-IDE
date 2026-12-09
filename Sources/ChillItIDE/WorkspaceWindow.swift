@@ -41,6 +41,7 @@ final class WorkspaceWindow {
     private let editorPane: EditorPane
     private let findBar: FindReplaceBar
     private let searchButton: IconButton
+    private let settingsButton: IconButton
     private let captionButtons: WindowCaptionButtons?
     private let notifications: NotificationStack
     private var searchOverlay: QuickSearchOverlay?
@@ -95,11 +96,11 @@ final class WorkspaceWindow {
         menuButton = HamburgerMenuButton {}
         projectWidget = ProjectWidget(renderer, projectName: "ChillIt") {}
         branchWidget = BranchWidget(renderer)
-        projectStripeButton = ToolStripeButton(.folder, accessibility: "Toggle Project Panel", isActive: true) {}
-        problemsStripeButton = ToolStripeButton(.warning, accessibility: "Toggle Problems Panel", isActive: false) {}
-        terminalStripeButton = ToolStripeButton(.terminal, accessibility: "Terminal (Alt+F12)", isActive: false) {}
+        projectStripeButton = ToolStripeButton(.folder, glyph: "tool-project", accessibility: "Toggle Project Panel", isActive: true) {}
+        problemsStripeButton = ToolStripeButton(.warning, glyph: "tool-problems", accessibility: "Toggle Problems Panel", isActive: false) {}
+        terminalStripeButton = ToolStripeButton(.terminal, glyph: "tool-terminal", accessibility: "Terminal (Alt+F12)", isActive: false) {}
         terminalPane = TerminalPane(renderer: renderer)
-        commitStripeButton = ToolStripeButton(.gitBranch, accessibility: "Commit", isActive: false) {}
+        commitStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-commit", accessibility: "Commit", isActive: false) {}
         commitPane = CommitPane(renderer: renderer)
         sidebarTitle = Label(renderer, "Project", size: 13, role: .primary)
         browser = TreeViewWidget(textRenderer: renderer, rowHeight: 24)
@@ -107,7 +108,8 @@ final class WorkspaceWindow {
         status = ChillStatusBar(renderer: renderer)
         bottomPanel = BottomToolPanel(renderer: renderer) {}
         notifications = NotificationStack(renderer: renderer)
-        searchButton = IconButton(.search, side: 28, iconSize: 16, accessibility: "Open File or Folder (Ctrl+O)") {}
+        searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (Ctrl+O)") {}
+        settingsButton = IconButton(.settings, glyph: "settings", side: 28, iconSize: 16, accessibility: "Settings (Ctrl+,)") {}
 
         tabs.style = .pill
         tabs.barHeight = 38
@@ -130,13 +132,13 @@ final class WorkspaceWindow {
         let topBar = TopBar(
             leadingInset: context.titleBarLeadingInset,
             leading: [menuButton, projectWidget, branchWidget],
-            trailing: [searchButton],
+            trailing: [searchButton, settingsButton],
             captionButtons: windowControls
         )
         self.topBar = topBar
 
         let title = sidebarTitle
-        let titleChevron = IconWidget(.chevronDown, size: 12)
+        let titleChevron = AssetIcon(.glyph("chevron-down"), size: 12, fallbackSymbol: .chevronDown)
         titleChevron.color = ChillPalette.of(appearance).textSecondary
         let sidebarHeader = HStackWidget(alignment: .center, spacing: 4) {
             title
@@ -205,6 +207,7 @@ final class WorkspaceWindow {
         terminalPane.terminal.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
         bottomPanel.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         searchButton.onPress = { [weak self] in self?.presentSearchEverywhere() }
+        settingsButton.onPress = { [weak self] in self?.presentSettings() }
         up.onPress = { [weak self] in self?.openParent() }
         browser.onActivate = { [weak self] id in
             guard let self, let url = id.base as? URL else { return }
@@ -294,6 +297,9 @@ final class WorkspaceWindow {
         }
 
         applyTheme()
+        if UserDefaults.standard.string(forKey: "workspace.sidebar") == "commit" {
+            showSidebarTool(.commit)
+        }
         context.onWindowActivated = { [weak self] in
             self?.checkOpenDocuments()
             self?.refreshGit()
@@ -738,17 +744,24 @@ final class WorkspaceWindow {
     ]
 
     private func nodes(for entries: [WorkspaceEntry]) -> [TreeViewWidget.Node] {
-        entries.filter { !($0.isDirectory && Self.hiddenFolders.contains($0.url.lastPathComponent)) }.map { entry in
+        let isDark = appearance == .dark
+        return entries.filter { !($0.isDirectory && Self.hiddenFolders.contains($0.url.lastPathComponent)) }.map { entry in
             let name = entry.url.lastPathComponent
             guard entry.isDirectory else {
                 let badge = ChillPalette.fileBadge(for: name)
+                let tex = ChillIcons.shared.fileIcon(forFileName: name, dark: isDark)
                 return .init(id: entry.url, title: name, icon: badge.icon,
                              iconColor: badge.color, badgeText: badge.badge,
-                             titleColor: gitTitleColor(entry.url))
+                             titleColor: gitTitleColor(entry.url),
+                             iconTexture: tex)
             }
+            let closedTex = ChillIcons.shared.folderIcon(forFolderName: name, isOpen: false, dark: isDark)
+            let openTex = ChillIcons.shared.folderIcon(forFolderName: name, isOpen: true, dark: isDark)
             return .init(
                 id: entry.url, title: name, icon: .folder, expandedIcon: .folderOpen,
                 titleColor: gitTitleColor(entry.url),
+                iconTexture: closedTex,
+                expandedIconTexture: openTex,
                 isExpandable: true, isExpandedByDefault: false,
                 children: folderEntries[entry.url].map(nodes(for:)) ?? []
             )
@@ -799,8 +812,9 @@ final class WorkspaceWindow {
                               to: CodePosition(line: reveal.line, column: reveal.column + reveal.length))
             }
             let badge = ChillPalette.fileBadge(for: fileName)
+            let iconTex = ChillIcons.shared.fileIcon(forFileName: fileName, dark: appearance == .dark)
             tabs.openTab(EditorTabItem(id: id, title: fileName, icon: badge.icon,
-                                       iconColor: badge.color, badgeText: badge.badge))
+                                       iconColor: badge.color, badgeText: badge.badge, iconTexture: iconTex))
         } else {
             tabs.selectTab(id: id)
         }
@@ -1192,7 +1206,8 @@ final class WorkspaceWindow {
         editor.highlighter = DiffHighlighter.make()
         diffViews[id] = (editor, path)
         let name = path.split(separator: "/").last.map(String.init) ?? path
-        tabs.openTab(EditorTabItem(id: id, title: "Diff: " + name, icon: .gitBranch))
+        let iconTex = ChillIcons.shared.fileIcon(forFileName: name, dark: appearance == .dark)
+        tabs.openTab(EditorTabItem(id: id, title: "Diff: " + name, icon: .gitBranch, iconTexture: iconTex))
     }
 
     // MARK: - Session
@@ -1335,6 +1350,26 @@ final class WorkspaceWindow {
             doc.editor.indentGuideColor = palette.indentGuide
             doc.editor.rightMarginColor = palette.rightMargin
         }
+        rebuildTree()
+        refreshTabIcons()
+    }
+
+    private func refreshTabIcons() {
+        let isDark = appearance == .dark
+        var items = tabs.tabs
+        guard !items.isEmpty else { return }
+        for i in items.indices {
+            let fileName: String
+            if let doc = documents[items[i].id] {
+                fileName = doc.saved.url.lastPathComponent
+            } else if let diff = diffViews[items[i].id] {
+                fileName = diff.path.split(separator: "/").last.map(String.init) ?? diff.path
+            } else {
+                fileName = items[i].title
+            }
+            items[i].iconTexture = ChillIcons.shared.fileIcon(forFileName: fileName, dark: isDark)
+        }
+        tabs.setTabs(items, selectedID: tabs.selectedID)
     }
 
     private var recentWorkspaces: [String] {
@@ -1562,7 +1597,7 @@ private final class EditorPane: Widget {
     private let tabs: EditorTabBar
     private let findBar: FindReplaceBar
     private let content: Widget
-    private let inspectionCheck = IconWidget(.check, size: 14)
+    private let inspectionCheck = AssetIcon(.status("inspection-ok"), size: 16, fallbackSymbol: .check)
 
     init(tabs: EditorTabBar, findBar: FindReplaceBar, content: Widget) {
         self.tabs = tabs
@@ -1597,7 +1632,7 @@ private final class EditorPane: Widget {
         content.layout()
         if showInspectionCheck && bounds.width > 40 {
             inspectionCheck.color = palette.success
-            inspectionCheck.frame = CGRect(x: bounds.width - 24, y: top + 6, width: 14, height: 14)
+            inspectionCheck.frame = CGRect(x: bounds.width - 26, y: top + 6, width: 16, height: 16)
             inspectionCheck.layout()
         } else {
             inspectionCheck.frame = .zero

@@ -22,12 +22,14 @@ struct ChillItIDE {
                 minimumWidth: 640,
                 darkTitleBar: appearance == .dark,
                 titleBar: .custom,
+                iconPath: ChillIcons.shared.windowsIconPath,
                 fontSource: fontSource,
                 clearColor: palette.clearColor,
                 redrawPolicy: capturePath == nil ? .onDemand : .automatic
             ),
             buildRoot: { context in
                 guard let renderer = context.textRenderer else { return Widget() }
+                ChillIcons.shared.configure(store: context.renderer.imageStore, scale: context.contentScale)
                 registerFonts(device: context.renderer.device)
                 let workspace = WorkspaceWindow(context: context, renderer: renderer, appearance: appearance)
                 window = workspace

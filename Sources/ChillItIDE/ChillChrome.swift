@@ -98,7 +98,7 @@ final class ProjectWidget: Widget {
     private let badgeBg = RectangleWidget()
     private let badgeLetter: TextWidget
     private let nameLabel: Label
-    private let chevron = IconWidget(.chevronDown, size: 12)
+    private let chevron = AssetIcon(.glyph("chevron-down"), size: 12, fallbackSymbol: .chevronDown)
     private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var pressed = false { didSet { setNeedsLayout() } }
     private var hoverAmount: Float = 0
@@ -220,9 +220,9 @@ final class BranchWidget: Widget {
 
     var onPress: () -> Void = {}
     private let background = RectangleWidget()
-    private let icon = IconWidget(.gitBranch, size: 14)
+    private let icon = AssetIcon(.glyph("branch"), size: 16, fallbackSymbol: .gitBranch)
     private let label: Label
-    private let chevron = IconWidget(.chevronDown, size: 12)
+    private let chevron = AssetIcon(.glyph("chevron-down"), size: 12, fallbackSymbol: .chevronDown)
     private var hovered = false { didSet { setNeedsLayout() } }
 
     init(_ renderer: TextRenderer) {
@@ -286,15 +286,15 @@ final class ToolStripeButton: Widget {
     var onPress: () -> Void
 
     private let background = RectangleWidget()
-    private let icon: IconWidget
+    private let icon: AssetIcon
     private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var pressed = false { didSet { setNeedsLayout() } }
     private var hoverAmount: Float = 0
 
-    init(_ symbol: IconSymbol, accessibility: String, isActive: Bool = false, onPress: @escaping () -> Void) {
+    init(_ symbol: IconSymbol, glyph: String? = nil, accessibility: String, isActive: Bool = false, onPress: @escaping () -> Void) {
         self.isActive = isActive
         self.onPress = onPress
-        self.icon = IconWidget(symbol, size: 20)
+        self.icon = AssetIcon(.glyph(glyph ?? ChillIcons.glyphName(for: symbol)), size: 20, fallbackSymbol: symbol)
         super.init()
         cursor = .pointingHand
         accessibilityLabel = accessibility
@@ -358,11 +358,11 @@ final class ToolStripeButton: Widget {
     }
 }
 
-/// 28×28 hamburger menu button (three crisp 1px horizontal bars) with smooth hover animation.
+/// 28×28 hamburger menu button using the `menu` glyph from `Assets/Icons/png/`.
 final class HamburgerMenuButton: Widget {
     var onPress: () -> Void
     private let bg = RectangleWidget()
-    private let bars = [RectangleWidget(), RectangleWidget(), RectangleWidget()]
+    private let icon = AssetIcon(.glyph("menu"), size: 16)
     private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var pressed = false { didSet { setNeedsLayout() } }
     private var hoverAmount: Float = 0
@@ -374,10 +374,7 @@ final class HamburgerMenuButton: Widget {
         accessibilityLabel = "Main Menu"
         bg.isHitTestVisible = false
         addChild(bg)
-        for b in bars {
-            b.isHitTestVisible = false
-            addChild(b)
-        }
+        addChild(icon)
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: 28, height: 28) }
@@ -414,14 +411,10 @@ final class HamburgerMenuButton: Widget {
         } else {
             bg.color = .zero
         }
-        let fg = (hovered || pressed) ? palette.textHeading : palette.textSecondary
-        let x = ((bounds.width - 14) / 2).rounded()
-        let cy = (bounds.height / 2).rounded()
-        let ys: [CGFloat] = [cy - 5, cy, cy + 5]
-        for (idx, bar) in bars.enumerated() {
-            bar.color = fg
-            bar.frame = CGRect(x: x, y: ys[idx], width: 14, height: 1.5)
-        }
+        icon.color = (hovered || pressed) ? palette.textHeading : palette.textSecondary
+        icon.frame = CGRect(x: ((bounds.width - 16) / 2).rounded(), y: ((bounds.height - 16) / 2).rounded(),
+                            width: 16, height: 16)
+        icon.layout()
     }
 
     override var wantsHover: Bool { true }
@@ -565,7 +558,7 @@ private final class DropdownSeparatorRow: Widget {
 
 private final class DropdownActionRow: Widget {
     private let bg = RectangleWidget()
-    private let icon: IconWidget?
+    private let icon: AssetIcon?
     private let badgeBg: RectangleWidget?
     private let badgeLetter: TextWidget?
     private let badgeProject: String?
@@ -577,7 +570,7 @@ private final class DropdownActionRow: Widget {
 
     init(renderer: TextRenderer, icon: IconSymbol?, badgeProject: String?, title: String,
          shortcut: String, enabled: Bool, onPress: @escaping () -> Void) {
-        self.icon = icon.map { IconWidget($0, size: 14) }
+        self.icon = icon.map { AssetIcon(.glyph(ChillIcons.glyphName(for: $0)), size: 16, fallbackSymbol: $0) }
         self.badgeProject = badgeProject
         if let badgeProject {
             self.badgeBg = RectangleWidget()
@@ -752,12 +745,8 @@ final class ChillStatusBar: Widget {
                 breadcrumbRow.addChild(Label(renderer, "›", size: 12, role: .muted))
             }
             let isLast = idx == parts.count - 1
-            if isLast, let badge = fileBadge?.badge, !badge.isEmpty {
-                let b = TextWidget(textRenderer: FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer)
-                b.string = badge
-                b.fontSize = 10
-                b.color = fileBadge?.color ?? theme.textSecondary
-                breadcrumbRow.addChild(b)
+            if isLast && fileBadge != nil {
+                breadcrumbRow.addChild(AssetIcon(.file(part), size: 14, fallbackSymbol: .file))
             }
             breadcrumbRow.addChild(Label(renderer, part, size: 12, role: .secondary))
         }
@@ -1002,19 +991,19 @@ final class BottomToolPanel: Widget {
 }
 
 private final class BottomToolEntryRow: Widget {
-    private let icon: IconWidget
+    private let icon: AssetIcon
     private let timeLabel: Label
     private let msgLabel: Label
     private let severity: BottomToolPanel.Entry.Severity
 
     init(renderer: TextRenderer, entry: BottomToolPanel.Entry) {
         self.severity = entry.severity
-        let sym: IconSymbol = switch entry.severity {
-        case .error: .error
-        case .warning: .warning
-        case .info: .info
+        let (statusName, sym): (String, IconSymbol) = switch entry.severity {
+        case .error: ("error", .error)
+        case .warning: ("warning", .warning)
+        case .info: ("info", .info)
         }
-        self.icon = IconWidget(sym, size: 13)
+        self.icon = AssetIcon(.status(statusName), size: 14, fallbackSymbol: sym)
         self.timeLabel = Label(renderer, entry.timestamp, size: 11, role: .muted)
         self.msgLabel = Label(renderer, entry.message, size: 12, role: .primary)
         super.init()
@@ -1104,7 +1093,7 @@ final class NotificationBalloon: Widget {
     private let shadow = ShadowWidget()
     private let borderRect = RectangleWidget()
     private let cardBg = RectangleWidget()
-    private let icon: IconWidget
+    private let icon: AssetIcon
     private let titleLabel: TextWidget
     private let bodyLabel: Label
     private let closeButton: IconButton
@@ -1116,12 +1105,12 @@ final class NotificationBalloon: Widget {
         // Errors stay until explicitly dismissed; info/warning auto-hide after ~8 s.
         self.autoDismissSeconds = (kind == .error) ? nil : 8.0
         self.onDismiss = onDismiss
-        let sym: IconSymbol = switch kind {
-        case .info: .info
-        case .warning: .warning
-        case .error: .error
+        let (statusName, sym): (String, IconSymbol) = switch kind {
+        case .info: ("info", .info)
+        case .warning: ("warning", .warning)
+        case .error: ("error", .error)
         }
-        self.icon = IconWidget(sym, size: 16)
+        self.icon = AssetIcon(.status(statusName), size: 16, fallbackSymbol: sym)
         let boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
         self.titleLabel = TextWidget(textRenderer: boldRenderer)
         self.titleLabel.string = title
@@ -1333,22 +1322,24 @@ final class Label: TextWidget {
 
 /// A square, borderless icon button with hover and pressed states.
 final class IconButton: Widget {
-    var symbol: IconSymbol { didSet { icon.symbol = symbol } }
+    var symbol: IconSymbol { didSet { icon.source = .glyph(ChillIcons.glyphName(for: symbol)) } }
     var onPress: () -> Void
 
     private let background = RectangleWidget()
-    private let icon: IconWidget
+    private let icon: AssetIcon
     private let side: CGFloat
+    private let iconSize: CGFloat
     private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var pressed = false { didSet { setNeedsLayout() } }
     private var hoverAmount: Float = 0
 
-    init(_ symbol: IconSymbol, side: CGFloat = 28, iconSize: CGFloat = 16, accessibility: String,
+    init(_ symbol: IconSymbol, glyph: String? = nil, side: CGFloat = 28, iconSize: CGFloat = 16, accessibility: String,
          onPress: @escaping () -> Void) {
         self.symbol = symbol
         self.onPress = onPress
         self.side = side
-        icon = IconWidget(symbol, size: iconSize)
+        self.iconSize = iconSize
+        icon = AssetIcon(.glyph(glyph ?? ChillIcons.glyphName(for: symbol)), size: iconSize, fallbackSymbol: symbol)
         super.init()
         cursor = .pointingHand
         accessibilityLabel = accessibility
@@ -1413,12 +1404,20 @@ final class WindowCaptionButton: Widget {
     enum Kind { case minimize, maximize, close }
 
     let kind: Kind
-    var isMaximized = false { didSet { if isMaximized != oldValue { setNeedsLayout() } } }
+    var isMaximized = false {
+        didSet {
+            if isMaximized != oldValue {
+                if kind == .maximize {
+                    glyphIcon.source = .glyph(isMaximized ? "window-restore" : "window-maximize")
+                }
+                setNeedsLayout()
+            }
+        }
+    }
     var onPress: () -> Void
 
     private let background = RectangleWidget()
-    private let bars: [RectangleWidget]
-    private let closeIcon: IconWidget?
+    private let glyphIcon: AssetIcon
     private var hovered = false { didSet { setNeedsLayout() } }
     private var pressed = false { didSet { setNeedsLayout() } }
 
@@ -1429,29 +1428,17 @@ final class WindowCaptionButton: Widget {
     init(_ kind: Kind, accessibility: String, onPress: @escaping () -> Void) {
         self.kind = kind
         self.onPress = onPress
-        switch kind {
-        case .minimize:
-            self.bars = [RectangleWidget()]
-            self.closeIcon = nil
-        case .maximize:
-            // Up to 6 crisp 1px edges for single square (maximize) or overlapping squares (restore).
-            self.bars = (0..<6).map { _ in RectangleWidget() }
-            self.closeIcon = nil
-        case .close:
-            self.bars = []
-            self.closeIcon = IconWidget(.close, size: 10)
+        let glyph: String = switch kind {
+        case .minimize: "window-minimize"
+        case .maximize: "window-maximize"
+        case .close: "window-close"
         }
+        let fallback: IconSymbol? = kind == .close ? .close : (kind == .minimize ? .minus : nil)
+        self.glyphIcon = AssetIcon(.glyph(glyph), size: 10, fallbackSymbol: fallback)
         super.init()
         accessibilityLabel = accessibility
         addChild(background)
-        for bar in bars {
-            bar.isHitTestVisible = false
-            addChild(bar)
-        }
-        if let closeIcon {
-            closeIcon.isHitTestVisible = false
-            addChild(closeIcon)
-        }
+        addChild(glyphIcon)
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: 46, height: 40) }
@@ -1479,38 +1466,9 @@ final class WindowCaptionButton: Widget {
 
         let cx = (bounds.width / 2).rounded()
         let cy = (bounds.height / 2).rounded()
-
-        switch kind {
-        case .minimize:
-            bars[0].color = fg
-            bars[0].frame = CGRect(x: cx - 5, y: cy, width: 10, height: 1)
-        case .maximize:
-            for bar in bars { bar.color = fg }
-            if !isMaximized {
-                let x = cx - 5, y = cy - 5, s: CGFloat = 10
-                bars[0].frame = CGRect(x: x, y: y, width: s, height: 1)
-                bars[1].frame = CGRect(x: x, y: y + s - 1, width: s, height: 1)
-                bars[2].frame = CGRect(x: x, y: y, width: 1, height: s)
-                bars[3].frame = CGRect(x: x + s - 1, y: y, width: 1, height: s)
-                bars[4].frame = .zero
-                bars[5].frame = .zero
-            } else {
-                // Front 8x8 square + back top/right L-edges (2px offset)
-                let x = cx - 5, y = cy - 3, s: CGFloat = 8
-                bars[0].frame = CGRect(x: x, y: y, width: s, height: 1)
-                bars[1].frame = CGRect(x: x, y: y + s - 1, width: s, height: 1)
-                bars[2].frame = CGRect(x: x, y: y, width: 1, height: s)
-                bars[3].frame = CGRect(x: x + s - 1, y: y, width: 1, height: s)
-                bars[4].frame = CGRect(x: x + 2, y: y - 2, width: s, height: 1)
-                bars[5].frame = CGRect(x: x + s + 1, y: y - 2, width: 1, height: s)
-            }
-        case .close:
-            if let closeIcon {
-                closeIcon.color = fg
-                closeIcon.frame = CGRect(x: cx - 5, y: cy - 5, width: 10, height: 10)
-                closeIcon.layout()
-            }
-        }
+        glyphIcon.color = fg
+        glyphIcon.frame = CGRect(x: cx - 5, y: cy - 5, width: 10, height: 10)
+        glyphIcon.layout()
     }
 
     override var wantsHover: Bool { true }
@@ -1795,9 +1753,10 @@ private final class WelcomeActionCard: Widget {
 }
 
 /// JetBrains-style Welcome screen shown when no file is open:
-/// recent projects with colored badges on the left, large action cards on the right.
+/// app icon + title, recent projects with colored badges on the left, large action cards on the right.
 final class WelcomeView: Widget {
     private let renderer: TextRenderer
+    private let appIcon = AssetIcon(.appIcon(64), size: 44)
     private let titleLabel: TextWidget
     private let subtitleLabel: Label
     private let recentHeader: Label
@@ -1826,6 +1785,7 @@ final class WelcomeView: Widget {
                                                 subtitle: "Coming soon", enabled: false, onPress: {})
         super.init()
         recentStack.spacing = 4
+        addChild(appIcon)
         addChild(titleLabel)
         addChild(subtitleLabel)
         addChild(recentHeader)
@@ -1862,9 +1822,11 @@ final class WelcomeView: Widget {
         let startX = ((bounds.width - totalW) / 2).rounded()
         let startY = max(40, ((bounds.height - 320) * 0.36).rounded())
 
-        titleLabel.frame = CGRect(x: startX, y: startY, width: totalW, height: 32)
+        appIcon.frame = CGRect(x: startX, y: startY + 4, width: 44, height: 44)
+        appIcon.layout()
+        titleLabel.frame = CGRect(x: startX + 56, y: startY, width: totalW - 56, height: 32)
         titleLabel.layout()
-        subtitleLabel.frame = CGRect(x: startX, y: startY + 34, width: totalW, height: 20)
+        subtitleLabel.frame = CGRect(x: startX + 56, y: startY + 34, width: totalW - 56, height: 20)
         subtitleLabel.layout()
 
         let colsY = startY + 78
