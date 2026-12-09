@@ -19,6 +19,9 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 - Find Usages (`Alt+F7` / `Shift+F12`): a filterable list of every reference across the project.
 - Rename Symbol (`Shift+F6` / `F2`): open files change in their editors and can be undone; other files are rewritten on disk with their encoding and line endings kept.
 - Reformat File (`Ctrl+Alt+L`) with the server's formatter, for example clangd or SourceKit-LSP.
+- Show Context Actions (`Alt+Enter`): the server's quick fixes and refactorings at the caret, such as clangd's fix-its.
+- Quick Documentation (`F1` / `Ctrl+Q`): signature and doc comment of the symbol under the caret.
+- File Structure (`Ctrl+F12`): classes, functions and fields of the file, with a filter.
 
 **Run and debug**
 - Run configurations are detected automatically for Swift packages, Python scripts, .NET, CMake, Gradle, and Xcode projects.

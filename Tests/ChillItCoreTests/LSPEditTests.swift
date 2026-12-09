@@ -65,3 +65,55 @@ struct IdentifierAtCaretTests {
         #expect(LSPText.identifier(in: "имя = 1", at: 1)?.name == "имя")
     }
 }
+
+struct LSPSymbolAndActionTests {
+    @Test
+    func flattensDocumentSymbolTrees() throws {
+        let json = """
+        [{"name":"Shape","kind":5,"range":{"start":{"line":0,"character":0},"end":{"line":9,"character":1}},
+          "selectionRange":{"start":{"line":0,"character":6},"end":{"line":0,"character":11}},
+          "children":[{"name":"area","kind":6,"detail":"() -> Double",
+            "range":{"start":{"line":2,"character":4},"end":{"line":4,"character":5}},
+            "selectionRange":{"start":{"line":2,"character":9},"end":{"line":2,"character":13}},
+            "children":[{"name":"local","kind":13,"range":{"start":{"line":3,"character":8},"end":{"line":3,"character":13}}}]}]},
+         {"name":"main","kind":12,"range":{"start":{"line":11,"character":0},"end":{"line":13,"character":1}},
+          "selectionRange":{"start":{"line":11,"character":5},"end":{"line":11,"character":9}}}]
+        """
+        let symbols = LSPSymbol.parse(try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
+        #expect(symbols.map(\.name) == ["Shape", "area", "main"])
+        #expect(symbols.map(\.depth) == [0, 1, 0])
+        #expect(symbols[0].character == 6)
+        #expect(symbols[1].detail == "() -> Double")
+        #expect(symbols[1].kindName == "method")
+    }
+
+    @Test
+    func sortsSymbolInformationLists() throws {
+        let json = """
+        [{"name":"b","kind":12,"location":{"uri":"file:///a.py","range":{"start":{"line":5,"character":4},"end":{"line":5,"character":5}}}},
+         {"name":"a","kind":12,"containerName":"m","location":{"uri":"file:///a.py","range":{"start":{"line":1,"character":4},"end":{"line":1,"character":5}}}}]
+        """
+        let symbols = LSPSymbol.parse(try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
+        #expect(symbols.map(\.name) == ["a", "b"])
+        #expect(symbols[0].detail == "m")
+    }
+
+    @Test
+    func parsesCodeActionsAndCommands() throws {
+        let json = """
+        [{"title":"Add import","kind":"quickfix","isPreferred":true,
+          "edit":{"changes":{"file:///p/a.py":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"import os\\n"}]}}},
+         {"title":"Organize","command":"python.organize","arguments":[1]},
+         {"title":"Extract","kind":"refactor.extract","data":{"id":3}},
+         {"title":"Inline","kind":"refactor.inline","disabled":{"reason":"Nothing to inline"}}]
+        """
+        let actions = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)).arrayValue!.compactMap(LSPCodeAction.parse)
+        #expect(actions.count == 4)
+        #expect(actions[0].isPreferred && actions[0].edit?.editCount == 1)
+        #expect(actions[1].command?["command"]?.stringValue == "python.organize")
+        #expect(actions[1].command?["arguments"]?.arrayValue?.count == 1)
+        #expect(actions[2].needsResolve)
+        #expect(!actions[0].needsResolve)
+        #expect(actions[3].disabledReason == "Nothing to inline")
+    }
+}

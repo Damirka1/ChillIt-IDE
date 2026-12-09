@@ -15,6 +15,13 @@ final class LanguageServices {
         /// nil when the server cannot format the document.
         case formatting(request: Int, [LSPTextEdit]?)
         case rename(request: Int, Result<LSPWorkspaceEdit, LSPRequestError>)
+        case hover(request: Int, String?)
+        case symbols(request: Int, [LSPSymbol])
+        case codeActions(request: Int, [LSPCodeAction])
+        case resolvedAction(request: Int, LSPCodeAction)
+        case commandFailed(LSPRequestError)
+        /// An edit the server asked the editor to apply (`workspace/applyEdit`).
+        case applyEdit(LSPWorkspaceEdit)
         case serverStopped(String)
     }
 
@@ -30,6 +37,12 @@ final class LanguageServices {
         case references(Int, [LSPLocation])
         case formatting(Int, [LSPTextEdit]?)
         case rename(Int, Result<LSPWorkspaceEdit, LSPRequestError>)
+        case hover(Int, String?)
+        case symbols(Int, [LSPSymbol])
+        case codeActions(Int, [LSPCodeAction])
+        case resolvedAction(Int, LSPCodeAction)
+        case commandFailed(LSPRequestError)
+        case applyEdit(LSPWorkspaceEdit)
         case stopped(String)
     }
 
@@ -160,6 +173,53 @@ final class LanguageServices {
         }
     }
 
+    func hover(id: String, line: Int, column: Int, lineText: String) -> Int? {
+        request(id) { document, request, inbox, wake in
+            document.client.hover(document.url, line: line, character: LSPText.utf16Offset(ofColumn: column, in: lineText)) { text in
+                inbox.events.withLock { $0.append(.hover(request, text)) }
+                wake()
+            }
+        }
+    }
+
+    func symbols(id: String) -> Int? {
+        request(id) { document, request, inbox, wake in
+            document.client.documentSymbols(document.url) { symbols in
+                inbox.events.withLock { $0.append(.symbols(request, symbols)) }
+                wake()
+            }
+        }
+    }
+
+    func codeActions(id: String, line: Int, column: Int, lineText: String, diagnostics: [LSPDiagnostic]) -> Int? {
+        request(id) { document, request, inbox, wake in
+            document.client.codeActions(document.url, line: line, character: LSPText.utf16Offset(ofColumn: column, in: lineText),
+                                        diagnostics: diagnostics) { actions in
+                inbox.events.withLock { $0.append(.codeActions(request, actions)) }
+                wake()
+            }
+        }
+    }
+
+    func resolve(id: String, _ action: LSPCodeAction) -> Int? {
+        request(id) { document, request, inbox, wake in
+            document.client.resolve(action) { resolved in
+                inbox.events.withLock { $0.append(.resolvedAction(request, resolved)) }
+                wake()
+            }
+        }
+    }
+
+    /// Runs an action's command; edits it causes arrive as `.applyEdit`.
+    func execute(id: String, command: JSONValue) {
+        guard let document = documents[id] else { return }
+        document.client.execute(command) { [inbox, wake] error in
+            guard let error else { return }
+            inbox.events.withLock { $0.append(.commandFailed(error)) }
+            wake()
+        }
+    }
+
     /// Sends pending edits first so the server answers for the text on screen.
     private func request(_ id: String,
                          _ send: (Document, Int, Inbox, @escaping @Sendable () -> Void) -> Void) -> Int? {
@@ -189,6 +249,12 @@ final class LanguageServices {
             case .references(let request, let locations): .references(request: request, locations)
             case .formatting(let request, let edits): .formatting(request: request, edits)
             case .rename(let request, let result): .rename(request: request, result)
+            case .hover(let request, let text): .hover(request: request, text)
+            case .symbols(let request, let symbols): .symbols(request: request, symbols)
+            case .codeActions(let request, let actions): .codeActions(request: request, actions)
+            case .resolvedAction(let request, let action): .resolvedAction(request: request, action)
+            case .commandFailed(let error): .commandFailed(error)
+            case .applyEdit(let edit): .applyEdit(edit)
             case .stopped(let message): .serverStopped(message)
             }
         }
@@ -210,6 +276,10 @@ final class LanguageServices {
         let client = LanguageServerClient(name: entry.name, command: command, root: root)
         client.onDiagnostics = { [inbox, wake] url, items in
             inbox.events.withLock { $0.append(.diagnostics(url, items)) }
+            wake()
+        }
+        client.onApplyEdit = { [inbox, wake] edit in
+            inbox.events.withLock { $0.append(.applyEdit(edit)) }
             wake()
         }
         client.onExit = { [inbox, wake] message in
@@ -376,5 +446,79 @@ private final class CompletionRow: Widget {
     override func touchEnded(at localPoint: CGPoint) -> Bool {
         if bounds.contains(localPoint) { onPress() }
         return true
+    }
+}
+
+/// Floating card with a symbol's documentation, shown below the caret.
+final class DocumentationPopup: Widget {
+    private let anchor: CGPoint
+    private let shadow = ShadowWidget()
+    private let border = RectangleWidget()
+    private let card = RectangleWidget()
+    private let text: TextWidget
+    private static let width: CGFloat = 520
+    private static let maxHeight: CGFloat = 320
+
+    init(renderer: TextRenderer, anchor: CGPoint, documentation: String) {
+        self.anchor = anchor
+        text = TextWidget(textRenderer: FontRegistry.shared.renderer(for: .mono) ?? renderer)
+        super.init()
+        text.wrapsContent = true
+        text.fontSize = 12
+        text.string = Self.clean(documentation)
+        for widget in [border, card, text] as [Widget] { widget.isHitTestVisible = false }
+        addChild(shadow)
+        addChild(border)
+        addChild(card)
+        addChild(text)
+    }
+
+    /// Drops Markdown code fences and horizontal rules, and trims blank runs.
+    static func clean(_ documentation: String) -> String {
+        var lines: [String] = []
+        for line in documentation.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") || trimmed == "---" || trimmed == "***" {
+                if lines.last?.isEmpty == false { lines.append("") }
+                continue
+            }
+            if trimmed.isEmpty, lines.last?.isEmpty ?? true { continue }
+            lines.append(line)
+        }
+        while lines.last?.isEmpty == true { lines.removeLast() }
+        return lines.prefix(40).joined(separator: "\n")
+    }
+
+    private var cardFrame: CGRect {
+        let textHeight = min(Self.maxHeight, text.sizeThatFits(CGSize(width: Self.width - 24, height: 0)).height)
+        let height = textHeight + 20
+        var origin = CGPoint(x: anchor.x, y: anchor.y + 4)
+        if origin.y + height > bounds.height - 8 { origin.y = max(8, anchor.y - height - 26) }
+        origin.x = min(max(8, origin.x), max(8, bounds.width - Self.width - 8))
+        return CGRect(x: origin.x.rounded(), y: origin.y.rounded(), width: Self.width, height: height.rounded())
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func hitTest(_ point: CGPoint) -> Widget? { nil }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        let isDark = palette.island == ChillPalette.dark.island
+        let frame = cardFrame
+        shadow.frame = frame
+        shadow.cornerRadius = 8
+        shadow.blurRadius = 16
+        shadow.offsetY = 4
+        shadow.color = SIMD4(0, 0, 0, isDark ? 0.42 : 0.16)
+        border.frame = frame
+        border.cornerRadius = 8
+        border.color = palette.border
+        card.frame = frame.insetBy(dx: 1, dy: 1)
+        card.cornerRadius = 7
+        card.color = palette.overlay
+        text.color = palette.text
+        text.frame = CGRect(x: frame.minX + 12, y: frame.minY + 10, width: frame.width - 24, height: frame.height - 20)
+        text.layout()
     }
 }

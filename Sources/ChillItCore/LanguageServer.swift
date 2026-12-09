@@ -103,6 +103,8 @@ public struct LSPDiagnostic: Sendable, Equatable {
     public let severity: Severity
     public let message: String
     public let source: String?
+    /// The diagnostic as the server sent it; code actions send it back unchanged.
+    public var raw: JSONValue = nil
 
     static func parse(_ value: JSONValue) -> LSPDiagnostic? {
         guard let range = value["range"], let start = range["start"], let end = range["end"],
@@ -111,7 +113,7 @@ public struct LSPDiagnostic: Sendable, Equatable {
         return LSPDiagnostic(line: line, startCharacter: character,
                              endLine: end["line"]?.intValue ?? line, endCharacter: end["character"]?.intValue ?? character,
                              severity: Severity(rawValue: value["severity"]?.intValue ?? 1) ?? .error,
-                             message: message, source: value["source"]?.stringValue)
+                             message: message, source: value["source"]?.stringValue, raw: value)
     }
 }
 
@@ -159,6 +161,103 @@ public struct LSPCompletionItem: Sendable, Equatable {
         }
         return result
     }
+}
+
+/// A symbol of a document, flattened in source order; `depth` is its nesting level.
+public struct LSPSymbol: Sendable, Equatable {
+    public let name: String
+    public let detail: String?
+    public let kind: Int
+    public let line: Int
+    /// UTF-16 offset of the symbol's name.
+    public let character: Int
+    public let depth: Int
+
+    /// Short label for an LSP SymbolKind.
+    public var kindName: String {
+        switch kind {
+        case 1: "file"
+        case 2: "module"
+        case 3: "namespace"
+        case 4: "package"
+        case 5: "class"
+        case 6: "method"
+        case 7: "property"
+        case 8: "field"
+        case 9: "init"
+        case 10: "enum"
+        case 11: "interface"
+        case 12: "func"
+        case 13: "var"
+        case 14: "const"
+        case 22: "case"
+        case 23: "struct"
+        case 24: "event"
+        case 25: "operator"
+        case 26: "type"
+        default: "symbol"
+        }
+    }
+
+    /// Accepts DocumentSymbol trees and flat SymbolInformation lists. Variables
+    /// inside functions (parameters and locals) are left out.
+    static func parse(_ value: JSONValue?) -> [LSPSymbol] {
+        var result: [LSPSymbol] = []
+        let functionKinds: Set<Int> = [6, 9, 12]
+        let variableKinds: Set<Int> = [13, 14]
+        func visit(_ items: [JSONValue], depth: Int, inFunction: Bool) {
+            for item in items {
+                guard let name = item["name"]?.stringValue else { continue }
+                let kind = item["kind"]?.intValue ?? 0
+                if inFunction, variableKinds.contains(kind) { continue }
+                let range = LSPRange.parse(item["selectionRange"]) ?? LSPRange.parse(item["range"])
+                    ?? LSPRange.parse(item["location"]?["range"])
+                guard let range else { continue }
+                result.append(LSPSymbol(name: name, detail: item["detail"]?.stringValue ?? item["containerName"]?.stringValue,
+                                        kind: kind, line: range.startLine,
+                                        character: range.startCharacter, depth: depth))
+                if let children = item["children"]?.arrayValue {
+                    visit(children, depth: depth + 1, inFunction: inFunction || functionKinds.contains(kind))
+                }
+            }
+        }
+        visit(value?.arrayValue ?? [], depth: 0, inFunction: false)
+        // SymbolInformation lists are not guaranteed to be in source order.
+        if value?.arrayValue?.first?["location"] != nil {
+            result.sort { ($0.line, $0.character) < ($1.line, $1.character) }
+        }
+        return result
+    }
+}
+
+/// A quick fix or refactoring offered for a range.
+public struct LSPCodeAction: Sendable, Equatable {
+    public let title: String
+    public let kind: String?
+    public let isPreferred: Bool
+    public let disabledReason: String?
+    public let edit: LSPWorkspaceEdit?
+    /// `workspace/executeCommand` to run after the edit, if any.
+    public let command: JSONValue?
+    /// The action as sent, for `codeAction/resolve`.
+    public let raw: JSONValue
+
+    /// Accepts CodeAction literals and bare Commands.
+    static func parse(_ value: JSONValue) -> LSPCodeAction? {
+        guard let title = value["title"]?.stringValue else { return nil }
+        if let command = value["command"]?.stringValue {
+            // A bare Command: its `command` field is the command id.
+            return LSPCodeAction(title: title, kind: nil, isPreferred: false, disabledReason: nil, edit: nil,
+                                 command: ["command": .string(command), "arguments": value["arguments"] ?? []], raw: value)
+        }
+        return LSPCodeAction(title: title, kind: value["kind"]?.stringValue,
+                             isPreferred: value["isPreferred"]?.boolValue ?? false,
+                             disabledReason: value["disabled"]?["reason"]?.stringValue,
+                             edit: LSPWorkspaceEdit.parse(value["edit"]), command: value["command"], raw: value)
+    }
+
+    /// Whether `codeAction/resolve` may fill in the edit.
+    public var needsResolve: Bool { edit == nil && command == nil && raw["data"] != nil }
 }
 
 public struct LSPRequestError: Error, Sendable, Equatable {
@@ -287,6 +386,8 @@ public final class LanguageServerClient: @unchecked Sendable {
     public let name: String
 
     public var onDiagnostics: (@Sendable (URL, [LSPDiagnostic]) -> Void)?
+    /// `workspace/applyEdit` from the server (usually after a command); the reply says it was applied.
+    public var onApplyEdit: (@Sendable (LSPWorkspaceEdit) -> Void)?
     public var onExit: (@Sendable (String) -> Void)?
 
     private let process = Process()
@@ -349,9 +450,19 @@ public final class LanguageServerClient: @unchecked Sendable {
                     "references": [:],
                     "formatting": [:],
                     "rename": ["prepareSupport": false],
+                    "documentSymbol": ["hierarchicalDocumentSymbolSupport": true],
+                    "codeAction": [
+                        "codeActionLiteralSupport": ["codeActionKind": ["valueSet": [
+                            "", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite",
+                            "source", "source.organizeImports"]]],
+                        "isPreferredSupport": true,
+                        "disabledSupport": true,
+                        "dataSupport": true,
+                        "resolveSupport": ["properties": ["edit"]]
+                    ],
                     "hover": ["contentFormat": ["plaintext"]]
                 ],
-                "workspace": ["configuration": true, "workspaceFolders": true,
+                "workspace": ["configuration": true, "workspaceFolders": true, "applyEdit": true,
                               "workspaceEdit": ["documentChanges": true]]
             ]
         ]
@@ -491,6 +602,40 @@ public final class LanguageServerClient: @unchecked Sendable {
         sendRequest("workspace/executeCommand", ["command": .string(command), "arguments": []], reply: completion)
     }
 
+    /// Runs a Command (`{command, arguments}`); edits it makes arrive through `onApplyEdit`.
+    public func execute(_ command: JSONValue, completion: @escaping @Sendable (LSPRequestError?) -> Void) {
+        guard let name = command["command"]?.stringValue else { return completion(LSPRequestError(message: "Invalid command.")) }
+        sendRequestWithError("workspace/executeCommand",
+                             ["command": .string(name), "arguments": command["arguments"] ?? []]) { _, error in
+            completion(error.map(LSPRequestError.init(message:)))
+        }
+    }
+
+    public func documentSymbols(_ url: URL, completion: @escaping @Sendable ([LSPSymbol]) -> Void) {
+        sendRequest("textDocument/documentSymbol", ["textDocument": ["uri": .string(LSPText.uri(for: url))]]) { result in
+            completion(LSPSymbol.parse(result))
+        }
+    }
+
+    /// Actions for `line` (whole line), with the diagnostics on it as context.
+    public func codeActions(_ url: URL, line: Int, character: Int, diagnostics: [LSPDiagnostic],
+                            completion: @escaping @Sendable ([LSPCodeAction]) -> Void) {
+        let position: JSONValue = ["line": .number(Double(line)), "character": .number(Double(character))]
+        sendRequest("textDocument/codeAction", [
+            "textDocument": ["uri": .string(LSPText.uri(for: url))],
+            "range": ["start": position, "end": position],
+            "context": ["diagnostics": .array(diagnostics.map(\.raw).filter { $0 != .null })]
+        ]) { result in
+            completion((result?.arrayValue ?? []).compactMap(LSPCodeAction.parse))
+        }
+    }
+
+    public func resolve(_ action: LSPCodeAction, completion: @escaping @Sendable (LSPCodeAction) -> Void) {
+        sendRequest("codeAction/resolve", action.raw) { result in
+            completion(result.flatMap(LSPCodeAction.parse) ?? action)
+        }
+    }
+
     // MARK: Transport
 
     private func sendRequest(_ method: String, _ params: JSONValue?, beforeInitialized: Bool = false,
@@ -556,6 +701,13 @@ public final class LanguageServerClient: @unchecked Sendable {
                 case "workspace/configuration":
                     let count = message["params"]?["items"]?.arrayValue?.count ?? 1
                     respond(id: id, result: .array(Array(repeating: .null, count: count)))
+                case "workspace/applyEdit":
+                    if let edit = LSPWorkspaceEdit.parse(message["params"]?["edit"]), let onApplyEdit {
+                        onApplyEdit(edit)
+                        respond(id: id, result: ["applied": true])
+                    } else {
+                        respond(id: id, result: ["applied": false])
+                    }
                 default:
                     respond(id: id, result: .null)
                 }

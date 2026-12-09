@@ -7,7 +7,12 @@ import Foundation
 /// overlay handles layout, selection and keyboard navigation.
 final class QuickSearchOverlay: Widget {
     /// `usages` lists the results of Find Usages; the field filters them.
-    enum Mode: Int { case files, text, usages }
+    /// `symbols` lists the current file's structure.
+    enum Mode: Int {
+        case files, text, usages, symbols
+        /// Files and Text share the mode switch; the other modes are lists of results.
+        var isSearch: Bool { self == .files || self == .text }
+    }
 
     struct Item {
         var title: [TextSpan]
@@ -87,7 +92,7 @@ final class QuickSearchOverlay: Widget {
     func setMode(_ mode: Mode) {
         guard mode != self.mode else { return }
         self.mode = mode
-        if mode != .usages { modeControl.select(mode.rawValue) }
+        if mode.isSearch { modeControl.select(mode.rawValue) }
         setNeedsLayout()
         updatePlaceholder()
         setItems([], status: "")
@@ -99,6 +104,7 @@ final class QuickSearchOverlay: Widget {
         case .files: "Go to file by name, or type a path…"
         case .text: "Find text in project files…"
         case .usages: "Filter usages…"
+        case .symbols: "Go to symbol…"
         }
     }
 
@@ -166,7 +172,7 @@ final class QuickSearchOverlay: Widget {
         searchIcon.color = palette.textSecondary
         searchIcon.frame = CGRect(x: card.minX + 16, y: card.minY + 18, width: 16, height: 16)
         searchIcon.layout()
-        let modeSize = mode == .usages ? .zero : modeControl.sizeThatFits(.zero)
+        let modeSize = !mode.isSearch ? .zero : modeControl.sizeThatFits(.zero)
         modeControl.frame = CGRect(x: card.maxX - 14 - modeSize.width, y: card.minY + 12,
                                    width: modeSize.width, height: modeSize.height)
         modeControl.layout()

@@ -122,6 +122,14 @@ final class WorkspaceWindow {
     private var referencesRequest: Int?
     private var formattingRequest: (request: Int, id: String, text: String)?
     private var renameRequest: (request: Int, oldName: String, newName: String)?
+    private var hoverRequest: (request: Int, anchor: CGPoint)?
+    private var documentationPopup: DocumentationPopup?
+    private var symbolsRequest: (request: Int, id: String)?
+    private var fileSymbols: [LSPSymbol] = []
+    private var shownSymbols: [LSPSymbol] = []
+    private var symbolsDocumentID: String?
+    private var codeActionsRequest: (request: Int, id: String, anchor: CGPoint)?
+    private var resolveRequest: (request: Int, id: String)?
     private var languageServersNeedRestart = false
     private var settings = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey))
     /// Documents edited since their last save, with the time of the last edit (auto save after delay).
@@ -463,6 +471,21 @@ final class WorkspaceWindow {
                            shortcut: KeyChord(.character("l"), modifiers: [.primary, .alt])) {
             [weak self] in self?.reformatFile()
         }
+        shortcuts.register(id: "quickDoc", title: "Quick Documentation",
+                           shortcut: KeyChord(.character("q"), modifiers: .control)) {
+            [weak self] in self?.showQuickDocumentation()
+        }
+        shortcuts.register(id: "quickDocF1", title: "Quick Documentation", shortcut: KeyChord(.f1)) {
+            [weak self] in self?.showQuickDocumentation()
+        }
+        shortcuts.register(id: "fileStructure", title: "File Structure",
+                           shortcut: KeyChord(.f12, modifiers: .primary)) {
+            [weak self] in self?.showFileStructure()
+        }
+        shortcuts.register(id: "contextActions", title: "Show Context Actions",
+                           shortcut: KeyChord(.return, modifiers: .alt)) {
+            [weak self] in self?.showContextActions()
+        }
         shortcuts.register(id: "find", title: "Find", shortcut: KeyChord(.character("f"), modifiers: .primary)) {
             [weak self] in self?.openFind(replace: false)
         }
@@ -489,6 +512,11 @@ final class WorkspaceWindow {
             }
         }
         input.globalKeyInterceptor = { [weak self] event in
+            if event.phase == .down, let self, self.documentationPopup != nil,
+               ![.shift, .control, .option, .command].contains(event.key) {
+                self.dismissDocumentation()
+                if event.key == .escape { return true }
+            }
             if event.phase == .down, let self, self.completionPopup != nil, self.handleCompletionKey(event) {
                 return true
             }
@@ -855,6 +883,15 @@ final class WorkspaceWindow {
             .action(icon: .code, title: "Reformat File", shortcut: ShortcutLabel.text("Ctrl+Alt+L"), enabled: hasLanguageServer) {
                 [weak self] in self?.reformatFile()
             },
+            .action(icon: .warning, title: "Show Context Actions", shortcut: ShortcutLabel.text("Alt+Enter"), enabled: hasLanguageServer) {
+                [weak self] in self?.showContextActions()
+            },
+            .action(icon: .info, title: "Quick Documentation", shortcut: "F1", enabled: hasLanguageServer) {
+                [weak self] in self?.showQuickDocumentation()
+            },
+            .action(icon: .sidebar, title: "File Structure", shortcut: ShortcutLabel.text("Ctrl+F12"), enabled: hasLanguageServer) {
+                [weak self] in self?.showFileStructure()
+            },
             .separator,
             .action(icon: .sidebar, title: sidebarVisible ? "Hide Project Panel" : "Show Project Panel", shortcut: ShortcutLabel.text("Ctrl+B")) { [weak self] in
                 self?.toggleSidebar()
@@ -960,6 +997,8 @@ final class WorkspaceWindow {
                 : "\(index.entries.count) files\(index.isTruncated ? " (first \(index.entries.count) indexed)" : "")")
         case .usages:
             showUsages(filter: trimmed)
+        case .symbols:
+            showSymbols(filter: trimmed)
         case .text:
             guard trimmed.count >= 2 else {
                 overlay.setItems([], status: "Type at least 2 characters")
@@ -1016,6 +1055,15 @@ final class WorkspaceWindow {
             let usage = shownUsages[index]
             dismissSearchEverywhere()
             reveal(usage.url, line: usage.line, column: usage.column, length: usageSymbol.count)
+        case .symbols:
+            guard let index, shownSymbols.indices.contains(index), let id = symbolsDocumentID,
+                  let document = documents[id] else { return }
+            let symbol = shownSymbols[index]
+            dismissSearchEverywhere()
+            let lines = document.editor.lines
+            let text = lines.indices.contains(symbol.line) ? lines[symbol.line] : ""
+            reveal(document.saved.url, line: symbol.line,
+                   column: LSPText.column(ofUTF16Offset: symbol.character, in: text), length: symbol.name.count)
         }
     }
 
@@ -1164,6 +1212,7 @@ final class WorkspaceWindow {
                 editor.executionLine = location.line
             }
             editor.onCursorChange = { [weak self] line, column in
+                self?.dismissDocumentation()
                 self?.updatePosition(line: line, column: column)
                 self?.markSessionDirty()
             }
@@ -2294,6 +2343,39 @@ final class WorkspaceWindow {
             guard let pending = renameRequest, pending.request == request else { return }
             renameRequest = nil
             applyRename(result, oldName: pending.oldName, newName: pending.newName)
+        case .hover(let request, let text):
+            guard let pending = hoverRequest, pending.request == request else { return }
+            hoverRequest = nil
+            showDocumentation(text, anchor: pending.anchor)
+        case .symbols(let request, let symbols):
+            guard let pending = symbolsRequest, pending.request == request else { return }
+            symbolsRequest = nil
+            guard !symbols.isEmpty else {
+                status.setMessage("No symbols in this file")
+                return
+            }
+            fileSymbols = symbols
+            symbolsDocumentID = pending.id
+            presentSearchEverywhere(.symbols)
+            searchOverlay?.field.text = ""
+            showSymbols(filter: "")
+        case .codeActions(let request, let actions):
+            guard let pending = codeActionsRequest, pending.request == request else { return }
+            codeActionsRequest = nil
+            presentCodeActions(actions, id: pending.id, anchor: pending.anchor)
+        case .resolvedAction(let request, let action):
+            guard let pending = resolveRequest, pending.request == request else { return }
+            resolveRequest = nil
+            if action.needsResolve {
+                status.setMessage("The language server did not provide this action")
+            } else {
+                perform(action, id: pending.id)
+            }
+        case .commandFailed(let error):
+            notifications.post(kind: .error, title: "Action failed", message: error.message,
+                               actions: [.init(title: "Dismiss") {}])
+        case .applyEdit(let edit):
+            apply(edit, title: "Edit")
         case .serverStopped(let message):
             bottomPanel.recordLog(message)
         }
@@ -2566,19 +2648,23 @@ final class WorkspaceWindow {
         overlay.field.selectAll()
     }
 
-    /// Applies a rename: open files change in their editors (undoable, unsaved); other
-    /// files are rewritten on disk, keeping their encoding and line endings.
     private func applyRename(_ result: Result<LSPWorkspaceEdit, LSPRequestError>, oldName: String, newName: String) {
-        let edit: LSPWorkspaceEdit
         switch result {
         case .failure(let error):
             notifications.post(kind: .error, title: "Cannot rename \(oldName)", message: error.message,
                                actions: [.init(title: "Dismiss") {}])
             status.setMessage("Rename failed")
-            return
-        case .success(let value):
-            edit = value
+        case .success(let edit):
+            apply(edit, title: "Rename")
+            let files = edit.changes.count
+            status.setMessage("Renamed \(oldName) to \(newName) in \(files) file\(files == 1 ? "" : "s")")
+            bottomPanel.recordLog("Renamed \(oldName) to \(newName): \(edit.editCount) edits in \(files) files")
         }
+    }
+
+    /// Applies a workspace edit: open files change in their editors (undoable, unsaved);
+    /// other files are rewritten on disk, keeping their encoding and line endings.
+    private func apply(_ edit: LSPWorkspaceEdit, title: String) {
         var failures: [String] = []
         for (url, edits) in edit.changes {
             let key = WorkspacePaths.display(url).lowercased()
@@ -2593,18 +2679,126 @@ final class WorkspaceWindow {
                 failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
-        let files = edit.changes.count
-        status.setMessage("Renamed \(oldName) to \(newName) in \(files) file\(files == 1 ? "" : "s")")
-        bottomPanel.recordLog("Renamed \(oldName) to \(newName): \(edit.editCount) edits in \(files) files")
         if !failures.isEmpty || edit.unsupportedOperations > 0 {
             var lines = failures
             if edit.unsupportedOperations > 0 {
                 lines.append("\(edit.unsupportedOperations) file operations (create, rename or delete) were skipped.")
             }
-            notifications.post(kind: .warning, title: "Rename was not applied everywhere",
+            notifications.post(kind: .warning, title: "\(title) was not applied everywhere",
                                message: lines.joined(separator: "\n"), actions: [.init(title: "Dismiss") {}])
         }
         refreshGit()
+    }
+
+    // MARK: - Documentation, structure and context actions
+
+    private func caretAnchor(_ editor: CodeEditorWidget, column: Int? = nil) -> CGPoint {
+        let index = editor.characterIndex(for: CodePosition(line: editor.cursorLine, column: column ?? editor.cursorColumn))
+        let caret = editor.caretRect(for: index)
+        return CGPoint(x: editor.absoluteFrame.minX + caret.minX, y: editor.absoluteFrame.minY + caret.maxY)
+    }
+
+    private func showQuickDocumentation() {
+        guard let symbol = symbolAtCaret() else { return }
+        guard let request = languageServices.hover(id: symbol.id, line: symbol.line, column: symbol.column,
+                                                   lineText: symbol.editor.lines[symbol.line]) else {
+            status.setMessage("No language server for this file")
+            return
+        }
+        hoverRequest = (request, caretAnchor(symbol.editor, column: symbol.column))
+        root.requestAnimationTick()
+    }
+
+    private func showDocumentation(_ text: String?, anchor: CGPoint) {
+        dismissDocumentation()
+        guard let text, !DocumentationPopup.clean(text).isEmpty else {
+            status.setMessage("No documentation found")
+            return
+        }
+        let popup = DocumentationPopup(renderer: renderer, anchor: anchor, documentation: text)
+        documentationPopup = popup
+        root.addChild(popup)
+        root.setNeedsLayout()
+    }
+
+    private func dismissDocumentation() {
+        guard let popup = documentationPopup else { return }
+        popup.removeFromParent()
+        documentationPopup = nil
+        root.setNeedsLayout()
+    }
+
+    private func showFileStructure() {
+        guard let id = displayedID else { return }
+        guard let request = languageServices.symbols(id: id) else {
+            status.setMessage("No language server for this file")
+            return
+        }
+        symbolsRequest = (request, id)
+        root.requestAnimationTick()
+    }
+
+    private func showSymbols(filter: String) {
+        guard let overlay = searchOverlay, overlay.mode == .symbols else { return }
+        shownSymbols = filter.isEmpty ? fileSymbols : fileSymbols.filter { $0.name.localizedCaseInsensitiveContains(filter) }
+        let palette = ChillPalette.of(appearance)
+        overlay.setItems(shownSymbols.map { symbol in
+            let indent = String(repeating: "  ", count: min(symbol.depth, 6))
+            var spans = [TextSpan(indent + symbol.name)]
+            if let detail = symbol.detail, !detail.isEmpty, detail.count < 80 {
+                spans.append(TextSpan("  " + detail, color: palette.textSecondary))
+            }
+            return .init(title: spans, detail: "\(symbol.kindName) · line \(symbol.line + 1)",
+                         badge: (nil, symbol.kind == 12 || symbol.kind == 6 || symbol.kind == 9 ? .code : .file, palette.accent))
+        }, status: "\(shownSymbols.count) of \(fileSymbols.count) symbols")
+    }
+
+    private func showContextActions() {
+        guard let id = displayedID, let document = documents[id] else { return }
+        let editor = document.editor
+        let line = editor.cursorLine
+        guard editor.lines.indices.contains(line) else { return }
+        let onLine = (diagnosticsByPath[WorkspacePaths.display(document.saved.url).lowercased()]?.items ?? [])
+            .filter { $0.line <= line + 1 && line - 1 <= $0.endLine }
+        guard let request = languageServices.codeActions(id: id, line: line, column: editor.cursorColumn,
+                                                         lineText: editor.lines[line], diagnostics: onLine) else {
+            status.setMessage("No language server for this file")
+            return
+        }
+        codeActionsRequest = (request, id, caretAnchor(editor))
+        root.requestAnimationTick()
+    }
+
+    private func presentCodeActions(_ actions: [LSPCodeAction], id: String, anchor: CGPoint) {
+        guard !actions.isEmpty else {
+            status.setMessage("No actions available here")
+            return
+        }
+        let sorted = actions.enumerated().sorted { lhs, rhs in
+            func rank(_ action: LSPCodeAction) -> Int {
+                action.isPreferred ? 0 : action.kind?.hasPrefix("quickfix") == true ? 1 : 2
+            }
+            return (rank(lhs.element), lhs.offset) < (rank(rhs.element), rhs.offset)
+        }.map(\.element)
+        let items: [DropdownMenuOverlay.Item] = sorted.prefix(30).map { action in
+            let icon: IconSymbol = action.kind?.hasPrefix("quickfix") == true ? .warning : .code
+            let title = action.disabledReason.map { "\(action.title) (\($0))" } ?? action.title
+            return .action(icon: icon, title: title, enabled: action.disabledReason == nil) { [weak self] in
+                self?.perform(action, id: id)
+            }
+        }
+        presentDropdown(anchor: anchor, width: 380, items: items)
+    }
+
+    private func perform(_ action: LSPCodeAction, id: String) {
+        if action.needsResolve {
+            resolveRequest = languageServices.resolve(id: id, action).map { ($0, id) }
+            root.requestAnimationTick()
+            return
+        }
+        if let edit = action.edit { apply(edit, title: action.title) }
+        if let command = action.command { languageServices.execute(id: id, command: command) }
+        status.setMessage(action.title)
     }
 
     private func goToDefinition() {
