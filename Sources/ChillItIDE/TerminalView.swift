@@ -16,8 +16,17 @@ final class TerminalView: Widget, KeyInputReceiver {
     private var directory: URL?
     private var isFocused = false
     private var hasExited = false
-    private var fontSize: Float = 13
+    var fontSize: Float = 13 {
+        didSet {
+            guard fontSize != oldValue else { return }
+            lineHeight = (CGFloat(fontSize) * 1.54).rounded()
+            setNeedsLayout()
+            reload()
+        }
+    }
     private var lineHeight: CGFloat = 20
+    /// Shell for interactive sessions; nil uses the system default. Applies from the next start.
+    var shellCommandLine: String?
     /// The view follows new output until the user scrolls up.
     private var lastAutoScrollOffset: CGFloat = 0
     /// Set when the process should start once the view knows its size.
@@ -61,14 +70,14 @@ final class TerminalView: Widget, KeyInputReceiver {
     func startIfNeeded(in directory: URL?) {
         guard terminal == nil || hasExited else { return }
         programCommandLine = nil
-        launch(PseudoTerminal.defaultShell(), in: directory)
+        launch(shellCommandLine ?? PseudoTerminal.defaultShell(), in: directory)
     }
 
     /// Runs `commandLine` (the Run tool), replacing whatever ran before.
-    func run(_ commandLine: String, in directory: URL?) {
+    func run(_ commandLine: String, in directory: URL?, clearing: Bool = true) {
         stop()
         programCommandLine = commandLine
-        screen.feed("\u{1B}[2J\u{1B}[3J\u{1B}[H")
+        if clearing { screen.feed("\u{1B}[2J\u{1B}[3J\u{1B}[H") } else { screen.feed("\r\n") }
         screen.feed("\u{1B}[90m> \(commandLine)\u{1B}[0m\r\n")
         reload()
         launch(commandLine, in: directory)

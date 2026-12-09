@@ -168,18 +168,139 @@ final class PathField: Widget {
     }
 }
 
-/// Modal Settings card: appearance, editor and file preferences. Every change
-/// is applied and saved immediately; Esc, the close button or a click outside closes it.
-final class SettingsOverlay: Widget {
-    private struct Row {
+/// One entry of the Settings sidebar.
+private final class SettingsCategoryButton: Widget {
+    var isSelected = false { didSet { if isSelected != oldValue { setNeedsLayout() } } }
+    var onPress: () -> Void = {}
+    private let background = RectangleWidget()
+    private let label: Label
+    private var hovered = false { didSet { if hovered != oldValue { setNeedsLayout() } } }
+
+    init(_ renderer: TextRenderer, title: String) {
+        label = Label(renderer, title, size: 13, role: .secondary)
+        super.init()
+        cursor = .pointingHand
+        accessibilityLabel = title
+        background.isHitTestVisible = false
+        label.isHitTestVisible = false
+        addChild(background)
+        addChild(label)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: proposed.width, height: 30) }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        background.frame = bounds
+        background.cornerRadius = 6
+        background.color = isSelected ? palette.tabSelected : hovered ? palette.islandAlt : .zero
+        label.role = isSelected ? .primary : .secondary
+        label.frame = CGRect(x: 10, y: 0, width: max(0, bounds.width - 20), height: bounds.height)
+        label.layout()
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { true }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if bounds.contains(localPoint) { onPress() }
+        return true
+    }
+}
+
+/// The rows of one Settings category, laid out top to bottom inside a scroll view.
+private final class SettingsPage: Widget {
+    struct Row {
         let title: Label
         let detail: Label?
         let control: Widget
     }
 
-    private enum Item {
+    enum Item {
         case section(Label)
         case row(Row)
+    }
+
+    let title: String
+    private(set) var items: [Item] = []
+    private let inset: CGFloat = 28
+
+    init(title: String) {
+        self.title = title
+        super.init()
+    }
+
+    func append(_ item: Item) {
+        items.append(item)
+        switch item {
+        case .section(let label):
+            label.isHitTestVisible = false
+            addChild(label)
+        case .row(let row):
+            row.title.isHitTestVisible = false
+            row.detail?.isHitTestVisible = false
+            addChild(row.title)
+            row.detail.map { addChild($0) }
+            addChild(row.control)
+        }
+    }
+
+    private func height(of item: Item, isFirst: Bool) -> CGFloat {
+        switch item {
+        case .section: isFirst ? 26 : 42
+        case .row(let row): row.detail == nil ? 40 : 48
+        }
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        let total = items.enumerated().reduce(CGFloat(24)) { $0 + height(of: $1.element, isFirst: $1.offset == 0) }
+        return CGSize(width: proposed.width, height: total)
+    }
+
+    override func layoutSubviews() {
+        var y: CGFloat = 4
+        for (index, item) in items.enumerated() {
+            let h = height(of: item, isFirst: index == 0)
+            switch item {
+            case .section(let label):
+                let size = label.layoutSize(CGSize(width: bounds.width, height: 20))
+                label.frame = CGRect(x: inset, y: y + h - 22, width: size.width, height: 18)
+                label.layout()
+            case .row(let row):
+                let available = max(160, bounds.width * 0.55)
+                let controlSize = row.control.sizeThatFits(CGSize(width: available, height: 28))
+                let controlW = min(controlSize.width, available)
+                row.control.frame = CGRect(x: bounds.width - inset - controlW, y: y + ((h - controlSize.height) / 2).rounded(),
+                                           width: controlW, height: controlSize.height)
+                row.control.layout()
+                let textWidth = max(0, row.control.frame.minX - inset - 16)
+                if let detail = row.detail {
+                    row.title.frame = CGRect(x: inset, y: y + 5, width: textWidth, height: 20)
+                    detail.frame = CGRect(x: inset, y: y + 24, width: textWidth, height: 18)
+                    detail.layout()
+                } else {
+                    row.title.frame = CGRect(x: inset, y: y + (h - 28) / 2, width: textWidth, height: 28)
+                }
+                row.title.layout()
+            }
+            y += h
+        }
+    }
+}
+
+/// Modal Settings window: categories on the left, the chosen category's settings on the
+/// right. Every change is applied and saved immediately; Esc, the close button or a click
+/// outside closes it.
+final class SettingsOverlay: Widget {
+    struct Shortcut {
+        let title: String
+        let keys: String
     }
 
     private let onDismiss: () -> Void
@@ -187,34 +308,39 @@ final class SettingsOverlay: Widget {
     private let shadow = ShadowWidget()
     private let borderRect = RectangleWidget()
     private let cardBg = RectangleWidget()
-    private let title: Label
+    private let sidebarBg = RectangleWidget()
+    /// Squares the sidebar's right edge, so only the card's outer corners are rounded.
+    private let sidebarPatch = RectangleWidget()
+    private let divider = RectangleWidget()
+    private let heading: Label
+    private let sidebarTitle: Label
     private let closeButton: IconButton
-    private var pages: [[Item]] = [[], []]
-    private var page = 0
-    private var pageControl: ChoiceControl!
-    private var items: [Item] { pages[page] }
+    private let scroll = ScrollViewWidget()
+    private var pages: [SettingsPage] = []
+    private var buttons: [SettingsCategoryButton] = []
+    private(set) var selectedCategory = 0
     private var appearProgress: Float = 0
 
     init(renderer: TextRenderer, appearance: Appearance, settings: EditorSettings,
          onAppearance: @escaping (Appearance) -> Void,
          onSettings: @escaping (EditorSettings) -> Void,
          sdks: SDKSettings, onSDKs: @escaping (SDKSettings) -> Void,
+         shortcuts: [Shortcut] = [], category: Int = 0,
          onDismiss: @escaping () -> Void) {
         self.onDismiss = onDismiss
-        title = Label(renderer, "Settings", size: 15, role: .primary)
-        _ = title.font(.custom("semibold"))
+        heading = Label(renderer, "", size: 15, role: .primary)
+        _ = heading.font(.custom("semibold"))
+        sidebarTitle = Label(renderer, "Settings", size: 15, role: .primary)
+        _ = sidebarTitle.font(.custom("semibold"))
         closeButton = IconButton(.close, side: 26, iconSize: 12, accessibility: "Close Settings") {}
         super.init()
         opacity = 0
         requestAnimationTick()
         accessibilityLabel = "Settings"
-        for w in [scrim, borderRect, cardBg] { w.isHitTestVisible = false }
-        addChild(scrim)
-        addChild(shadow)
-        addChild(borderRect)
-        addChild(cardBg)
-        addChild(title)
-        addChild(closeButton)
+        for w in [scrim, borderRect, cardBg, sidebarBg, sidebarPatch, divider, heading, sidebarTitle] as [Widget] { w.isHitTestVisible = false }
+        for w in [scrim, shadow, borderRect, cardBg, sidebarBg, sidebarPatch, divider, sidebarTitle, heading, scroll, closeButton] as [Widget] {
+            addChild(w)
+        }
         closeButton.onPress = onDismiss
 
         var current = settings
@@ -223,56 +349,125 @@ final class SettingsOverlay: Widget {
             current.normalize()
             onSettings(current)
         }
-        var building = 0
-        func section(_ text: String) { pages[building].append(.section(Label(renderer, text.uppercased(), size: 11, role: .muted))) }
+        func page(_ title: String) { pages.append(SettingsPage(title: title)) }
+        func section(_ text: String) { pages[pages.count - 1].append(.section(Label(renderer, text.uppercased(), size: 11, role: .muted))) }
         @discardableResult
         func row(_ text: String, _ detail: String? = nil, _ control: Widget) -> Label? {
             let detailLabel = detail.map { Label(renderer, $0, size: 12, role: .muted) }
-            pages[building].append(.row(Row(title: Label(renderer, text, size: 13, role: .primary),
-                                            detail: detailLabel, control: control)))
+            pages[pages.count - 1].append(.row(.init(title: Label(renderer, text, size: 13, role: .primary),
+                                                      detail: detailLabel, control: control)))
             return detailLabel
         }
+        func toggle(_ text: String, _ detail: String? = nil, _ keyPath: WritableKeyPath<EditorSettings, Bool>) {
+            row(text, detail, ChoiceControl(renderer, options: ["Off", "On"], selectedIndex: settings[keyPath: keyPath] ? 1 : 0) { index in
+                update { $0[keyPath: keyPath] = index == 1 }
+            })
+        }
+        func choice<T: Equatable>(_ text: String, _ detail: String? = nil, _ options: [(String, T)],
+                                  _ keyPath: WritableKeyPath<EditorSettings, T>, fallback: Int = 0) {
+            let selected = options.firstIndex { $0.1 == settings[keyPath: keyPath] } ?? fallback
+            row(text, detail, ChoiceControl(renderer, options: options.map(\.0), selectedIndex: selected) { index in
+                update { $0[keyPath: keyPath] = options[index].1 }
+            })
+        }
 
-        section("Appearance")
-        row("Theme", nil, ChoiceControl(renderer, options: ["Light", "Dark"], selectedIndex: appearance == .light ? 0 : 1) {
-            onAppearance($0 == 0 ? .light : .dark)
-        })
+        // Appearance
+        page("Appearance")
+        section("Theme")
+        row("Color theme", "Light or dark interface and editor colors",
+            ChoiceControl(renderer, options: ["Light", "Dark"], selectedIndex: appearance == .light ? 0 : 1) {
+                onAppearance($0 == 0 ? .light : .dark)
+            })
 
-        section("Editor")
+        // Editor
+        page("Editor")
+        section("Font")
         row("Font size", "IBM Plex Mono", NumberStepper(renderer, value: settings.fontSize, range: EditorSettings.fontSizes,
                                                        accessibility: "font size") { size in update { $0.fontSize = size } })
-        let widths = EditorSettings.tabWidths
-        row("Tab width", "Spaces inserted by Tab", ChoiceControl(renderer, options: widths.map(String.init),
-                                                                 selectedIndex: widths.firstIndex(of: settings.tabWidth) ?? 1) { index in
-            update { $0.tabWidth = widths[index] }
-        })
-        let margins: [Int?] = [nil, 80, 100, 120]
-        row("Right margin", "Vertical guide at a column",
-            ChoiceControl(renderer, options: margins.map { $0.map(String.init) ?? "Off" },
-                          selectedIndex: margins.firstIndex(of: settings.rightMargin) ?? 3) { index in
-                update { $0.rightMargin = margins[index] }
-            })
-        row("Soft wrap", "Wrap long lines at the window edge",
-            ChoiceControl(renderer, options: ["Off", "On"], selectedIndex: settings.wrapLines ? 1 : 0) { index in
-                update { $0.wrapLines = index == 1 }
-            })
-        row("Indent guides", nil, ChoiceControl(renderer, options: ["Off", "On"], selectedIndex: settings.showIndentGuides ? 1 : 0) { index in
-            update { $0.showIndentGuides = index == 1 }
-        })
+        choice("Line spacing", nil, [("Compact", EditorSettings.LineSpacing.compact), ("Normal", .normal), ("Relaxed", .relaxed)],
+               \.lineSpacing, fallback: 1)
+        section("Indentation")
+        choice("Tab width", "Spaces inserted by Tab", EditorSettings.tabWidths.map { (String($0), $0) }, \.tabWidth, fallback: 1)
+        toggle("Indent guides", "Vertical lines at each indentation level", \.showIndentGuides)
+        section("Display")
+        toggle("Line numbers", nil, \.showLineNumbers)
+        toggle("Highlight current line", nil, \.highlightCurrentLine)
+        choice("Right margin", "Vertical guide at a column", [("Off", nil), ("80", 80), ("100", 100), ("120", 120)] as [(String, Int?)],
+               \.rightMargin, fallback: 3)
+        toggle("Soft wrap", "Wrap long lines at the window edge", \.wrapLines)
+        toggle("Inline problems", "Underline errors and warnings; the Problems panel always lists them", \.showInlineProblems)
 
-        section("Files")
-        let modes = EditorSettings.AutoSave.allCases
+        // Files
+        page("Files")
+        section("Saving")
         #if os(macOS)
         let saveHint = "Cmd+S always saves"
         #else
         let saveHint = "Ctrl+S always saves"
         #endif
-        row("Auto save", saveHint, ChoiceControl(renderer, options: ["Off", "On switch", "After delay"],
-                                                              selectedIndex: modes.firstIndex(of: settings.autoSave) ?? 0) { index in
-            update { $0.autoSave = modes[index] }
-        })
+        choice("Auto save", saveHint, [("Off", EditorSettings.AutoSave.off), ("On switch", .onSwitch), ("After delay", .afterDelay)],
+               \.autoSave)
+        choice("Auto-save delay", "Pause in typing before an After delay save",
+               EditorSettings.autoSaveDelays.map { ($0 < 1 ? "\($0) s" : "\(Int($0)) s", $0) }, \.autoSaveDelay, fallback: 1)
+        toggle("Trim trailing whitespace", "Remove spaces and tabs at line ends on save", \.trimTrailingWhitespace)
+        toggle("Final newline", "End files with a line break on save", \.ensureFinalNewline)
+        section("Project")
+        let excluded = PathField(renderer, value: settings.excludedFolders.joined(separator: ", "),
+                                 placeholder: "Folder names, comma separated", accessibility: "Excluded folders") { value in
+            update { $0.excludedFolders = value.split(separator: ",").map(String.init) }
+        }
+        row("Excluded folders", "Skipped by Go to File and Find in Files", excluded)
 
-        building = 1
+        // Terminal
+        page("Terminal")
+        section("Shell")
+        let shellField = PathField(renderer, value: settings.terminalShell,
+                                   placeholder: "Default · " + PseudoTerminal.defaultShell(), accessibility: "Shell") { value in
+            update { $0.terminalShell = value }
+        }
+        row("Shell", "Used by new terminal sessions", shellField)
+        section("Display")
+        row("Font size", nil, NumberStepper(renderer, value: settings.terminalFontSize, range: EditorSettings.terminalFontSizes,
+                                            accessibility: "terminal font size") { size in update { $0.terminalFontSize = size } })
+
+        // Run and debug
+        page("Run and Debug")
+        section("Before launch")
+        toggle("Save files before run", "Save edited files before Run and Debug", \.saveBeforeRun)
+        section("Output")
+        toggle("Clear Run console", "Clear output from the previous run", \.clearRunConsole)
+        toggle("Show Debug panel", "Open the Debug panel when debugging starts", \.showDebugPanelOnStart)
+
+        // Languages
+        page("Languages")
+        section("Language servers")
+        let languages: [(String, SourceLanguage)] = [("Swift", .swift), ("C and C++", .cpp), ("Python", .python),
+                                                     ("C#", .csharp), ("Java", .java), ("Kotlin", .kotlin)]
+        let bundledRoot = Toolchain.bundledRoot.map { WorkspacePaths.display($0) }
+        for (name, language) in languages {
+            guard let entry = LanguageServerCatalog.entry(for: language) else { continue }
+            let source: String
+            if let command = LanguageServerCatalog.availableCommand(for: entry), let tool = command.first {
+                let path = command.first { $0.contains("/") || $0.contains("\\") } ?? tool
+                source = bundledRoot.map { WorkspacePaths.display(URL(fileURLWithPath: path)).hasPrefix($0) } == true
+                    ? "Built in" : "From PATH"
+            } else if language == .csharp, Toolchain.bundled("csharp-ls") != nil {
+                source = "Built in · needs the .NET SDK"
+            } else {
+                source = "Not installed"
+            }
+            let id = entry.languageID
+            row(name, "\(entry.name) · \(source)",
+                ChoiceControl(renderer, options: ["Off", "On"], selectedIndex: settings.languageServerEnabled(id) ? 1 : 0) { index in
+                    update {
+                        $0.disabledLanguageServers.removeAll { $0 == id }
+                        if index == 0 { $0.disabledLanguageServers.append(id) }
+                    }
+                })
+        }
+
+        // SDKs
+        page("SDKs")
         var currentSDKs = sdks
         section("SDKs")
         func sdkRow(_ title: String, _ detail: String, tool: String, _ keyPath: WritableKeyPath<SDKSettings, String>) {
@@ -301,54 +496,44 @@ final class SettingsOverlay: Widget {
         sdkRow("CMake", "cmake and ctest for C++", tool: "cmake", \.cmake)
         sdkRow("Swift / LLVM", "Folder with swift and lldb-dap", tool: "swift", \.swift)
         section("Built-in tools")
-        let bundled = Toolchain.bundledRoot
-        row("Language servers and debuggers", bundled.map { WorkspacePaths.display($0) } ?? "Run Scripts/fetch-tools.swift",
-            Label(renderer, bundled == nil ? "Not installed" : "Installed", size: 12, role: bundled == nil ? .muted : .primary))
+        row("Language servers and debuggers", bundledRoot ?? "Run Scripts/fetch-tools.swift",
+            Label(renderer, bundledRoot == nil ? "Not installed" : "Installed", size: 12,
+                  role: bundledRoot == nil ? .muted : .primary))
 
-        pageControl = ChoiceControl(renderer, options: ["General", "SDKs"], selectedIndex: 0) { [weak self] index in
-            self?.showPage(index)
-        }
-        addChild(pageControl)
-        attach(pages[0])
-    }
-
-    private func widgets(_ items: [Item]) -> [Widget] {
-        items.flatMap { item -> [Widget] in
-            switch item {
-            case .section(let label): [label]
-            case .row(let row): [row.title] + (row.detail.map { [$0] } ?? []) + [row.control]
+        // Keymap
+        if !shortcuts.isEmpty {
+            page("Keymap")
+            section("Shortcuts")
+            for shortcut in shortcuts {
+                row(shortcut.title, nil, Label(renderer, shortcut.keys, size: 12, role: .secondary))
             }
         }
-    }
 
-    private func attach(_ items: [Item]) {
-        for item in items {
-            switch item {
-            case .section(let label):
-                label.isHitTestVisible = false
-            case .row(let row):
-                row.title.isHitTestVisible = false
-                row.detail?.isHitTestVisible = false
-            }
+        for (index, page) in pages.enumerated() {
+            let button = SettingsCategoryButton(renderer, title: page.title)
+            button.onPress = { [weak self] in self?.select(index) }
+            buttons.append(button)
+            addChild(button)
         }
-        for widget in widgets(items) { addChild(widget) }
+        select(min(max(0, category), pages.count - 1))
     }
 
-    private func showPage(_ index: Int) {
-        guard pages.indices.contains(index), index != page else { return }
-        for widget in widgets(pages[page]) { widget.removeFromParent() }
-        page = index
-        attach(pages[page])
+    var categoryCount: Int { pages.count }
+
+    func select(_ index: Int) {
+        guard pages.indices.contains(index) else { return }
+        selectedCategory = index
+        for (i, button) in buttons.enumerated() { button.isSelected = i == index }
+        heading.string = pages[index].title
+        scroll.setContent(pages[index])
+        scroll.contentOffset = .zero
         setNeedsLayout()
     }
 
     private var cardFrame: CGRect {
-        let height = items.reduce(CGFloat(64 + 16)) { total, item in
-            if case .section = item { return total + 34 }
-            return total + 44
-        }
-        let width = min(580, max(340, bounds.width - 48))
-        return CGRect(x: ((bounds.width - width) / 2).rounded(), y: max(24, ((bounds.height - height) * 0.35).rounded()),
+        let width = min(940, max(360, bounds.width - 64))
+        let height = min(660, max(320, bounds.height - 64))
+        return CGRect(x: ((bounds.width - width) / 2).rounded(), y: ((bounds.height - height) / 2).rounded(),
                       width: width, height: height)
     }
 
@@ -386,41 +571,33 @@ final class SettingsOverlay: Widget {
         cardBg.cornerRadius = 11
         cardBg.color = palette.overlay
 
-        let inset: CGFloat = 24
-        let titleSize = title.layoutSize(CGSize(width: card.width, height: 30))
-        title.frame = CGRect(x: card.minX + inset, y: card.minY + 18, width: titleSize.width, height: 28)
-        title.layout()
-        let pageSize = pageControl.sizeThatFits(CGSize(width: card.width, height: 28))
-        pageControl.frame = CGRect(x: title.frame.maxX + 16, y: card.minY + 18, width: pageSize.width, height: pageSize.height)
-        pageControl.layout()
+        let sidebarWidth = min(220, (card.width * 0.26).rounded())
+        sidebarBg.frame = CGRect(x: card.minX + 1, y: card.minY + 1, width: sidebarWidth - 1, height: card.height - 2)
+        sidebarBg.cornerRadius = 11
+        sidebarBg.color = palette.island
+        sidebarPatch.frame = CGRect(x: card.minX + sidebarWidth - 14, y: card.minY + 1, width: 14, height: card.height - 2)
+        sidebarPatch.color = palette.island
+        divider.frame = CGRect(x: card.minX + sidebarWidth, y: card.minY + 1, width: 1, height: card.height - 2)
+        divider.color = palette.border
+
+        let titleSize = sidebarTitle.layoutSize(CGSize(width: sidebarWidth, height: 30))
+        sidebarTitle.frame = CGRect(x: card.minX + 20, y: card.minY + 18, width: titleSize.width, height: 28)
+        sidebarTitle.layout()
+        var y = card.minY + 60
+        for button in buttons {
+            button.frame = CGRect(x: card.minX + 10, y: y, width: sidebarWidth - 20, height: 30)
+            button.layout()
+            y += 32
+        }
+
+        let content = CGRect(x: card.minX + sidebarWidth + 1, y: card.minY, width: card.width - sidebarWidth - 1, height: card.height)
+        let headingSize = heading.layoutSize(CGSize(width: content.width, height: 30))
+        heading.frame = CGRect(x: content.minX + 28, y: card.minY + 18, width: headingSize.width, height: 28)
+        heading.layout()
         closeButton.frame = CGRect(x: card.maxX - 16 - 26, y: card.minY + 18, width: 26, height: 26)
         closeButton.layout()
-
-        var y = card.minY + 64
-        for item in items {
-            switch item {
-            case .section(let label):
-                let size = label.layoutSize(CGSize(width: card.width, height: 20))
-                label.frame = CGRect(x: card.minX + inset, y: y + 12, width: size.width, height: 18)
-                label.layout()
-                y += 34
-            case .row(let row):
-                let controlSize = row.control.sizeThatFits(CGSize(width: card.width / 2, height: 28))
-                row.control.frame = CGRect(x: card.maxX - inset - controlSize.width, y: y + 8,
-                                           width: controlSize.width, height: controlSize.height)
-                row.control.layout()
-                let textWidth = max(0, row.control.frame.minX - card.minX - inset - 12)
-                if let detail = row.detail {
-                    row.title.frame = CGRect(x: card.minX + inset, y: y + 4, width: textWidth, height: 20)
-                    detail.frame = CGRect(x: card.minX + inset, y: y + 22, width: textWidth, height: 18)
-                    detail.layout()
-                } else {
-                    row.title.frame = CGRect(x: card.minX + inset, y: y + 8, width: textWidth, height: 28)
-                }
-                row.title.layout()
-                y += 44
-            }
-        }
+        scroll.frame = CGRect(x: content.minX, y: card.minY + 54, width: content.width, height: card.height - 54 - 8)
+        scroll.layout()
     }
 
     override func touchBegan(at localPoint: CGPoint) -> Bool {

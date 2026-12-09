@@ -10,7 +10,7 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 - Project tree with context menu, inline rename, and deletion to the Trash / Recycle Bin.
 - Tabs, Find/Replace (`Ctrl+F` / `Ctrl+H`), Go to File (`Ctrl+O`), and Find in Files (`Ctrl+Shift+F`).
 - UTF-8 with or without BOM, LF/CRLF preservation, background reads and saves, and external-change conflict detection.
-- Settings: themes, soft wrap, autosave. The open session is restored on the next launch.
+- Settings window with categories: appearance, editor, files (autosave, clean-ups on save, excluded folders), terminal, run and debug, per-language servers, SDKs and the keymap. The open session is restored on the next launch.
 - New Project wizard with seven templates: Swift Package, Python, C# Console (.NET), C++ (CMake), Kotlin (Gradle), Java (Gradle), and an empty project.
 
 **Language intelligence (LSP)**: diagnostics, completion, and go-to-definition through the language server installed for each language.

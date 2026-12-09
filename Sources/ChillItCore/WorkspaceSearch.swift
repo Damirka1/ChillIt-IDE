@@ -26,7 +26,8 @@ public struct WorkspaceFileIndex: Sendable {
         self.isTruncated = isTruncated
     }
 
-    public static func build(root: URL, limit: Int = 50_000, isCancelled: () -> Bool = { false }) -> WorkspaceFileIndex {
+    public static func build(root: URL, excluding excluded: Set<String> = skippedFolders, limit: Int = 50_000,
+                             isCancelled: () -> Bool = { false }) -> WorkspaceFileIndex {
         let fm = FileManager.default
         var entries: [Entry] = []
         var pending: [(URL, String)] = [(root, "")]
@@ -42,7 +43,7 @@ public struct WorkspaceFileIndex: Sendable {
                 let name = child.lastPathComponent
                 let path = prefix.isEmpty ? name : prefix + "/" + name
                 if values.isDirectory == true {
-                    if !skippedFolders.contains(name) && !name.hasPrefix(".") { pending.append((child, path)) }
+                    if !excluded.contains(name) && !name.hasPrefix(".") { pending.append((child, path)) }
                 } else if values.isRegularFile == true {
                     entries.append(Entry(url: child, relativePath: path))
                     if entries.count >= limit {

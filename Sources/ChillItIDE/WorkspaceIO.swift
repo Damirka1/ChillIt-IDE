@@ -84,10 +84,10 @@ final class WorkspaceIO: Sendable {
         }
     }
 
-    func index(_ root: URL, wake: @escaping @Sendable () -> Void) {
+    func index(_ root: URL, excluding excluded: Set<String>, wake: @escaping @Sendable () -> Void) {
         let generation = indexGeneration.add(1, ordering: .relaxed).newValue
         searchQueue.async {
-            let index = WorkspaceFileIndex.build(root: root) {
+            let index = WorkspaceFileIndex.build(root: root, excluding: excluded) {
                 self.indexGeneration.load(ordering: .relaxed) != generation
             }
             guard self.indexGeneration.load(ordering: .relaxed) == generation else { return }

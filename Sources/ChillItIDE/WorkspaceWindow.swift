@@ -105,6 +105,9 @@ final class WorkspaceWindow {
     private var announcedDiskChange: [String: String] = [:]
     private var dropdownOverlay: DropdownMenuOverlay?
     private var settingsOverlay: SettingsOverlay?
+    /// Last Settings category, so reopening returns to it.
+    private var settingsCategory = 0
+    private var keymap: [SettingsOverlay.Shortcut] = []
     private var settings = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey))
     /// Documents edited since their last save, with the time of the last edit (auto save after delay).
     private var pendingAutoSave: [String: Date] = [:]
@@ -444,6 +447,16 @@ final class WorkspaceWindow {
         shortcuts.register(id: "sidebar", title: "Toggle Sidebar", shortcut: KeyChord(.character("b"), modifiers: .primary)) {
             [weak self] in self?.toggleSidebar()
         }
+        var seen: [String: Int] = [:]
+        for command in shortcuts.commands {
+            guard let chord = command.shortcut else { continue }
+            if let index = seen[command.title] {
+                keymap[index] = SettingsOverlay.Shortcut(title: command.title, keys: keymap[index].keys + ", " + chord.displayString)
+            } else {
+                seen[command.title] = keymap.count
+                keymap.append(SettingsOverlay.Shortcut(title: command.title, keys: chord.displayString))
+            }
+        }
         input.globalKeyInterceptor = { [weak self] event in
             if event.phase == .down, let self, self.completionPopup != nil, self.handleCompletionKey(event) {
                 return true
@@ -513,6 +526,8 @@ final class WorkspaceWindow {
         }
         findBar.onClose = { [weak self] in self?.closeFind() }
         languageServices = LanguageServices(wake: { [weak context] in context?.wakeFromBackground() })
+        languageServices.isEnabled = { [settings] in settings.languageServerEnabled($0) }
+        for terminal in [terminalPane.terminal, runPane.terminal] { apply(settings, to: terminal) }
         languageServices.onMissingServer = { [weak self] entry in
             self?.notifications.post(kind: .info, title: "\(entry.name) is not installed",
                                      message: "Code analysis and completion need it. \(entry.installHint)",
@@ -969,7 +984,7 @@ final class WorkspaceWindow {
             fileIndex = nil
             testsPane.workspaceChanged()
             packagesPane.workspaceChanged()
-            io.index(url, wake: { [weak context] in context?.wakeFromBackground() })
+            reindex(url)
             swiftProducts = nil
             xcodeConfigurations = []
             io.readSwiftProducts(url)
@@ -1214,6 +1229,10 @@ final class WorkspaceWindow {
     }
 
     private func save(_ id: String) {
+        if let document = documents[id], document.isDirty, !saving.contains(id) {
+            // An undoable edit, so the clean-up shows in the editor and the saved text matches it.
+            document.editor.replaceText(settings.preparedForSave(document.text))
+        }
         pendingAutoSave[id] = nil
         guard let document = documents[id], document.isDirty, saving.insert(id).inserted else { return }
         io.save(document.saved, id: id, text: document.text)
@@ -1226,7 +1245,7 @@ final class WorkspaceWindow {
             return
         }
         let now = Date()
-        for (id, edited) in pendingAutoSave where now.timeIntervalSince(edited) >= EditorSettings.autoSaveDelay {
+        for (id, edited) in pendingAutoSave where now.timeIntervalSince(edited) >= settings.autoSaveDelay {
             // A save already running for this file picks the edit up on the next pass.
             guard !saving.contains(id) else { continue }
             save(id)
@@ -1259,13 +1278,47 @@ final class WorkspaceWindow {
         editor.showIndentGuides = settings.showIndentGuides
         editor.wrapsLines = settings.wrapLines
         editor.rightMarginColumn = settings.rightMargin
+        editor.showsLineNumbers = settings.showLineNumbers
+        editor.highlightsCurrentLine = settings.highlightCurrentLine
+    }
+
+    private func apply(_ settings: EditorSettings, to terminal: TerminalView) {
+        terminal.fontSize = Float(settings.terminalFontSize)
+        terminal.shellCommandLine = settings.terminalShell.isEmpty ? nil : settings.terminalShell
+    }
+
+    private func reindex(_ url: URL) {
+        io.index(url, excluding: Set(settings.excludedFolders), wake: { [weak context] in context?.wakeFromBackground() })
+    }
+
+    /// Opens or closes language servers after the per-language switches change.
+    private func reattachLanguageServers() {
+        languageServices.isEnabled = { [settings] in settings.languageServerEnabled($0) }
+        for (id, document) in documents {
+            languageServices.close(id: id)
+            analyzedDocuments.remove(id)
+            if languageServices.open(id: id, url: document.saved.url, text: document.text,
+                                     root: folder ?? document.saved.url.deletingLastPathComponent()) {
+                analyzedDocuments.insert(id)
+            } else {
+                diagnosticsByPath[WorkspacePaths.display(document.saved.url).lowercased()] = nil
+            }
+            applyMarkers(to: id)
+        }
+        languageServices.stopUnused()
+        refreshProblems()
     }
 
     private func updateSettings(_ new: EditorSettings) {
         guard new != settings else { return }
+        let old = settings
         settings = new
         Preferences.set(new.encoded(), forKey: Self.settingsKey)
         for document in documents.values { apply(new, to: document.editor) }
+        for terminal in [terminalPane.terminal, runPane.terminal] { apply(new, to: terminal) }
+        if old.showInlineProblems != new.showInlineProblems { for id in documents.keys { applyMarkers(to: id) } }
+        if old.disabledLanguageServers != new.disabledLanguageServers { reattachLanguageServers() }
+        if old.excludedFolders != new.excludedFolders, let folder { reindex(folder) }
         if let id = displayedID, let document = documents[id] { showStatus(for: document.saved) }
     }
 
@@ -1287,6 +1340,7 @@ final class WorkspaceWindow {
             onSettings: { [weak self] in self?.updateSettings($0) },
             sdks: Toolchain.sdks,
             onSDKs: { [weak self] in self?.updateSDKs($0) },
+            shortcuts: keymap, category: settingsCategory,
             onDismiss: { [weak self] in self?.dismissSettings() }
         )
         settingsOverlay = overlay
@@ -1297,6 +1351,7 @@ final class WorkspaceWindow {
 
     private func dismissSettings() {
         guard let overlay = settingsOverlay else { return }
+        settingsCategory = overlay.selectedCategory
         overlay.removeFromParent()
         settingsOverlay = nil
         root.setNeedsLayout()
@@ -1917,7 +1972,7 @@ final class WorkspaceWindow {
                                actions: [.init(title: "Dismiss") {}])
             return
         }
-        for (id, document) in documents where document.isDirty { save(id) }
+        if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id) } }
         if saving.isEmpty { beginDebugging(config) } else { debugAfterSaving = config }
     }
 
@@ -1930,7 +1985,7 @@ final class WorkspaceWindow {
         debugPane.isActive = true
         debugPane.isPaused = false
         runToolbarGroup.isRunning = true
-        if !bottomVisible || bottomHost.tool != .debug { showBottomTool(.debug) }
+        if settings.showDebugPanelOnStart && (!bottomVisible || bottomHost.tool != .debug) { showBottomTool(.debug) }
         if config.kind != .python { debugPane.console.appendOutput("Preparing \(config.name)…\n") }
         debugController.start(breakpoints: breakpoints) { try DebugPreparation.prepare(config) }
     }
@@ -2036,7 +2091,7 @@ final class WorkspaceWindow {
                                actions: [.init(title: "Dismiss") {}])
             return
         }
-        for (id, document) in documents where document.isDirty { save(id) }
+        if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id) } }
         if saving.isEmpty { start(config) } else { runAfterSaving = config }
         root.requestAnimationTick()
     }
@@ -2055,7 +2110,7 @@ final class WorkspaceWindow {
             preparingRun = (id, config)
             io.prepareRun(config, id: id, wake: { [weak context] in context?.wakeFromBackground() })
         } else {
-            runPane.terminal.run(config.terminalCommandLine, in: config.directory)
+            runPane.terminal.run(config.terminalCommandLine, in: config.directory, clearing: settings.clearRunConsole)
         }
         input.becomeFirstResponder(runPane.terminal)
         bottomPanel.recordLog("Started \(config.commandLine)")
@@ -2176,7 +2231,7 @@ final class WorkspaceWindow {
     private func applyMarkers(to id: String) {
         guard let document = documents[id] else { return }
         let list = markers(for: id)
-        document.editor.markers = list
+        document.editor.markers = settings.showInlineProblems ? list : []
         if id == displayedID {
             editorPane.problemCounts = (list.filter { $0.severity == .error }.count,
                                         list.filter { $0.severity == .warning }.count)
