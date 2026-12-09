@@ -5,6 +5,7 @@ import Foundation
 @MainActor
 final class WorkspaceWindow {
     static let recentKey = "workspace.recent"
+    static let settingsKey = "settings.editor"
 
     let root = OverlayHost()
 
@@ -35,11 +36,15 @@ final class WorkspaceWindow {
     private let bottomPanel: BottomToolPanel
     private let editorPane: EditorPane
     private let searchButton: IconButton
-    private let themeButton: IconButton
+    private let settingsButton: IconButton
     private let captionButtons: WindowCaptionButtons?
     private let notifications: NotificationStack
     private var searchOverlay: SearchEverywhereOverlay?
     private var dropdownOverlay: DropdownMenuOverlay?
+    private var settingsOverlay: SettingsOverlay?
+    private var settings = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey))
+    /// Documents edited since their last save, with the time of the last edit (auto save after delay).
+    private var pendingAutoSave: [String: Date] = [:]
     private var welcome: WelcomeView!
     private var folder: URL?
     private var folderEntries: [URL: [WorkspaceEntry]] = [:]
@@ -72,7 +77,7 @@ final class WorkspaceWindow {
         bottomPanel = BottomToolPanel(renderer: renderer) {}
         notifications = NotificationStack(renderer: renderer)
         searchButton = IconButton(.search, side: 28, iconSize: 16, accessibility: "Open File or Folder (Ctrl+O)") {}
-        themeButton = IconButton(.moon, side: 28, iconSize: 16, accessibility: "Toggle theme") {}
+        settingsButton = IconButton(.settings, side: 28, iconSize: 16, accessibility: "Settings (Ctrl+Alt+S)") {}
 
         tabs.style = .pill
         tabs.barHeight = 38
@@ -95,7 +100,7 @@ final class WorkspaceWindow {
         let topBar = TopBar(
             leadingInset: context.titleBarLeadingInset,
             leading: [menuButton, projectWidget, branchWidget],
-            trailing: [searchButton, themeButton],
+            trailing: [searchButton, settingsButton],
             captionButtons: windowControls
         )
         self.topBar = topBar
@@ -155,7 +160,7 @@ final class WorkspaceWindow {
         problemsStripeButton.onPress = { [weak self] in self?.toggleBottomPanel() }
         bottomPanel.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         searchButton.onPress = { [weak self] in self?.presentSearchEverywhere() }
-        themeButton.onPress = { [weak self] in self?.toggleTheme() }
+        settingsButton.onPress = { [weak self] in self?.presentSettings() }
         up.onPress = { [weak self] in self?.openParent() }
         browser.onActivate = { [weak self] id in
             guard let self, let url = id.base as? URL else { return }
@@ -185,11 +190,19 @@ final class WorkspaceWindow {
         shortcuts.register(id: "save", title: "Save", shortcut: KeyChord(.character("s"), modifiers: .primary)) {
             [weak self] in self?.saveSelected()
         }
+        shortcuts.register(id: "settings", title: "Settings",
+                           shortcut: KeyChord(.character("s"), modifiers: [.primary, .alt])) {
+            [weak self] in self?.presentSettings()
+        }
         shortcuts.register(id: "sidebar", title: "Toggle Sidebar", shortcut: KeyChord(.character("b"), modifiers: .primary)) {
             [weak self] in self?.toggleSidebar()
         }
         input.globalKeyInterceptor = { [weak self] event in
             if event.phase == .down, event.key == .escape {
+                if self?.settingsOverlay != nil {
+                    self?.dismissSettings()
+                    return true
+                }
                 if self?.dropdownOverlay != nil {
                     self?.dismissDropdown()
                     return true
@@ -303,7 +316,8 @@ final class WorkspaceWindow {
                 }
             }
         }
-        if opening || !saving.isEmpty { root.requestAnimationTick() }
+        flushDelayedAutoSaves()
+        if opening || !saving.isEmpty || !pendingAutoSave.isEmpty { root.requestAnimationTick() }
     }
 
     // MARK: - Opening
@@ -352,7 +366,6 @@ final class WorkspaceWindow {
             return
         }
         let hasDirty = displayedID.flatMap { documents[$0]?.isDirty } ?? false
-        let themeTitle = appearance == .light ? "Switch to Dark Theme" : "Switch to Light Theme"
         let items: [DropdownMenuOverlay.Item] = [
             .action(icon: .folder, title: "Open Folder…") { [weak self] in self?.openFolderDialog() },
             .action(icon: .file, title: "Open File…") { [weak self] in self?.openFileDialog() },
@@ -365,8 +378,8 @@ final class WorkspaceWindow {
             .action(icon: .warning, title: bottomVisible ? "Hide Problems Panel" : "Show Problems Panel") { [weak self] in
                 self?.toggleBottomPanel()
             },
-            .action(icon: appearance == .light ? .moon : .sun, title: themeTitle) { [weak self] in
-                self?.toggleTheme()
+            .action(icon: .settings, title: "Settings…", shortcut: "Ctrl+Alt+S") { [weak self] in
+                self?.presentSettings()
             },
             .separator,
             .action(icon: .close, title: "Exit") { [weak self] in self?.context.closeWindow() }
@@ -504,15 +517,12 @@ final class WorkspaceWindow {
             let language = SourceLanguage(fileName: fileName)
             let palette = ChillPalette.of(appearance)
             let editor = CodeEditorWidget(textRenderer: renderer, text: document.text)
-            editor.lineHeight = 22
             editor.separatesGutter = false
             editor.showGutterDivider = true
             editor.backgroundCornerRadius = 0
             editor.gutterWidth = 64
             editor.lineNumberRightPadding = 20
-            editor.showIndentGuides = true
-            editor.indentGuideWidth = language == .json ? 2 : 4
-            editor.rightMarginColumn = 120
+            apply(settings, to: editor)
             editor.lineNumberColor = palette.lineNumber
             editor.indentGuideColor = palette.indentGuide
             editor.rightMarginColor = palette.rightMargin
@@ -521,6 +531,10 @@ final class WorkspaceWindow {
                 guard let self else { return }
                 self.documents[id]?.text = text
                 self.updateTab(id)
+                if self.settings.autoSave == .afterDelay {
+                    self.pendingAutoSave[id] = Date()
+                    self.root.requestAnimationTick()
+                }
             }
             editor.onCursorChange = { [weak self] line, column in
                 self?.updatePosition(line: line, column: column)
@@ -546,6 +560,9 @@ final class WorkspaceWindow {
 
     private func display(_ id: String?) {
         guard displayedID != id || id == nil else { return }
+        if settings.autoSave == .onSwitch, let previous = displayedID, previous != id {
+            save(previous)
+        }
         displayedID = id
         editorPane.setNeedsLayout()
         editorArea.removeAllChildren()
@@ -581,7 +598,7 @@ final class WorkspaceWindow {
             crumbs = [fileName]
         }
         status.setBreadcrumbs(crumbs, fileBadge: (badge.badge, badge.color))
-        let indent = language == .json ? "2 spaces" : "4 spaces"
+        let indent = "\(settings.tabWidth) spaces"
         status.setDocumentMeta(
             lineEnding: document.lineEndingName,
             encoding: document.encodingName,
@@ -614,10 +631,71 @@ final class WorkspaceWindow {
     }
 
     private func saveSelected() {
-        guard let id = displayedID, let document = documents[id], document.isDirty,
-              saving.insert(id).inserted else { return }
+        guard let id = displayedID else { return }
+        save(id)
+    }
+
+    private func save(_ id: String) {
+        pendingAutoSave[id] = nil
+        guard let document = documents[id], document.isDirty, saving.insert(id).inserted else { return }
         io.save(document.saved, id: id, text: document.text)
         status.setMessage("Saving \(document.saved.url.lastPathComponent)…")
+    }
+
+    private func flushDelayedAutoSaves() {
+        guard settings.autoSave == .afterDelay else {
+            pendingAutoSave.removeAll()
+            return
+        }
+        let now = Date()
+        for (id, edited) in pendingAutoSave where now.timeIntervalSince(edited) >= EditorSettings.autoSaveDelay {
+            // A save already running for this file picks the edit up on the next pass.
+            guard !saving.contains(id) else { continue }
+            save(id)
+        }
+    }
+
+    // MARK: - Settings
+
+    private func apply(_ settings: EditorSettings, to editor: CodeEditorWidget) {
+        editor.fontSize = Float(settings.fontSize)
+        editor.lineHeight = CGFloat(settings.lineHeight)
+        editor.tabSpaces = settings.tabWidth
+        editor.indentGuideWidth = settings.tabWidth
+        editor.showIndentGuides = settings.showIndentGuides
+        editor.rightMarginColumn = settings.rightMargin
+    }
+
+    private func updateSettings(_ new: EditorSettings) {
+        guard new != settings else { return }
+        settings = new
+        UserDefaults.standard.set(new.encoded(), forKey: Self.settingsKey)
+        for document in documents.values { apply(new, to: document.editor) }
+        if let id = displayedID, let document = documents[id] { showStatus(for: document.saved) }
+    }
+
+    private func presentSettings() {
+        dismissDropdown()
+        dismissSearchEverywhere()
+        guard settingsOverlay == nil else { return }
+        let overlay = SettingsOverlay(
+            renderer: renderer, appearance: appearance, settings: settings,
+            onAppearance: { [weak self] in self?.setAppearance($0) },
+            onSettings: { [weak self] in self?.updateSettings($0) },
+            onDismiss: { [weak self] in self?.dismissSettings() }
+        )
+        settingsOverlay = overlay
+        root.addChild(overlay)
+        root.setNeedsLayout()
+        input.resignFirstResponder()
+    }
+
+    private func dismissSettings() {
+        guard let overlay = settingsOverlay else { return }
+        overlay.removeFromParent()
+        settingsOverlay = nil
+        root.setNeedsLayout()
+        if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
     }
 
     // MARK: - Chrome
@@ -658,8 +736,9 @@ final class WorkspaceWindow {
         projectStripeButton.isActive = sidebarVisible
     }
 
-    private func toggleTheme() {
-        appearance = appearance.toggled
+    private func setAppearance(_ new: Appearance) {
+        guard new != appearance else { return }
+        appearance = new
         appearance.save()
         applyTheme()
     }
@@ -669,7 +748,6 @@ final class WorkspaceWindow {
         root.themeOverride = palette.widgetTheme
         context.renderer.clearColor = palette.clearColor
         context.setDarkTitleBar(appearance == .dark)
-        themeButton.symbol = appearance == .light ? .moon : .sun
         tabs.pillBorderColor = palette.tabSelectedBorder
         browser.inactiveSelectionColor = palette.selectionInactive
         for doc in documents.values {
