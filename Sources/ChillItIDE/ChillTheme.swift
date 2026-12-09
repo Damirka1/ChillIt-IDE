@@ -11,7 +11,7 @@ enum Appearance: String {
         UserDefaults.standard.string(forKey: defaultsKey).flatMap(Appearance.init(rawValue:)) ?? .light
     }
 
-    func save() { UserDefaults.standard.set(rawValue, forKey: Self.defaultsKey) }
+    func save() { Preferences.set(rawValue, forKey: Self.defaultsKey) }
 
     var toggled: Appearance { self == .light ? .dark : .light }
 }
