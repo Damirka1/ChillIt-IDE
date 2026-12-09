@@ -29,7 +29,7 @@ final class WorkspaceWindow {
     private let tabs: EditorTabBar
     private let status: IDEStatusBar
     private let split: SplitViewWidget
-    private let editorPane: Widget
+    private let editorPane: EditorPane
     private let searchButton: IconButton
     private let themeButton: IconButton
     private let captionButtons: WindowCaptionButtons?
@@ -63,9 +63,10 @@ final class WorkspaceWindow {
         searchButton = IconButton(.search, side: 28, iconSize: 16, accessibility: "Open File or Folder (Ctrl+O)") {}
         themeButton = IconButton(.moon, side: 28, iconSize: 16, accessibility: "Toggle theme") {}
 
-        tabs.style = .attached
+        tabs.style = .pill
         tabs.barHeight = 38
         browser.indentPerLevel = 20
+        browser.fontSize = 13
 
         let up = IconButton(.arrowUp, side: 24, iconSize: 14, accessibility: "Open parent folder") {}
         #if os(Windows)
@@ -89,8 +90,11 @@ final class WorkspaceWindow {
         self.topBar = topBar
 
         let title = sidebarTitle
+        let titleChevron = IconWidget(.chevronDown, size: 12)
+        titleChevron.color = ChillPalette.of(appearance).textSecondary
         let sidebarHeader = HStackWidget(alignment: .center, spacing: 4) {
             title
+            titleChevron
             SpacerWidget()
             up
         }
@@ -128,6 +132,7 @@ final class WorkspaceWindow {
         up.onPress = { [weak self] in self?.openParent() }
         browser.onActivate = { [weak self] id in
             guard let self, let url = id.base as? URL else { return }
+            self.browser.isPanelFocused = true
             if self.folderEntries.keys.contains(url) || self.isDirectory(url) {
                 self.browser.toggleExpanded(id)
             } else {
@@ -321,10 +326,12 @@ final class WorkspaceWindow {
         entries.filter { !($0.isDirectory && Self.hiddenFolders.contains($0.url.lastPathComponent)) }.map { entry in
             let name = entry.url.lastPathComponent
             guard entry.isDirectory else {
-                return .init(id: entry.url, title: name, icon: Self.fileIcon(for: name))
+                let badge = ChillPalette.fileBadge(for: name)
+                return .init(id: entry.url, title: name, icon: badge.icon,
+                             iconColor: badge.color, badgeText: badge.badge)
             }
             return .init(
-                id: entry.url, title: name, icon: .folder,
+                id: entry.url, title: name, icon: .folder, expandedIcon: .folderOpen,
                 isExpandable: true, isExpandedByDefault: false,
                 children: folderEntries[entry.url].map(nodes(for:)) ?? []
             )
@@ -335,21 +342,26 @@ final class WorkspaceWindow {
         folderEntries.values.contains { $0.contains { $0.url == url && $0.isDirectory } }
     }
 
-    private static func fileIcon(for name: String) -> IconSymbol {
-        switch SourceLanguage(fileName: name) {
-        case .plainText, .markdown: .file
-        default: .code
-        }
-    }
-
     private func showDocument(_ document: WorkspaceDocument) {
         let id = document.url.path(percentEncoded: false)
         if documents[id] == nil {
+            let fileName = document.url.lastPathComponent
+            let language = SourceLanguage(fileName: fileName)
+            let palette = ChillPalette.of(appearance)
             let editor = CodeEditorWidget(textRenderer: renderer, text: document.text)
+            editor.lineHeight = 22
             editor.separatesGutter = false
+            editor.showGutterDivider = true
             editor.backgroundCornerRadius = 0
-            editor.gutterWidth = 56
-            editor.highlighter = ChillHighlighter.make(for: SourceLanguage(fileName: document.url.lastPathComponent))
+            editor.gutterWidth = 64
+            editor.lineNumberRightPadding = 20
+            editor.showIndentGuides = true
+            editor.indentGuideWidth = language == .json ? 2 : 4
+            editor.rightMarginColumn = 120
+            editor.lineNumberColor = palette.lineNumber
+            editor.indentGuideColor = palette.indentGuide
+            editor.rightMarginColor = palette.rightMargin
+            editor.highlighter = ChillHighlighter.make(for: language)
             editor.onChange = { [weak self] text in
                 guard let self else { return }
                 self.documents[id]?.text = text
@@ -359,8 +371,9 @@ final class WorkspaceWindow {
                 self?.updatePosition(line: line, column: column)
             }
             documents[id] = OpenDocument(saved: document, editor: editor, text: document.text)
-            tabs.openTab(EditorTabItem(id: id, title: document.url.lastPathComponent,
-                                       icon: Self.fileIcon(for: document.url.lastPathComponent)))
+            let badge = ChillPalette.fileBadge(for: fileName)
+            tabs.openTab(EditorTabItem(id: id, title: fileName, icon: badge.icon,
+                                       iconColor: badge.color, badgeText: badge.badge))
         } else {
             tabs.selectTab(id: id)
         }
@@ -370,6 +383,7 @@ final class WorkspaceWindow {
             io.list(parent, asRoot: true)
             root.requestAnimationTick()
         }
+        browser.isPanelFocused = false
         browser.selectedID = AnyHashable(document.url)
     }
 
@@ -382,12 +396,15 @@ final class WorkspaceWindow {
         editorArea.removeAllChildren()
         if let id, let document = documents[id] {
             editorArea.addChild(document.editor.frame(maxWidth: .infinity, maxHeight: .infinity))
+            editorPane.showInspectionCheck = true
+            browser.isPanelFocused = false
             input.becomeFirstResponder(document.editor)
             updatePosition(line: document.editor.cursorLine, column: document.editor.cursorColumn)
             showStatus(for: document.saved)
         } else {
             welcome.setRecent(recentWorkspaces)
             editorArea.addChild(welcome.frame(maxWidth: .infinity, maxHeight: .infinity))
+            editorPane.showInspectionCheck = false
             input.resignFirstResponder()
             status.statusText = folder == nil ? "Ready" : "No open file"
             status.language = ""
@@ -465,6 +482,13 @@ final class WorkspaceWindow {
         context.renderer.clearColor = palette.clearColor
         context.setDarkTitleBar(appearance == .dark)
         themeButton.symbol = appearance == .light ? .moon : .sun
+        tabs.pillBorderColor = palette.tabSelectedBorder
+        browser.inactiveSelectionColor = palette.selectionInactive
+        for doc in documents.values {
+            doc.editor.lineNumberColor = palette.lineNumber
+            doc.editor.indentGuideColor = palette.indentGuide
+            doc.editor.rightMarginColor = palette.rightMargin
+        }
     }
 
     private var recentWorkspaces: [String] {
@@ -648,26 +672,43 @@ private final class Pane: Widget {
 
 /// Tabs above the editor; the tab strip disappears when nothing is open (sits inside an `Island`).
 private final class EditorPane: Widget {
+    var showInspectionCheck = false { didSet { if showInspectionCheck != oldValue { setNeedsLayout() } } }
     private let tabs: EditorTabBar
     private let content: Widget
+    private let inspectionCheck = IconWidget(.check, size: 14)
 
     init(tabs: EditorTabBar, content: Widget) {
         self.tabs = tabs
         self.content = content
         super.init()
         clipsToBounds = true
+        inspectionCheck.isHitTestVisible = false
         addChild(tabs)
         addChild(content)
+        addChild(inspectionCheck)
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
 
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
     override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
         let tabHeight = tabs.tabs.isEmpty ? 0 : tabs.barHeight
         tabs.frame = CGRect(x: 0, y: 0, width: bounds.width, height: tabHeight)
         tabs.layout()
         content.frame = CGRect(x: 0, y: tabHeight, width: bounds.width, height: max(0, bounds.height - tabHeight - 4))
         content.layout()
+        if showInspectionCheck && bounds.width > 40 {
+            inspectionCheck.color = palette.success
+            inspectionCheck.frame = CGRect(x: bounds.width - 24, y: tabHeight + 6, width: 14, height: 14)
+            inspectionCheck.layout()
+        } else {
+            inspectionCheck.frame = .zero
+        }
     }
 }
 

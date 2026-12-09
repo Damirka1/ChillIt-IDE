@@ -237,6 +237,21 @@ struct ChillPalette {
         )
     }
 
+    /// Language-colored compact file badge for the project tree and editor tabs.
+    static func fileBadge(for fileName: String) -> (badge: String?, icon: IconSymbol, color: SIMD4<Float>?) {
+        switch SourceLanguage(fileName: fileName) {
+        case .swift: return ("Sw", .code, hex(0xE85D2F))
+        case .csharp: return ("C#", .code, hex(0x2E9E5B))
+        case .json: return ("{}", .code, hex(0x8E54E9))
+        case .python: return ("Py", .code, hex(0x2E7EB8))
+        case .kotlin: return ("Kt", .code, hex(0x7F52FF))
+        case .java: return ("J", .code, hex(0xD65A5A))
+        case .cpp: return ("C+", .code, hex(0x3574F0))
+        case .markdown: return ("M", .file, hex(0x4E7EC7))
+        case .plainText: return (nil, .file, nil)
+        }
+    }
+
     private static func hex(_ value: UInt32, alpha: Float = 1) -> SIMD4<Float> {
         SIMD4(
             Float((value >> 16) & 0xFF) / 255,
