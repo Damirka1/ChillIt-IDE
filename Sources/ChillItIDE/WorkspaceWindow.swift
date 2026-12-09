@@ -41,7 +41,6 @@ final class WorkspaceWindow {
     private let editorPane: EditorPane
     private let findBar: FindReplaceBar
     private let searchButton: IconButton
-    private let settingsButton: IconButton
     private let captionButtons: WindowCaptionButtons?
     private let notifications: NotificationStack
     private var searchOverlay: QuickSearchOverlay?
@@ -109,7 +108,6 @@ final class WorkspaceWindow {
         bottomPanel = BottomToolPanel(renderer: renderer) {}
         notifications = NotificationStack(renderer: renderer)
         searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (Ctrl+O)") {}
-        settingsButton = IconButton(.settings, glyph: "settings", side: 28, iconSize: 16, accessibility: "Settings (Ctrl+,)") {}
 
         tabs.style = .pill
         tabs.barHeight = 38
@@ -132,7 +130,7 @@ final class WorkspaceWindow {
         let topBar = TopBar(
             leadingInset: context.titleBarLeadingInset,
             leading: [menuButton, projectWidget, branchWidget],
-            trailing: [searchButton, settingsButton],
+            trailing: [searchButton],
             captionButtons: windowControls
         )
         self.topBar = topBar
@@ -207,7 +205,6 @@ final class WorkspaceWindow {
         terminalPane.terminal.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
         bottomPanel.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         searchButton.onPress = { [weak self] in self?.presentSearchEverywhere() }
-        settingsButton.onPress = { [weak self] in self?.presentSettings() }
         up.onPress = { [weak self] in self?.openParent() }
         browser.onActivate = { [weak self] id in
             guard let self, let url = id.base as? URL else { return }

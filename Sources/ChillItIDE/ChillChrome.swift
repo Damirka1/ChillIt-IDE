@@ -1434,7 +1434,7 @@ final class WindowCaptionButton: Widget {
         case .close: "window-close"
         }
         let fallback: IconSymbol? = kind == .close ? .close : (kind == .minimize ? .minus : nil)
-        self.glyphIcon = AssetIcon(.glyph(glyph), size: 10, fallbackSymbol: fallback)
+        self.glyphIcon = AssetIcon(.glyph(glyph), size: 14, fallbackSymbol: fallback)
         super.init()
         accessibilityLabel = accessibility
         addChild(background)
@@ -1461,13 +1461,13 @@ final class WindowCaptionButton: Widget {
         if kind == .close && (hovered || pressed) {
             fg = Self.white
         } else {
-            fg = hovered || pressed ? theme.textPrimary : theme.textSecondary
+            fg = theme.textPrimary
         }
 
         let cx = (bounds.width / 2).rounded()
         let cy = (bounds.height / 2).rounded()
         glyphIcon.color = fg
-        glyphIcon.frame = CGRect(x: cx - 5, y: cy - 5, width: 10, height: 10)
+        glyphIcon.frame = CGRect(x: cx - 7, y: cy - 7, width: 14, height: 14)
         glyphIcon.layout()
     }
 
