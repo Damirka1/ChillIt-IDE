@@ -51,7 +51,7 @@ final class NewProjectOverlay: Widget {
                   browseButton, pathPreview, errorLabel, createButton, cancelButton] as [Widget] {
             addChild(w)
         }
-        for template in ProjectTemplate.allCases {
+        for template in ProjectTemplate.available {
             let row = TemplateRow(renderer: renderer, template: template) { [weak self] in
                 self?.selected = template
                 self?.refresh()
@@ -194,6 +194,7 @@ private final class TemplateRow: Widget {
         case .cppCMake: "main.cpp"
         case .kotlinGradle: "Main.kt"
         case .javaGradle: "Main.java"
+        case .xcodeMacApp: "ContentView.swift"
         case .empty: ""
         }
         if template == .empty {

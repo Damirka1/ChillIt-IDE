@@ -3,7 +3,16 @@ import Foundation
 /// New Project wizard templates: each writes a minimal project its ecosystem's
 /// own tools open and build (swift build, python, dotnet, cmake, gradle).
 public enum ProjectTemplate: String, CaseIterable, Sendable {
-    case swiftPackage, python, csharpConsole, cppCMake, kotlinGradle, javaGradle, empty
+    case swiftPackage, python, csharpConsole, cppCMake, kotlinGradle, javaGradle, xcodeMacApp, empty
+
+    /// Templates offered on this platform: Xcode projects need Xcode, so macOS only.
+    public static var available: [ProjectTemplate] {
+        #if os(macOS)
+        allCases
+        #else
+        allCases.filter { $0 != .xcodeMacApp }
+        #endif
+    }
 
     public var title: String {
         switch self {
@@ -13,6 +22,7 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
         case .cppCMake: "C++ (CMake)"
         case .kotlinGradle: "Kotlin (Gradle)"
         case .javaGradle: "Java (Gradle)"
+        case .xcodeMacApp: "macOS App (Xcode)"
         case .empty: "Empty Project"
         }
     }
@@ -25,6 +35,7 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
         case .cppCMake: "CMakeLists.txt and src/main.cpp"
         case .kotlinGradle: "JVM application with the Kotlin plugin"
         case .javaGradle: "JVM application with the application plugin"
+        case .xcodeMacApp: "SwiftUI app in an .xcodeproj"
         case .empty: "Just a folder; add files from the Project tree"
         }
     }
@@ -229,6 +240,312 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
                 """),
                 (".gitignore", ".gradle/\nbuild/\n")
             ]
+        case .xcodeMacApp:
+            return XcodeAppTemplate.files(name: name, identifier: id)
         }
+    }
+}
+
+/// A macOS SwiftUI app project. The target uses a synchronized folder (Xcode 16 and
+/// later), so files added to `<name>/` on disk join the target without editing the project.
+enum XcodeAppTemplate {
+    static func files(name: String, identifier id: String) -> [(String, String)] {
+        let bundleID = "com.example." + id.lowercased().replacingOccurrences(of: "_", with: "-")
+        return [
+            ("\(name).xcodeproj/project.pbxproj", project(name: name, bundleID: bundleID)),
+            ("\(name).xcodeproj/xcshareddata/xcschemes/\(name).xcscheme", scheme(name: name)),
+            ("\(name)/\(id)App.swift", """
+            import SwiftUI
+
+            @main
+            struct \(id)App: App {
+                var body: some Scene {
+                    WindowGroup {
+                        ContentView()
+                    }
+                }
+            }
+
+            """),
+            ("\(name)/ContentView.swift", """
+            import SwiftUI
+
+            struct ContentView: View {
+                @State private var count = 0
+
+                var body: some View {
+                    VStack(spacing: 12) {
+                        Text("Hello from \(name)!")
+                            .font(.title)
+                        Button("Clicked \\(count) times") { count += 1 }
+                    }
+                    .padding(40)
+                }
+            }
+
+            """),
+            (".gitignore", "build/\nDerivedData/\nxcuserdata/\n*.xcuserstate\n")
+        ]
+    }
+
+    // Fixed object ids keep generated projects identical; they only need to be unique within the file.
+    private static let ids = (
+        project: "C1A0000000000000000000A1", mainGroup: "C1A0000000000000000000A2",
+        productsGroup: "C1A0000000000000000000A3", sources: "C1A0000000000000000000A4",
+        product: "C1A0000000000000000000A5", target: "C1A0000000000000000000A6",
+        sourcesPhase: "C1A0000000000000000000A7", frameworksPhase: "C1A0000000000000000000A8",
+        resourcesPhase: "C1A0000000000000000000A9", projectConfigs: "C1A0000000000000000000B1",
+        targetConfigs: "C1A0000000000000000000B2", projectDebug: "C1A0000000000000000000B3",
+        projectRelease: "C1A0000000000000000000B4", targetDebug: "C1A0000000000000000000B5",
+        targetRelease: "C1A0000000000000000000B6"
+    )
+
+    static func project(name: String, bundleID: String) -> String {
+        let i = ids
+        func projectConfig(_ id: String, _ config: String, _ extra: String) -> String {
+            """
+                    \(id) /* \(config) */ = {
+                        isa = XCBuildConfiguration;
+                        buildSettings = {
+                            ALWAYS_SEARCH_USER_PATHS = NO;
+                            CLANG_ENABLE_MODULES = YES;
+                            CLANG_ENABLE_OBJC_ARC = YES;
+                            COPY_PHASE_STRIP = NO;
+                            ENABLE_USER_SCRIPT_SANDBOXING = YES;
+                            GCC_C_LANGUAGE_STANDARD = gnu17;
+                            MACOSX_DEPLOYMENT_TARGET = 15.0;
+                            SDKROOT = macosx;
+                            SWIFT_VERSION = 6.0;
+            \(extra)            };
+                        name = \(config);
+                    };
+
+            """
+        }
+        func targetConfig(_ id: String, _ config: String) -> String {
+            """
+                    \(id) /* \(config) */ = {
+                        isa = XCBuildConfiguration;
+                        buildSettings = {
+                            ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+                            CODE_SIGN_IDENTITY = "-";
+                            CODE_SIGN_STYLE = Manual;
+                            COMBINE_HIDPI_IMAGES = YES;
+                            CURRENT_PROJECT_VERSION = 1;
+                            ENABLE_HARDENED_RUNTIME = YES;
+                            GENERATE_INFOPLIST_FILE = YES;
+                            INFOPLIST_KEY_NSHumanReadableCopyright = "";
+                            LD_RUNPATH_SEARCH_PATHS = (
+                                "$(inherited)",
+                                "@executable_path/../Frameworks",
+                            );
+                            MARKETING_VERSION = 1.0;
+                            PRODUCT_BUNDLE_IDENTIFIER = \(bundleID);
+                            PRODUCT_NAME = "$(TARGET_NAME)";
+                            SWIFT_EMIT_LOC_STRINGS = YES;
+                        };
+                        name = \(config);
+                    };
+
+            """
+        }
+        return """
+        // !$*UTF8*$!
+        {
+            archiveVersion = 1;
+            classes = {
+            };
+            objectVersion = 77;
+            objects = {
+
+        /* Begin PBXFileReference section */
+                \(i.product) /* \(name).app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "\(name).app"; sourceTree = BUILT_PRODUCTS_DIR; };
+        /* End PBXFileReference section */
+
+        /* Begin PBXFileSystemSynchronizedRootGroup section */
+                \(i.sources) /* \(name) */ = {
+                    isa = PBXFileSystemSynchronizedRootGroup;
+                    path = "\(name)";
+                    sourceTree = "<group>";
+                };
+        /* End PBXFileSystemSynchronizedRootGroup section */
+
+        /* Begin PBXFrameworksBuildPhase section */
+                \(i.frameworksPhase) /* Frameworks */ = {
+                    isa = PBXFrameworksBuildPhase;
+                    buildActionMask = 2147483647;
+                    files = (
+                    );
+                    runOnlyForDeploymentPostprocessing = 0;
+                };
+        /* End PBXFrameworksBuildPhase section */
+
+        /* Begin PBXGroup section */
+                \(i.mainGroup) = {
+                    isa = PBXGroup;
+                    children = (
+                        \(i.sources) /* \(name) */,
+                        \(i.productsGroup) /* Products */,
+                    );
+                    sourceTree = "<group>";
+                };
+                \(i.productsGroup) /* Products */ = {
+                    isa = PBXGroup;
+                    children = (
+                        \(i.product) /* \(name).app */,
+                    );
+                    name = Products;
+                    sourceTree = "<group>";
+                };
+        /* End PBXGroup section */
+
+        /* Begin PBXNativeTarget section */
+                \(i.target) /* \(name) */ = {
+                    isa = PBXNativeTarget;
+                    buildConfigurationList = \(i.targetConfigs) /* Build configuration list for PBXNativeTarget "\(name)" */;
+                    buildPhases = (
+                        \(i.sourcesPhase) /* Sources */,
+                        \(i.frameworksPhase) /* Frameworks */,
+                        \(i.resourcesPhase) /* Resources */,
+                    );
+                    buildRules = (
+                    );
+                    dependencies = (
+                    );
+                    fileSystemSynchronizedGroups = (
+                        \(i.sources) /* \(name) */,
+                    );
+                    name = "\(name)";
+                    productName = "\(name)";
+                    productReference = \(i.product) /* \(name).app */;
+                    productType = "com.apple.product-type.application";
+                };
+        /* End PBXNativeTarget section */
+
+        /* Begin PBXProject section */
+                \(i.project) /* Project object */ = {
+                    isa = PBXProject;
+                    attributes = {
+                        BuildIndependentTargetsInParallel = 1;
+                        LastSwiftUpdateCheck = 1600;
+                        LastUpgradeCheck = 1600;
+                    };
+                    buildConfigurationList = \(i.projectConfigs) /* Build configuration list for PBXProject "\(name)" */;
+                    developmentRegion = en;
+                    hasScannedForEncodings = 0;
+                    knownRegions = (
+                        en,
+                        Base,
+                    );
+                    mainGroup = \(i.mainGroup);
+                    minimizedProjectReferenceProxies = 1;
+                    preferredProjectObjectVersion = 77;
+                    productRefGroup = \(i.productsGroup) /* Products */;
+                    projectDirPath = "";
+                    projectRoot = "";
+                    targets = (
+                        \(i.target) /* \(name) */,
+                    );
+                };
+        /* End PBXProject section */
+
+        /* Begin PBXResourcesBuildPhase section */
+                \(i.resourcesPhase) /* Resources */ = {
+                    isa = PBXResourcesBuildPhase;
+                    buildActionMask = 2147483647;
+                    files = (
+                    );
+                    runOnlyForDeploymentPostprocessing = 0;
+                };
+        /* End PBXResourcesBuildPhase section */
+
+        /* Begin PBXSourcesBuildPhase section */
+                \(i.sourcesPhase) /* Sources */ = {
+                    isa = PBXSourcesBuildPhase;
+                    buildActionMask = 2147483647;
+                    files = (
+                    );
+                    runOnlyForDeploymentPostprocessing = 0;
+                };
+        /* End PBXSourcesBuildPhase section */
+
+        /* Begin XCBuildConfiguration section */
+        \(projectConfig(i.projectDebug, "Debug", """
+                            DEBUG_INFORMATION_FORMAT = dwarf;
+                            ENABLE_TESTABILITY = YES;
+                            GCC_OPTIMIZATION_LEVEL = 0;
+                            ONLY_ACTIVE_ARCH = YES;
+                            SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+                            SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+
+        """))\(projectConfig(i.projectRelease, "Release", """
+                            DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+                            SWIFT_COMPILATION_MODE = wholemodule;
+
+        """))\(targetConfig(i.targetDebug, "Debug"))\(targetConfig(i.targetRelease, "Release"))/* End XCBuildConfiguration section */
+
+        /* Begin XCConfigurationList section */
+                \(i.projectConfigs) /* Build configuration list for PBXProject "\(name)" */ = {
+                    isa = XCConfigurationList;
+                    buildConfigurations = (
+                        \(i.projectDebug) /* Debug */,
+                        \(i.projectRelease) /* Release */,
+                    );
+                    defaultConfigurationIsVisible = 0;
+                    defaultConfigurationName = Release;
+                };
+                \(i.targetConfigs) /* Build configuration list for PBXNativeTarget "\(name)" */ = {
+                    isa = XCConfigurationList;
+                    buildConfigurations = (
+                        \(i.targetDebug) /* Debug */,
+                        \(i.targetRelease) /* Release */,
+                    );
+                    defaultConfigurationIsVisible = 0;
+                    defaultConfigurationName = Release;
+                };
+        /* End XCConfigurationList section */
+            };
+            rootObject = \(i.project) /* Project object */;
+        }
+
+        """
+    }
+
+    static func scheme(name: String) -> String {
+        let reference = """
+                    <BuildableReference
+                       BuildableIdentifier = "primary"
+                       BlueprintIdentifier = "\(ids.target)"
+                       BuildableName = "\(name).app"
+                       BlueprintName = "\(name)"
+                       ReferencedContainer = "container:\(name).xcodeproj">
+                    </BuildableReference>
+        """
+        return """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Scheme LastUpgradeVersion = "1600" version = "1.7">
+           <BuildAction parallelizeBuildables = "YES" buildImplicitDependencies = "YES">
+              <BuildActionEntries>
+                 <BuildActionEntry buildForTesting = "YES" buildForRunning = "YES" buildForProfiling = "YES" buildForArchiving = "YES" buildForAnalyzing = "YES">
+        \(reference)
+                 </BuildActionEntry>
+              </BuildActionEntries>
+           </BuildAction>
+           <TestAction buildConfiguration = "Debug" selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv = "YES">
+           </TestAction>
+           <LaunchAction buildConfiguration = "Debug" selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle = "0" useCustomWorkingDirectory = "NO" ignoresPersistentStateOnLaunch = "NO" debugDocumentVersioning = "YES" debugServiceExtension = "internal" allowLocationSimulation = "YES">
+              <BuildableProductRunnable runnableDebuggingMode = "0">
+        \(reference)
+              </BuildableProductRunnable>
+           </LaunchAction>
+           <ProfileAction buildConfiguration = "Release" shouldUseLaunchSchemeArgsEnv = "YES" savedToolIdentifier = "" useCustomWorkingDirectory = "NO" debugDocumentVersioning = "YES">
+           </ProfileAction>
+           <AnalyzeAction buildConfiguration = "Debug">
+           </AnalyzeAction>
+           <ArchiveAction buildConfiguration = "Release" revealArchiveInOrganizer = "YES">
+           </ArchiveAction>
+        </Scheme>
+
+        """
     }
 }

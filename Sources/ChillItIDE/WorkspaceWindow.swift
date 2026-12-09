@@ -108,6 +108,7 @@ final class WorkspaceWindow {
     /// Last Settings category, so reopening returns to it.
     private var settingsCategory = 0
     private var keymap: [SettingsOverlay.Shortcut] = []
+    private var languageServersNeedRestart = false
     private var settings = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey))
     /// Documents edited since their last save, with the time of the last edit (auto save after delay).
     private var pendingAutoSave: [String: Date] = [:]
@@ -806,6 +807,9 @@ final class WorkspaceWindow {
             .action(icon: .warning, title: bottomVisible ? "Hide Problems Panel" : "Show Problems Panel") { [weak self] in
                 self?.toggleBottomPanel()
             },
+            .action(icon: .refresh, title: "Restart Language Servers", enabled: !documents.isEmpty) { [weak self] in
+                self?.reattachLanguageServers(restart: true)
+            },
             .action(icon: .settings, title: "Settings…", shortcut: ShortcutLabel.text("Ctrl+Alt+S")) { [weak self] in
                 self?.presentSettings()
             },
@@ -1291,9 +1295,16 @@ final class WorkspaceWindow {
         io.index(url, excluding: Set(settings.excludedFolders), wake: { [weak context] in context?.wakeFromBackground() })
     }
 
-    /// Opens or closes language servers after the per-language switches change.
-    private func reattachLanguageServers() {
+    /// Opens or closes language servers after the per-language switches change; with
+    /// `restart`, stops every server first so they start again with the current SDKs.
+    private func reattachLanguageServers(restart: Bool = false) {
         languageServices.isEnabled = { [settings] in settings.languageServerEnabled($0) }
+        if restart {
+            languageServices.stopAll()
+            analyzedDocuments.removeAll()
+            diagnosticsByPath.removeAll()
+            bottomPanel.recordLog("Restarted language servers")
+        }
         for (id, document) in documents {
             languageServices.close(id: id)
             analyzedDocuments.remove(id)
@@ -1322,12 +1333,14 @@ final class WorkspaceWindow {
         if let id = displayedID, let document = documents[id] { showStatus(for: document.saved) }
     }
 
-    /// New processes pick the SDKs up; running language servers keep the ones they started with.
+    /// New processes pick the SDKs up; language servers restart with them when Settings closes.
     private func updateSDKs(_ sdks: SDKSettings) {
         guard sdks != Toolchain.sdks else { return }
         Toolchain.configure(sdks)
         Preferences.set(sdks.encoded(), forKey: Self.sdkSettingsKey)
         refreshRunConfigurations()
+        // Fields report every keystroke, so servers restart once Settings closes.
+        languageServersNeedRestart = true
     }
 
     private func presentSettings() {
@@ -1353,6 +1366,10 @@ final class WorkspaceWindow {
         guard let overlay = settingsOverlay else { return }
         settingsCategory = overlay.selectedCategory
         overlay.removeFromParent()
+        if languageServersNeedRestart {
+            languageServersNeedRestart = false
+            reattachLanguageServers(restart: true)
+        }
         settingsOverlay = nil
         root.setNeedsLayout()
         if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }

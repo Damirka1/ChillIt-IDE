@@ -93,6 +93,8 @@ final class LanguageServices {
         for client in clients.values { client.stop() }
         clients.removeAll()
         documents.removeAll()
+        // A server missing before may be available now (for example after choosing an SDK).
+        reportedMissing.removeAll()
     }
 
     /// Requests completions at a Character position; the result arrives as `.completion(request:)`.
