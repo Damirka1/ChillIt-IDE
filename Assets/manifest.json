@@ -10,7 +10,9 @@
     "name": "chillit",
     "type": "original",
     "baseSize": 1024,
-    "svg": {
+    "source": "AppIcon/AppIcon-generated.png",
+    "generationPrompt": "AppIcon/generation-prompt.txt",
+    "legacySvg": {
       "standard": "AppIcon/AppIcon.svg",
       "small": "AppIcon/AppIcon-small.svg",
       "macos": "AppIcon/AppIcon-macos.svg"

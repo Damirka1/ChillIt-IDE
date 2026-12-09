@@ -1,4 +1,4 @@
-"""Render the checked-in SVG artwork and validate the generated icon assets."""
+"""Export platform icons and render the checked-in SVG artwork."""
 
 import argparse
 import io
@@ -9,7 +9,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 from resvg_py import svg_to_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +41,10 @@ def read_icon(path):
 def render(source, target, size, *, template=False):
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(svg_to_bytes(svg_path=str(source), width=size, height=size))
+    verify_png(target, size, template=template)
+
+
+def verify_png(target, size, *, template=False):
     image = read_icon(target)
     alpha = image.getchannel("A")
     if image.size != (size, size) or alpha.getextrema()[0] != 0 or not alpha.getbbox():
@@ -84,17 +88,51 @@ def write_ico(target, pngs):
                 raise ValueError(f"{target}: embedded {size}px image differs from its source")
 
 
+def app_canvas(artwork, tile_size, *, shadow=False):
+    tile = ImageOps.contain(artwork, (tile_size, tile_size), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", (1024, 1024))
+    x = (canvas.width - tile.width) // 2
+    y = (canvas.height - tile.height) // 2
+    if shadow:
+        shadow_alpha = Image.new("L", canvas.size)
+        shadow_alpha.paste(tile.getchannel("A").point(lambda value: round(value * 0.32)), (x, y + 16))
+        shadow_layer = Image.new("RGBA", canvas.size, "#142856")
+        shadow_layer.putalpha(shadow_alpha.filter(ImageFilter.GaussianBlur(19)))
+        canvas.alpha_composite(shadow_layer)
+    canvas.alpha_composite(tile, (x, y))
+    return canvas
+
+
+def export_app_png(canvas, target, size):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    canvas.resize((size, size), Image.Resampling.LANCZOS).save(target, optimize=True)
+    verify_png(target, size)
+
+
 def build_app():
     app = ROOT / "AppIcon"
-    sources = {
+    master_path = app / "AppIcon-generated.png"
+    legacy = {
         "standard": app / "AppIcon.svg",
         "small": app / "AppIcon-small.svg",
         "macos": app / "AppIcon-macos.svg",
     }
+    master = read_icon(master_path)
+    # Measure the tile without near-transparent pixels outside the silhouette.
+    artwork_bounds = master.getchannel("A").point(lambda value: 255 if value >= 4 else 0).getbbox()
+    if artwork_bounds is None:
+        raise ValueError(f"{master_path}: no visible artwork")
+    left, top, right, bottom = artwork_bounds
+    artwork = master.crop((
+        max(0, left - 2), max(0, top - 2),
+        min(master.width, right + 2), min(master.height, bottom + 2),
+    ))
+    windows_canvas = app_canvas(artwork, 956)
+    macos_canvas = app_canvas(artwork, 824, shadow=True)
     pngs = {}
     for size in APP_SIZES:
         output = app / "png" / f"{size}.png"
-        render(sources["small" if size <= 32 else "standard"], output, size)
+        export_app_png(windows_canvas, output, size)
         pngs[size] = output
 
     concepts = {}
@@ -111,7 +149,7 @@ def build_app():
     for size, scale in ICONSET_SLOTS:
         suffix = "" if scale == 1 else "@2x"
         output = iconset / f"icon_{size}x{size}{suffix}.png"
-        render(sources["macos"], output, size * scale)
+        export_app_png(macos_canvas, output, size * scale)
         mac_files[output.stem] = asset_path(output)
     mac = {"iconset": mac_files}
     iconutil = shutil.which("iconutil")
@@ -124,7 +162,9 @@ def build_app():
         "name": "chillit",
         "type": "original",
         "baseSize": 1024,
-        "svg": {key: asset_path(value) for key, value in sources.items()},
+        "source": asset_path(master_path),
+        "generationPrompt": asset_path(app / "generation-prompt.txt"),
+        "legacySvg": {key: asset_path(value) for key, value in legacy.items()},
         "png": {str(size): asset_path(path) for size, path in pngs.items()},
         "windows": {"ico": asset_path(ico), "sizes": list(ICO_SIZES)},
         "macos": mac,
