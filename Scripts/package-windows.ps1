@@ -101,11 +101,18 @@ if (-not $SkipTools) {
     if (Test-Path (Join-Path $CachedTools "tools.json")) {
         Copy-Item $CachedTools -Destination $ToolsTarget -Recurse
     } else {
-        & swift (Join-Path $Root "Scripts\fetch-tools.swift") --output $ToolsTarget
-        if ($LASTEXITCODE -ne 0) { throw "fetch-tools.swift failed with exit code $LASTEXITCODE" }
+        # Compile instead of `swift script.swift`: the interpreter's JIT on Windows
+        # cannot resolve Foundation symbols.
+        $FetchExe = Join-Path $Dist "fetch-tools.exe"
+        & swiftc -O (Join-Path $Root "Scripts\fetch-tools.swift") -o $FetchExe
+        if ($LASTEXITCODE -ne 0) { throw "compiling fetch-tools.swift failed with exit code $LASTEXITCODE" }
+        & $FetchExe --output $ToolsTarget
+        if ($LASTEXITCODE -ne 0) { throw "fetch-tools failed with exit code $LASTEXITCODE" }
     }
     Get-ChildItem -Path $ToolsTarget -Directory -Filter ".extract-*" -ErrorAction SilentlyContinue |
         Remove-Item -Recurse -Force
+    # fetch-tools keeps its download cache next to the output folder, inside the stage.
+    Remove-Item -Recurse -Force (Join-Path $Stage ".downloads") -ErrorAction SilentlyContinue
 }
 
 Step "Creating portable ZIP"
