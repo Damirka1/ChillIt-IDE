@@ -20,8 +20,14 @@ final class TerminalView: Widget, KeyInputReceiver {
     private var lineHeight: CGFloat = 20
     /// The view follows new output until the user scrolls up.
     private var lastAutoScrollOffset: CGFloat = 0
-    /// Set when the shell should start once the view knows its size.
-    private var pendingStart: URL??
+    /// Set when the process should start once the view knows its size.
+    private var pendingStart: (commandLine: String, directory: URL?)?
+    /// nil: an interactive shell; otherwise a program the Run tool started.
+    private var programCommandLine: String?
+    /// Called on the main thread when the process ends, with its exit code.
+    var onExit: (UInt32) -> Void = { _ in }
+    /// Incremented per launch; output and exits of earlier processes are dropped.
+    private var generation = 0
 
     var isRunning: Bool { terminal != nil && !hasExited }
 
@@ -40,30 +46,49 @@ final class TerminalView: Widget, KeyInputReceiver {
     /// Starts the shell in `directory` if it is not running yet.
     func startIfNeeded(in directory: URL?) {
         guard terminal == nil || hasExited else { return }
+        programCommandLine = nil
+        launch(PseudoTerminal.defaultShell(), in: directory)
+    }
+
+    /// Runs `commandLine` (the Run tool), replacing whatever ran before.
+    func run(_ commandLine: String, in directory: URL?) {
+        stop()
+        programCommandLine = commandLine
+        screen.feed("\u{1B}[2J\u{1B}[3J\u{1B}[H")
+        screen.feed("\u{1B}[90m> \(commandLine)\u{1B}[0m\r\n")
+        reload()
+        launch(commandLine, in: directory)
+    }
+
+    private func launch(_ commandLine: String, in directory: URL?) {
         self.directory = directory
-        // Start with the real console size so the shell does not lay out for a default one.
+        // Start with the real console size so the program does not lay out for a default one.
         guard list.bounds.width > 0 else {
-            pendingStart = .some(directory)
+            pendingStart = (commandLine, directory)
             setNeedsLayout()
             return
         }
+        generation += 1
+        let launchGeneration = generation
         let terminal = PseudoTerminal()
         terminal.onOutput = { [inbox, onOutputQueued] data in
-            inbox.chunks.withLock { $0.append(data) }
+            inbox.chunks.withLock { $0.append((launchGeneration, data)) }
             onOutputQueued()
         }
         terminal.onExit = { [inbox, onOutputQueued] code in
-            inbox.exitCode.withLock { $0 = code }
+            inbox.exitCode.withLock { $0 = (launchGeneration, code) }
             onOutputQueued()
         }
         do {
-            try terminal.start(commandLine: PseudoTerminal.defaultShell(), directory: directory,
+            try terminal.start(commandLine: commandLine, directory: directory,
                                columns: screen.columns, rows: screen.rows)
             self.terminal = terminal
             hasExited = false
         } catch {
-            screen.feed("\u{1B}[31mCould not start the shell: \(error.localizedDescription)\u{1B}[0m\r\n")
+            screen.feed("\u{1B}[31mCould not start: \(error.localizedDescription)\u{1B}[0m\r\n")
             reload()
+            hasExited = true
+            onExit(1)
         }
     }
 
@@ -74,13 +99,14 @@ final class TerminalView: Widget, KeyInputReceiver {
 
     /// Applies output queued by the reader thread; call on the main thread every frame.
     func drain() {
+        let current = generation
         let chunks = inbox.chunks.withLock { queue -> [Data] in
             defer { queue.removeAll() }
-            return queue
+            return queue.filter { $0.generation == current }.map(\.data)
         }
         let exited = inbox.exitCode.withLock { code -> UInt32? in
             defer { code = nil }
-            return code
+            return code?.generation == current ? code?.code : nil
         }
         guard !chunks.isEmpty || exited != nil else { return }
         let wasAtBottom = isFollowingOutput
@@ -88,7 +114,13 @@ final class TerminalView: Widget, KeyInputReceiver {
         if let exited {
             hasExited = true
             terminal = nil
-            screen.feed("\r\n\u{1B}[90m[Process exited with code \(exited). Press Enter to start a new shell.]\u{1B}[0m\r\n")
+            if programCommandLine == nil {
+                screen.feed("\r\n\u{1B}[90m[Process exited with code \(exited). Press Enter to start a new shell.]\u{1B}[0m\r\n")
+            } else {
+                let color = exited == 0 ? "32" : "31"
+                screen.feed("\r\n\u{1B}[\(color)mProcess finished with exit code \(exited)\u{1B}[0m\r\n")
+            }
+            onExit(exited)
         }
         reload()
         if wasAtBottom { scrollToBottom() }
@@ -152,7 +184,7 @@ final class TerminalView: Widget, KeyInputReceiver {
         }
         if let start = pendingStart, list.bounds.width > 0 {
             pendingStart = nil
-            startIfNeeded(in: start)
+            launch(start.commandLine, in: start.directory)
         }
     }
 
@@ -172,7 +204,7 @@ final class TerminalView: Widget, KeyInputReceiver {
 
     private func send(_ text: String) {
         if hasExited {
-            if text == "\r" { startIfNeeded(in: directory) }
+            if text == "\r", programCommandLine == nil { startIfNeeded(in: directory) }
             return
         }
         terminal?.write(Data(text.utf8))
@@ -429,6 +461,53 @@ final class BottomHost: Widget {
 
 /// Output and exit status handed from the reader thread to the main thread.
 private final class TerminalInbox: Sendable {
-    let chunks = Mutex<[Data]>([])
-    let exitCode = Mutex<UInt32?>(nil)
+    let chunks = Mutex<[(generation: Int, data: Data)]>([])
+    let exitCode = Mutex<(generation: Int, code: UInt32)?>(nil)
+}
+
+/// The Run tool window: the running program's console with rerun and stop.
+final class RunPane: Widget {
+    let terminal: TerminalView
+    var onCollapse: () -> Void = {}
+    var onRerun: () -> Void = {}
+    var onStop: () -> Void = {}
+    var title: String = "Run" { didSet { titleLabel.string = title; setNeedsLayout() } }
+    var isRunning = false { didSet { stopButton.isEnabled = isRunning } }
+    private let titleLabel: Label
+    private let rerunButton: IconButton
+    private let stopButton: IconButton
+    private let collapseButton: IconButton
+
+    init(renderer: TextRenderer) {
+        terminal = TerminalView(renderer: renderer)
+        titleLabel = Label(renderer, "Run", size: 13, role: .primary)
+        rerunButton = IconButton(.refresh, side: 24, iconSize: 14, accessibility: "Rerun") {}
+        stopButton = IconButton(.stop, side: 24, iconSize: 14, accessibility: "Stop") {}
+        collapseButton = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide Run") {}
+        super.init()
+        clipsToBounds = true
+        titleLabel.isHitTestVisible = false
+        stopButton.isEnabled = false
+        for w in [titleLabel, rerunButton, stopButton, collapseButton, terminal] as [Widget] { addChild(w) }
+        rerunButton.onPress = { [weak self] in self?.onRerun() }
+        stopButton.onPress = { [weak self] in self?.onStop() }
+        collapseButton.onPress = { [weak self] in self?.onCollapse() }
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func layoutSubviews() {
+        let header: CGFloat = 36
+        let size = titleLabel.layoutSize(CGSize(width: bounds.width - 120, height: header))
+        titleLabel.frame = CGRect(x: 12, y: 0, width: min(size.width, bounds.width - 120), height: header)
+        titleLabel.layout()
+        collapseButton.frame = CGRect(x: bounds.width - 32, y: 6, width: 24, height: 24)
+        collapseButton.layout()
+        stopButton.frame = CGRect(x: bounds.width - 60, y: 6, width: 24, height: 24)
+        stopButton.layout()
+        rerunButton.frame = CGRect(x: bounds.width - 88, y: 6, width: 24, height: 24)
+        rerunButton.layout()
+        terminal.frame = CGRect(x: 0, y: header, width: bounds.width, height: max(0, bounds.height - header - 4))
+        terminal.layout()
+    }
 }

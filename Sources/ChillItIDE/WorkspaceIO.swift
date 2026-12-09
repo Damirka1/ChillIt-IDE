@@ -10,6 +10,8 @@ final class WorkspaceIO: Sendable {
         case listed(URL, Result<[WorkspaceEntry], any Error>, asRoot: Bool)
         case saved(String, Result<WorkspaceDocument, any Error>)
         case indexed(WorkspaceFileIndex)
+        /// Executable products of the Swift package in `folder` (empty when none).
+        case swiftProducts(folder: URL, [String])
         /// A file reopened from the saved session.
         case restored(URL, Result<WorkspaceItem, any Error>)
         /// Open documents compared with their files on disk.
@@ -29,6 +31,14 @@ final class WorkspaceIO: Sendable {
     private let completions = Mutex<[Completion]>([])
     private let indexGeneration = Atomic<Int>(0)
     private let searchGeneration = Atomic<Int>(0)
+
+    func readSwiftProducts(_ folder: URL) {
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("Package.swift").path) else { return }
+        searchQueue.async {
+            let products = RunConfigurations.swiftExecutables(in: folder)
+            self.completions.withLock { $0.append(.swiftProducts(folder: folder, products)) }
+        }
+    }
 
     func index(_ root: URL) {
         let generation = indexGeneration.add(1, ordering: .relaxed).newValue

@@ -36,7 +36,12 @@ final class WorkspaceWindow {
     private let structureStripeButton: ToolStripeButton
     private let monitoringStripeButton: ToolStripeButton
     private let terminalPane: TerminalPane
-    private let runPane: PlaceholderToolPane
+    private let runPane: RunPane
+    private var runConfigurations: [RunConfiguration] = []
+    private var selectedRunName: String?
+    private var swiftProducts: [String]?
+    /// A run waiting for pending saves to finish.
+    private var runAfterSaving: RunConfiguration?
     private let debugPane: PlaceholderToolPane
     private let gitLogPane: PlaceholderToolPane
     private let rightPanel: RightToolPanel
@@ -58,6 +63,8 @@ final class WorkspaceWindow {
     private var completionRequest: Int?
     private var completionItems: [LSPCompletionItem] = []
     private var definitionRequest: Int?
+    /// Documents a language server analyzes; only these show the inspection widget.
+    private var analyzedDocuments: Set<String> = []
     private let runToolbarGroup: RunToolbarGroup
     private let searchButton: IconButton
     private let captionButtons: WindowCaptionButtons?
@@ -126,8 +133,7 @@ final class WorkspaceWindow {
         structureStripeButton = ToolStripeButton(.code, glyph: "tool-structure", accessibility: "Structure", isActive: false) {}
         monitoringStripeButton = ToolStripeButton(.refresh, glyph: "history", accessibility: "Monitoring", isActive: false) {}
         terminalPane = TerminalPane(renderer: renderer)
-        runPane = PlaceholderToolPane(renderer: renderer, title: "Run", glyph: "tool-run", fallback: .play,
-                                      emptyMessage: "No active run session. Press Run in the toolbar to launch the project.")
+        runPane = RunPane(renderer: renderer)
         debugPane = PlaceholderToolPane(renderer: renderer, title: "Debug", glyph: "tool-debug", fallback: .bug,
                                         emptyMessage: "No active debug session. Set a breakpoint and press Debug.")
         gitLogPane = PlaceholderToolPane(renderer: renderer, title: "Git", glyph: "tool-git-log", fallback: .gitBranch,
@@ -261,17 +267,16 @@ final class WorkspaceWindow {
         runPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         debugPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         gitLogPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
-        runToolbarGroup.onSelectConfig = { [weak self] in
-            self?.notifications.post(
-                kind: .info,
-                title: "Run Configurations",
-                message: "Run and build configurations will be available in an upcoming update.",
-                actions: [.init(title: "Dismiss") {}]
-            )
-        }
-        runToolbarGroup.onRun = { [weak self] in
-            self?.showBottomTool(.run)
-            self?.showRightTool(.monitoring)
+        runToolbarGroup.onSelectConfig = { [weak self] in self?.toggleRunMenu() }
+        runToolbarGroup.onRun = { [weak self] in self?.runSelected() }
+        runToolbarGroup.onStop = { [weak self] in self?.stopRun() }
+        runPane.onRerun = { [weak self] in self?.runSelected() }
+        runPane.onStop = { [weak self] in self?.stopRun() }
+        runPane.terminal.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
+        runPane.terminal.onExit = { [weak self] code in
+            self?.runToolbarGroup.isRunning = false
+            self?.runPane.isRunning = false
+            self?.bottomPanel.recordLog("\(self?.runPane.title ?? "Run") finished with exit code \(code)")
         }
         runToolbarGroup.onDebug = { [weak self] in
             self?.showBottomTool(.debug)
@@ -307,6 +312,7 @@ final class WorkspaceWindow {
             guard let self else { return }
             self.documents.removeValue(forKey: id)
             self.languageServices.close(id: id)
+            self.analyzedDocuments.remove(id)
             self.dismissCompletion()
             self.announcedDiskChange[id] = nil
             self.diffViews[id] = nil
@@ -451,6 +457,11 @@ final class WorkspaceWindow {
 
     func update() {
         terminalPane.terminal.drain()
+        runPane.terminal.drain()
+        if let pending = runAfterSaving, saving.isEmpty {
+            runAfterSaving = nil
+            start(pending)
+        }
         for event in languageServices.drain() { handle(event) }
         for completion in io.drain() {
             switch completion {
@@ -511,6 +522,10 @@ final class WorkspaceWindow {
                 }
             case .diskChecked(let changes):
                 handleDiskChanges(changes)
+            case .swiftProducts(let productFolder, let products):
+                guard productFolder == folder else { continue }
+                swiftProducts = products
+                refreshRunConfigurations()
             case .indexed(let index):
                 guard index.root == folder else { continue }
                 fileIndex = index
@@ -817,10 +832,13 @@ final class WorkspaceWindow {
         if folder != url {
             fileIndex = nil
             io.index(url)
+            swiftProducts = nil
+            io.readSwiftProducts(url)
             root.requestAnimationTick()
         }
         folder = url
         folderEntries = [url: entries]
+        refreshRunConfigurations()
         browser.expandedIDs = []
         rebuildTree()
         let name = url.lastPathComponent
@@ -920,8 +938,10 @@ final class WorkspaceWindow {
             }
             documents[id] = OpenDocument(saved: document, editor: editor, text: document.text)
             editor.warningColor = palette.warning
-            languageServices.open(id: id, url: document.url, text: document.text,
-                                  root: folder ?? document.url.deletingLastPathComponent())
+            if languageServices.open(id: id, url: document.url, text: document.text,
+                                     root: folder ?? document.url.deletingLastPathComponent()) {
+                analyzedDocuments.insert(id)
+            }
             applyMarkers(to: id)
             if let caret = pendingCursor.removeValue(forKey: Self.sessionPath(document.url)) {
                 editor.select(from: caret, to: caret)
@@ -972,9 +992,10 @@ final class WorkspaceWindow {
         } else if let id, let document = documents[id] {
             editorArea.addChild(document.editor.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(document.editor)
-            editorPane.showInspectionCheck = true
+            editorPane.showInspectionCheck = analyzedDocuments.contains(id)
             applyMarkers(to: id)
             dismissCompletion()
+            refreshRunConfigurations()
             browser.isPanelFocused = false
             input.becomeFirstResponder(document.editor)
             updatePosition(line: document.editor.cursorLine, column: document.editor.cursorColumn)
@@ -1366,6 +1387,75 @@ final class WorkspaceWindow {
         let name = path.split(separator: "/").last.map(String.init) ?? path
         let iconTex = ChillIcons.shared.fileIcon(forFileName: name, dark: appearance == .dark)
         tabs.openTab(EditorTabItem(id: id, title: "Diff: " + name, icon: .gitBranch, iconTexture: iconTex))
+    }
+
+    // MARK: - Run
+
+    private func refreshRunConfigurations() {
+        guard let folder else {
+            runConfigurations = []
+            runToolbarGroup.targetName = "Run"
+            return
+        }
+        let active = displayedID.flatMap { documents[$0]?.saved.url }
+        runConfigurations = RunConfigurations.detect(in: folder, activeFile: active, swiftExecutables: swiftProducts)
+        if selectedRunName == nil || !runConfigurations.contains(where: { $0.name == selectedRunName }) {
+            selectedRunName = runConfigurations.first?.name
+        }
+        runToolbarGroup.targetName = selectedRunName ?? "No configuration"
+    }
+
+    private var selectedRunConfiguration: RunConfiguration? {
+        runConfigurations.first { $0.name == selectedRunName } ?? runConfigurations.first
+    }
+
+    private func toggleRunMenu() {
+        if dropdownOverlay != nil {
+            dismissDropdown()
+            return
+        }
+        refreshRunConfigurations()
+        var items: [DropdownMenuOverlay.Item] = runConfigurations.map { config in
+            .action(icon: config.name == selectedRunName ? .check : .play, title: config.name) { [weak self] in
+                self?.selectedRunName = config.name
+                self?.runToolbarGroup.targetName = config.name
+            }
+        }
+        if items.isEmpty {
+            items.append(.action(icon: .info, title: "No run configurations for this folder", enabled: false) {})
+        }
+        let anchor = CGPoint(x: runToolbarGroup.absoluteFrame.minX, y: topBar.absoluteFrame.maxY + 2)
+        presentDropdown(anchor: anchor, width: 280, items: items)
+    }
+
+    /// Saves edited files, then runs the selected configuration.
+    private func runSelected() {
+        refreshRunConfigurations()
+        guard let config = selectedRunConfiguration else {
+            notifications.post(kind: .info, title: "Nothing to run",
+                               message: "Open a Swift package, .NET, Gradle or CMake project, or a Python script.",
+                               actions: [.init(title: "Dismiss") {}])
+            return
+        }
+        for (id, document) in documents where document.isDirty { save(id) }
+        if saving.isEmpty { start(config) } else { runAfterSaving = config }
+        root.requestAnimationTick()
+    }
+
+    private func start(_ config: RunConfiguration) {
+        showBottomTool(.run)
+        runPane.title = "Run: \(config.name)"
+        runPane.isRunning = true
+        runToolbarGroup.isRunning = true
+        runPane.terminal.run(config.commandLine, in: config.directory)
+        input.becomeFirstResponder(runPane.terminal)
+        bottomPanel.recordLog("Started \(config.commandLine)")
+    }
+
+    private func stopRun() {
+        runPane.terminal.stop()
+        runPane.isRunning = false
+        runToolbarGroup.isRunning = false
     }
 
     // MARK: - Language services
