@@ -10,6 +10,10 @@ final class WorkspaceIO: Sendable {
         case listed(URL, Result<[WorkspaceEntry], any Error>, asRoot: Bool)
         case saved(String, Result<WorkspaceDocument, any Error>)
         case indexed(WorkspaceFileIndex)
+        /// A file reopened from the saved session.
+        case restored(URL, Result<WorkspaceItem, any Error>)
+        /// Open documents compared with their files on disk.
+        case diskChecked([(id: String, change: WorkspaceDocument.DiskChange)])
         /// Find-in-files results for the query of request `generation`.
         case textSearched(generation: Int, query: String, hits: [TextSearchHit], isTruncated: Bool)
     }
@@ -53,6 +57,21 @@ final class WorkspaceIO: Sendable {
         queue.async {
             let result = Result { try WorkspaceFiles.open(url) }
             self.completions.withLock { $0.append(.opened(request, result)) }
+        }
+    }
+
+    func openForRestore(_ url: URL) {
+        queue.async {
+            let result = Result { try WorkspaceFiles.open(url) }
+            self.completions.withLock { $0.append(.restored(url, result)) }
+        }
+    }
+
+    func checkDisk(_ documents: [(id: String, document: WorkspaceDocument)]) {
+        guard !documents.isEmpty else { return }
+        queue.async {
+            let changes = documents.map { (id: $0.id, change: $0.document.diskChange()) }
+            self.completions.withLock { $0.append(.diskChecked(changes)) }
         }
     }
 

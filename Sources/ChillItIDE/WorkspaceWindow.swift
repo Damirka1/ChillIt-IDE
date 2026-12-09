@@ -6,6 +6,7 @@ import Foundation
 final class WorkspaceWindow {
     static let recentKey = "workspace.recent"
     static let settingsKey = "settings.editor"
+    static let sessionKey = "workspace.session"
 
     let root = OverlayHost()
 
@@ -46,6 +47,14 @@ final class WorkspaceWindow {
     private var textSearchGeneration = 0
     /// Range to select once the document with this id finishes opening.
     private var pendingReveal: (id: String, line: Int, column: Int, length: Int)?
+    /// Session state is written shortly after the last change.
+    private var sessionDirtySince: Date?
+    private var restoreRemaining = 0
+    private var restoreActive: String?
+    /// Caret positions from the saved session, keyed by lowercased display path.
+    private var pendingCursor: [String: CodePosition] = [:]
+    /// Disk changes already announced, so one external edit raises one balloon.
+    private var announcedDiskChange: [String: String] = [:]
     private var dropdownOverlay: DropdownMenuOverlay?
     private var settingsOverlay: SettingsOverlay?
     private var settings = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey))
@@ -59,7 +68,7 @@ final class WorkspaceWindow {
     private var nextOpenRequest = 0
     private var opening = false
     private var saving: Set<String> = []
-    var isBusy: Bool { opening || !saving.isEmpty }
+    var isBusy: Bool { opening || !saving.isEmpty || sessionDirtySince != nil || restoreRemaining > 0 }
     private var appearance: Appearance
     private var sidebarFraction: CGFloat = 0.24
     private var sidebarVisible = true
@@ -185,6 +194,8 @@ final class WorkspaceWindow {
         tabs.onClose = { [weak self] id in
             guard let self else { return }
             self.documents.removeValue(forKey: id)
+            self.announcedDiskChange[id] = nil
+            self.markSessionDirty()
             if self.displayedID == id || self.tabs.tabs.isEmpty { self.display(self.tabs.selectedID) }
         }
 
@@ -245,6 +256,9 @@ final class WorkspaceWindow {
         }
 
         applyTheme()
+        context.onWindowActivated = { [weak self] in self?.checkOpenDocuments() }
+        split.onDragEnded = { [weak self] _ in self?.markSessionDirty() }
+        verticalSplit.onDragEnded = { [weak self] _ in self?.markSessionDirty() }
         context.onWindowMaximizedChange = { [weak self] maximized in
             self?.captionButtons?.isMaximized = maximized
         }
@@ -325,6 +339,21 @@ final class WorkspaceWindow {
                         ]
                     )
                 }
+            case .restored(let url, let result):
+                restoreRemaining = max(0, restoreRemaining - 1)
+                if case .success(.document(let document)) = result {
+                    showDocument(document)
+                } else if case .failure(let error) = result {
+                    bottomPanel.recordProblem("Could not reopen \(url.lastPathComponent): \(error.localizedDescription)")
+                }
+                if restoreRemaining == 0, let active = restoreActive {
+                    restoreActive = nil
+                    if let id = documents.first(where: { Self.sessionPath($0.value.saved.url) == active })?.key {
+                        tabs.selectTab(id: id)
+                    }
+                }
+            case .diskChecked(let changes):
+                handleDiskChanges(changes)
             case .indexed(let index):
                 guard index.root == folder else { continue }
                 fileIndex = index
@@ -354,7 +383,12 @@ final class WorkspaceWindow {
             }
         }
         flushDelayedAutoSaves()
-        if opening || !saving.isEmpty || !pendingAutoSave.isEmpty { root.requestAnimationTick() }
+        if let since = sessionDirtySince, Date().timeIntervalSince(since) >= 1 {
+            saveSession()
+        }
+        if opening || !saving.isEmpty || !pendingAutoSave.isEmpty || sessionDirtySince != nil {
+            root.requestAnimationTick()
+        }
     }
 
     // MARK: - Opening
@@ -682,8 +716,12 @@ final class WorkspaceWindow {
             }
             editor.onCursorChange = { [weak self] line, column in
                 self?.updatePosition(line: line, column: column)
+                self?.markSessionDirty()
             }
             documents[id] = OpenDocument(saved: document, editor: editor, text: document.text)
+            if let caret = pendingCursor.removeValue(forKey: Self.sessionPath(document.url)) {
+                editor.select(from: caret, to: caret)
+            }
             if let reveal = pendingReveal, reveal.id == id {
                 pendingReveal = nil
                 editor.select(from: CodePosition(line: reveal.line, column: reveal.column),
@@ -713,6 +751,10 @@ final class WorkspaceWindow {
             save(previous)
         }
         displayedID = id
+        markSessionDirty()
+        if let id, let document = documents[id] {
+            io.checkDisk([(id: id, document: document.saved)])
+        }
         editorPane.setNeedsLayout()
         editorArea.removeAllChildren()
         if let id, let document = documents[id] {
@@ -837,7 +879,7 @@ final class WorkspaceWindow {
     private func updateSettings(_ new: EditorSettings) {
         guard new != settings else { return }
         settings = new
-        UserDefaults.standard.set(new.encoded(), forKey: Self.settingsKey)
+        Preferences.set(new.encoded(), forKey: Self.settingsKey)
         for document in documents.values { apply(new, to: document.editor) }
         if let id = displayedID, let document = documents[id] { showStatus(for: document.saved) }
     }
@@ -886,6 +928,7 @@ final class WorkspaceWindow {
             verticalSplit.fraction = 1.0
         }
         problemsStripeButton.isActive = visible
+        markSessionDirty()
     }
 
     private func toggleSidebar() {
@@ -902,6 +945,128 @@ final class WorkspaceWindow {
             split.fraction = sidebarFraction
         }
         projectStripeButton.isActive = sidebarVisible
+        markSessionDirty()
+    }
+
+    // MARK: - Session
+
+    private static func sessionPath(_ url: URL) -> String {
+        WorkspacePaths.display(url).lowercased()
+    }
+
+    private func markSessionDirty() {
+        guard restoreRemaining == 0 else { return }
+        if sessionDirtySince == nil { sessionDirtySince = Date() }
+        root.requestAnimationTick()
+    }
+
+    private func saveSession() {
+        sessionDirtySince = nil
+        let files = tabs.tabs.compactMap { tab -> WorkspaceSession.OpenFile? in
+            guard let document = documents[tab.id] else { return nil }
+            return .init(path: WorkspacePaths.display(document.saved.url),
+                         line: document.editor.cursorLine, column: document.editor.cursorColumn)
+        }
+        let session = WorkspaceSession(
+            folder: folder.map(WorkspacePaths.display),
+            openFiles: files,
+            activeFile: displayedID.flatMap { documents[$0] }.map { WorkspacePaths.display($0.saved.url) },
+            sidebarVisible: sidebarVisible,
+            sidebarFraction: Double(sidebarVisible ? split.fraction : sidebarFraction),
+            bottomPanelVisible: bottomVisible,
+            bottomPanelFraction: Double(bottomVisible ? verticalSplit.fraction : bottomFraction))
+        Preferences.set(session.encoded(), forKey: Self.sessionKey)
+    }
+
+    /// Reopens the folder, tabs and layout of the previous launch.
+    func restoreSession() {
+        guard let saved = WorkspaceSession.load(from: UserDefaults.standard.data(forKey: Self.sessionKey))?.existingOnly() else {
+            return
+        }
+        if saved.sidebarVisible != sidebarVisible { toggleSidebar() }
+        sidebarFraction = CGFloat(saved.sidebarFraction)
+        if sidebarVisible { split.fraction = sidebarFraction }
+        bottomFraction = CGFloat(saved.bottomPanelFraction)
+        setBottomPanel(visible: saved.bottomPanelVisible)
+        if let folder = saved.folder {
+            io.list(URL(fileURLWithPath: folder), asRoot: true)
+        }
+        // Reads finish in order on the IO queue, so the folder arrives before the files.
+        restoreRemaining = saved.openFiles.count
+        restoreActive = saved.activeFile?.lowercased()
+        for file in saved.openFiles {
+            pendingCursor[file.path.lowercased()] = CodePosition(line: file.line, column: file.column)
+            io.openForRestore(URL(fileURLWithPath: file.path))
+        }
+        sessionDirtySince = nil
+        root.requestAnimationTick()
+    }
+
+    // MARK: - External changes
+
+    /// Compares every open document with its file (window activation).
+    private func checkOpenDocuments() {
+        io.checkDisk(documents.map { (id: $0.key, document: $0.value.saved) })
+        root.requestAnimationTick()
+    }
+
+    private func handleDiskChanges(_ changes: [(id: String, change: WorkspaceDocument.DiskChange)]) {
+        for (id, change) in changes {
+            guard let document = documents[id] else { continue }
+            let name = document.saved.url.lastPathComponent
+            switch change {
+            case .unchanged:
+                announcedDiskChange[id] = nil
+            case .modified(let updated):
+                if !document.isDirty {
+                    reload(id, from: updated)
+                    bottomPanel.recordLog("Reloaded \(name): changed on disk")
+                    continue
+                }
+                guard announcedDiskChange[id] != updated.text else { continue }
+                announcedDiskChange[id] = updated.text
+                notifications.post(
+                    kind: .warning, title: "\(name) changed on disk",
+                    message: "Another program modified this file while you have unsaved edits.",
+                    actions: [
+                        .init(title: "Reload from Disk") { [weak self] in self?.reload(id, from: updated) },
+                        .init(title: "Keep My Changes") { [weak self] in self?.keepLocalChanges(id, over: updated) }
+                    ])
+            case .deleted:
+                guard announcedDiskChange[id] != "deleted" else { continue }
+                announcedDiskChange[id] = "deleted"
+                notifications.post(
+                    kind: .warning, title: "\(name) was deleted",
+                    message: "The file no longer exists on disk. Its text stays open until you close the tab.",
+                    actions: [.init(title: "Dismiss") {}])
+            case .unreadable(let reason):
+                guard announcedDiskChange[id] != "unreadable" else { continue }
+                announcedDiskChange[id] = "unreadable"
+                notifications.post(kind: .error, title: "\(name) changed on disk", message: reason,
+                                   actions: [.init(title: "Dismiss") {}])
+            }
+        }
+    }
+
+    /// Replaces the editor text with the disk version, keeping the caret where it was.
+    private func reload(_ id: String, from updated: WorkspaceDocument) {
+        guard let document = documents[id] else { return }
+        let caret = CodePosition(line: document.editor.cursorLine, column: document.editor.cursorColumn)
+        document.editor.text = updated.text
+        documents[id]?.saved = updated
+        documents[id]?.text = updated.text
+        announcedDiskChange[id] = nil
+        let line = min(caret.line, document.editor.lines.count - 1)
+        let column = min(caret.column, document.editor.lines[line].count)
+        document.editor.select(from: CodePosition(line: line, column: column), to: CodePosition(line: line, column: column))
+        updateTab(id)
+        if id == displayedID { showStatus(for: updated) }
+    }
+
+    /// Keeps the editor text and treats the disk version as the new base, so the next save overwrites it.
+    private func keepLocalChanges(_ id: String, over updated: WorkspaceDocument) {
+        documents[id]?.saved = updated
+        updateTab(id)
     }
 
     private func setAppearance(_ new: Appearance) {
@@ -932,7 +1097,7 @@ final class WorkspaceWindow {
     private func addRecent(_ path: String) {
         var recent = recentWorkspaces.filter { $0.caseInsensitiveCompare(path) != .orderedSame }
         recent.insert(path, at: 0)
-        UserDefaults.standard.set(Array(recent.prefix(6)), forKey: Self.recentKey)
+        Preferences.set(Array(recent.prefix(6)), forKey: Self.recentKey)
     }
 }
 

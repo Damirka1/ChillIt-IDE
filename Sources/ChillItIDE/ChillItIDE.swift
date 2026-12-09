@@ -34,6 +34,8 @@ struct ChillItIDE {
                 // `-key value` pairs are UserDefaults overrides, not paths.
                 if let path = CommandLine.arguments.dropFirst().first, !path.hasPrefix("-") {
                     workspace.open(path: path)
+                } else {
+                    workspace.restoreSession()
                 }
                 return workspace.root
             },
