@@ -13,7 +13,7 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 - Smart typing: brackets and quotes close themselves (and typing the closer steps over it), Enter after `{`, `(`, `[` or Python's `:` indents the next line, Tab/Shift+Tab indent and outdent the selected lines, Backspace removes a whole indent level and Home goes to the first non-blank character. Each can be turned off in Settings → Editor.
 - Line commands on the caret's line or every selected line: Comment with Line Comment (`Ctrl+/`, in any language with line comments, also shell, YAML, SQL and similar files), Duplicate (`Ctrl+D`), Delete (`Ctrl+Backspace`) and Move Up/Down (`Alt+Shift+Up/Down`). Each is one undo step.
 - UTF-8 with or without BOM, LF/CRLF preservation, background reads and saves, and external-change conflict detection.
-- Settings window with categories: appearance, editor, files (autosave, clean-ups on save, excluded folders), terminal, run and debug, per-language servers, SDKs and the keymap. The open session is restored on the next launch.
+- Settings window with categories: appearance, view (context-aware visibility for NuGet/Git panels and tool window button switches), editor, files (autosave, clean-ups on save, excluded folders), terminal, run and debug, per-language servers, SDKs and the keymap. The open session is restored on the next launch.
 - New Project wizard with eight templates: Swift Package, Python, C# Console (.NET), C++ (CMake), Kotlin (Gradle), Java (Gradle), a macOS SwiftUI app in an Xcode project (macOS only), and an empty project.
 - Language servers restart with the new SDKs when Settings closes; the menu also has **Restart Language Servers**.
 
@@ -29,14 +29,14 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 - Parameter Info: the signature of the call being typed appears after `(` or `,` with the current parameter highlighted; `Ctrl+P` shows it on demand.
 
 **Run and debug**
-- Run configurations are detected automatically for Swift packages, Python scripts, .NET, CMake, Gradle, and Xcode projects.
+- Run configurations are detected automatically for Swift packages, Python scripts, .NET, CMake, Gradle, and Xcode projects, and you can add, edit, and delete custom project configurations (command, arguments, working directory, environment variables) stored in `.chillit/run-configurations.json`.
 - Debugging uses DAP with ordinary and conditional breakpoints, a call stack, variables, and a debug console.
 
 **Tool windows**
 - Integrated terminal (POSIX PTY on macOS, ConPTY on Windows).
-- Git: commit panel, Git Log with a branch graph, branch and text filters, commit details, and a visual diff viewer.
+- Git: commit panel (with Commit & Push), Fetch / Pull (fast-forward with merge/rebase fallback) / Push (auto `-u` on first push), ahead/behind counters on the branch widget, Git Log with a branch graph, branch and text filters, commit details, and a visual diff viewer.
 - Test Runner for `swift test`, `pytest`, `dotnet test`, Gradle `test`, and `ctest`, with a tree of suites and tests, durations, failure output, jump to the failing line, and rerun of all or failed tests.
-- NuGet: search, install, update, remove, and restore packages, including central package management through `Directory.Packages.props`.
+- NuGet (shown automatically in C# / F# `.NET` projects, configurable in Settings → View): search, install, update, remove, and restore packages, including central package management through `Directory.Packages.props`.
 - Monitoring: live CPU, memory, and thread metrics of the running or debugged process.
 
 ## Language support
@@ -98,13 +98,21 @@ On macOS the shortcuts use `Cmd` instead of `Ctrl`.
 
 ### macOS app
 
-The following script builds `dist/ChillIt.app` for Apple Silicon with the bundled tools and an icon, and signs it ad hoc. With `--dmg` it also creates a disk image. To sign for distribution, set `CODESIGN_IDENTITY` to a Developer ID identity. To notarize the image, also set `NOTARY_PROFILE` to a `notarytool` keychain profile.
+The following script builds `dist/ChillIt.app` for Apple Silicon with the bundled tools and an icon, and signs it ad hoc. With `--dmg` it also creates a styled disk image with a background, Applications shortcut, and volume icon. To sign for distribution, set `CODESIGN_IDENTITY` to a Developer ID identity. To notarize the image, also set `NOTARY_PROFILE` to a `notarytool` keychain profile.
 
 ```bash
 Scripts/package-macos.sh --dmg
 ```
 
 ChillIt renders with Metal on macOS. It needs an AlloyUI `dev` checkout that includes [commit ef6391f](https://github.com/Damirka1/AlloyUI/commit/ef6391f), which keeps MoltenVK out of macOS builds.
+
+### Windows package
+
+On Windows (with Visual Studio 2022 Build Tools, Windows SDK, and Vulkan SDK), the script below builds a release `ChillItIDE.exe` with the embedded `.ico` and version info, bundles `Assets` and `ChillItTools`, creates a portable `.zip`, and builds an Inno Setup installer if `ISCC.exe` is installed:
+
+```powershell
+.\Scripts\package-windows.ps1 -Version 0.1.0
+```
 
 ## Roadmap
 

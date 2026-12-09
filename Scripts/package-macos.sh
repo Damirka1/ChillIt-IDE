@@ -151,13 +151,115 @@ echo "    $(du -sh "$APP" | cut -f1) $APP"
 if [ "$MAKE_DMG" = 1 ]; then
     step "Creating disk image"
     DMG="$DIST/ChillIt-$VERSION-arm64.dmg"
+    RW_DMG="$DIST/ChillIt-$VERSION-arm64-rw.dmg"
     STAGE="$DIST/dmg"
-    rm -rf "$STAGE" "$DMG"
-    mkdir -p "$STAGE"
+    VOLNAME="ChillIt IDE"
+    rm -rf "$STAGE" "$DMG" "$RW_DMG"
+    mkdir -p "$STAGE/.background"
     ditto "$APP" "$STAGE/ChillIt.app"
     ln -s /Applications "$STAGE/Applications"
-    hdiutil create -quiet -volname "ChillIt IDE" -srcfolder "$STAGE" -format UDZO "$DMG"
+
+    # Generate a clean 660x400 background image using CoreGraphics (no external deps).
+    BG_PNG="$STAGE/.background/background.png"
+    BG_SRC="$DIST/make-dmg-bg.swift"
+    BG_BIN="$DIST/make-dmg-bg"
+    cat > "$BG_SRC" <<'SWIFT'
+import AppKit
+import Foundation
+
+let outPath = CommandLine.arguments[1]
+let width = 660, height = 400
+let rep = NSBitmapImageRep(
+    bitmapDataPlanes: nil, pixelsWide: width * 2, pixelsHigh: height * 2,
+    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+)!
+rep.size = NSSize(width: width, height: height)
+NSGraphicsContext.saveGraphicsState()
+NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+let ctx = NSGraphicsContext.current!.cgContext
+
+// Subtle light gradient matching ChillIt light chrome.
+let colors = [
+    NSColor(calibratedRed: 0.965, green: 0.972, blue: 0.985, alpha: 1).cgColor,
+    NSColor(calibratedRed: 0.915, green: 0.928, blue: 0.955, alpha: 1).cgColor
+] as CFArray
+let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1])!
+ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: CGFloat(height)), end: CGPoint(x: 0, y: 0), options: [])
+
+// Arrow between ChillIt.app (x=175) and Applications (x=485) at y=205.
+ctx.setStrokeColor(NSColor(calibratedRed: 0.21, green: 0.45, blue: 0.94, alpha: 0.72).cgColor)
+ctx.setLineWidth(3.0)
+ctx.setLineCap(.round)
+ctx.setLineJoin(.round)
+let cy: CGFloat = 205
+ctx.move(to: CGPoint(x: 288, y: cy))
+ctx.addLine(to: CGPoint(x: 372, y: cy))
+ctx.move(to: CGPoint(x: 358, y: cy + 12))
+ctx.addLine(to: CGPoint(x: 372, y: cy))
+ctx.addLine(to: CGPoint(x: 358, y: cy - 12))
+ctx.strokePath()
+
+// Caption at the bottom.
+let caption = "Drag ChillIt IDE to Applications" as NSString
+let attrs: [NSAttributedString.Key: Any] = [
+    .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+    .foregroundColor: NSColor(calibratedRed: 0.35, green: 0.38, blue: 0.45, alpha: 1)
+]
+let size = caption.size(withAttributes: attrs)
+caption.draw(at: NSPoint(x: (CGFloat(width) - size.width) / 2, y: 42), withAttributes: attrs)
+
+NSGraphicsContext.restoreGraphicsState()
+let data = rep.representation(using: .png, properties: [:])!
+try data.write(to: URL(fileURLWithPath: outPath))
+SWIFT
+    swiftc -framework AppKit "$BG_SRC" -o "$BG_BIN"
+    "$BG_BIN" "$BG_PNG"
+    rm -f "$BG_SRC" "$BG_BIN"
+
+    if [ -f "$CONTENTS/Resources/AppIcon.icns" ]; then
+        cp "$CONTENTS/Resources/AppIcon.icns" "$STAGE/.VolumeIcon.icns"
+    fi
+
+    # Build a writable DMG first so Finder can write .DS_Store layout and volume icon flags.
+    hdiutil create -quiet -volname "$VOLNAME" -srcfolder "$STAGE" -fs HFS+ -format UDRW "$RW_DMG"
     rm -rf "$STAGE"
+
+    MOUNT_DIR="$(hdiutil attach -readwrite -noverify -noautoopen "$RW_DMG" | awk '/\/Volumes\// {print substr($0, index($0, "/Volumes/"))}' | head -n 1)"
+    if [ -n "$MOUNT_DIR" ]; then
+        if [ -f "$MOUNT_DIR/.VolumeIcon.icns" ] && command -v SetFile >/dev/null 2>&1; then
+            SetFile -a C "$MOUNT_DIR" || true
+            SetFile -a V "$MOUNT_DIR/.VolumeIcon.icns" || true
+        fi
+        # Configure Finder window layout (skipped gracefully on headless CI without WindowServer).
+        osascript <<APPLESCRIPT 2>/dev/null || true
+tell application "Finder"
+    tell disk "$VOLNAME"
+        open
+        set current view of container window to icon view
+        set toolbar visible of container window to false
+        set statusbar visible of container window to false
+        set the bounds of container window to {180, 140, 840, 540}
+        set viewOptions to the icon view options of container window
+        set arrangement of viewOptions to not arranged
+        set icon size of viewOptions to 112
+        set background picture of viewOptions to file ".background:background.png"
+        set position of item "ChillIt.app" of container window to {175, 195}
+        set position of item "Applications" of container window to {485, 195}
+        close
+        open
+        update without registering applications
+        delay 1
+        close
+    end tell
+end tell
+APPLESCRIPT
+        sync
+        hdiutil detach -quiet "$MOUNT_DIR" || hdiutil detach -force -quiet "$MOUNT_DIR"
+    fi
+
+    hdiutil convert -quiet "$RW_DMG" -format UDZO -imagekey zlib-level=9 -o "$DMG"
+    rm -f "$RW_DMG"
     if [ "$IDENTITY" != "-" ]; then
         codesign --force --sign "$IDENTITY" --timestamp "$DMG"
         if [ -n "${NOTARY_PROFILE:-}" ]; then

@@ -1,0 +1,126 @@
+<#
+.SYNOPSIS
+    Builds ChillIt IDE (Windows x64, release), embeds the Windows .ico and version info,
+    bundles language servers/debuggers, and produces a portable .zip and Inno Setup installer.
+
+.EXAMPLE
+    .\Scripts\package-windows.ps1
+    .\Scripts\package-windows.ps1 -Version 0.1.0 -SkipTools
+#>
+[CmdletBinding()]
+param(
+    [string]$Version = $(if ($env:VERSION) { $env:VERSION } else { "0.1.0" }),
+    [switch]$SkipTools,
+    [switch]$SkipInstaller
+)
+
+$ErrorActionPreference = "Stop"
+
+function Step($Message) {
+    Write-Host ""
+    Write-Host "==> $Message" -ForegroundColor Cyan
+}
+
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$Dist = Join-Path $Root "dist"
+$Stage = Join-Path $Dist "ChillIt-windows-x64"
+$RcFile = Join-Path $Root "Scripts\windows\ChillIt.rc"
+$ResFile = Join-Path $Dist "ChillIt.res"
+$IssFile = Join-Path $Root "Scripts\windows\ChillIt.iss"
+
+New-Item -ItemType Directory -Force -Path $Dist | Out-Null
+
+# Compile .rc -> .res to embed ChillIt.ico and VERSIONINFO into ChillItIDE.exe.
+$LinkerFlags = @()
+$RcExe = Get-Command rc.exe -ErrorAction SilentlyContinue
+if (-not $RcExe) {
+    $KitsBin = "C:\Program Files (x86)\Windows Kits\10\bin"
+    if (Test-Path $KitsBin) {
+        $Found = Get-ChildItem -Path $KitsBin -Filter rc.exe -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*\x64\rc.exe" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+        if ($Found) { $RcExe = $Found }
+    }
+}
+
+if ($RcExe -and (Test-Path $RcFile)) {
+    Step "Compiling Windows icon & version resource ($Version)"
+    $Parts = ($Version -split '[^0-9]+' | Where-Object { $_ -ne "" })
+    while ($Parts.Count -lt 4) { $Parts += "0" }
+    $VersionCsv = ($Parts[0..3] -join ",")
+    & $RcExe.Source /nologo /d "CHILLIT_VERSION_CSV=$VersionCsv" /d "CHILLIT_VERSION_STR=`"$Version`"" /fo $ResFile $RcFile
+    if ($LASTEXITCODE -ne 0) { throw "rc.exe failed with exit code $LASTEXITCODE" }
+    $LinkerFlags = @("-Xlinker", $ResFile)
+} else {
+    Write-Warning "rc.exe not found; ChillItIDE.exe will be built without embedded .rc icon resource."
+}
+
+Step "Building ChillItIDE (release, windows-x64)"
+Push-Location $Root
+try {
+    & swift build -c release --product ChillItIDE @LinkerFlags
+    if ($LASTEXITCODE -ne 0) { throw "swift build failed with exit code $LASTEXITCODE" }
+    $BinPath = (& swift build -c release --show-bin-path).Trim()
+} finally {
+    Pop-Location
+}
+
+Step "Assembling $Stage"
+if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
+New-Item -ItemType Directory -Force -Path $Stage | Out-Null
+
+Copy-Item (Join-Path $BinPath "ChillItIDE.exe") -Destination $Stage
+Get-ChildItem -Path $BinPath -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
+    Copy-Item $_.FullName -Destination $Stage
+}
+Get-ChildItem -Path $BinPath -Directory -Filter "*.resources" -ErrorAction SilentlyContinue | ForEach-Object {
+    Copy-Item $_.FullName -Destination (Join-Path $Stage $_.Name) -Recurse
+}
+Copy-Item (Join-Path $Root "Assets") -Destination (Join-Path $Stage "Assets") -Recurse
+
+if (-not $SkipTools) {
+    Step "Adding bundled tools (windows-x64)"
+    $ToolsTarget = Join-Path $Stage "ChillItTools"
+    $CachedTools = Join-Path $Root "Tools\windows-x64"
+    if (Test-Path (Join-Path $CachedTools "tools.json")) {
+        Copy-Item $CachedTools -Destination $ToolsTarget -Recurse
+    } else {
+        & swift (Join-Path $Root "Scripts\fetch-tools.swift") --output $ToolsTarget
+        if ($LASTEXITCODE -ne 0) { throw "fetch-tools.swift failed with exit code $LASTEXITCODE" }
+    }
+    Get-ChildItem -Path $ToolsTarget -Directory -Filter ".extract-*" -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force
+}
+
+Step "Creating portable ZIP"
+$ZipPath = Join-Path $Dist "ChillIt-$Version-windows-x64.zip"
+if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
+Compress-Archive -Path (Join-Path $Stage "*") -DestinationPath $ZipPath -CompressionLevel Optimal
+Write-Host "    $ZipPath"
+
+if (-not $SkipInstaller) {
+    $Iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if (-not $Iscc) {
+        $Candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+        )
+        foreach ($c in $Candidates) {
+            if (Test-Path $c) { $Iscc = Get-Item $c; break }
+        }
+    }
+    if ($Iscc) {
+        Step "Building Inno Setup installer"
+        & $Iscc.FullName `
+            "/DMyAppVersion=$Version" `
+            "/DMySourceDir=$Stage" `
+            "/DMyOutputDir=$Dist" `
+            "/DMyIconFile=$(Join-Path $Root 'Assets\AppIcon\windows\ChillIt.ico')" `
+            $IssFile
+        if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
+        Write-Host "    $(Join-Path $Dist "ChillIt-$Version-windows-x64-setup.exe")"
+    } else {
+        Write-Warning "Inno Setup (ISCC.exe) not found; skipped installer build. Portable ZIP is ready."
+    }
+}

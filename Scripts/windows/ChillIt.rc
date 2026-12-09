@@ -1,0 +1,38 @@
+#include <winver.h>
+
+IDI_ICON1 ICON "../../Assets/AppIcon/windows/ChillIt.ico"
+
+#ifndef CHILLIT_VERSION_CSV
+#define CHILLIT_VERSION_CSV 0,1,0,0
+#endif
+#ifndef CHILLIT_VERSION_STR
+#define CHILLIT_VERSION_STR "0.1.0"
+#endif
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     CHILLIT_VERSION_CSV
+PRODUCTVERSION  CHILLIT_VERSION_CSV
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0x0L
+FILEOS          VOS__WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "ChillIt"
+            VALUE "FileDescription",  "ChillIt IDE"
+            VALUE "FileVersion",      CHILLIT_VERSION_STR
+            VALUE "InternalName",     "ChillItIDE"
+            VALUE "OriginalFilename", "ChillItIDE.exe"
+            VALUE "ProductName",      "ChillIt IDE"
+            VALUE "ProductVersion",   CHILLIT_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

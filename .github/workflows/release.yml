@@ -1,0 +1,127 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 0.1.0)"
+        required: true
+        default: "0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  macos-arm64:
+    name: Build macOS (arm64)
+    runs-on: macos-26
+    steps:
+      - name: Checkout ChillIt IDE
+        uses: actions/checkout@v4
+        with:
+          path: ChillIt-IDE
+
+      - name: Checkout AlloyUI (dev)
+        uses: actions/checkout@v4
+        with:
+          repository: Damirka1/AlloyUI
+          ref: dev
+          path: AlloyUI
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run unit tests
+        working-directory: ChillIt-IDE
+        run: swift test
+
+      - name: Package macOS .app and .dmg
+        working-directory: ChillIt-IDE
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: Scripts/package-macos.sh --dmg
+
+      - name: Upload macOS DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: chillit-macos-arm64
+          path: ChillIt-IDE/dist/ChillIt-*.dmg
+
+  windows-x64:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout ChillIt IDE
+        uses: actions/checkout@v4
+        with:
+          path: ChillIt-IDE
+
+      - name: Checkout AlloyUI (dev)
+        uses: actions/checkout@v4
+        with:
+          repository: Damirka1/AlloyUI
+          ref: dev
+          path: AlloyUI
+
+      - name: Setup Swift
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.3"
+
+      - name: Install Vulkan SDK
+        uses: humbletim/install-vulkan-sdk@v1.2.1
+        with:
+          version: "1.4.304.0"
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            "version=${{ inputs.version }}" >> $env:GITHUB_OUTPUT
+          } else {
+            "version=${{ github.ref_name }}".TrimStart("v") >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Package Windows ZIP and Installer
+        working-directory: ChillIt-IDE
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: .\Scripts\package-windows.ps1 -Version $env:VERSION
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: chillit-windows-x64
+          path: |
+            ChillIt-IDE/dist/ChillIt-*-windows-x64.zip
+            ChillIt-IDE/dist/ChillIt-*-windows-x64-setup.exe
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos-arm64, windows-x64]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Attach artifacts to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
