@@ -39,9 +39,12 @@ struct RunConfigurationTests {
     }
 
     @Test(.enabled(if: ProcessRunner.locate("swift") != nil))
-    func readsExecutableProductsOfThisPackage() {
-        // The test runs inside the ChillIt IDE package, whose executable is ChillItIDE.
-        let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        #expect(RunConfigurations.swiftExecutables(in: packageRoot).contains("ChillItIDE"))
+    func readsExecutableProductsOfASwiftPackage() throws {
+        // Use a temporary package so running under `swift test` does not contend on this repo's .build lock.
+        let parent = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("run-swift-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let packageRoot = try ProjectTemplate.swiftPackage.create(name: "SampleApp", in: parent)
+        #expect(RunConfigurations.swiftExecutables(in: packageRoot).contains("SampleApp"))
     }
 }

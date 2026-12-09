@@ -5,7 +5,12 @@ import Testing
 
 struct DebugSessionTests {
     private static var hasDebugpy: Bool {
-        guard let output = try? ProcessRunner.run("python", ["-c", "import debugpy"]) else { return false }
+        #if os(Windows)
+        let python = ProcessRunner.locate("python") != nil ? "python" : "py"
+        #else
+        let python = ProcessRunner.locate("python3") != nil ? "python3" : "python"
+        #endif
+        guard let output = try? ProcessRunner.run(python, ["-c", "import debugpy"]) else { return false }
         return output.succeeded
     }
 

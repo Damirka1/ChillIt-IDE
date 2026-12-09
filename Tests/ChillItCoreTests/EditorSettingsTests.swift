@@ -48,3 +48,81 @@ struct EditorSettingsWrapTests {
         #expect(EditorSettings.load(from: settings.encoded()).wrapLines)
     }
 }
+
+struct EditorSettingsCategoriesTests {
+    @Test
+    func olderStoresKeepDefaultsForNewSettings() {
+        let old = Data(#"{"fontSize":15,"tabWidth":2,"rightMargin":null,"showIndentGuides":false,"autoSave":"onSwitch"}"#.utf8)
+        let settings = EditorSettings.load(from: old)
+        #expect(settings.fontSize == 15 && settings.rightMargin == nil && settings.autoSave == .onSwitch)
+        #expect(settings.showLineNumbers && settings.saveBeforeRun && settings.terminalFontSize == 13)
+        #expect(settings.excludedFolders == EditorSettings.defaultExcludedFolders)
+    }
+
+    @Test
+    func roundTripsEveryField() {
+        var settings = EditorSettings()
+        settings.lineSpacing = .relaxed
+        settings.highlightCurrentLine = false
+        settings.autoSaveDelay = 5
+        settings.terminalShell = "/bin/bash"
+        settings.disabledLanguageServers = ["kotlin"]
+        settings.excludedFolders = ["dist"]
+        #expect(EditorSettings.load(from: settings.encoded()) == settings)
+    }
+
+    @Test
+    func normalizesUnsupportedValues() {
+        var settings = EditorSettings()
+        settings.autoSaveDelay = 3
+        settings.terminalFontSize = 99
+        settings.excludedFolders = [" dist ", "", "a/b", "dist"]
+        settings.disabledLanguageServers = ["cobol", "python", "python"]
+        settings.normalize()
+        #expect(settings.autoSaveDelay == 1)
+        #expect(settings.terminalFontSize == EditorSettings.terminalFontSizes.upperBound)
+        #expect(settings.excludedFolders == ["dist"])
+        #expect(settings.disabledLanguageServers == ["python"])
+    }
+
+    @Test
+    func cAndCppShareTheirServerSwitch() {
+        var settings = EditorSettings()
+        settings.disabledLanguageServers = ["cpp"]
+        #expect(!settings.languageServerEnabled("c") && !settings.languageServerEnabled("cpp"))
+        #expect(settings.languageServerEnabled("swift"))
+    }
+
+    @Test
+    func lineSpacingScalesWithFontSize() {
+        var settings = EditorSettings(fontSize: 20)
+        settings.lineSpacing = .compact
+        #expect(settings.lineHeight == 29)
+    }
+
+    @Test
+    func saveCleanUpsKeepLineEndings() {
+        var settings = EditorSettings()
+        #expect(settings.preparedForSave("a  \n") == "a  \n")
+        settings.trimTrailingWhitespace = true
+        settings.ensureFinalNewline = true
+        #expect(settings.preparedForSave("a \t\nb  ") == "a\nb\n")
+        #expect(settings.preparedForSave("a \r\nb") == "a\r\nb\r\n")
+        #expect(settings.preparedForSave("") == "")
+    }
+}
+
+struct WorkspaceIndexExclusionTests {
+    @Test
+    func skipsConfiguredFolders() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("chillit-exclude-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for folder in ["src", "dist", "build"] {
+            let dir = root.appendingPathComponent(folder)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: dir.appendingPathComponent("f.txt"))
+        }
+        let paths = Set(WorkspaceFileIndex.build(root: root, excluding: ["dist"]).entries.map(\.relativePath))
+        #expect(paths == ["src/f.txt", "build/f.txt"])
+    }
+}

@@ -1,5 +1,8 @@
 import AlloyApp
 import Foundation
+#if os(macOS)
+import Metal
+#endif
 
 @main
 struct ChillItIDE {
@@ -48,7 +51,7 @@ struct ChillItIDE {
                     if idleFrames >= 8 {
                         captured = true
                         let scale: CGFloat? = captureScale > 0 ? CGFloat(captureScale) : nil
-                        if let shot = ctx.captureOffscreenBGRA(scaleOverride: scale) {
+                        if let shot = Self.visualCapture(ctx, scaleOverride: scale) {
                             writeBMP(width: shot.width, height: shot.height, bgra: shot.bytes, to: capturePath)
                         }
                         ctx.requestQuit()
@@ -59,6 +62,40 @@ struct ChillItIDE {
         // Close shells, running programs, language servers and the debugger with the window.
         window?.shutdown()
         if result != 0 { exit(result) }
+    }
+
+    private static func visualCapture(_ context: AlloyAppContext, scaleOverride: CGFloat?) -> (width: Int, height: Int, bytes: [UInt8])? {
+        #if os(macOS)
+        let renderer = context.renderer
+        let session = context.session
+        let scale = scaleOverride ?? context.contentScale
+        let width = Int((context.viewportSize.width * scale).rounded())
+        let height = Int((context.viewportSize.height * scale).rounded())
+        let descriptor = GfxTextureDescriptor(pixelFormat: renderer.drawablePixelFormat, width: width, height: height,
+                                              usage: [.renderTarget, .shaderRead], storageMode: .shared)
+        guard width > 0, height > 0, let texture = session.device.makeTexture(descriptor: descriptor) as? MetalTexture else {
+            return nil
+        }
+        let previous = renderer.contentScale
+        renderer.contentScale = scale
+        defer { renderer.contentScale = previous }
+        session.queue.waitUntilIdle()
+        session.queue.beginFrame()
+        guard let command = session.queue.makeCommandBuffer() else { return nil }
+        renderer.draw(into: command, colorTexture: texture, frameSlot: session.queue.currentFrameSlot, loadAction: .clear)
+        command.commit()
+        session.queue.waitUntilIdle()
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            if let address = buffer.baseAddress {
+                texture.mtlTexture.getBytes(address, bytesPerRow: width * 4,
+                                            from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+            }
+        }
+        return (width, height, bytes)
+        #else
+        return context.captureOffscreenBGRA(scaleOverride: scaleOverride)
+        #endif
     }
 
     private static func loadFontData(named name: String) -> Data? {

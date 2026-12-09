@@ -22,7 +22,9 @@ public enum ProcessRunner {
     }
 
     /// Finds `name` on PATH (adding `.exe`/`.cmd`/`.bat` on Windows).
-    public static func locate(_ name: String, environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
+    /// Looks `name` up in the configured SDKs first, then on PATH (including the SDK folders).
+    public static func locate(_ name: String, environment: [String: String] = Toolchain.environment()) -> URL? {
+        if let configured = Toolchain.override(for: name) { return configured }
         let pathValue = environment["PATH"] ?? environment["Path"] ?? ""
         #if os(Windows)
         let separator: Character = ";"

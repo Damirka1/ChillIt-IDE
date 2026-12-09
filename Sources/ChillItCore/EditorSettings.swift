@@ -1,7 +1,7 @@
 import Foundation
 
-/// User preferences for the editor, persisted as JSON. Values are clamped on
-/// load so a hand-edited or older store cannot put the editor in a broken state.
+/// User preferences for the editor and tools, persisted as JSON. Values are clamped on
+/// load so a hand-edited or older store cannot put the IDE in a broken state.
 public struct EditorSettings: Codable, Equatable, Sendable {
     public enum AutoSave: String, Codable, CaseIterable, Sendable {
         /// Save only on Ctrl+S.
@@ -12,18 +12,61 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case afterDelay
     }
 
-    public static let fontSizes = 10...24
-    public static let tabWidths = [2, 4, 8]
-    public static let autoSaveDelay: TimeInterval = 1.0
+    public enum LineSpacing: String, Codable, CaseIterable, Sendable {
+        case compact, normal, relaxed
 
+        var factor: Double {
+            switch self {
+            case .compact: 1.45
+            case .normal: 1.7
+            case .relaxed: 2.0
+            }
+        }
+    }
+
+    /// Languages whose code intelligence can be turned off, by their LSP language id.
+    public static let languageServerIDs = ["swift", "cpp", "python", "csharp", "java", "kotlin"]
+    public static let fontSizes = 10...24
+    public static let terminalFontSizes = 10...20
+    public static let tabWidths = [2, 4, 8]
+    public static let autoSaveDelays: [TimeInterval] = [0.5, 1, 2, 5]
+    public static let defaultExcludedFolders = WorkspaceFileIndex.skippedFolders.sorted()
+
+    // Editor
     public var fontSize: Int
     public var tabWidth: Int
     /// Column of the right margin guide; nil hides it.
     public var rightMargin: Int?
     public var showIndentGuides: Bool
     /// Soft wrap long lines instead of scrolling sideways.
-    public var wrapLines: Bool = false
+    public var wrapLines = false
+    public var lineSpacing = LineSpacing.normal
+    public var showLineNumbers = true
+    public var highlightCurrentLine = true
+    /// Underline diagnostics in the editor; the Problems panel always lists them.
+    public var showInlineProblems = true
+
+    // Files
     public var autoSave: AutoSave
+    public var autoSaveDelay: TimeInterval = 1
+    public var trimTrailingWhitespace = false
+    public var ensureFinalNewline = false
+    /// Folder names skipped by the project index, Go to File and Find in Files.
+    public var excludedFolders: [String] = EditorSettings.defaultExcludedFolders
+
+    // Terminal
+    /// Shell command line; empty uses the system default.
+    public var terminalShell = ""
+    public var terminalFontSize = 13
+
+    // Run and debug
+    public var saveBeforeRun = true
+    public var clearRunConsole = true
+    public var showDebugPanelOnStart = true
+
+    // Languages
+    /// LSP language ids whose language server is not started.
+    public var disabledLanguageServers: [String] = []
 
     public init(fontSize: Int = 13, tabWidth: Int = 4, rightMargin: Int? = 120,
                 showIndentGuides: Bool = true, autoSave: AutoSave = .off) {
@@ -35,31 +78,66 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         normalize()
     }
 
-    /// Line height that keeps the editor's ~1.7 rhythm at any font size.
-    public var lineHeight: Int { Int((Double(fontSize) * 1.7).rounded()) }
+    /// Line height that keeps the chosen rhythm at any font size.
+    public var lineHeight: Int { Int((Double(fontSize) * lineSpacing.factor).rounded()) }
 
     public mutating func normalize() {
         fontSize = min(max(fontSize, Self.fontSizes.lowerBound), Self.fontSizes.upperBound)
+        terminalFontSize = min(max(terminalFontSize, Self.terminalFontSizes.lowerBound), Self.terminalFontSizes.upperBound)
         if !Self.tabWidths.contains(tabWidth) { tabWidth = 4 }
         if let margin = rightMargin, !(40...400).contains(margin) { rightMargin = 120 }
+        if !Self.autoSaveDelays.contains(autoSaveDelay) { autoSaveDelay = 1 }
+        var seen: Set<String> = []
+        excludedFolders = excludedFolders.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.contains("/") && !$0.contains("\\") && seen.insert($0).inserted }
+        disabledLanguageServers = Array(Set(disabledLanguageServers).intersection(Self.languageServerIDs)).sorted()
+        terminalShell = terminalShell.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public func languageServerEnabled(_ languageID: String) -> Bool {
+        // C and C++ share clangd.
+        let id = languageID == "c" ? "cpp" : languageID
+        return !disabledLanguageServers.contains(id)
     }
 
     // Missing keys fall back to defaults, so new settings never invalidate an old store.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        func value<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            ((try? c.decodeIfPresent(T.self, forKey: key)) ?? nil) ?? fallback
+        }
         let d = EditorSettings()
         self.init(
-            fontSize: try c.decodeIfPresent(Int.self, forKey: .fontSize) ?? d.fontSize,
-            tabWidth: try c.decodeIfPresent(Int.self, forKey: .tabWidth) ?? d.tabWidth,
-            rightMargin: c.contains(.rightMargin) ? try c.decodeIfPresent(Int.self, forKey: .rightMargin) : d.rightMargin,
-            showIndentGuides: try c.decodeIfPresent(Bool.self, forKey: .showIndentGuides) ?? d.showIndentGuides,
-            autoSave: (try? c.decodeIfPresent(AutoSave.self, forKey: .autoSave)) ?? d.autoSave
+            fontSize: value(.fontSize, d.fontSize),
+            tabWidth: value(.tabWidth, d.tabWidth),
+            rightMargin: c.contains(.rightMargin) ? ((try? c.decodeIfPresent(Int.self, forKey: .rightMargin)) ?? nil) : d.rightMargin,
+            showIndentGuides: value(.showIndentGuides, d.showIndentGuides),
+            autoSave: value(.autoSave, d.autoSave)
         )
-        wrapLines = (try? c.decodeIfPresent(Bool.self, forKey: .wrapLines)) ?? false
+        wrapLines = value(.wrapLines, d.wrapLines)
+        lineSpacing = value(.lineSpacing, d.lineSpacing)
+        showLineNumbers = value(.showLineNumbers, d.showLineNumbers)
+        highlightCurrentLine = value(.highlightCurrentLine, d.highlightCurrentLine)
+        showInlineProblems = value(.showInlineProblems, d.showInlineProblems)
+        autoSaveDelay = value(.autoSaveDelay, d.autoSaveDelay)
+        trimTrailingWhitespace = value(.trimTrailingWhitespace, d.trimTrailingWhitespace)
+        ensureFinalNewline = value(.ensureFinalNewline, d.ensureFinalNewline)
+        excludedFolders = value(.excludedFolders, d.excludedFolders)
+        terminalShell = value(.terminalShell, d.terminalShell)
+        terminalFontSize = value(.terminalFontSize, d.terminalFontSize)
+        saveBeforeRun = value(.saveBeforeRun, d.saveBeforeRun)
+        clearRunConsole = value(.clearRunConsole, d.clearRunConsole)
+        showDebugPanelOnStart = value(.showDebugPanelOnStart, d.showDebugPanelOnStart)
+        disabledLanguageServers = value(.disabledLanguageServers, d.disabledLanguageServers)
+        normalize()
     }
 
     private enum CodingKeys: String, CodingKey {
         case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave, wrapLines
+        case lineSpacing, showLineNumbers, highlightCurrentLine, showInlineProblems
+        case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, excludedFolders
+        case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart
+        case disabledLanguageServers
     }
 
     // A hidden right margin is stored as an explicit null: a missing key means "default".
@@ -71,6 +149,20 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(showIndentGuides, forKey: .showIndentGuides)
         try c.encode(autoSave, forKey: .autoSave)
         try c.encode(wrapLines, forKey: .wrapLines)
+        try c.encode(lineSpacing, forKey: .lineSpacing)
+        try c.encode(showLineNumbers, forKey: .showLineNumbers)
+        try c.encode(highlightCurrentLine, forKey: .highlightCurrentLine)
+        try c.encode(showInlineProblems, forKey: .showInlineProblems)
+        try c.encode(autoSaveDelay, forKey: .autoSaveDelay)
+        try c.encode(trimTrailingWhitespace, forKey: .trimTrailingWhitespace)
+        try c.encode(ensureFinalNewline, forKey: .ensureFinalNewline)
+        try c.encode(excludedFolders, forKey: .excludedFolders)
+        try c.encode(terminalShell, forKey: .terminalShell)
+        try c.encode(terminalFontSize, forKey: .terminalFontSize)
+        try c.encode(saveBeforeRun, forKey: .saveBeforeRun)
+        try c.encode(clearRunConsole, forKey: .clearRunConsole)
+        try c.encode(showDebugPanelOnStart, forKey: .showDebugPanelOnStart)
+        try c.encode(disabledLanguageServers, forKey: .disabledLanguageServers)
     }
 
     public static func load(from data: Data?) -> EditorSettings {
@@ -84,5 +176,25 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return (try? encoder.encode(self)) ?? Data()
+    }
+
+    /// Applies the save-time clean-ups to `text`, keeping its line endings.
+    public func preparedForSave(_ text: String) -> String {
+        guard trimTrailingWhitespace || ensureFinalNewline else { return text }
+        var result = text
+        if trimTrailingWhitespace {
+            // Work on scalars: "\r\n" is a single Character, so Character-based splitting misses it.
+            result = result.components(separatedBy: "\n").map { line -> String in
+                var scalars = Substring(line).unicodeScalars
+                let carriageReturn = scalars.last == "\r"
+                if carriageReturn { scalars = scalars.dropLast() }
+                while let last = scalars.last, last == " " || last == "\t" { scalars = scalars.dropLast() }
+                return String(scalars) + (carriageReturn ? "\r" : "")
+            }.joined(separator: "\n")
+        }
+        if ensureFinalNewline && !result.isEmpty && result.unicodeScalars.last != "\n" {
+            result += result.contains("\r\n") ? "\r\n" : "\n"
+        }
+        return result
     }
 }

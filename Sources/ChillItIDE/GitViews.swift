@@ -587,3 +587,454 @@ private final class CommitFileRow: Widget {
         return true
     }
 }
+
+final class GitLogPane: Widget {
+    var onCollapse: () -> Void = {}
+    var onHistory: (UUID, String?, String, Int) -> Void = { _, _, _, _ in }
+    var onFiles: (URL, UUID, GitCommit) -> Void = { _, _, _ in }
+    var onDiff: (URL, UUID, GitCommit, GitCommitFile?) -> Void = { _, _, _, _ in }
+
+    private let renderer: TextRenderer
+    private let title: Label
+    private let status: Label
+    private let search: TextField
+    private let refresh = IconButton(.refresh, side: 24, iconSize: 14, accessibility: "Refresh Git history") {}
+    private let collapse = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide Git history") {}
+    private let commitsList = VirtualListWidget(itemCount: 0, rowHeight: 44, rowSpacing: 0) { _ in Widget() }
+    private let filesList = VirtualListWidget(itemCount: 0, rowHeight: 28) { _ in Widget() }
+    private let headerDivider = Surface(.divider)
+    private let filesDivider = Surface(.divider)
+    private let previewDivider = Surface(.divider)
+    private let preview: CodeEditorWidget
+    private var branchPicker: Picker?
+    private var branches: [String] = []
+    private var branch: String?
+    private var query = ""
+    private var root: URL?
+    private var hasWorkspace = false
+    private var commits: [GitCommit] = []
+    private var graph = GitHistoryGraph(commits: [], continuesPastPage: false)
+    private var nextOffset: Int?
+    private var selectedCommit: GitCommit?
+    private var files: [GitCommitFile] = []
+    // Row 0 opens commit details and row 1 opens the full patch.
+    private var selectedFileRow = 0
+    private var filesLoaded = false
+    private var historyRequest: UUID?
+    private var detailsRequest: UUID?
+
+    init(renderer: TextRenderer) {
+        self.renderer = renderer
+        title = Label(renderer, "Git Log", size: 13)
+        status = Label(renderer, "Open a folder to view Git history", size: 12, role: .muted)
+        search = TextField(textRenderer: renderer, placeholder: "Search messages · Enter")
+        preview = CodeEditorWidget(textRenderer: renderer, text: "")
+        super.init()
+        clipsToBounds = true
+        search.fontSize = 12
+        search.isEnabled = false
+        refresh.isEnabled = false
+        preview.isEditable = false
+        preview.showIndentGuides = false
+        preview.rightMarginColumn = nil
+        preview.separatesGutter = false
+        preview.backgroundCornerRadius = 0
+        preview.gutterWidth = 38
+        preview.fontSize = 12
+        preview.lineHeight = 18
+        preview.wrapsLines = true
+        for widget in [title, status, search, refresh, collapse, commitsList, filesList, preview,
+                       headerDivider, filesDivider, previewDivider] as [Widget] {
+            addChild(widget)
+        }
+        refresh.onPress = { [weak self] in self?.reload() }
+        collapse.onPress = { [weak self] in self?.onCollapse() }
+        search.onSubmit = { [weak self] _ in self?.reload() }
+        updateBranches([], selected: nil)
+    }
+
+    func setWorkspaceAvailable(_ available: Bool) {
+        hasWorkspace = available
+        search.text = ""
+        search.isEnabled = false
+        refresh.isEnabled = available
+        historyRequest = nil
+        root = nil
+        nextOffset = nil
+        commits = []
+        rebuildGraph()
+        updateBranches([], selected: nil)
+        selectCommit(nil)
+        status.string = available ? "" : "Open a folder to view Git history"
+    }
+
+    func reload() {
+        guard hasWorkspace else { return }
+        query = search.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        nextOffset = nil
+        commits = []
+        rebuildGraph()
+        commitsList.contentOffset = .zero
+        selectCommit(nil)
+        requestHistory(offset: 0)
+    }
+
+    private func requestHistory(offset: Int) {
+        let id = UUID()
+        historyRequest = id
+        status.string = "Loading history…"
+        updateCommits()
+        onHistory(id, branch, query, offset)
+    }
+
+    func applyHistory(_ id: UUID, _ result: Result<WorkspaceIO.GitHistory?, any Error>) {
+        guard historyRequest == id else { return }
+        historyRequest = nil
+        switch result {
+        case .success(let history?):
+            root = history.root
+            search.isEnabled = true
+            updateBranches(history.branches, selected: history.branch)
+            if history.offset == 0 {
+                commits = history.page.commits
+                commitsList.contentOffset = .zero
+            } else {
+                let existing = Set(commits.map(\.hash))
+                commits += history.page.commits.filter { !existing.contains($0.hash) }
+            }
+            nextOffset = history.page.hasMore ? history.offset + history.page.commits.count : nil
+            rebuildGraph()
+            if history.offset == 0 { selectCommit(commits.first) }
+            status.string = commits.isEmpty ? (query.isEmpty ? "No commits yet" : "No matching commits") : ""
+        case .success(nil):
+            setWorkspaceAvailable(true)
+            status.string = "No Git repository found"
+        case .failure(let error):
+            status.string = error.localizedDescription
+        }
+        updateCommits()
+    }
+
+    private func rebuildGraph() {
+        graph = GitHistoryGraph(commits: commits, continuesPastPage: query.isEmpty && nextOffset != nil)
+    }
+
+    private func updateBranches(_ refs: [String], selected: String?) {
+        let selectedIndex = selected.flatMap { refs.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        branch = selected
+        guard refs != branches || branchPicker?.selectedIndex != selectedIndex else { return }
+        branches = refs
+        branchPicker?.removeFromParent()
+        let names = refs.map { ref in
+            if ref.hasPrefix("refs/heads/") { return String(ref.dropFirst("refs/heads/".count)) }
+            return String(ref.dropFirst("refs/remotes/".count)) + " (remote)"
+        }
+        let picker = Picker(textRenderer: renderer, label: "", items: ["All refs"] + names, selectedIndex: selectedIndex)
+        picker.accessibilityLabel = "Filter Git history by branch"
+        picker.isEnabled = !refs.isEmpty
+        picker.clipsToBounds = true
+        picker.onChange = { [weak self, weak picker] index in
+            guard let self, let picker, self.branchPicker === picker else { return }
+            self.branch = index == 0 ? nil : self.branches[index - 1]
+            self.reload()
+        }
+        branchPicker = picker
+        addChild(picker)
+        setNeedsLayout()
+    }
+
+    private func updateCommits() {
+        let canLoadMore = nextOffset != nil && historyRequest == nil
+        commitsList.reloadData(itemCount: commits.count + (canLoadMore ? 1 : 0)) { [weak self] index in
+            guard let self else { return Widget() }
+            if index == self.commits.count {
+                return GitLogRow(renderer: self.renderer, title: "Load older commits") { [weak self] in
+                    guard let self, let offset = self.nextOffset, self.historyRequest == nil else { return }
+                    self.requestHistory(offset: offset)
+                }
+            }
+            let commit = self.commits[index]
+            let subtitle = ([String(commit.hash.prefix(8)), commit.author] + commit.refs).joined(separator: " · ")
+            let graph = GitHistoryGraphRow(self.graph.rows[index], columnCount: self.graph.columnCount)
+            return GitLogRow(renderer: self.renderer, title: commit.subject, subtitle: subtitle,
+                             selected: commit.hash == self.selectedCommit?.hash, graph: graph) { [weak self] in
+                self?.selectCommit(commit)
+            }
+        }
+        setNeedsLayout()
+    }
+
+    private func selectCommit(_ commit: GitCommit?) {
+        selectedCommit = commit
+        detailsRequest = nil
+        files = []
+        filesLoaded = false
+        selectedFileRow = 0
+        filesList.contentOffset = .zero
+        updateCommits()
+        updateFiles()
+        guard let commit, let root else {
+            showPreview("")
+            return
+        }
+        showCommitDetails(commit, fileStatus: "Loading changed files…")
+        let id = UUID()
+        detailsRequest = id
+        onFiles(root, id, commit)
+    }
+
+    func applyFiles(_ id: UUID, _ result: Result<[GitCommitFile], any Error>) {
+        guard detailsRequest == id, let selectedCommit else { return }
+        detailsRequest = nil
+        switch result {
+        case .success(let files):
+            self.files = files
+            filesLoaded = true
+            showCommitDetails(selectedCommit)
+            updateFiles()
+        case .failure(let error):
+            showCommitDetails(selectedCommit, fileStatus: error.localizedDescription)
+        }
+    }
+
+    private func updateFiles() {
+        let rowCount = selectedCommit == nil ? 0 : 1 + (filesLoaded ? files.count + 1 : 0)
+        filesList.reloadData(itemCount: rowCount) { [weak self] index in
+            guard let self else { return Widget() }
+            let title: String
+            switch index {
+            case 0: title = "Commit Details"
+            case 1: title = "All Changes (\(self.files.count))"
+            default:
+                let file = self.files[index - 2]
+                let path = file.oldPath.map { $0 + " → " + file.path } ?? file.path
+                title = "\(file.status)  \(path)"
+            }
+            return GitLogRow(renderer: self.renderer, title: title, selected: self.selectedFileRow == index) { [weak self] in
+                self?.selectFileRow(index)
+            }
+        }
+        setNeedsLayout()
+    }
+
+    private func selectFileRow(_ index: Int) {
+        guard let commit = selectedCommit, let root else { return }
+        if index == 0 && selectedFileRow == 0 { return }
+        selectedFileRow = index
+        updateFiles()
+        if index == 0 {
+            detailsRequest = nil
+            showCommitDetails(commit)
+            return
+        }
+        let id = UUID()
+        detailsRequest = id
+        showPreview("Loading diff…")
+        onDiff(root, id, commit, index == 1 ? nil : files[index - 2])
+    }
+
+    func applyDiff(_ id: UUID, _ result: Result<String, any Error>) {
+        guard detailsRequest == id else { return }
+        detailsRequest = nil
+        switch result {
+        case .success(let diff):
+            showPreview(diff.isEmpty ? "No changes in this commit" : diff, isDiff: true)
+        case .failure(let error):
+            showPreview(error.localizedDescription)
+        }
+    }
+
+    private func showCommitDetails(_ commit: GitCommit, fileStatus: String? = nil) {
+        let date = commit.date.formatted(date: .abbreviated, time: .shortened)
+        var lines = [commit.hash, commit.author + " · " + date]
+        if !commit.refs.isEmpty { lines.append(commit.refs.joined(separator: ", ")) }
+        if let fileStatus { lines.append(fileStatus) }
+        else if files.isEmpty { lines.append("No changed files") }
+        showPreview(lines.joined(separator: "\n") + "\n\n" + commit.message)
+    }
+
+    private func showPreview(_ text: String, isDiff: Bool = false) {
+        preview.highlighter = isDiff ? DiffHighlighter.make() : { line, theme in
+            [TextSpan(line, color: ChillPalette.of(theme).text)]
+        }
+        preview.text = text.replacingOccurrences(of: "\r\n", with: "\n")
+        preview.select(from: CodePosition(line: 0, column: 0), to: CodePosition(line: 0, column: 0))
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func layoutSubviews() {
+        let width = bounds.width
+        let height = bounds.height
+        let header: CGFloat = 37
+        let commitsWidth = floor(width * 0.36)
+        let filesWidth = floor(width * 0.23)
+        let previewX = commitsWidth + filesWidth
+        let bodyHeight = max(0, height - header)
+        let statusHeight: CGFloat = status.string.isEmpty ? 0 : 24
+        let pickerWidth = min(180, floor(width * 0.27))
+        let searchX = 74 + pickerWidth
+        title.frame = CGRect(x: 10, y: 0, width: 60, height: header)
+        branchPicker?.frame = CGRect(x: 70, y: 4, width: pickerWidth, height: 28)
+        search.frame = CGRect(x: searchX, y: 4, width: min(300, max(0, width - searchX - 64)), height: 28)
+        refresh.frame = CGRect(x: width - 60, y: 6, width: 24, height: 24)
+        collapse.frame = CGRect(x: width - 32, y: 6, width: 24, height: 24)
+        headerDivider.frame = CGRect(x: 0, y: header - 1, width: width, height: 1)
+        status.frame = CGRect(x: 10, y: header, width: max(0, commitsWidth - 20), height: statusHeight)
+        commitsList.frame = CGRect(x: 0, y: header + statusHeight, width: commitsWidth, height: max(0, bodyHeight - statusHeight))
+        filesDivider.frame = CGRect(x: commitsWidth, y: header, width: 1, height: bodyHeight)
+        filesList.frame = CGRect(x: commitsWidth + 1, y: header, width: max(0, filesWidth - 1), height: bodyHeight)
+        previewDivider.frame = CGRect(x: previewX, y: header, width: 1, height: bodyHeight)
+        preview.frame = CGRect(x: previewX + 1, y: header, width: max(0, width - previewX - 1), height: bodyHeight)
+        for child in children { child.layout() }
+    }
+}
+
+private final class GitHistoryGraphRow: Widget {
+    private struct Segment {
+        let rect = RectangleWidget()
+        let lane: GitHistoryGraph.Lane
+        let fromColumn: Int
+        let fromY: CGFloat
+        let toY: CGFloat
+    }
+
+    private let node = RectangleWidget()
+    private let mergeCenter = RectangleWidget()
+    private let row: GitHistoryGraph.Row
+    private let columnCount: Int
+    private var segments: [Segment] = []
+
+    var preferredWidth: CGFloat { CGFloat(columnCount) * 12 + 8 }
+
+    init(_ row: GitHistoryGraph.Row, columnCount: Int) {
+        self.row = row
+        self.columnCount = columnCount
+        super.init()
+        isHitTestVisible = false
+
+        for lane in row.passing { addSegment(lane, from: 0, to: 1) }
+        if row.hasIncoming { addSegment(row.node, from: 0, to: 0.5) }
+        for (index, parent) in row.parents.enumerated() {
+            let lane = parent.lane
+            let elbowY = lane.column == row.node.column ? 0.5 : min(0.72, 0.56 + CGFloat(index) * 0.05)
+            if lane.column != row.node.column {
+                addSegment(row.node, from: 0.5, to: elbowY)
+                addSegment(lane, fromColumn: row.node.column, from: elbowY, to: elbowY)
+            }
+            if parent.continues {
+                addSegment(lane, from: elbowY, to: 1)
+            } else {
+                addSegment(lane, from: elbowY, to: elbowY + 0.08)
+                addSegment(lane, from: elbowY + 0.14, to: elbowY + 0.20)
+            }
+        }
+        addChild(node)
+        if row.parents.count > 1 { addChild(mergeCenter) }
+    }
+
+    private func addSegment(_ lane: GitHistoryGraph.Lane, fromColumn: Int? = nil, from: CGFloat, to: CGFloat) {
+        let segment = Segment(lane: lane, fromColumn: fromColumn ?? lane.column, fromY: from, toY: to)
+        segments.append(segment)
+        addChild(segment.rect)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        let colors = [palette.accent, palette.success, palette.danger, palette.warning, palette.textSecondary]
+        let spacing = bounds.width / CGFloat(max(1, columnCount))
+        let stroke = min(1.5, spacing * 0.24)
+
+        func x(_ column: Int) -> CGFloat { (CGFloat(column) + 0.5) * spacing }
+        for segment in segments {
+            let startX = x(segment.fromColumn)
+            let endX = x(segment.lane.column)
+            let startY = segment.fromY * bounds.height
+            let endY = segment.toY * bounds.height
+            segment.rect.color = colors[segment.lane.color % colors.count]
+            segment.rect.frame = CGRect(x: min(startX, endX) - stroke / 2, y: max(0, startY - stroke / 2),
+                                        width: abs(endX - startX) + stroke,
+                                        height: min(bounds.height, endY + stroke / 2) - max(0, startY - stroke / 2))
+        }
+        let diameter = min(9, spacing * 0.76)
+        node.frame = CGRect(x: x(row.node.column) - diameter / 2, y: (bounds.height - diameter) / 2,
+                            width: diameter, height: diameter)
+        node.cornerRadius = Float(diameter / 2)
+        node.color = colors[row.node.color % colors.count]
+        if row.parents.count > 1 {
+            mergeCenter.frame = node.frame.insetBy(dx: diameter * 0.28, dy: diameter * 0.28)
+            mergeCenter.cornerRadius = Float(mergeCenter.frame.width / 2)
+            mergeCenter.color = palette.island
+        }
+    }
+}
+
+private final class GitLogRow: Widget {
+    private let background = RectangleWidget()
+    private let title: Label
+    private let subtitle: Label?
+    private let graph: GitHistoryGraphRow?
+    private let selected: Bool
+    private let onPress: () -> Void
+    private var hovered = false { didSet { setNeedsLayout() } }
+
+    init(renderer: TextRenderer, title: String, subtitle: String? = nil, selected: Bool = false,
+         graph: GitHistoryGraphRow? = nil,
+         onPress: @escaping () -> Void) {
+        self.title = Label(renderer, title.isEmpty ? "(No subject)" : title, size: 12)
+        self.subtitle = subtitle.map { Label(renderer, $0, size: 11, role: .muted) }
+        self.selected = selected
+        self.graph = graph
+        self.onPress = onPress
+        super.init()
+        accessibilityLabel = [self.title.string, subtitle].compactMap { $0 }.joined(separator: ", ")
+        cursor = .pointingHand
+        clipsToBounds = true
+        let parts: [Widget?] = [background, graph, self.title, self.subtitle]
+        for widget in parts.compactMap({ $0 }) {
+            widget.isHitTestVisible = false
+            addChild(widget)
+        }
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        background.frame = bounds
+        background.color = selected ? palette.selectionActive : (hovered ? palette.hover : .zero)
+        let graphWidth = graph.map { min($0.preferredWidth, floor(bounds.width * 0.45)) } ?? 0
+        graph?.frame = CGRect(x: 0, y: 0, width: graphWidth, height: bounds.height)
+        graph?.layout()
+        let textX = graphWidth + (graph == nil ? 10 : 4)
+        let width = max(0, bounds.width - textX - 10)
+        title.frame = CGRect(x: textX, y: subtitle == nil ? 0 : 4, width: width,
+                             height: subtitle == nil ? bounds.height : 20)
+        title.layout()
+        subtitle?.frame = CGRect(x: textX, y: 23, width: width, height: 16)
+        subtitle?.layout()
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { true }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if bounds.contains(localPoint) { onPress() }
+        return true
+    }
+
+    override var isAccessibilityElement: Bool { true }
+    override func accessibilityActivate() -> Bool {
+        onPress()
+        return true
+    }
+}

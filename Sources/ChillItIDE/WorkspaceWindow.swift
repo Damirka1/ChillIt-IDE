@@ -6,6 +6,7 @@ import Foundation
 final class WorkspaceWindow {
     static let recentKey = "workspace.recent"
     static let settingsKey = "settings.editor"
+    static let sdkSettingsKey = "settings.sdks"
     static let sessionKey = "workspace.session"
 
     let root = OverlayHost()
@@ -30,6 +31,8 @@ final class WorkspaceWindow {
     private let runStripeButton: ToolStripeButton
     private let debugStripeButton: ToolStripeButton
     private let gitLogStripeButton: ToolStripeButton
+    private let testsStripeButton: ToolStripeButton
+    private let packagesStripeButton: ToolStripeButton
     private let problemsStripeButton: ToolStripeButton
     private let terminalStripeButton: ToolStripeButton
     private let notificationsStripeButton: ToolStripeButton
@@ -40,16 +43,27 @@ final class WorkspaceWindow {
     private var runConfigurations: [RunConfiguration] = []
     private var selectedRunName: String?
     private var swiftProducts: [String]?
+    private var xcodeConfigurations: [RunConfiguration] = []
     /// A run waiting for pending saves to finish.
     private var runAfterSaving: RunConfiguration?
+    private var debugAfterSaving: RunConfiguration?
+    private var preparingRun: (id: UUID, configuration: RunConfiguration)?
     private let debugPane: DebugPane
     private var debugController: DebugController!
     /// Breakpoints per lowercased display path.
     private var breakpointsByPath: [String: (url: URL, lines: [Int: SourceBreakpoint])] = [:]
     /// Where the debugger stopped: lowercased display path and line.
     private var executionLocation: (key: String, line: Int)?
-    private let gitLogPane: PlaceholderToolPane
+    private let gitLogPane: GitLogPane
+    private let testsPane: TestRunnerPane
+    private let packagesPane: NuGetPane
     private let rightPanel: RightToolPanel
+    private struct MonitorTarget: Equatable {
+        let pid: UInt32
+        let label: String
+    }
+    private var monitorTarget: MonitorTarget?
+    private var monitorRequest = UUID()
     private var bottomHost: BottomHost!
     private let sidebarTitle: Label
     private let browser: TreeViewWidget
@@ -91,6 +105,10 @@ final class WorkspaceWindow {
     private var announcedDiskChange: [String: String] = [:]
     private var dropdownOverlay: DropdownMenuOverlay?
     private var settingsOverlay: SettingsOverlay?
+    /// Last Settings category, so reopening returns to it.
+    private var settingsCategory = 0
+    private var keymap: [SettingsOverlay.Shortcut] = []
+    private var languageServersNeedRestart = false
     private var settings = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey))
     /// Documents edited since their last save, with the time of the last edit (auto save after delay).
     private var pendingAutoSave: [String: Date] = [:]
@@ -116,12 +134,14 @@ final class WorkspaceWindow {
     private var gitSnapshot: GitSnapshot?
     /// Status per lowercased display path, for files and the folders that contain them.
     private var gitStatusByPath: [String: GitFileStatus.Kind] = [:]
-    /// Read-only diff editors shown as tabs, keyed by tab id ("diff:<path>").
-    private var diffViews: [String: (editor: CodeEditorWidget, path: String)] = [:]
+    /// Visual diff tabs, keyed by tab id ("diff:<path>").
+    private var diffViews: [String: (viewer: DiffViewerWidget, path: String)] = [:]
     private var promptOverlay: TextPromptOverlay?
     private var newProjectOverlay: NewProjectOverlay?
 
     init(context: AlloyAppContext, renderer: TextRenderer, appearance: Appearance) {
+        Toolchain.configure(SDKSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.sdkSettingsKey)))
+        Toolchain.loadLoginShellPath()
         self.context = context
         self.renderer = renderer
         self.input = context.inputHandler
@@ -133,6 +153,8 @@ final class WorkspaceWindow {
         runStripeButton = ToolStripeButton(.play, glyph: "tool-run", accessibility: "Run", isActive: false) {}
         debugStripeButton = ToolStripeButton(.bug, glyph: "tool-debug", accessibility: "Debug", isActive: false) {}
         gitLogStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-git-log", accessibility: "Git Log", isActive: false) {}
+        testsStripeButton = ToolStripeButton(.check, glyph: "check", accessibility: "Test Runner", isActive: false) {}
+        packagesStripeButton = ToolStripeButton(.code, accessibility: "NuGet", isActive: false) {}
         problemsStripeButton = ToolStripeButton(.warning, glyph: "tool-problems", accessibility: "Toggle Problems Panel", isActive: false) {}
         terminalStripeButton = ToolStripeButton(.terminal, glyph: "tool-terminal", accessibility: "Terminal (Alt+F12)", isActive: false) {}
         notificationsStripeButton = ToolStripeButton(.info, glyph: "tool-notifications", accessibility: "Notifications", isActive: false) {}
@@ -141,8 +163,9 @@ final class WorkspaceWindow {
         terminalPane = TerminalPane(renderer: renderer)
         runPane = RunPane(renderer: renderer)
         debugPane = DebugPane(renderer: renderer)
-        gitLogPane = PlaceholderToolPane(renderer: renderer, title: "Git", glyph: "tool-git-log", fallback: .gitBranch,
-                                         emptyMessage: "Commit history and branch graph will appear here.")
+        gitLogPane = GitLogPane(renderer: renderer)
+        testsPane = TestRunnerPane(renderer: renderer)
+        packagesPane = NuGetPane(renderer: renderer)
         rightPanel = RightToolPanel(renderer: renderer)
         commitStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-commit", accessibility: "Commit", isActive: false) {}
         commitPane = CommitPane(renderer: renderer)
@@ -153,7 +176,11 @@ final class WorkspaceWindow {
         bottomPanel = BottomToolPanel(renderer: renderer) {}
         notifications = NotificationStack(renderer: renderer)
         runToolbarGroup = RunToolbarGroup(renderer: renderer, targetName: "ChillIt")
-        searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (Ctrl+O)") {}
+        #if os(macOS)
+        searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (Cmd+O)") {}
+        #else
+        searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (\(ShortcutLabel.text("Ctrl+O")))") {}
+        #endif
 
         tabs.style = .pill
         tabs.barHeight = 38
@@ -174,8 +201,13 @@ final class WorkspaceWindow {
         let windowControls: WindowCaptionButtons? = nil
         self.captionButtons = nil
         #endif
+        #if os(macOS)
+        let topBarLeadingInset = max(context.titleBarLeadingInset, 70)
+        #else
+        let topBarLeadingInset = context.titleBarLeadingInset
+        #endif
         let topBar = TopBar(
-            leadingInset: context.titleBarLeadingInset,
+            leadingInset: topBarLeadingInset,
             leading: [menuButton, projectWidget, branchWidget],
             trailing: [runToolbarGroup, searchButton],
             captionButtons: windowControls
@@ -218,7 +250,9 @@ final class WorkspaceWindow {
             .terminal: terminalPane,
             .run: runPane,
             .debug: debugPane,
-            .git: gitLogPane
+            .git: gitLogPane,
+            .tests: testsPane,
+            .packages: packagesPane
         ])
         let bottomIsland = Island(bottom, cornerRadius: 10)
         verticalSplit = SplitViewWidget(axis: .vertical, fraction: 1.0, first: rightSplit, second: bottomIsland)
@@ -230,7 +264,8 @@ final class WorkspaceWindow {
 
         let leftStripe = ToolStripe(
             top: [projectStripeButton, commitStripeButton],
-            bottom: [runStripeButton, debugStripeButton, gitLogStripeButton, terminalStripeButton, problemsStripeButton]
+            bottom: [runStripeButton, debugStripeButton, testsStripeButton, packagesStripeButton, gitLogStripeButton,
+                     terminalStripeButton, problemsStripeButton]
         )
         let rightStripe = ToolStripe(
             top: [notificationsStripeButton, structureStripeButton, monitoringStripeButton]
@@ -266,6 +301,8 @@ final class WorkspaceWindow {
         runStripeButton.onPress = { [weak self] in self?.showBottomTool(.run) }
         debugStripeButton.onPress = { [weak self] in self?.showBottomTool(.debug) }
         gitLogStripeButton.onPress = { [weak self] in self?.showBottomTool(.git) }
+        testsStripeButton.onPress = { [weak self] in self?.showBottomTool(.tests) }
+        packagesStripeButton.onPress = { [weak self] in self?.showBottomTool(.packages) }
         notificationsStripeButton.onPress = { [weak self] in self?.showRightTool(.notifications) }
         structureStripeButton.onPress = { [weak self] in self?.showRightTool(.structure) }
         monitoringStripeButton.onPress = { [weak self] in self?.showRightTool(.monitoring) }
@@ -273,11 +310,27 @@ final class WorkspaceWindow {
         runPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         debugPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         gitLogPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        testsPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        testsPane.onAction = { [weak self] target, action in self?.runTests(action, on: target) }
+        testsPane.onOpenSource = { [weak self] target, location in self?.openTestSource(location, in: target) }
+        packagesPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        packagesPane.onAction = { [weak self] project, action in self?.runNuGet(action, project: project) }
+        let wakeGit: @Sendable () -> Void = { [weak context] in context?.wakeFromBackground() }
+        gitLogPane.onHistory = { [weak self] id, branch, search, offset in
+            guard let self, let folder = self.folder else { return }
+            self.io.gitHistory(folder, id: id, branch: branch, search: search, offset: offset, wake: wakeGit)
+        }
+        gitLogPane.onFiles = { [weak self] root, id, commit in
+            self?.io.gitCommitFiles(root, id: id, commit: commit, wake: wakeGit)
+        }
+        gitLogPane.onDiff = { [weak self] root, id, commit, file in
+            self?.io.gitCommitDiff(root, id: id, commit: commit, file: file, wake: wakeGit)
+        }
         runToolbarGroup.onSelectConfig = { [weak self] in self?.toggleRunMenu() }
         runToolbarGroup.onRun = { [weak self] in self?.runSelected() }
         runToolbarGroup.onStop = { [weak self] in
             guard let self else { return }
-            if self.debugController.isActive { self.debugController.stop() } else { self.stopRun() }
+            if self.debugController.isActive { self.stopDebugging() } else { self.stopRun() }
         }
         runPane.onRerun = { [weak self] in self?.runSelected() }
         runPane.onStop = { [weak self] in self?.stopRun() }
@@ -293,7 +346,7 @@ final class WorkspaceWindow {
         debugPane.onStepOver = { [weak self] in self?.debugController.stepOver() }
         debugPane.onStepInto = { [weak self] in self?.debugController.stepInto() }
         debugPane.onStepOut = { [weak self] in self?.debugController.stepOut() }
-        debugPane.onStop = { [weak self] in self?.debugController.stop() }
+        debugPane.onStop = { [weak self] in self?.stopDebugging() }
         debugPane.onSelectFrame = { [weak self] frame in self?.showFrame(frame) }
         debugPane.onExpandVariable = { [weak self] reference in self?.debugController.loadChildren(of: reference) }
         debugPane.console.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
@@ -395,6 +448,16 @@ final class WorkspaceWindow {
         shortcuts.register(id: "sidebar", title: "Toggle Sidebar", shortcut: KeyChord(.character("b"), modifiers: .primary)) {
             [weak self] in self?.toggleSidebar()
         }
+        var seen: [String: Int] = [:]
+        for command in shortcuts.commands {
+            guard let chord = command.shortcut else { continue }
+            if let index = seen[command.title] {
+                keymap[index] = SettingsOverlay.Shortcut(title: command.title, keys: keymap[index].keys + ", " + chord.displayString)
+            } else {
+                seen[command.title] = keymap.count
+                keymap.append(SettingsOverlay.Shortcut(title: command.title, keys: chord.displayString))
+            }
+        }
         input.globalKeyInterceptor = { [weak self] event in
             if event.phase == .down, let self, self.completionPopup != nil, self.handleCompletionKey(event) {
                 return true
@@ -464,6 +527,8 @@ final class WorkspaceWindow {
         }
         findBar.onClose = { [weak self] in self?.closeFind() }
         languageServices = LanguageServices(wake: { [weak context] in context?.wakeFromBackground() })
+        languageServices.isEnabled = { [settings] in settings.languageServerEnabled($0) }
+        for terminal in [terminalPane.terminal, runPane.terminal] { apply(settings, to: terminal) }
         languageServices.onMissingServer = { [weak self] entry in
             self?.notifications.post(kind: .info, title: "\(entry.name) is not installed",
                                      message: "Code analysis and completion need it. \(entry.installHint)",
@@ -500,6 +565,10 @@ final class WorkspaceWindow {
         if let pending = runAfterSaving, saving.isEmpty {
             runAfterSaving = nil
             start(pending)
+        }
+        if let pending = debugAfterSaving, saving.isEmpty {
+            debugAfterSaving = nil
+            beginDebugging(pending)
         }
         for event in languageServices.drain() { handle(event) }
         for completion in io.drain() {
@@ -565,16 +634,55 @@ final class WorkspaceWindow {
                 guard productFolder == folder else { continue }
                 swiftProducts = products
                 refreshRunConfigurations()
-            case .indexed(let index):
+            case .indexed(let index, let targets):
                 guard index.root == folder else { continue }
                 fileIndex = index
+                testsPane.setTargets(targets)
+                let projects = index.entries.filter { $0.name.hasSuffix(".csproj") }.map(\.url)
+                packagesPane.setProjects(projects, relativeTo: index.root, visible: bottomVisible && bottomHost.tool == .packages)
+                io.readXcodeProjects(index, wake: { [weak context] in context?.wakeFromBackground() })
+                refreshRunConfigurations()
                 if let overlay = searchOverlay { runQuickSearch(overlay.mode, overlay.field.text) }
+            case .tests(let id, let result):
+                testsPane.finish(id, result)
+            case .metrics(let id, let metrics):
+                guard id == monitorRequest else { continue }
+                rightPanel.updateMetrics(metrics)
+            case .nuget(let id, let result):
+                if packagesPane.finish(id, result) {
+                    refreshGit()
+                    checkOpenDocuments()
+                }
+            case .xcodeProjects(let projectFolder, let configs, let errors):
+                guard projectFolder == folder else { continue }
+                xcodeConfigurations = configs
+                refreshRunConfigurations()
+                for error in errors { bottomPanel.recordProblem(error) }
+            case .runExecutable(let id, let result):
+                guard let pending = preparingRun, pending.id == id else { continue }
+                preparingRun = nil
+                switch result {
+                case .success(let program):
+                    let launch = RunConfiguration(name: program.lastPathComponent, kind: pending.configuration.kind,
+                                                  command: [WorkspacePaths.display(program)], directory: pending.configuration.directory)
+                    runPane.terminal.run(launch.terminalCommandLine, in: launch.directory)
+                case .failure(let error):
+                    runPane.terminal.appendOutput(error.localizedDescription + "\n")
+                    runPane.isRunning = false
+                    runToolbarGroup.isRunning = false
+                }
             case .textSearched(let generation, let query, let hits, let isTruncated):
                 guard generation == textSearchGeneration else { continue }
                 showTextResults(hits, query: query, isTruncated: isTruncated)
             case .gitState(let gitFolder, let result):
                 guard gitFolder == folder else { continue }
                 applyGit(result)
+            case .gitHistory(let id, let result):
+                gitLogPane.applyHistory(id, result)
+            case .gitCommitFiles(let id, let result):
+                gitLogPane.applyFiles(id, result)
+            case .gitCommitDiff(let id, let result):
+                gitLogPane.applyDiff(id, result)
             case .gitDiff(let path, let result):
                 switch result {
                 case .success(let diff): showDiff(diff, for: path)
@@ -587,6 +695,7 @@ final class WorkspaceWindow {
                 case .success:
                     bottomPanel.recordLog(action)
                     if action.hasPrefix("Committed") { commitPane.clearMessage() }
+                    if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
                 case .failure(let error):
                     bottomPanel.recordProblem("\(action) failed: \(error.localizedDescription)")
                     notifications.post(kind: .error, title: "\(action) failed", message: error.localizedDescription,
@@ -606,6 +715,7 @@ final class WorkspaceWindow {
                     bottomPanel.recordLog("Saved \(document.url.lastPathComponent)")
                     showStatus(for: document)
                 case .failure(let error):
+                    debugAfterSaving = nil
                     bottomPanel.recordProblem("Save failed: \(error.localizedDescription)")
                     notifications.post(
                         kind: .error,
@@ -618,6 +728,7 @@ final class WorkspaceWindow {
                 }
             }
         }
+        updateMonitoring()
         flushDelayedAutoSaves()
         if let since = sessionDirtySince, Date().timeIntervalSince(since) >= 1 {
             saveSession()
@@ -677,26 +788,29 @@ final class WorkspaceWindow {
         let items: [DropdownMenuOverlay.Item] = [
             .action(icon: .folder, title: "Open Folder…") { [weak self] in self?.openFolderDialog() },
             .action(icon: .file, title: "Open File…") { [weak self] in self?.openFileDialog() },
-            .action(icon: .search, title: "Go to File…", shortcut: "Ctrl+O") { [weak self] in self?.presentSearchEverywhere(.files) },
-            .action(icon: .search, title: "Find in Files…", shortcut: "Ctrl+Shift+F") { [weak self] in
+            .action(icon: .search, title: "Go to File…", shortcut: ShortcutLabel.text("Ctrl+O")) { [weak self] in self?.presentSearchEverywhere(.files) },
+            .action(icon: .search, title: "Find in Files…", shortcut: ShortcutLabel.text("Ctrl+Shift+F")) { [weak self] in
                 self?.presentSearchEverywhere(.text)
             },
-            .action(icon: .check, title: "Save", shortcut: "Ctrl+S", enabled: hasDirty) { [weak self] in self?.saveSelected() },
+            .action(icon: .check, title: "Save", shortcut: ShortcutLabel.text("Ctrl+S"), enabled: hasDirty) { [weak self] in self?.saveSelected() },
             .separator,
-            .action(icon: .search, title: "Find…", shortcut: "Ctrl+F", enabled: displayedID != nil) { [weak self] in
+            .action(icon: .search, title: "Find…", shortcut: ShortcutLabel.text("Ctrl+F"), enabled: displayedID != nil) { [weak self] in
                 self?.openFind(replace: false)
             },
-            .action(icon: .pencil, title: "Replace…", shortcut: "Ctrl+H", enabled: displayedID != nil) { [weak self] in
+            .action(icon: .pencil, title: "Replace…", shortcut: ShortcutLabel.text("Ctrl+H"), enabled: displayedID != nil) { [weak self] in
                 self?.openFind(replace: true)
             },
             .separator,
-            .action(icon: .sidebar, title: sidebarVisible ? "Hide Project Panel" : "Show Project Panel", shortcut: "Ctrl+B") { [weak self] in
+            .action(icon: .sidebar, title: sidebarVisible ? "Hide Project Panel" : "Show Project Panel", shortcut: ShortcutLabel.text("Ctrl+B")) { [weak self] in
                 self?.toggleSidebar()
             },
             .action(icon: .warning, title: bottomVisible ? "Hide Problems Panel" : "Show Problems Panel") { [weak self] in
                 self?.toggleBottomPanel()
             },
-            .action(icon: .settings, title: "Settings…", shortcut: "Ctrl+Alt+S") { [weak self] in
+            .action(icon: .refresh, title: "Restart Language Servers", enabled: !documents.isEmpty) { [weak self] in
+                self?.reattachLanguageServers(restart: true)
+            },
+            .action(icon: .settings, title: "Settings…", shortcut: ShortcutLabel.text("Ctrl+Alt+S")) { [weak self] in
                 self?.presentSettings()
             },
             .separator,
@@ -845,6 +959,7 @@ final class WorkspaceWindow {
 
     /// Opens `url` (or switches to its tab) and selects the given range.
     private func reveal(_ url: URL, line: Int, column: Int, length: Int) {
+        let url = url.standardizedFileURL.resolvingSymlinksInPath()
         let id = url.path(percentEncoded: false)
         if let document = documents[id] {
             tabs.selectTab(id: id)
@@ -868,14 +983,22 @@ final class WorkspaceWindow {
     }
 
     private func showFolder(_ url: URL, entries: [WorkspaceEntry]) {
-        if folder != url {
+        let workspaceChanged = folder != url
+        if workspaceChanged {
             fileIndex = nil
-            io.index(url)
+            testsPane.workspaceChanged()
+            packagesPane.workspaceChanged()
+            reindex(url)
             swiftProducts = nil
+            xcodeConfigurations = []
             io.readSwiftProducts(url)
             root.requestAnimationTick()
         }
         folder = url
+        if workspaceChanged {
+            gitLogPane.setWorkspaceAvailable(true)
+            if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
+        }
         folderEntries = [url: entries]
         refreshRunConfigurations()
         browser.expandedIDs = []
@@ -975,7 +1098,7 @@ final class WorkspaceWindow {
                 self?.toggleBreakpoint(url: document.url, line: line, askCondition: alternate)
             }
             editor.breakpoints = editorBreakpoints(for: document.url)
-            if let location = executionLocation, location.key == WorkspacePaths.display(document.url).lowercased() {
+            if let location = executionLocation, location.key == Self.debugSourceKey(document.url) {
                 editor.executionLine = location.line
             }
             editor.onCursorChange = { [weak self] line, column in
@@ -1029,10 +1152,9 @@ final class WorkspaceWindow {
         editorPane.setNeedsLayout()
         editorArea.removeAllChildren()
         if let id, let diff = diffViews[id] {
-            editorArea.addChild(diff.editor.frame(maxWidth: .infinity, maxHeight: .infinity))
-            findBar.attach(diff.editor)
+            editorArea.addChild(diff.viewer.frame(maxWidth: .infinity, maxHeight: .infinity))
+            findBar.attach(nil)
             editorPane.showInspectionCheck = false
-            input.becomeFirstResponder(diff.editor)
             status.setBreadcrumbs(["Diff", diff.path])
             status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "Diff")
         } else if let id, let document = documents[id] {
@@ -1111,6 +1233,10 @@ final class WorkspaceWindow {
     }
 
     private func save(_ id: String) {
+        if let document = documents[id], document.isDirty, !saving.contains(id) {
+            // An undoable edit, so the clean-up shows in the editor and the saved text matches it.
+            document.editor.replaceText(settings.preparedForSave(document.text))
+        }
         pendingAutoSave[id] = nil
         guard let document = documents[id], document.isDirty, saving.insert(id).inserted else { return }
         io.save(document.saved, id: id, text: document.text)
@@ -1123,7 +1249,7 @@ final class WorkspaceWindow {
             return
         }
         let now = Date()
-        for (id, edited) in pendingAutoSave where now.timeIntervalSince(edited) >= EditorSettings.autoSaveDelay {
+        for (id, edited) in pendingAutoSave where now.timeIntervalSince(edited) >= settings.autoSaveDelay {
             // A save already running for this file picks the edit up on the next pass.
             guard !saving.contains(id) else { continue }
             save(id)
@@ -1156,14 +1282,65 @@ final class WorkspaceWindow {
         editor.showIndentGuides = settings.showIndentGuides
         editor.wrapsLines = settings.wrapLines
         editor.rightMarginColumn = settings.rightMargin
+        editor.showsLineNumbers = settings.showLineNumbers
+        editor.highlightsCurrentLine = settings.highlightCurrentLine
+    }
+
+    private func apply(_ settings: EditorSettings, to terminal: TerminalView) {
+        terminal.fontSize = Float(settings.terminalFontSize)
+        terminal.shellCommandLine = settings.terminalShell.isEmpty ? nil : settings.terminalShell
+    }
+
+    private func reindex(_ url: URL) {
+        io.index(url, excluding: Set(settings.excludedFolders), wake: { [weak context] in context?.wakeFromBackground() })
+    }
+
+    /// Opens or closes language servers after the per-language switches change; with
+    /// `restart`, stops every server first so they start again with the current SDKs.
+    private func reattachLanguageServers(restart: Bool = false) {
+        languageServices.isEnabled = { [settings] in settings.languageServerEnabled($0) }
+        if restart {
+            languageServices.stopAll()
+            analyzedDocuments.removeAll()
+            diagnosticsByPath.removeAll()
+            bottomPanel.recordLog("Restarted language servers")
+        }
+        for (id, document) in documents {
+            languageServices.close(id: id)
+            analyzedDocuments.remove(id)
+            if languageServices.open(id: id, url: document.saved.url, text: document.text,
+                                     root: folder ?? document.saved.url.deletingLastPathComponent()) {
+                analyzedDocuments.insert(id)
+            } else {
+                diagnosticsByPath[WorkspacePaths.display(document.saved.url).lowercased()] = nil
+            }
+            applyMarkers(to: id)
+        }
+        languageServices.stopUnused()
+        refreshProblems()
     }
 
     private func updateSettings(_ new: EditorSettings) {
         guard new != settings else { return }
+        let old = settings
         settings = new
         Preferences.set(new.encoded(), forKey: Self.settingsKey)
         for document in documents.values { apply(new, to: document.editor) }
+        for terminal in [terminalPane.terminal, runPane.terminal] { apply(new, to: terminal) }
+        if old.showInlineProblems != new.showInlineProblems { for id in documents.keys { applyMarkers(to: id) } }
+        if old.disabledLanguageServers != new.disabledLanguageServers { reattachLanguageServers() }
+        if old.excludedFolders != new.excludedFolders, let folder { reindex(folder) }
         if let id = displayedID, let document = documents[id] { showStatus(for: document.saved) }
+    }
+
+    /// New processes pick the SDKs up; language servers restart with them when Settings closes.
+    private func updateSDKs(_ sdks: SDKSettings) {
+        guard sdks != Toolchain.sdks else { return }
+        Toolchain.configure(sdks)
+        Preferences.set(sdks.encoded(), forKey: Self.sdkSettingsKey)
+        refreshRunConfigurations()
+        // Fields report every keystroke, so servers restart once Settings closes.
+        languageServersNeedRestart = true
     }
 
     private func presentSettings() {
@@ -1174,6 +1351,9 @@ final class WorkspaceWindow {
             renderer: renderer, appearance: appearance, settings: settings,
             onAppearance: { [weak self] in self?.setAppearance($0) },
             onSettings: { [weak self] in self?.updateSettings($0) },
+            sdks: Toolchain.sdks,
+            onSDKs: { [weak self] in self?.updateSDKs($0) },
+            shortcuts: keymap, category: settingsCategory,
             onDismiss: { [weak self] in self?.dismissSettings() }
         )
         settingsOverlay = overlay
@@ -1184,7 +1364,12 @@ final class WorkspaceWindow {
 
     private func dismissSettings() {
         guard let overlay = settingsOverlay else { return }
+        settingsCategory = overlay.selectedCategory
         overlay.removeFromParent()
+        if languageServersNeedRestart {
+            languageServersNeedRestart = false
+            reattachLanguageServers(restart: true)
+        }
         settingsOverlay = nil
         root.setNeedsLayout()
         if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
@@ -1203,11 +1388,14 @@ final class WorkspaceWindow {
             verticalSplit.minSecond = 120
             verticalSplit.dividerThickness = 6
             verticalSplit.fraction = bottomFraction
+            if bottomHost.tool == .git { gitLogPane.reload() }
+            if bottomHost.tool == .packages { packagesPane.opened() }
         } else {
             bottomFraction = verticalSplit.fraction
             verticalSplit.minSecond = 0
             verticalSplit.dividerThickness = 0
             verticalSplit.fraction = 1.0
+            restoreFocusFromBottomViewer()
         }
         updateBottomStripe()
         markSessionDirty()
@@ -1219,6 +1407,8 @@ final class WorkspaceWindow {
         runStripeButton.isActive = bottomVisible && bottomHost.tool == .run
         debugStripeButton.isActive = bottomVisible && bottomHost.tool == .debug
         gitLogStripeButton.isActive = bottomVisible && bottomHost.tool == .git
+        testsStripeButton.isActive = bottomVisible && bottomHost.tool == .tests
+        packagesStripeButton.isActive = bottomVisible && bottomHost.tool == .packages
     }
 
     private func setRightPanel(visible: Bool) {
@@ -1235,6 +1425,7 @@ final class WorkspaceWindow {
             rightSplit.fraction = 1.0
         }
         updateRightStripe()
+        updateMonitoring()
     }
 
     private func updateRightStripe() {
@@ -1252,6 +1443,25 @@ final class WorkspaceWindow {
         rightPanel.tool = tool
         setRightPanel(visible: true)
         updateRightStripe()
+        updateMonitoring()
+    }
+
+    private func updateMonitoring() {
+        let target: MonitorTarget?
+        if !rightVisible || rightPanel.tool != .monitoring {
+            target = nil
+        } else if let pid = debugController.processID {
+            target = MonitorTarget(pid: pid, label: debugPane.title)
+        } else if let pid = runPane.terminal.processID {
+            target = MonitorTarget(pid: pid, label: runPane.title)
+        } else {
+            target = MonitorTarget(pid: UInt32(bitPattern: ProcessInfo.processInfo.processIdentifier), label: "ChillIt IDE")
+        }
+        guard target != monitorTarget else { return }
+        monitorTarget = target
+        monitorRequest = UUID()
+        if let target { rightPanel.monitorProcess(target.label, pid: target.pid) }
+        io.monitor(target?.pid, id: monitorRequest, wake: { [weak context] in context?.wakeFromBackground() })
     }
 
     /// Shows a bottom tool; clicking the active one hides the panel.
@@ -1261,6 +1471,11 @@ final class WorkspaceWindow {
             if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
             return
         }
+        if bottomVisible {
+            restoreFocusFromBottomViewer()
+            if tool == .git { gitLogPane.reload() }
+            if tool == .packages { packagesPane.opened() }
+        }
         bottomHost.tool = tool
         setBottomPanel(visible: true)
         updateBottomStripe()
@@ -1268,6 +1483,12 @@ final class WorkspaceWindow {
             terminalPane.terminal.startIfNeeded(in: folder)
             input.becomeFirstResponder(terminalPane.terminal)
         }
+    }
+
+    private func restoreFocusFromBottomViewer() {
+        guard bottomHost.tool == .git || bottomHost.tool == .tests || bottomHost.tool == .packages else { return }
+        input.resignFirstResponder()
+        if let id = displayedID, let document = documents[id] { input.becomeFirstResponder(document.editor) }
     }
 
     private func toggleSidebar() {
@@ -1412,25 +1633,25 @@ final class WorkspaceWindow {
 
     private func showDiff(_ diff: String, for path: String) {
         let id = "diff:" + path
-        let text = diff.isEmpty ? "No differences." : diff.replacingOccurrences(of: "\r\n", with: "\n")
         if let existing = diffViews[id] {
-            existing.editor.text = text
+            existing.viewer.update(rawDiff: diff)
             tabs.selectTab(id: id)
             return
         }
-        let editor = CodeEditorWidget(textRenderer: renderer, text: text)
-        editor.isEditable = false
-        editor.separatesGutter = false
-        editor.showGutterDivider = true
-        editor.backgroundCornerRadius = 0
-        editor.gutterWidth = 64
-        editor.lineNumberRightPadding = 20
-        apply(settings, to: editor)
-        editor.showIndentGuides = false
-        editor.rightMarginColumn = nil
-        editor.lineNumberColor = ChillPalette.of(appearance).lineNumber
-        editor.highlighter = DiffHighlighter.make()
-        diffViews[id] = (editor, path)
+        let viewer = DiffViewerWidget(renderer: renderer, path: path, rawDiff: diff)
+        viewer.apply(settings: settings)
+        viewer.onOpenFile = { [weak self] line in
+            guard let self, let root = self.gitSnapshot?.root else { return }
+            let url = root.appendingPathComponent(path)
+            guard FileManager.default.fileExists(atPath: url.path) else { return }
+            if let line, line > 0 {
+                self.reveal(url, line: line - 1, column: 0, length: 0)
+            } else {
+                self.open(url)
+            }
+        }
+        viewer.onRefresh = { [weak self] in self?.openDiff(path) }
+        diffViews[id] = (viewer, path)
         let name = path.split(separator: "/").last.map(String.init) ?? path
         let iconTex = ChillIcons.shared.fileIcon(forFileName: name, dark: appearance == .dark)
         tabs.openTab(EditorTabItem(id: id, title: "Diff: " + name, icon: .gitBranch, iconTexture: iconTex))
@@ -1536,9 +1757,8 @@ final class WorkspaceWindow {
         }
         let name = WorkspaceFileOperations.uniqueName(isFolder ? "folder" : "untitled",
                                                       extension: isFolder ? "" : "txt", in: directory)
-        let created: URL
         do {
-            created = isFolder
+            _ = isFolder
                 ? try WorkspaceFileOperations.createFolder(named: name, in: directory)
                 : try WorkspaceFileOperations.createFile(named: name, in: directory)
         } catch {
@@ -1625,14 +1845,20 @@ final class WorkspaceWindow {
             })
     }
 
+    #if os(Windows)
+    private static let trashName = "Recycle Bin"
+    #else
+    private static let trashName = "Trash"
+    #endif
+
     private func confirmDelete(_ url: URL) {
         let name = url.lastPathComponent
         let affected = openDocuments(under: url)
         let unsaved = affected.contains { documents[$0]?.isDirty == true }
         notifications.post(
             kind: .warning, title: "Delete \(name)?",
-            message: unsaved ? "Unsaved changes will be lost. It moves to the Recycle Bin."
-                             : "It moves to the Recycle Bin.",
+            message: unsaved ? "Unsaved changes will be lost. It moves to the \(Self.trashName)."
+                             : "It moves to the \(Self.trashName).",
             actions: [
                 .init(title: "Delete") { [weak self] in self?.delete(url, closing: affected) },
                 .init(title: "Cancel") {}
@@ -1651,7 +1877,7 @@ final class WorkspaceWindow {
         folderEntries = folderEntries.filter { $0.key != url && !$0.key.path.hasPrefix(url.path + "/") }
         reloadListing(parent)
         if let folder { io.gitRefresh(folder) }
-        bottomPanel.recordLog("Moved \(url.lastPathComponent) to the Recycle Bin")
+        bottomPanel.recordLog("Moved \(url.lastPathComponent) to the \(Self.trashName)")
     }
 
     private func revealInFileManager(_ url: URL) {
@@ -1702,6 +1928,7 @@ final class WorkspaceWindow {
 
     /// Ends every child process the IDE started.
     func shutdown() {
+        io.monitor(nil, id: UUID(), wake: {})
         if sessionDirtySince != nil { saveSession() }
         debugController.stop()
         runPane.terminal.stop()
@@ -1711,13 +1938,17 @@ final class WorkspaceWindow {
 
     // MARK: - Debug
 
+    private static func debugSourceKey(_ url: URL) -> String {
+        WorkspacePaths.display(url.resolvingSymlinksInPath()).lowercased()
+    }
+
     private func editorBreakpoints(for url: URL) -> [Int: EditorBreakpoint] {
-        let lines = breakpointsByPath[WorkspacePaths.display(url).lowercased()]?.lines ?? [:]
+        let lines = breakpointsByPath[Self.debugSourceKey(url)]?.lines ?? [:]
         return lines.mapValues { EditorBreakpoint(isConditional: $0.condition != nil) }
     }
 
     private func toggleBreakpoint(url: URL, line: Int, askCondition: Bool) {
-        let key = WorkspacePaths.display(url).lowercased()
+        let key = Self.debugSourceKey(url)
         if askCondition {
             let current = breakpointsByPath[key]?.lines[line]?.condition ?? ""
             let overlay = TextPromptOverlay(
@@ -1740,11 +1971,11 @@ final class WorkspaceWindow {
     }
 
     private func setBreakpoint(url: URL, line: Int, breakpoint: SourceBreakpoint?) {
-        let key = WorkspacePaths.display(url).lowercased()
+        let key = Self.debugSourceKey(url)
         var entry = breakpointsByPath[key] ?? (url, [:])
         entry.lines[line] = breakpoint
         breakpointsByPath[key] = entry.lines.isEmpty ? nil : entry
-        for document in documents.values where WorkspacePaths.display(document.saved.url).lowercased() == key {
+        for document in documents.values where Self.debugSourceKey(document.saved.url) == key {
             document.editor.breakpoints = editorBreakpoints(for: url)
         }
         debugController.setBreakpoints(url, Array(entry.lines.values))
@@ -1752,45 +1983,34 @@ final class WorkspaceWindow {
 
     private func startDebugging() {
         refreshRunConfigurations()
-        guard let config = selectedRunConfiguration else {
-            notifications.post(kind: .info, title: "Nothing to debug",
-                               message: "Open a Python script or a Swift package with an executable.",
+        guard let config = selectedRunConfiguration, DebugPreparation.supports(config) else {
+            notifications.post(kind: .info, title: "Select a runnable configuration",
+                               message: "Select a Python, Swift, CMake, .NET, Gradle or macOS Xcode application.",
                                actions: [.init(title: "Dismiss") {}])
             return
         }
+        if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id) } }
+        if saving.isEmpty { beginDebugging(config) } else { debugAfterSaving = config }
+    }
+
+    private func beginDebugging(_ config: RunConfiguration) {
         let breakpoints = breakpointsByPath.values.map { ($0.url, Array($0.lines.values)) }
-        let prepare: @Sendable () throws -> DebugLaunch
-        switch config.kind {
-        case .python:
-            guard let file = config.file else { return }
-            prepare = { DebugLaunch(adapter: .debugpy, program: file, directory: config.directory) }
-        case .swiftPackage where config.command.count == 3 && config.command[1] == "run":
-            let product = config.command[2]
-            let directory = config.directory
-            prepare = {
-                let build = try ProcessRunner.run("swift", ["build", "--product", product], in: directory)
-                guard build.succeeded else {
-                    throw GitError(message: "swift build failed:\n" + build.stdoutText.suffix(1500) + build.stderrText.suffix(500))
-                }
-                let program = directory.appendingPathComponent(".build/debug/\(product).exe")
-                return DebugLaunch(adapter: .lldb, program: program, directory: directory)
-            }
-        default:
-            notifications.post(kind: .info, title: "Debugging \(config.name) is not supported yet",
-                               message: "The debugger runs Python scripts (debugpy) and Swift package executables (lldb-dap).",
-                               actions: [.init(title: "Dismiss") {}])
-            return
-        }
-        for (id, document) in documents where document.isDirty { save(id) }
+        if runPane.isRunning { stopRun() }
         debugPane.title = "Debug: \(config.name)"
         debugPane.console.clear()
         debugPane.clearState()
         debugPane.isActive = true
         debugPane.isPaused = false
         runToolbarGroup.isRunning = true
-        showBottomTool(.debug)
-        if config.kind == .swiftPackage { debugPane.console.appendOutput("Building \(config.name)…\n") }
-        debugController.start(breakpoints: breakpoints, prepare: prepare)
+        if settings.showDebugPanelOnStart && (!bottomVisible || bottomHost.tool != .debug) { showBottomTool(.debug) }
+        if config.kind != .python { debugPane.console.appendOutput("Preparing \(config.name)…\n") }
+        debugController.start(breakpoints: breakpoints) { try DebugPreparation.prepare(config) }
+    }
+
+    private func stopDebugging() {
+        debugAfterSaving = nil
+        debugController.stop()
+        handle(.ended("Debug session stopped"))
     }
 
     private func handle(_ event: DebugController.Event) {
@@ -1825,7 +2045,7 @@ final class WorkspaceWindow {
 
     private func showFrame(_ frame: DebugStackFrame) {
         guard let url = frame.url else { return }
-        setExecutionLocation((WorkspacePaths.display(url).lowercased(), frame.line))
+        setExecutionLocation((Self.debugSourceKey(url), frame.line))
         reveal(url, line: frame.line, column: 0, length: 0)
         debugController.loadVariables(frame: frame.id)
     }
@@ -1833,7 +2053,7 @@ final class WorkspaceWindow {
     private func setExecutionLocation(_ location: (key: String, line: Int)?) {
         executionLocation = location
         for document in documents.values {
-            let key = WorkspacePaths.display(document.saved.url).lowercased()
+            let key = Self.debugSourceKey(document.saved.url)
             document.editor.executionLine = key == location?.key ? location?.line : nil
         }
     }
@@ -1847,7 +2067,9 @@ final class WorkspaceWindow {
             return
         }
         let active = displayedID.flatMap { documents[$0]?.saved.url }
-        runConfigurations = RunConfigurations.detect(in: folder, activeFile: active, swiftExecutables: swiftProducts)
+        let dotnetProjects = fileIndex?.entries.filter { $0.name.hasSuffix(".csproj") }.map(\.relativePath)
+        runConfigurations = RunConfigurations.detect(in: folder, activeFile: active, swiftExecutables: swiftProducts,
+                                                     dotnetProjects: dotnetProjects) + xcodeConfigurations
         if selectedRunName == nil || !runConfigurations.contains(where: { $0.name == selectedRunName }) {
             selectedRunName = runConfigurations.first?.name
         }
@@ -1886,25 +2108,87 @@ final class WorkspaceWindow {
                                actions: [.init(title: "Dismiss") {}])
             return
         }
-        for (id, document) in documents where document.isDirty { save(id) }
+        if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id) } }
         if saving.isEmpty { start(config) } else { runAfterSaving = config }
         root.requestAnimationTick()
     }
 
     private func start(_ config: RunConfiguration) {
-        showBottomTool(.run)
+        if debugController.isActive { stopDebugging() }
+        if !bottomVisible || bottomHost.tool != .run { showBottomTool(.run) }
+        preparingRun = nil
         runPane.title = "Run: \(config.name)"
         runPane.isRunning = true
         runToolbarGroup.isRunning = true
-        runPane.terminal.run(config.commandLine, in: config.directory)
+        if (config.kind == .cmake && DebugPreparation.supports(config)) || config.kind == .xcodeRun {
+            runPane.terminal.clear()
+            runPane.terminal.appendOutput("Building \(config.directory.lastPathComponent)…\n")
+            let id = UUID()
+            preparingRun = (id, config)
+            io.prepareRun(config, id: id, wake: { [weak context] in context?.wakeFromBackground() })
+        } else {
+            runPane.terminal.run(config.terminalCommandLine, in: config.directory, clearing: settings.clearRunConsole)
+        }
         input.becomeFirstResponder(runPane.terminal)
         bottomPanel.recordLog("Started \(config.commandLine)")
     }
 
     private func stopRun() {
+        preparingRun = nil
         runPane.terminal.stop()
         runPane.isRunning = false
         runToolbarGroup.isRunning = false
+    }
+
+    // MARK: - NuGet
+
+    private func runNuGet(_ action: WorkspaceIO.NuGetAction, project: URL) {
+        guard let folder,
+              WorkspacePaths.relative(project.resolvingSymlinksInPath(), to: folder.resolvingSymlinksInPath()) != nil else { return }
+        if action.mutatesProject && documents.values.contains(where: { document in
+            document.isDirty && (document.saved.url == project || document.saved.url.lastPathComponent == "Directory.Packages.props")
+        }) {
+            notifications.post(kind: .warning, title: "Save package files first",
+                               message: "Save the project or central versions file before editing package references.",
+                               actions: [.init(title: "Dismiss") {}])
+            return
+        }
+        let id = packagesPane.begin(action)
+        io.nuget(action, in: project, id: id, wake: { [weak context] in context?.wakeFromBackground() })
+    }
+
+    // MARK: - Tests
+
+    private func runTests(_ action: TestAction, on target: TestTarget) {
+        guard target.directory == folder else { return }
+        if documents.values.contains(where: {
+            $0.isDirty && WorkspacePaths.relative($0.saved.url, to: target.directory) != nil
+        }) {
+            notifications.post(kind: .warning, title: "Save files before testing",
+                               message: "The test runner reads files from disk.",
+                               actions: [.init(title: "Dismiss") {}])
+            return
+        }
+        let id = testsPane.begin(action, target: target)
+        io.runTests(action, on: target, id: id, wake: { [weak context] in context?.wakeFromBackground() })
+    }
+
+    private func openTestSource(_ location: TestSourceLocation, in target: TestTarget) {
+        let path = location.path.replacingOccurrences(of: "\\", with: "/")
+        let isAbsolute = path.hasPrefix("/") || path.dropFirst().first == ":"
+        let url = (isAbsolute ? URL(fileURLWithPath: path) : target.directory.appendingPathComponent(path))
+            .standardizedFileURL
+        let files = FileManager.default
+        if files.fileExists(atPath: url.path) {
+            reveal(url, line: max(0, location.line - 1), column: 0, length: 0)
+            return
+        }
+        let matches = fileIndex?.entries.filter { $0.relativePath == path || $0.relativePath.hasSuffix("/" + path) }
+        if let matches, matches.count == 1, let match = matches.first, files.fileExists(atPath: match.url.path) {
+            reveal(match.url, line: max(0, location.line - 1), column: 0, length: 0)
+        } else {
+            status.setMessage("Could not locate \(location.path)")
+        }
     }
 
     // MARK: - Language services
@@ -1964,7 +2248,7 @@ final class WorkspaceWindow {
     private func applyMarkers(to id: String) {
         guard let document = documents[id] else { return }
         let list = markers(for: id)
-        document.editor.markers = list
+        document.editor.markers = settings.showInlineProblems ? list : []
         if id == displayedID {
             editorPane.problemCounts = (list.filter { $0.severity == .error }.count,
                                         list.filter { $0.severity == .warning }.count)

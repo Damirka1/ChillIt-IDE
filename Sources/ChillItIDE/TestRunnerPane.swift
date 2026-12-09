@@ -1,0 +1,309 @@
+import AlloyApp
+import ChillItCore
+import Foundation
+
+final class TestRunnerPane: Widget {
+    var onCollapse: () -> Void = {}
+    var onAction: (TestTarget, TestAction) -> Void = { _, _ in }
+    var onOpenSource: (TestTarget, TestSourceLocation) -> Void = { _, _ in }
+
+    private struct State {
+        var tests: [TestCaseResult] = []
+        var output = ""
+        var error: String?
+        var collected = false
+    }
+
+    private struct SuiteID: Hashable {
+        let scope: String
+        let name: String
+    }
+
+    private let renderer: TextRenderer
+    private let title: Label
+    private let status: Label
+    private let summary: Label
+    private let singleTarget: Label
+    private let tree: TreeViewWidget
+    private let details: CodeEditorWidget
+    private let discover: PrimaryButton
+    private let runAll: PrimaryButton
+    private let rerunFailed: PrimaryButton
+    private let runOutput: PrimaryButton
+    private let openSource: PrimaryButton
+    private let collapse = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide Test Runner") {}
+    private let headerDivider = Surface(.divider)
+    private let detailsDivider = Surface(.divider)
+    private var picker: Picker?
+    private var targets: [TestTarget] = []
+    private var target: TestTarget?
+    private var states: [TestTarget: State] = [:]
+    private var pending: (id: UUID, target: TestTarget, action: TestAction)?
+    private var selectedTest: TestCaseResult?
+    private var workspaceAvailable = false
+    private var isIndexing = false
+
+    init(renderer: TextRenderer) {
+        self.renderer = renderer
+        title = Label(renderer, "Test Runner", size: 13)
+        summary = Label(renderer, "", size: 12, role: .muted)
+        singleTarget = Label(renderer, "", size: 12, role: .secondary)
+        status = Label(renderer, "Open a project to find tests", size: 12, role: .muted)
+        tree = TreeViewWidget(textRenderer: renderer, rowHeight: 24)
+        details = CodeEditorWidget(textRenderer: renderer, text: "")
+        discover = PrimaryButton(renderer, title: "Discover") {}
+        runAll = PrimaryButton(renderer, title: "Run All") {}
+        rerunFailed = PrimaryButton(renderer, title: "Rerun Failed") {}
+        runOutput = PrimaryButton(renderer, title: "Run Output") {}
+        openSource = PrimaryButton(renderer, title: "Go to Source") {}
+        super.init()
+        clipsToBounds = true
+        tree.fontSize = 12
+        tree.isPanelFocused = true
+        details.isEditable = false
+        details.showIndentGuides = false
+        details.rightMarginColumn = nil
+        details.wrapsLines = true
+        details.fontSize = 12
+        details.lineHeight = 18
+        details.backgroundCornerRadius = 0
+        details.highlighter = { line, theme in [TextSpan(line, color: ChillPalette.of(theme).text)] }
+        for item in [title, summary, singleTarget, status, tree, details, discover, runAll, rerunFailed, runOutput, openSource,
+                     collapse, headerDivider, detailsDivider] as [Widget] {
+            addChild(item)
+        }
+        collapse.onPress = { [weak self] in self?.onCollapse() }
+        discover.onPress = { [weak self] in self?.request(.discover) }
+        runAll.onPress = { [weak self] in self?.request(.runAll) }
+        rerunFailed.onPress = { [weak self] in
+            guard let self else { return }
+            self.request(.rerun(self.state.tests))
+        }
+        runOutput.onPress = { [weak self] in self?.showRunOutput() }
+        openSource.onPress = { [weak self] in
+            guard let self, let target = self.target, let location = self.selectedTest?.location else { return }
+            self.onOpenSource(target, location)
+        }
+        tree.onActivate = { [weak self] id in
+            guard let self else { return }
+            if let suite = id.base as? SuiteID {
+                self.tree.toggleExpanded(AnyHashable(suite))
+            } else if let test = id.base as? TestCaseResult.ID {
+                self.selectTest(self.state.tests.first { $0.id == test })
+            }
+        }
+        updateView()
+    }
+
+    private var state: State { target.flatMap { states[$0] } ?? State() }
+
+    func workspaceChanged() {
+        workspaceAvailable = true
+        isIndexing = true
+        pending = nil
+        targets = []
+        states = [:]
+        target = nil
+        updatePicker()
+        updateView()
+    }
+
+    func setTargets(_ targets: [TestTarget]) {
+        isIndexing = false
+        self.targets = targets
+        if target.map({ !targets.contains($0) }) ?? true { target = targets.first }
+        updatePicker()
+        updateView()
+    }
+
+    private func updatePicker() {
+        picker?.removeFromParent()
+        picker = nil
+        singleTarget.string = targets.count == 1 ? (target?.title ?? "") : ""
+        guard targets.count > 1 else { return }
+        let selected = target.flatMap { targets.firstIndex(of: $0) } ?? 0
+        let widget = Picker(textRenderer: renderer, label: "", items: targets.map(\.title), selectedIndex: selected)
+        widget.accessibilityLabel = "Test target"
+        widget.clipsToBounds = true
+        widget.onChange = { [weak self] index in
+            guard let self, self.pending == nil, self.targets.indices.contains(index) else { return }
+            self.target = self.targets[index]
+            self.updateView()
+        }
+        picker = widget
+        addChild(widget)
+    }
+
+    private func request(_ action: TestAction) {
+        guard let target, pending == nil else { return }
+        onAction(target, action)
+    }
+
+    func begin(_ action: TestAction, target: TestTarget) -> UUID {
+        let id = UUID()
+        pending = (id, target, action)
+        updateView()
+        return id
+    }
+
+    func finish(_ id: UUID, _ result: Result<TestRunReport, any Error>) {
+        guard let pending, pending.id == id else { return }
+        self.pending = nil
+        var state = states[pending.target] ?? State()
+        switch result {
+        case .success(let report):
+            state.output = report.output
+            state.error = report.error
+            switch pending.action {
+            case .discover:
+                if report.error == nil {
+                    state.collected = true
+                    let prior = Dictionary(uniqueKeysWithValues: state.tests.map { ($0.id, $0) })
+                    state.tests = report.tests.map { prior[$0.id] ?? $0 }
+                }
+            case .runAll:
+                state.collected = true
+                if report.error == nil || !report.tests.isEmpty { state.tests = report.tests }
+            case .rerun:
+                state.collected = true
+                state.tests = report.mergingRerun(into: state.tests)
+            }
+        case .failure(let error):
+            state.error = error.localizedDescription
+        }
+        states[pending.target] = state
+        updateView()
+    }
+
+    private func updateView() {
+        let state = self.state
+        let active = target != nil && pending == nil
+        picker?.isEnabled = pending == nil && targets.count > 1
+        discover.isEnabled = active
+        runAll.isEnabled = active
+        rerunFailed.isEnabled = active && state.tests.contains { $0.status == .failed && $0.selector != nil }
+        runOutput.isEnabled = !state.output.isEmpty || state.error != nil
+        openSource.isEnabled = false
+        selectedTest = nil
+        tree.selectedID = nil
+        rebuildTree()
+        if let pending {
+            switch pending.action {
+            case .discover: status.string = "Discovering tests…"
+            case .runAll, .rerun: status.string = "Running tests…"
+            }
+        } else if let error = state.error {
+            status.string = error
+        } else if isIndexing {
+            status.string = "Finding test targets…"
+        } else if !workspaceAvailable {
+            status.string = "Open a project to find tests"
+        } else if target == nil {
+            status.string = "No supported test targets found"
+        } else if state.tests.isEmpty {
+            status.string = state.collected ? "No tests found" : "Discover tests or run the whole target"
+        } else {
+            status.string = ""
+        }
+        let grouped = Dictionary(grouping: state.tests, by: \.status)
+        summary.string = [TestCaseResult.Status.passed, .failed, .skipped, .notRun].compactMap { value in
+            grouped[value].map { "\($0.count) \(value.rawValue.lowercased())" }
+        }.joined(separator: " · ")
+        if let firstFailure = state.tests.first(where: { $0.status == .failed }), state.error == nil {
+            tree.selectedID = AnyHashable(firstFailure.id)
+            selectTest(firstFailure)
+        } else {
+            showRunOutput()
+        }
+        setNeedsLayout()
+    }
+
+    private func rebuildTree() {
+        let palette = ChillPalette.of(theme)
+        let groups = Dictionary(grouping: state.tests) { SuiteID(scope: $0.id.scope, name: $0.suite) }
+        let repeated = Dictionary(grouping: groups.keys, by: \.name)
+        tree.nodes = groups.keys.sorted {
+            $0.name == $1.name ? $0.scope < $1.scope : $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }.map { suite in
+            let name = (repeated[suite.name]?.count ?? 0) > 1
+                ? suite.name + " · " + URL(fileURLWithPath: suite.scope).lastPathComponent : suite.name
+            let tests = groups[suite, default: []].map { test in
+                let icon: IconSymbol
+                let color: SIMD4<Float>
+                switch test.status {
+                case .passed: (icon, color) = (.check, palette.success)
+                case .failed: (icon, color) = (.error, palette.danger)
+                case .skipped: (icon, color) = (.minus, palette.warning)
+                case .notRun: (icon, color) = (.file, palette.textMuted)
+                }
+                let suffix = test.duration.map { "  ·  " + Self.duration($0) } ?? ""
+                return TreeViewWidget.Node(id: test.id, title: test.name + suffix, icon: icon, iconColor: color)
+            }
+            return TreeViewWidget.Node(id: suite, title: name, children: tests)
+        }
+    }
+
+    private func selectTest(_ test: TestCaseResult?) {
+        guard let test else { return }
+        selectedTest = test
+        openSource.isEnabled = test.location != nil
+        var lines = [test.suite + " / " + test.name, test.status.rawValue]
+        if let duration = test.duration { lines[1] += " · " + Self.duration(duration) }
+        if let location = test.location { lines.append("\(location.path):\(location.line)") }
+        if !test.output.isEmpty { lines += ["", test.output] }
+        showDetails(lines.joined(separator: "\n"))
+    }
+
+    private func showRunOutput() {
+        selectedTest = nil
+        openSource.isEnabled = false
+        showDetails([state.error, state.output.isEmpty ? nil : state.output].compactMap { $0 }.joined(separator: "\n\n"))
+    }
+
+    private func showDetails(_ text: String) {
+        details.text = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let start = CodePosition(line: 0, column: 0)
+        details.select(from: start, to: start)
+    }
+
+    private static func duration(_ seconds: TimeInterval) -> String {
+        if seconds < 1 { return "\(Int((max(0, seconds) * 1000).rounded())) ms" }
+        return String(format: "%.2f s", seconds)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        rebuildTree()
+        setNeedsLayout()
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func layoutSubviews() {
+        let width = bounds.width
+        let column = floor(width * 0.48)
+        let header: CGFloat = 72
+        let statusHeight: CGFloat = status.string.isEmpty ? 0 : 22
+        title.frame = CGRect(x: 10, y: 0, width: 80, height: 35)
+        let pickerWidth = min(picker == nil ? 135 : 220, max(0, width - 132))
+        picker?.frame = CGRect(x: 94, y: 4, width: pickerWidth, height: 28)
+        singleTarget.frame = CGRect(x: 94, y: 0, width: pickerWidth, height: 35)
+        summary.frame = CGRect(x: 102 + pickerWidth, y: 0, width: max(0, width - 142 - pickerWidth), height: 35)
+        collapse.frame = CGRect(x: width - 32, y: 6, width: 24, height: 24)
+        let buttons = [discover, runAll, rerunFailed, runOutput, openSource]
+        let gap: CGFloat = 5
+        let available = max(0, width - 20 - gap * CGFloat(buttons.count - 1))
+        let buttonWidth = min(112, floor(available / CGFloat(buttons.count)))
+        for (index, button) in buttons.enumerated() {
+            button.frame = CGRect(x: 10 + CGFloat(index) * (buttonWidth + gap), y: 37, width: buttonWidth, height: 28)
+        }
+        headerDivider.frame = CGRect(x: 0, y: header - 1, width: width, height: 1)
+        status.frame = CGRect(x: 10, y: header, width: max(0, width - 20), height: statusHeight)
+        let bodyY = header + statusHeight
+        let bodyHeight = max(0, bounds.height - bodyY)
+        tree.frame = CGRect(x: 0, y: bodyY, width: column, height: bodyHeight)
+        detailsDivider.frame = CGRect(x: column, y: bodyY, width: 1, height: bodyHeight)
+        details.frame = CGRect(x: column + 1, y: bodyY, width: max(0, width - column - 1), height: bodyHeight)
+        for child in children { child.layout() }
+    }
+}

@@ -9,7 +9,12 @@ final class WorkspaceIO: Sendable {
         /// A folder's entries for the project tree; `asRoot` makes it the workspace folder.
         case listed(URL, Result<[WorkspaceEntry], any Error>, asRoot: Bool)
         case saved(String, Result<WorkspaceDocument, any Error>)
-        case indexed(WorkspaceFileIndex)
+        case indexed(WorkspaceFileIndex, testTargets: [TestTarget])
+        case tests(UUID, Result<TestRunReport, any Error>)
+        case runExecutable(UUID, Result<URL, any Error>)
+        case metrics(UUID, ProcessMetrics?)
+        case nuget(UUID, Result<NuGetResult, any Error>)
+        case xcodeProjects(URL, configs: [RunConfiguration], errors: [String])
         /// Executable products of the Swift package in `folder` (empty when none).
         case swiftProducts(folder: URL, [String])
         /// A file reopened from the saved session.
@@ -19,15 +24,54 @@ final class WorkspaceIO: Sendable {
         /// Repository state for `folder`; nil when the folder is not in a repository.
         case gitState(folder: URL, Result<GitSnapshot?, any Error>)
         case gitDiff(path: String, Result<String, any Error>)
+        case gitHistory(UUID, Result<GitHistory?, any Error>)
+        case gitCommitFiles(UUID, Result<[GitCommitFile], any Error>)
+        case gitCommitDiff(UUID, Result<String, any Error>)
         /// A git command finished; `action` names it for messages.
         case gitDone(action: String, Result<Void, any Error>)
         /// Find-in-files results for the query of request `generation`.
         case textSearched(generation: Int, query: String, hits: [TextSearchHit], isTruncated: Bool)
     }
 
+    struct GitHistory: Sendable {
+        let root: URL
+        let branches: [String]
+        let branch: String?
+        let offset: Int
+        let page: GitHistoryPage
+    }
+
+    enum NuGetAction: Sendable {
+        case installed, search(String), add(String, String?), remove(String), restore
+
+        var mutatesProject: Bool {
+            switch self {
+            case .add, .remove: true
+            default: false
+            }
+        }
+    }
+
+    enum NuGetResult: Sendable {
+        case installed(NuGetProjectState, message: String?)
+        case search([NuGetPackage])
+    }
+
     private let queue = DispatchQueue(label: "ChillItIDE.workspace")
     /// Indexing and searching run apart from file reads and saves so they never delay them.
     private let searchQueue = DispatchQueue(label: "ChillItIDE.search")
+    private let testQueue = DispatchQueue(label: "ChillItIDE.tests")
+    private let runPreparation = DispatchQueue(label: "ChillItIDE.runPreparation")
+    private let metricsQueue = DispatchQueue(label: "ChillItIDE.metrics")
+    private let metricsTimer = Mutex<DispatchSourceTimer?>(nil)
+    private let packagesQueue = DispatchQueue(label: "ChillItIDE.packages")
+    #if os(macOS)
+    private let xcodeQueue = DispatchQueue(label: "ChillItIDE.xcodeProjects")
+    #endif
+    private let historyQueue = DispatchQueue(label: "ChillItIDE.gitHistory")
+    private let commitQueue = DispatchQueue(label: "ChillItIDE.gitCommit")
+    private let latestHistory = Mutex<UUID?>(nil)
+    private let latestCommit = Mutex<UUID?>(nil)
     private let completions = Mutex<[Completion]>([])
     private let indexGeneration = Atomic<Int>(0)
     private let searchGeneration = Atomic<Int>(0)
@@ -40,15 +84,89 @@ final class WorkspaceIO: Sendable {
         }
     }
 
-    func index(_ root: URL) {
+    func index(_ root: URL, excluding excluded: Set<String>, wake: @escaping @Sendable () -> Void) {
         let generation = indexGeneration.add(1, ordering: .relaxed).newValue
         searchQueue.async {
-            let index = WorkspaceFileIndex.build(root: root) {
+            let index = WorkspaceFileIndex.build(root: root, excluding: excluded) {
                 self.indexGeneration.load(ordering: .relaxed) != generation
             }
             guard self.indexGeneration.load(ordering: .relaxed) == generation else { return }
-            self.completions.withLock { $0.append(.indexed(index)) }
+            let targets = TestRunner.detect(in: index)
+            guard self.indexGeneration.load(ordering: .relaxed) == generation else { return }
+            self.completions.withLock { $0.append(.indexed(index, testTargets: targets)) }
+            wake()
         }
+    }
+
+    func runTests(_ action: TestAction, on target: TestTarget, id: UUID, wake: @escaping @Sendable () -> Void) {
+        testQueue.async {
+            let result = Result { try TestRunner.perform(action, on: target) }
+            self.completions.withLock { $0.append(.tests(id, result)) }
+            wake()
+        }
+    }
+
+    func prepareRun(_ config: RunConfiguration, id: UUID, wake: @escaping @Sendable () -> Void) {
+        runPreparation.async {
+            let result = Result { try DebugPreparation.prepare(config).program }
+            self.completions.withLock { $0.append(.runExecutable(id, result)) }
+            wake()
+        }
+    }
+
+    func monitor(_ pid: UInt32?, id: UUID, wake: @escaping @Sendable () -> Void) {
+        metricsTimer.withLock { timer in
+            timer?.cancel()
+            timer = nil
+            guard let pid else { return }
+            let sampler = Mutex(ProcessSampler(pid: pid))
+            let source = DispatchSource.makeTimerSource(queue: metricsQueue)
+            source.schedule(deadline: .now(), repeating: .seconds(1), leeway: .milliseconds(160))
+            source.setEventHandler { [weak self] in
+                guard let self else { return }
+                let sample = sampler.withLock { $0.sample() }
+                self.completions.withLock { $0.append(.metrics(id, sample)) }
+                wake()
+            }
+            timer = source
+            source.resume()
+        }
+    }
+
+    func nuget(_ action: NuGetAction, in project: URL, id: UUID, wake: @escaping @Sendable () -> Void) {
+        packagesQueue.async {
+            let client = NuGetClient(project: project)
+            let result = Result { () throws -> NuGetResult in
+                let output: String?
+                switch action {
+                case .installed: output = nil
+                case .search(let query): return .search(try client.search(query))
+                case .add(let name, let version): output = try client.addOrUpdate(name, version: version)
+                case .remove(let name): output = try client.remove(name)
+                case .restore: output = try client.restore()
+                }
+                return .installed(try client.installed(), message: output)
+            }
+            self.completions.withLock { $0.append(.nuget(id, result)) }
+            wake()
+        }
+    }
+
+    func readXcodeProjects(_ index: WorkspaceFileIndex, wake: @escaping @Sendable () -> Void) {
+        #if os(macOS)
+        let projects = XcodeProject.locations(in: index)
+        guard !projects.isEmpty else { return }
+        xcodeQueue.async {
+            var configs: [RunConfiguration] = []
+            var errors: [String] = []
+            for project in projects {
+                do { configs += try XcodeProject.read(project).runConfigurations }
+                catch { errors.append(error.localizedDescription) }
+            }
+            self.completions.withLock { $0.append(.xcodeProjects(index.root, configs: configs, errors: errors)) }
+            wake()
+        }
+        #endif
     }
 
     /// Starts a text search; a newer call cancels this one. Returns its generation.
@@ -106,6 +224,50 @@ final class WorkspaceIO: Sendable {
         queue.async {
             let result = Result { try GitClient(root: root).diff(path) }
             self.completions.withLock { $0.append(.gitDiff(path: path, result)) }
+        }
+    }
+
+    func gitHistory(_ folder: URL, id: UUID, branch: String?, search: String, offset: Int,
+                    wake: @escaping @Sendable () -> Void) {
+        latestHistory.withLock { $0 = id }
+        historyQueue.async {
+            guard self.latestHistory.withLock({ $0 == id }) else { return }
+            let result = Result { () throws -> GitHistory? in
+                guard let client = GitClient.repository(containing: folder) else { return nil }
+                let branches = try client.historyBranches()
+                let selected = branch.flatMap { branches.contains($0) ? $0 : nil }
+                let pageOffset = selected == branch ? offset : 0
+                let page = try client.history(branch: selected, search: search, offset: pageOffset)
+                return GitHistory(root: client.root, branches: branches, branch: selected, offset: pageOffset, page: page)
+            }
+            guard self.latestHistory.withLock({ $0 == id }) else { return }
+            self.completions.withLock { $0.append(.gitHistory(id, result)) }
+            wake()
+        }
+    }
+
+    func gitCommitFiles(_ root: URL, id: UUID, commit: GitCommit, wake: @escaping @Sendable () -> Void) {
+        readCommit(in: root, id: id, wake: wake) { client in
+            .gitCommitFiles(id, Result { try client.commitFiles(commit) })
+        }
+    }
+
+    func gitCommitDiff(_ root: URL, id: UUID, commit: GitCommit, file: GitCommitFile?,
+                       wake: @escaping @Sendable () -> Void) {
+        readCommit(in: root, id: id, wake: wake) { client in
+            .gitCommitDiff(id, Result { try client.commitDiff(commit, file: file) })
+        }
+    }
+
+    private func readCommit(in root: URL, id: UUID, wake: @escaping @Sendable () -> Void,
+                            _ read: @escaping @Sendable (GitClient) -> Completion) {
+        latestCommit.withLock { $0 = id }
+        commitQueue.async {
+            guard self.latestCommit.withLock({ $0 == id }) else { return }
+            let result = read(GitClient(root: root))
+            guard self.latestCommit.withLock({ $0 == id }) else { return }
+            self.completions.withLock { $0.append(result) }
+            wake()
         }
     }
 

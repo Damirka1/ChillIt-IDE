@@ -35,6 +35,8 @@ final class LanguageServices {
 
     /// Called once per language whose server is not installed.
     var onMissingServer: (LanguageServerCatalog.Entry) -> Void = { _ in }
+    /// Decides per LSP language id whether its server may run.
+    var isEnabled: (String) -> Bool = { _ in true }
 
     private let wake: @Sendable () -> Void
     private let inbox = Inbox()
@@ -54,7 +56,8 @@ final class LanguageServices {
     @discardableResult
     func open(id: String, url: URL, text: String, root: URL) -> Bool {
         let language = SourceLanguage(fileName: url.lastPathComponent)
-        guard let entry = LanguageServerCatalog.entry(for: language, fileName: url.lastPathComponent) else { return false }
+        guard let entry = LanguageServerCatalog.entry(for: language, fileName: url.lastPathComponent),
+              isEnabled(entry.languageID) else { return false }
         guard let client = client(for: entry, root: root) else { return false }
         documents[id] = Document(url: url, client: client, text: text)
         client.open(url, languageID: entry.languageID, text: text)
@@ -77,10 +80,21 @@ final class LanguageServices {
         document.client.close(document.url)
     }
 
+    /// Stops servers that no open document uses any more.
+    func stopUnused() {
+        let used = Set(documents.values.map { ObjectIdentifier($0.client) })
+        for (key, client) in clients where !used.contains(ObjectIdentifier(client)) {
+            client.stop()
+            clients[key] = nil
+        }
+    }
+
     func stopAll() {
         for client in clients.values { client.stop() }
         clients.removeAll()
         documents.removeAll()
+        // A server missing before may be available now (for example after choosing an SDK).
+        reportedMissing.removeAll()
     }
 
     /// Requests completions at a Character position; the result arrives as `.completion(request:)`.

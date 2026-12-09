@@ -1,4 +1,5 @@
 import AlloyApp
+import ChillItCore
 import Foundation
 
 /// Compact toolbar group for Run Configuration + Run / Debug / Stop actions
@@ -95,6 +96,7 @@ private final class RunConfigPill: Widget {
     init(label: Label) {
         self.label = label
         super.init()
+        clipsToBounds = true
         cursor = .pointingHand
         accessibilityLabel = "Run Configuration"
         for w in [background, dot, label, chevron] as [Widget] {
@@ -104,8 +106,8 @@ private final class RunConfigPill: Widget {
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        let textW = min(130, label.layoutSize(CGSize(width: 130, height: 28)).width)
-        return CGSize(width: 8 + 8 + 6 + textW + 2 + 16 + 4, height: 28)
+        let textW = min(160, ceil(label.layoutSize(CGSize(width: 160, height: 28)).width) + 2)
+        return CGSize(width: 8 + 8 + 6 + textW + 2 + 16 + 6, height: 28)
     }
 
     override func environmentDidChange() {
@@ -264,7 +266,8 @@ final class RightToolPanel: Widget {
     // Monitoring view
     private let monitoringMessage: Label
     private let monitoringSub: Label
-    private let metricCards: [MetricPlaceholderCard]
+    private let metricCards: [MetricCard]
+    private var monitoredPID: UInt32?
 
     // Notifications / Structure empty view
     private let emptyIcon = AssetIcon(.glyph("tool-notifications"), size: 22, fallbackSymbol: .info)
@@ -276,12 +279,12 @@ final class RightToolPanel: Widget {
         titleLabel = TextWidget(textRenderer: boldRenderer)
         titleLabel.fontSize = 13
         collapseButton = IconButton(.minus, glyph: "minus", side: 24, iconSize: 14, accessibility: "Hide right panel") {}
-        monitoringMessage = Label(renderer, "To view real-time performance insights,", size: 12, role: .muted)
-        monitoringSub = Label(renderer, "run or debug your application", size: 12, role: .muted)
+        monitoringMessage = Label(renderer, "", size: 13, role: .primary)
+        monitoringSub = Label(renderer, "", size: 12, role: .muted)
         metricCards = [
-            MetricPlaceholderCard(renderer: renderer, title: "CPU", value: "—"),
-            MetricPlaceholderCard(renderer: renderer, title: "Memory", value: "—"),
-            MetricPlaceholderCard(renderer: renderer, title: "Threads", value: "—"),
+            MetricCard(renderer: renderer, title: "CPU"),
+            MetricCard(renderer: renderer, title: "Memory"),
+            MetricCard(renderer: renderer, title: "Threads"),
         ]
         emptyTitle = Label(renderer, "", size: 13, role: .secondary)
         emptyDetail = Label(renderer, "", size: 12, role: .muted)
@@ -301,6 +304,26 @@ final class RightToolPanel: Widget {
         addChild(emptyDetail)
         collapseButton.onPress = { [weak self] in self?.onCollapse() }
         syncTool()
+    }
+
+    func monitorProcess(_ name: String, pid: UInt32) {
+        monitoredPID = pid
+        monitoringMessage.string = name
+        monitoringSub.string = "PID \(pid)"
+        for card in metricCards { card.value = "Measuring…" }
+        setNeedsLayout()
+    }
+
+    func updateMetrics(_ metrics: ProcessMetrics?) {
+        guard let monitoredPID else { return }
+        monitoringSub.string = metrics == nil ? "PID \(monitoredPID) · unavailable" : "PID \(monitoredPID)"
+        metricCards[0].value = metrics?.cpuPercent.map { String(format: "%.1f%%", $0) }
+            ?? (metrics == nil ? "Unavailable" : "Measuring…")
+        metricCards[1].value = metrics?.residentBytes.map {
+            String(format: "%.1f MiB", Double($0) / 1_048_576)
+        } ?? "Unavailable"
+        metricCards[2].value = metrics?.threadCount.map(String.init) ?? "Unavailable"
+        setNeedsLayout()
     }
 
     private func syncTool() {
@@ -348,30 +371,17 @@ final class RightToolPanel: Widget {
             emptyTitle.frame = .zero
             emptyDetail.frame = .zero
 
-            var cardY = contentTop + 14
-            for card in metricCards {
-                card.frame = CGRect(x: 12, y: cardY, width: max(0, bounds.width - 24), height: 48)
-                card.layout()
-                cardY += 56
-            }
-
-            let msgTop = max(cardY + 24, contentTop + (contentH - 40) * 0.56)
-            let msg1Size = monitoringMessage.layoutSize(CGSize(width: max(0, bounds.width - 24), height: 20))
-            let msg2Size = monitoringSub.layoutSize(CGSize(width: max(0, bounds.width - 24), height: 20))
-            monitoringMessage.frame = CGRect(
-                x: ((bounds.width - msg1Size.width) / 2).rounded(),
-                y: msgTop,
-                width: min(bounds.width - 24, msg1Size.width),
-                height: 18
-            )
+            let width = max(0, bounds.width - 24)
+            monitoringMessage.frame = CGRect(x: 12, y: contentTop + 11, width: width, height: 21)
+            monitoringSub.frame = CGRect(x: 12, y: contentTop + 32, width: width, height: 18)
             monitoringMessage.layout()
-            monitoringSub.frame = CGRect(
-                x: ((bounds.width - msg2Size.width) / 2).rounded(),
-                y: msgTop + 18,
-                width: min(bounds.width - 24, msg2Size.width),
-                height: 18
-            )
             monitoringSub.layout()
+            var cardY = contentTop + 61
+            for card in metricCards {
+                card.frame = CGRect(x: 12, y: cardY, width: width, height: 46)
+                card.layout()
+                cardY += 54
+            }
         } else {
             monitoringMessage.frame = .zero
             monitoringSub.frame = .zero
@@ -393,20 +403,24 @@ final class RightToolPanel: Widget {
     }
 }
 
-private final class MetricPlaceholderCard: Widget {
+private final class MetricCard: Widget {
+    var value: String {
+        get { valueLabel.string }
+        set { valueLabel.string = newValue; setNeedsLayout() }
+    }
+
     private let border = RectangleWidget()
     private let bg = RectangleWidget()
     private let titleLabel: Label
     private let valueLabel: Label
-    private let track = RectangleWidget()
 
-    init(renderer: TextRenderer, title: String, value: String) {
-        titleLabel = Label(renderer, title, size: 11, role: .secondary)
-        valueLabel = Label(renderer, value, size: 12, role: .muted)
+    init(renderer: TextRenderer, title: String) {
+        titleLabel = Label(renderer, title, size: 12, role: .secondary)
+        valueLabel = Label(renderer, "", size: 16, role: .primary)
         super.init()
-        for w in [border, bg, titleLabel, valueLabel, track] as [Widget] {
-            w.isHitTestVisible = false
-            addChild(w)
+        for widget in [border, bg, titleLabel, valueLabel] as [Widget] {
+            widget.isHitTestVisible = false
+            addChild(widget)
         }
     }
 
@@ -423,18 +437,11 @@ private final class MetricPlaceholderCard: Widget {
         bg.frame = bounds.insetBy(dx: 1, dy: 1)
         bg.cornerRadius = 6
         bg.color = palette.islandAlt
-
-        let tSize = titleLabel.layoutSize(CGSize(width: 120, height: 18))
-        titleLabel.frame = CGRect(x: 10, y: 7, width: tSize.width, height: 18)
+        titleLabel.frame = CGRect(x: 10, y: 0, width: 63, height: bounds.height)
         titleLabel.layout()
-
-        let vSize = valueLabel.layoutSize(CGSize(width: 80, height: 18))
-        valueLabel.frame = CGRect(x: bounds.width - 10 - vSize.width, y: 7, width: vSize.width, height: 18)
+        let width = min(max(0, bounds.width - 81), valueLabel.layoutSize(bounds.size).width)
+        valueLabel.frame = CGRect(x: bounds.width - 10 - width, y: 0, width: width, height: bounds.height)
         valueLabel.layout()
-
-        track.frame = CGRect(x: 10, y: bounds.height - 13, width: max(0, bounds.width - 20), height: 4)
-        track.cornerRadius = 2
-        track.color = palette.border
     }
 }
 

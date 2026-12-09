@@ -14,7 +14,11 @@ public enum WorkspaceFileOperations {
             switch self {
             case .invalidName(let name): "\"\(name)\" is not a valid file name."
             case .alreadyExists(let name): "\(name) already exists here."
+            #if os(Windows)
             case .trashFailed(let name): "Could not move \(name) to the Recycle Bin."
+            #else
+            case .trashFailed(let name): "Could not move \(name) to the Trash."
+            #endif
             }
         }
     }
@@ -84,7 +88,7 @@ public enum WorkspaceFileOperations {
         return destination
     }
 
-    /// Moves to the Recycle Bin on Windows; deletes elsewhere.
+    /// Moves to the Recycle Bin on Windows, Trash on macOS, or deletes elsewhere.
     public static func moveToTrash(_ url: URL) throws {
         #if os(Windows)
         // SHFileOperation takes a list ending in two NULs.
@@ -99,6 +103,12 @@ public enum WorkspaceFileOperations {
             return SHFileOperationW(&operation)
         }
         if result != 0 || FileManager.default.fileExists(atPath: url.path) {
+            throw Failure.trashFailed(url.lastPathComponent)
+        }
+        #elseif os(macOS)
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        } catch {
             throw Failure.trashFailed(url.lastPathComponent)
         }
         #else

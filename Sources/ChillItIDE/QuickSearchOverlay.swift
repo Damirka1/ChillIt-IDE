@@ -212,6 +212,7 @@ private final class QuickSearchRow: Widget {
         title = Label(renderer, "", size: 13, role: .primary)
         detail = Label(renderer, "", size: 12, role: .muted)
         super.init()
+        clipsToBounds = true
         cursor = .pointingHand
         _ = badge.font(.custom("semibold"))
         for w in [background, icon, badge, title, detail] as [Widget] {
@@ -256,7 +257,7 @@ private final class QuickSearchRow: Widget {
             badge.layout()
         }
         let titleSize = title.layoutSize(CGSize(width: bounds.width * 0.6, height: bounds.height))
-        let titleWidth = min(titleSize.width, bounds.width * 0.6)
+        let titleWidth = min(ceil(titleSize.width) + 2, bounds.width * 0.6)
         title.frame = CGRect(x: 34, y: 0, width: titleWidth, height: bounds.height)
         title.layout()
         let detailX = 34 + titleWidth + 12

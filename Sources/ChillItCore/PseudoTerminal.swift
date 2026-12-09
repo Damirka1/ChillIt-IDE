@@ -1,6 +1,8 @@
 import Foundation
 #if os(Windows)
 import WinSDK
+#elseif canImport(Darwin)
+import Darwin
 #endif
 
 /// A shell running in a pseudo console. Output arrives on a background thread
@@ -20,6 +22,22 @@ public final class PseudoTerminal: @unchecked Sendable {
 
     public var onOutput: (@Sendable (Data) -> Void)?
     public var onExit: (@Sendable (UInt32) -> Void)?
+
+    public var processID: UInt32? {
+        #if os(Windows)
+        lock.lock()
+        defer { lock.unlock() }
+        guard !closed, let processHandle else { return nil }
+        let pid = GetProcessId(processHandle)
+        return pid == 0 ? nil : pid
+        #elseif canImport(Darwin)
+        lock.lock()
+        defer { lock.unlock() }
+        return !closed && !exitedReported && childPID > 0 ? UInt32(childPID) : nil
+        #else
+        return nil
+        #endif
+    }
 
     /// The default shell: PowerShell 7, Windows PowerShell, then cmd.
     public static func defaultShell() -> String {
@@ -90,6 +108,10 @@ public final class PseudoTerminal: @unchecked Sendable {
         startup.StartupInfo.dwFlags |= DWORD(STARTF_USESTDHANDLES)
         var info = PROCESS_INFORMATION()
         var command = Array(commandLine.utf16) + [0]
+        // A UTF-16 environment block ("k=v\0...\0\0") so the shell sees the SDKs chosen in Settings.
+        var environmentBlock: [UInt16] = Toolchain.environment()
+            .sorted { $0.key.uppercased() < $1.key.uppercased() }
+            .flatMap { Array("\($0.key)=\($0.value)".utf16) + [0] } + [0]
         let directoryPath = directory.map { $0.withUnsafeFileSystemRepresentation { String(cString: $0!) } }
         // Pass the whole STARTUPINFOEXW: a pointer to the StartupInfo field alone may
         // point at a temporary copy, and Windows would not see lpAttributeList after it.
@@ -97,9 +119,11 @@ public final class PseudoTerminal: @unchecked Sendable {
           extended.withMemoryRebound(to: STARTUPINFOW.self, capacity: 1) { startupPointer in
             let call = { (cwd: UnsafePointer<WCHAR>?) -> Bool in
                 // bInheritHandles = false: the shell sees only its console, never our open files.
-                CreateProcessW(nil, &command, nil, nil, false,
-                               DWORD(EXTENDED_STARTUPINFO_PRESENT) | DWORD(CREATE_UNICODE_ENVIRONMENT),
-                               nil, cwd, startupPointer, &info)
+                environmentBlock.withUnsafeMutableBytes { block in
+                    CreateProcessW(nil, &command, nil, nil, false,
+                                   DWORD(EXTENDED_STARTUPINFO_PRESENT) | DWORD(CREATE_UNICODE_ENVIRONMENT),
+                                   block.baseAddress, cwd, startupPointer, &info)
+                }
             }
             if let directoryPath {
                 return directoryPath.withCString(encodedAs: UTF16.self) { call($0) }
@@ -203,6 +227,197 @@ public final class PseudoTerminal: @unchecked Sendable {
         if let input { CloseHandle(input) }
         // The exit watcher then closes the console, which ends the reader.
         if let process { TerminateProcess(process, 0) }
+    }
+    #elseif canImport(Darwin)
+    private var masterFD: Int32 = -1
+    private var childPID: pid_t = 0
+    private let lock = NSLock()
+    private var closed = false
+    private var exitedReported = false
+
+    public init() {}
+
+    deinit { close() }
+
+    /// Starts `commandLine` in `directory` with a `columns`×`rows` POSIX pseudo-terminal.
+    public func start(commandLine: String, directory: URL?, columns: Int, rows: Int) throws {
+        let master = posix_openpt(O_RDWR | O_NOCTTY)
+        guard master >= 0 else {
+            throw Failure.system("posix_openpt", UInt32(bitPattern: errno))
+        }
+        guard grantpt(master) == 0 else {
+            let code = UInt32(bitPattern: errno)
+            Darwin.close(master)
+            throw Failure.system("grantpt", code)
+        }
+        guard unlockpt(master) == 0 else {
+            let code = UInt32(bitPattern: errno)
+            Darwin.close(master)
+            throw Failure.system("unlockpt", code)
+        }
+        guard let namePtr = ptsname(master) else {
+            let code = UInt32(bitPattern: errno)
+            Darwin.close(master)
+            throw Failure.system("ptsname", code)
+        }
+        let slavePath = String(cString: namePtr)
+        _ = fcntl(master, F_SETFD, FD_CLOEXEC)
+
+        var ws = winsize(
+            ws_row: UInt16(clamping: max(1, rows)),
+            ws_col: UInt16(clamping: max(1, columns)),
+            ws_xpixel: 0,
+            ws_ypixel: 0
+        )
+        _ = ioctl(master, TIOCSWINSZ, &ws)
+
+        var fileActions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&fileActions)
+        defer { posix_spawn_file_actions_destroy(&fileActions) }
+        // Opening the slave without O_NOCTTY after POSIX_SPAWN_SETSID makes it the controlling tty.
+        posix_spawn_file_actions_addopen(&fileActions, STDIN_FILENO, slavePath, O_RDWR, 0)
+        posix_spawn_file_actions_adddup2(&fileActions, STDIN_FILENO, STDOUT_FILENO)
+        posix_spawn_file_actions_adddup2(&fileActions, STDIN_FILENO, STDERR_FILENO)
+        if let directory {
+            posix_spawn_file_actions_addchdir(&fileActions, directory.path)
+        }
+
+        var attr: posix_spawnattr_t?
+        posix_spawnattr_init(&attr)
+        defer { posix_spawnattr_destroy(&attr) }
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+
+        let executable: String
+        let argvStrings: [String]
+        if FileManager.default.isExecutableFile(atPath: commandLine) {
+            executable = commandLine
+            argvStrings = [commandLine, "-l"]
+        } else {
+            executable = "/bin/sh"
+            argvStrings = ["/bin/sh", "-c", commandLine]
+        }
+
+        var env = Toolchain.environment()
+        if env["TERM"] == nil { env["TERM"] = "xterm-256color" }
+        if env["COLORTERM"] == nil { env["COLORTERM"] = "truecolor" }
+        let envStrings = env.map { "\($0.key)=\($0.value)" }
+
+        var cArgv: [UnsafeMutablePointer<CChar>?] = argvStrings.map { strdup($0) } + [nil]
+        var cEnvp: [UnsafeMutablePointer<CChar>?] = envStrings.map { strdup($0) } + [nil]
+        defer {
+            for ptr in cArgv { free(ptr) }
+            for ptr in cEnvp { free(ptr) }
+        }
+
+        var pid: pid_t = 0
+        let spawnResult = posix_spawn(&pid, executable, &fileActions, &attr, &cArgv, &cEnvp)
+        guard spawnResult == 0 else {
+            Darwin.close(master)
+            throw Failure.system("posix_spawn", UInt32(bitPattern: spawnResult))
+        }
+
+        lock.lock()
+        masterFD = master
+        childPID = pid
+        closed = false
+        exitedReported = false
+        lock.unlock()
+
+        startReader(fd: master)
+    }
+
+    private func startReader(fd: Int32) {
+        let thread = Thread { [weak self] in
+            var buffer = [UInt8](repeating: 0, count: 16 * 1024)
+            while true {
+                let count = buffer.withUnsafeMutableBytes { ptr in
+                    Darwin.read(fd, ptr.baseAddress, ptr.count)
+                }
+                if count > 0 {
+                    self?.onOutput?(Data(buffer[0..<count]))
+                } else if count < 0 && errno == EINTR {
+                    continue
+                } else {
+                    break
+                }
+            }
+            self?.reportExit()
+        }
+        thread.name = "ChillIt terminal reader"
+        thread.start()
+    }
+
+    private func reportExit() {
+        lock.lock()
+        guard !exitedReported else { lock.unlock(); return }
+        exitedReported = true
+        let pid = childPID
+        let fd = masterFD
+        masterFD = -1
+        lock.unlock()
+
+        if fd >= 0 { Darwin.close(fd) }
+        var status: Int32 = 0
+        if pid > 0 {
+            while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+        }
+        let code: UInt32 = (status & 0x7f) == 0
+            ? UInt32((status >> 8) & 0xff)
+            : UInt32(128 + (status & 0x7f))
+        onExit?(code)
+    }
+
+    /// Sends keyboard input (UTF-8, including escape sequences) to the shell.
+    public func write(_ data: Data) {
+        lock.lock()
+        let fd = closed ? -1 : masterFD
+        lock.unlock()
+        guard fd >= 0, !data.isEmpty else { return }
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var offset = 0
+            while offset < raw.count {
+                let written = Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
+                if written > 0 {
+                    offset += written
+                } else if written < 0 && errno == EINTR {
+                    continue
+                } else {
+                    break
+                }
+            }
+        }
+    }
+
+    public func resize(columns: Int, rows: Int) {
+        lock.lock()
+        let fd = closed ? -1 : masterFD
+        lock.unlock()
+        guard fd >= 0 else { return }
+        var ws = winsize(
+            ws_row: UInt16(clamping: max(1, rows)),
+            ws_col: UInt16(clamping: max(1, columns)),
+            ws_xpixel: 0,
+            ws_ypixel: 0
+        )
+        _ = ioctl(fd, TIOCSWINSZ, &ws)
+    }
+
+    /// Ends the shell and releases the pseudo-terminal.
+    public func close() {
+        lock.lock()
+        guard !closed else { lock.unlock(); return }
+        closed = true
+        let fd = masterFD
+        let pid = childPID
+        masterFD = -1
+        lock.unlock()
+
+        if pid > 0 {
+            _ = kill(-pid, SIGHUP)
+            _ = kill(pid, SIGTERM)
+        }
+        if fd >= 0 { Darwin.close(fd) }
     }
     #else
     public init() {}

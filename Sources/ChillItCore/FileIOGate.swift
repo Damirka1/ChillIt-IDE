@@ -31,6 +31,8 @@ public enum FileIOGate {
             process.standardInput = pipes.input ?? FileHandle.nullDevice
             process.standardOutput = pipes.output
             process.standardError = pipes.error ?? FileHandle.nullDevice
+            // Every tool the IDE starts sees the SDKs chosen in Settings.
+            if process.environment == nil { process.environment = Toolchain.environment() }
             try process.run()
             return pipes
         }

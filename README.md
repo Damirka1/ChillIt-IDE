@@ -2,47 +2,103 @@
 
 [Русская версия](README.ru.md)
 
-ChillIt IDE is a native desktop editor becoming a multi-language IDE for Windows and macOS. It is written in Swift and uses [AlloyUI](https://github.com/Damirka1/AlloyUI) for its window, controls, and editor. The goal is to make local files usable quickly and keep typing responsive during project loading, indexing, and builds.
+ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written in Swift and uses [AlloyUI](https://github.com/Damirka1/AlloyUI) for its window, controls, and editor (Metal on macOS, Vulkan on Windows). The goal is to open local projects quickly and keep typing responsive during loading, indexing, and builds.
 
-## Current status
+## Features
 
-The Windows prototype builds and runs. It opens local files and folders from a path field or a launch argument, browses one folder at a time, and keeps multiple files open in tabs. It supports editing, undo, Swift syntax highlighting from AlloyUI, and two built-in themes. The selected theme persists across launches.
+**Editor and workspace**
+- Project tree with context menu, inline rename, and deletion to the Trash / Recycle Bin.
+- Tabs, Find/Replace (`Ctrl+F` / `Ctrl+H`), Go to File (`Ctrl+O`), and Find in Files (`Ctrl+Shift+F`).
+- UTF-8 with or without BOM, LF/CRLF preservation, background reads and saves, and external-change conflict detection.
+- Settings window with categories: appearance, editor, files (autosave, clean-ups on save, excluded folders), terminal, run and debug, per-language servers, SDKs and the keymap. The open session is restored on the next launch.
+- New Project wizard with eight templates: Swift Package, Python, C# Console (.NET), C++ (CMake), Kotlin (Gradle), Java (Gradle), a macOS SwiftUI app in an Xcode project (macOS only), and an empty project.
+- Language servers restart with the new SDKs when Settings closes; the menu also has **Restart Language Servers**.
 
-The editor supports UTF-8 with or without a byte-order mark and preserves the file's original LF or CRLF line endings. File reads and saves run in the background. Before saving, ChillIt compares the disk contents with the version it opened and reports a conflict if it detects an external change. Save your work before quitting. Session recovery, project import, language servers, and debugging are planned work. The prototype has been verified on Windows. macOS verification is pending.
+**Language intelligence (LSP)**: diagnostics, completion, and go-to-definition through the language server installed for each language.
+
+**Run and debug**
+- Run configurations are detected automatically for Swift packages, Python scripts, .NET, CMake, Gradle, and Xcode projects.
+- Debugging uses DAP with ordinary and conditional breakpoints, a call stack, variables, and a debug console.
+
+**Tool windows**
+- Integrated terminal (POSIX PTY on macOS, ConPTY on Windows).
+- Git: commit panel, Git Log with a branch graph, branch and text filters, commit details, and a visual diff viewer.
+- Test Runner for `swift test`, `pytest`, `dotnet test`, Gradle `test`, and `ctest`, with a tree of suites and tests, durations, failure output, jump to the failing line, and rerun of all or failed tests.
+- NuGet: search, install, update, remove, and restore packages, including central package management through `Directory.Packages.props`.
+- Monitoring: live CPU, memory, and thread metrics of the running or debugged process.
+
+## Language support
+
+| Language | Projects | Language server | Debugger |
+| --- | --- | --- | --- |
+| Swift | Swift Package Manager; Xcode `.xcodeproj` on macOS | SourceKit-LSP | `lldb-dap` |
+| C++ / C | CMake (built into `build/`) | clangd | `lldb-dap` |
+| C# | SDK-style `.csproj` in `.sln` / `.slnx` | csharp-ls | `netcoredbg` |
+| Java | Gradle (JVM) | Eclipse JDT LS | Java Debug Server through JDT LS |
+| Kotlin | Gradle (JVM) | Kotlin Language Server | `kotlin-debug-adapter` |
+| Python | Scripts, `pyproject.toml` projects, `.venv` | Pyright | `debugpy` |
+
+Xcode projects (macOS only) list their schemes and targets, build through `xcodebuild`, and run or debug the macOS executable or app the scheme produces.
+
+### SDKs and bundled tools
+
+ChillIt does not ship SDKs. Choose them in **Settings → SDKs**: the Python interpreter, the .NET SDK, the JDK, CMake, and a Swift or LLVM toolchain. Every process the IDE starts (terminal, builds, tests, debugging, NuGet, language servers) puts the chosen SDKs first on `PATH` and gets `JAVA_HOME` and `DOTNET_ROOT`. An empty field means the SDK is looked up on `PATH`.
+
+The language servers and debug adapters are bundled, so nothing has to be installed separately: Pyright (with Node.js), clangd, csharp-ls, Eclipse JDT LS with the Java Debug Server, the Kotlin Language Server and Debug Adapter, debugpy, and netcoredbg. JDT LS and the Kotlin tools run on bundled Temurin JREs (25 for JDT LS, 21 for the Kotlin tools), so projects can use any JDK version. SourceKit-LSP and `lldb-dap` come with the Swift toolchain or Xcode.
+
+To create the bundle, run the following script. It downloads pinned versions, checks their checksums, and unpacks them into `Tools/<platform>` (`macos-arm64` or `windows-x64`). ChillIt finds that folder when it runs from the checkout, in `ChillItTools` next to the executable, or in `Contents/Resources/ChillItTools` of an app bundle.
+
+```bash
+swift Scripts/fetch-tools.swift
+```
+
+If a tool is not bundled, ChillIt looks it up on `PATH`. These variables override the lookup:
+
+| Variable | Purpose |
+| --- | --- |
+| `CHILLIT_JDTLS` | Path to the `jdtls` launcher |
+| `CHILLIT_JAVA_DEBUG_JAR` | Java Debug Server plugin JAR (`com.microsoft.java.debug.plugin-*.jar`) |
+| `CHILLIT_KOTLIN_DAP` | Path to `kotlin-debug-adapter` |
+| `CHILLIT_TOOLS` | Folder with bundled tools |
 
 ## Build and run
 
-Use Swift 6.3 or later. On Windows, install Visual Studio 2022 Build Tools with the C++ workload and Windows SDK, and install the LunarG Vulkan SDK. Set `VULKAN_SDK` to the SDK location and use a graphics driver with Vulkan support. The planned macOS baseline is macOS 26 or later on Apple Silicon with Metal 4 support and Xcode with a Swift 6.3+ toolchain.
+Use Swift 6.3 or later.
 
-ChillIt uses a local Swift Package dependency named `../AlloyUI`. From the ChillIt IDE directory, clone it if that sibling directory is missing. The `dev` branch contains the Windows build fix and UI extensions required by the prototype. If the directory already exists, use a checkout that includes [AlloyUI commit dded168](https://github.com/Damirka1/AlloyUI/commit/dded168).
+- **macOS**: macOS 26 or later on Apple Silicon and Xcode with a Swift 6.3+ toolchain.
+- **Windows**: Visual Studio 2022 Build Tools with the C++ workload and Windows SDK, plus the LunarG Vulkan SDK. Set `VULKAN_SDK` to the SDK location and use a graphics driver that supports Vulkan.
 
-```powershell
+ChillIt depends on a local copy of AlloyUI on the `dev` branch. `Package.swift` looks for it in `ALLOYUI_PATH`, then `../AlloyUI`, then `../Mobile/IOS/AlloyUI`.
+
+```bash
 git clone --branch dev https://github.com/Damirka1/AlloyUI.git ../AlloyUI
 swift run -c release ChillItIDE
 ```
 
-Pass a folder or file to open at launch. In the window use `Ctrl+O` to focus the path field, Enter to open the path, and `Ctrl+S` to save the active file.
+To open a folder or file at launch, pass it as an argument. To run the tests, use `swift test`.
 
-```powershell
+```bash
 swift run -c release ChillItIDE ./Sources
-swift run -c release ChillItIDE ./Package.swift
-swift test -c release
+swift test
 ```
 
-## Planned project support
+On macOS the shortcuts use `Cmd` instead of `Ctrl`.
 
-| Language | Project or workspace | Planned tooling |
-| --- | --- | --- |
-| Swift | Swift Package Manager and Xcode `.xcodeproj` | SourceKit-LSP and Swift-compatible LLDB |
-| Kotlin | Gradle projects targeting the JVM | Kotlin Language Server and a JVM debug adapter |
-| Java | Gradle projects targeting the JVM | Eclipse JDT LS and Java Debug Server |
-| C# | SDK-style .NET projects in `.sln` or `.slnx` | Roslyn, NetCoreDbg, and NuGet |
-| C++ | CMake projects | clangd and LLDB |
-| Python | Scripts and projects using `pyproject.toml` | Pyright and debugpy |
+### macOS app
 
-The 1.0 goal is to open and create the listed projects and provide contextual completion, build or run actions, and debugging with ordinary and conditional breakpoints for all six languages. Full Xcode project creation, builds, and debugging are planned for macOS with Xcode. NuGet ships with the first C# integration and covers package search, installation, updates, removal, restoration, and both project-level and centrally managed dependencies.
+The following script builds `dist/ChillIt.app` for Apple Silicon with the bundled tools and an icon, and signs it ad hoc. With `--dmg` it also creates a disk image. To sign for distribution, set `CODESIGN_IDENTITY` to a Developer ID identity. To notarize the image, also set `NOTARY_PROFILE` to a `notarytool` keychain profile.
 
-The editor roadmap also covers workspace search, session recovery, a terminal, Git, and a test panel. Android projects using Gradle and the Android Gradle Plugin are planned after 1.0. That stage includes builds, launch, and debugging on an emulator or device.
+```bash
+Scripts/package-macos.sh --dmg
+```
+
+ChillIt renders with Metal on macOS. It needs an AlloyUI `dev` checkout that includes [commit ef6391f](https://github.com/Damirka1/AlloyUI/commit/ef6391f), which keeps MoltenVK out of macOS builds.
+
+## Roadmap
+
+- Android projects (Gradle with the Android Gradle Plugin) with launch and debugging on an emulator or a device, after 1.0.
+- Creating new Xcode projects from the wizard.
+- Performance benchmarks against the targets below.
 
 ## Performance targets
 
@@ -59,6 +115,6 @@ These are proposed p95 targets for release builds on reference machines with SSD
 
 | Path | Responsibility |
 | --- | --- |
-| `Sources/ChillItCore/` | Document encoding, directory listing, file loading, and saving |
-| `Sources/ChillItIDE/` | AlloyApp entry point, workspace UI, and background file operations |
-| `Tests/ChillItCoreTests/` | File-format, directory-listing, and external-change tests |
+| `Sources/ChillItCore/` | UI-independent logic: files and encodings, workspace index and search, Git, LSP and DAP clients, run configurations, test runners, NuGet, Xcode projects, process metrics, and the PTY |
+| `Sources/ChillItIDE/` | AlloyApp entry point, workspace window, editor chrome, and tool panels |
+| `Tests/ChillItCoreTests/` | Unit tests for `ChillItCore` |
