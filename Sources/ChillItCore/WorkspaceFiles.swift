@@ -40,7 +40,7 @@ public struct WorkspaceDocument: Sendable {
     public var lineEndingName: String { lineEnding == "\r\n" ? "CRLF" : "LF" }
 
     public func save(_ editedText: String) throws -> WorkspaceDocument {
-        guard try Data(contentsOf: url) == original else {
+        guard try FileIOGate.read(url) == original else {
             throw WorkspaceFileError.changedOnDisk
         }
         guard !editedText.utf8.contains(0) else {
@@ -52,7 +52,7 @@ public struct WorkspaceDocument: Sendable {
         updated.append(contentsOf: encodedText.utf8)
 
         let savedDocument = try WorkspaceDocument(url: url, original: updated)
-        try updated.write(to: url, options: .atomic)
+        try FileIOGate.write(updated, to: url, options: .atomic)
         return savedDocument
     }
 
@@ -68,7 +68,7 @@ public struct WorkspaceDocument: Sendable {
     /// Compares the file on disk with the version this document was read from.
     public func diskChange() -> DiskChange {
         guard FileManager.default.fileExists(atPath: url.path) else { return .deleted }
-        guard let data = try? Data(contentsOf: url) else { return .deleted }
+        guard let data = try? FileIOGate.read(url) else { return .deleted }
         if data == original { return .unchanged }
         do {
             return .modified(try WorkspaceDocument(url: url, original: data))
@@ -106,7 +106,7 @@ public enum WorkspaceFiles {
             return .directory(url, entries)
         }
         guard values.isRegularFile == true else { throw WorkspaceFileError.unsupportedItem }
-        return .document(try WorkspaceDocument(url: url, original: Data(contentsOf: url)))
+        return .document(try WorkspaceDocument(url: url, original: FileIOGate.read(url)))
     }
 }
 

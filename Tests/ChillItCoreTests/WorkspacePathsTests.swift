@@ -33,7 +33,7 @@ struct WorkspacePathsTests {
         let nested = root.appendingPathComponent("Sources/App")
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: root.appendingPathComponent(".git"), withIntermediateDirectories: true)
-        try Data("ref: refs/heads/dev\n".utf8).write(to: root.appendingPathComponent(".git/HEAD"))
+        try FileIOGate.write(Data("ref: refs/heads/dev\n".utf8), to: root.appendingPathComponent(".git/HEAD"))
         #expect(WorkspaceGit.branch(containing: nested) == "dev")
     }
 }

@@ -9,14 +9,14 @@ struct WorkspaceSearchTests {
         for folder in ["Sources/App", "Sources/Core", ".build/debug", "node_modules/pkg"] {
             try fm.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
         }
-        try Data("let window = WorkspaceWindow()\n    window.show()\n".utf8)
-            .write(to: root.appendingPathComponent("Sources/App/main.swift"))
-        try Data("final class WorkspaceWindow {}\r\n// Window helpers\r\n".utf8)
-            .write(to: root.appendingPathComponent("Sources/App/WorkspaceWindow.swift"))
-        try Data("struct Settings {}\n".utf8).write(to: root.appendingPathComponent("Sources/Core/EditorSettings.swift"))
-        try Data([0x57, 0x69, 0x00, 0x6E]).write(to: root.appendingPathComponent("Sources/Core/blob.bin"))
-        try Data("window".utf8).write(to: root.appendingPathComponent(".build/debug/cache.swift"))
-        try Data("window".utf8).write(to: root.appendingPathComponent("node_modules/pkg/index.js"))
+        try FileIOGate.write(Data("let window = WorkspaceWindow()\n    window.show()\n".utf8),
+                             to: root.appendingPathComponent("Sources/App/main.swift"))
+        try FileIOGate.write(Data("final class WorkspaceWindow {}\r\n// Window helpers\r\n".utf8),
+                             to: root.appendingPathComponent("Sources/App/WorkspaceWindow.swift"))
+        try FileIOGate.write(Data("struct Settings {}\n".utf8), to: root.appendingPathComponent("Sources/Core/EditorSettings.swift"))
+        try FileIOGate.write(Data([0x57, 0x69, 0x00, 0x6E]), to: root.appendingPathComponent("Sources/Core/blob.bin"))
+        try FileIOGate.write(Data("window".utf8), to: root.appendingPathComponent(".build/debug/cache.swift"))
+        try FileIOGate.write(Data("window".utf8), to: root.appendingPathComponent("node_modules/pkg/index.js"))
         return root
     }
 

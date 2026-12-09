@@ -162,7 +162,7 @@ public enum WorkspaceTextSearch {
         for entry in index.entries {
             if isCancelled() { break }
             guard let size = try? entry.url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= maxFileSize,
-                  let data = try? Data(contentsOf: entry.url), !data.contains(0),
+                  let data = try? FileIOGate.read(entry.url), !data.contains(0),
                   let text = String(data: data, encoding: .utf8) else { continue }
             var lineNumber = 0
             // "\r\n" is a single Character in Swift, so split on every newline form.

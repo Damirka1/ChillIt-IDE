@@ -9,12 +9,12 @@ struct WorkspaceFilesTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("пример.swift")
         let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
-        try Data(bom + Array("let word = \"привет\"\r\n".utf8)).write(to: file)
+        try FileIOGate.write(Data(bom + Array("let word = \"привет\"\r\n".utf8)), to: file)
 
         let document = try readDocument(file)
         #expect(document.text == "let word = \"привет\"\n")
         let updated = try document.save("let word = \"мир\"\n")
-        #expect(try Data(contentsOf: file) == Data(bom + Array("let word = \"мир\"\r\n".utf8)))
+        #expect(try FileIOGate.read(file) == Data(bom + Array("let word = \"мир\"\r\n".utf8)))
         _ = try updated.save("let word = \"ещё\"\n")
     }
 
@@ -23,9 +23,9 @@ struct WorkspaceFilesTests {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("main.swift")
-        try Data("original".utf8).write(to: file)
+        try FileIOGate.write(Data("original".utf8), to: file)
         let document = try readDocument(file)
-        try Data("external".utf8).write(to: file, options: .atomic)
+        try FileIOGate.write(Data("external".utf8), to: file, options: .atomic)
 
         #expect(throws: WorkspaceFileError.changedOnDisk) {
             _ = try document.save("local")
@@ -38,16 +38,16 @@ struct WorkspaceFilesTests {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("main.swift")
-        try Data("original\n".utf8).write(to: file)
+        try FileIOGate.write(Data("original\n".utf8), to: file)
         let document = try readDocument(file)
         guard case .unchanged = document.diskChange() else { Issue.record("expected unchanged"); return }
 
-        try Data("external\r\n".utf8).write(to: file, options: .atomic)
+        try FileIOGate.write(Data("external\r\n".utf8), to: file, options: .atomic)
         guard case .modified(let updated) = document.diskChange() else { Issue.record("expected modified"); return }
         #expect(updated.text == "external\n")
         #expect(updated.lineEndingName == "CRLF")
 
-        try Data([0, 1]).write(to: file)
+        try FileIOGate.write(Data([0, 1]), to: file)
         guard case .unreadable = document.diskChange() else { Issue.record("expected unreadable"); return }
 
         try FileManager.default.removeItem(at: file)
@@ -59,9 +59,9 @@ struct WorkspaceFilesTests {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let binary = folder.appendingPathComponent("binary")
-        try Data([0, 1, 2]).write(to: binary)
+        try FileIOGate.write(Data([0, 1, 2]), to: binary)
         let mixed = folder.appendingPathComponent("mixed.txt")
-        try Data("first\nsecond\r\n".utf8).write(to: mixed)
+        try FileIOGate.write(Data("first\nsecond\r\n".utf8), to: mixed)
 
         #expect(throws: WorkspaceFileError.unsupportedText) { _ = try WorkspaceFiles.open(binary) }
         #expect(throws: WorkspaceFileError.unsupportedLineEndings) { _ = try WorkspaceFiles.open(mixed) }
@@ -74,7 +74,7 @@ struct WorkspaceFilesTests {
         try FileManager.default.createDirectory(
             at: folder.appendingPathComponent("Sources"), withIntermediateDirectories: false
         )
-        try Data().write(to: folder.appendingPathComponent("README.md"))
+        try FileIOGate.write(Data(), to: folder.appendingPathComponent("README.md"))
 
         guard case .directory(_, let entries) = try WorkspaceFiles.open(folder) else {
             Issue.record("Expected a directory")
