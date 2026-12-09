@@ -220,6 +220,8 @@ private final class TemplateRow: Widget {
         background.cornerRadius = 6
         background.color = isSelected ? palette.selectionActive : (hovered ? palette.hover : .zero)
         badge.frame = CGRect(x: 10, y: ((bounds.height - 16) / 2).rounded(), width: 16, height: 16)
+        // Glyphs are template images; file icons keep their own colors.
+        if template == .empty { badge.color = ChillPalette.of(theme).textSecondary }
         badge.layout()
         let titleW = ceil(title.layoutSize(CGSize(width: 240, height: bounds.height)).width) + 2
         title.frame = CGRect(x: 36, y: 0, width: titleW, height: bounds.height)

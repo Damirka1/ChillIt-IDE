@@ -229,7 +229,51 @@ private final class SettingsPage: Widget {
 
     let title: String
     private(set) var items: [Item] = []
+    /// Items shown for the current `filter`.
+    private var shown: [Item] = []
     private let inset: CGFloat = 28
+
+    /// Case-insensitive search; a match on the category title shows the whole page.
+    var filter = "" {
+        didSet {
+            guard filter != oldValue else { return }
+            for item in items { widgets(of: item).forEach { $0.removeFromParent() } }
+            shown = Self.visible(items, matching: filter, pageTitle: title)
+            for item in shown { widgets(of: item).forEach { addChild($0) } }
+            setNeedsLayout()
+        }
+    }
+
+    var matchCount: Int { shown.filter { if case .row = $0 { true } else { false } }.count }
+
+    static func visible(_ items: [Item], matching query: String, pageTitle: String) -> [Item] {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty, !pageTitle.localizedCaseInsensitiveContains(query) else { return items }
+        var result: [Item] = []
+        var pendingSection: Item?
+        for item in items {
+            switch item {
+            case .section:
+                pendingSection = item
+            case .row(let row):
+                let text = row.title.string + " " + (row.detail?.string ?? "")
+                guard text.localizedCaseInsensitiveContains(query) else { continue }
+                if let section = pendingSection {
+                    result.append(section)
+                    pendingSection = nil
+                }
+                result.append(item)
+            }
+        }
+        return result
+    }
+
+    private func widgets(of item: Item) -> [Widget] {
+        switch item {
+        case .section(let label): [label]
+        case .row(let row): [row.title] + (row.detail.map { [$0] } ?? []) + [row.control]
+        }
+    }
 
     init(title: String) {
         self.title = title
@@ -238,6 +282,7 @@ private final class SettingsPage: Widget {
 
     func append(_ item: Item) {
         items.append(item)
+        shown.append(item)
         switch item {
         case .section(let label):
             label.isHitTestVisible = false
@@ -259,13 +304,13 @@ private final class SettingsPage: Widget {
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        let total = items.enumerated().reduce(CGFloat(24)) { $0 + height(of: $1.element, isFirst: $1.offset == 0) }
+        let total = shown.enumerated().reduce(CGFloat(24)) { $0 + height(of: $1.element, isFirst: $1.offset == 0) }
         return CGSize(width: proposed.width, height: total)
     }
 
     override func layoutSubviews() {
         var y: CGFloat = 4
-        for (index, item) in items.enumerated() {
+        for (index, item) in shown.enumerated() {
             let h = height(of: item, isFirst: index == 0)
             switch item {
             case .section(let label):
@@ -316,6 +361,8 @@ final class SettingsOverlay: Widget {
     private let sidebarTitle: Label
     private let closeButton: IconButton
     private let scroll = ScrollViewWidget()
+    private let searchField: TextField
+    private let noMatches: Label
     private var pages: [SettingsPage] = []
     private var buttons: [SettingsCategoryButton] = []
     private(set) var selectedCategory = 0
@@ -333,12 +380,19 @@ final class SettingsOverlay: Widget {
         sidebarTitle = Label(renderer, "Settings", size: 15, role: .primary)
         _ = sidebarTitle.font(.custom("semibold"))
         closeButton = IconButton(.close, side: 26, iconSize: 12, accessibility: "Close Settings") {}
+        searchField = TextField(textRenderer: renderer, placeholder: "Search settings")
+        noMatches = Label(renderer, "No matching settings", size: 13, role: .muted)
         super.init()
+        searchField.fontSize = 12
+        searchField.accessibilityLabel = "Search settings"
+        noMatches.isHitTestVisible = false
+        searchField.onChange = { [weak self] in self?.search($0) }
         opacity = 0
         requestAnimationTick()
         accessibilityLabel = "Settings"
         for w in [scrim, borderRect, cardBg, sidebarBg, sidebarPatch, divider, heading, sidebarTitle] as [Widget] { w.isHitTestVisible = false }
-        for w in [scrim, shadow, borderRect, cardBg, sidebarBg, sidebarPatch, divider, sidebarTitle, heading, scroll, closeButton] as [Widget] {
+        for w in [scrim, shadow, borderRect, cardBg, sidebarBg, sidebarPatch, divider, sidebarTitle, heading, scroll, closeButton,
+                  searchField, noMatches] as [Widget] {
             addChild(w)
         }
         closeButton.onPress = onDismiss
@@ -520,6 +574,14 @@ final class SettingsOverlay: Widget {
 
     var categoryCount: Int { pages.count }
 
+    private func search(_ query: String) {
+        for page in pages { page.filter = query }
+        if pages[selectedCategory].matchCount == 0, let first = pages.firstIndex(where: { $0.matchCount > 0 }) {
+            select(first)
+        }
+        setNeedsLayout()
+    }
+
     func select(_ index: Int) {
         guard pages.indices.contains(index) else { return }
         selectedCategory = index
@@ -583,8 +645,14 @@ final class SettingsOverlay: Widget {
         let titleSize = sidebarTitle.layoutSize(CGSize(width: sidebarWidth, height: 30))
         sidebarTitle.frame = CGRect(x: card.minX + 20, y: card.minY + 18, width: titleSize.width, height: 28)
         sidebarTitle.layout()
-        var y = card.minY + 60
-        for button in buttons {
+        searchField.frame = CGRect(x: card.minX + 12, y: card.minY + 56, width: sidebarWidth - 24, height: 28)
+        searchField.layout()
+        var y = card.minY + 96
+        for (button, page) in zip(buttons, pages) {
+            guard page.matchCount > 0 else {
+                button.frame = .zero
+                continue
+            }
             button.frame = CGRect(x: card.minX + 10, y: y, width: sidebarWidth - 20, height: 30)
             button.layout()
             y += 32
@@ -598,6 +666,12 @@ final class SettingsOverlay: Widget {
         closeButton.layout()
         scroll.frame = CGRect(x: content.minX, y: card.minY + 54, width: content.width, height: card.height - 54 - 8)
         scroll.layout()
+        let empty = pages.allSatisfy { $0.matchCount == 0 }
+        heading.opacity = empty ? 0 : 1
+        scroll.opacity = empty ? 0 : 1
+        let emptySize = noMatches.layoutSize(CGSize(width: content.width, height: 20))
+        noMatches.frame = empty ? CGRect(x: content.minX + 28, y: card.minY + 24, width: emptySize.width, height: 20) : .zero
+        noMatches.layout()
     }
 
     override func touchBegan(at localPoint: CGPoint) -> Bool {

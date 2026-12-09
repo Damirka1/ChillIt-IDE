@@ -37,6 +37,8 @@ final class TerminalView: Widget, KeyInputReceiver {
     var onExit: (UInt32) -> Void = { _ in }
     /// Incremented per launch; output and exits of earlier processes are dropped.
     private var generation = 0
+    /// Set by `stop()`, so the exit that follows reads as a stop rather than a failure.
+    private var stopRequested = false
 
     var isRunning: Bool { terminal != nil && !hasExited }
     var processID: UInt32? { isRunning ? terminal?.processID : nil }
@@ -92,6 +94,7 @@ final class TerminalView: Widget, KeyInputReceiver {
             return
         }
         generation += 1
+        stopRequested = false
         let launchGeneration = generation
         let terminal = PseudoTerminal()
         terminal.onOutput = { [inbox, onOutputQueued] data in
@@ -116,6 +119,7 @@ final class TerminalView: Widget, KeyInputReceiver {
     }
 
     func stop() {
+        if terminal != nil && !hasExited { stopRequested = true }
         terminal?.close()
         terminal = nil
     }
@@ -139,10 +143,14 @@ final class TerminalView: Widget, KeyInputReceiver {
             terminal = nil
             if programCommandLine == nil {
                 screen.feed("\r\n\u{1B}[90m[Process exited with code \(exited). Press Enter to start a new shell.]\u{1B}[0m\r\n")
+            } else if stopRequested {
+                // The hang-up signal ends the program with a nonzero code; that is not a failure.
+                screen.feed("\r\n\u{1B}[90mProcess stopped\u{1B}[0m\r\n")
             } else {
                 let color = exited == 0 ? "32" : "31"
                 screen.feed("\r\n\u{1B}[\(color)mProcess finished with exit code \(exited)\u{1B}[0m\r\n")
             }
+            stopRequested = false
             onExit(exited)
         }
         reload()
