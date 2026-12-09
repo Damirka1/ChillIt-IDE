@@ -99,8 +99,9 @@ final class ProjectWidget: Widget {
     private let badgeLetter: TextWidget
     private let nameLabel: Label
     private let chevron = IconWidget(.chevronDown, size: 12)
-    private var hovered = false { didSet { setNeedsLayout() } }
+    private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var pressed = false { didSet { setNeedsLayout() } }
+    private var hoverAmount: Float = 0
 
     init(_ renderer: TextRenderer, projectName: String, onPress: @escaping () -> Void) {
         self.projectName = projectName
@@ -111,6 +112,7 @@ final class ProjectWidget: Widget {
         self.badgeLetter.color = SIMD4(1, 1, 1, 1)
         self.nameLabel = Label(renderer, projectName, size: 13, role: .primary)
         super.init()
+        cursor = .pointingHand
         accessibilityLabel = "Project \(projectName)"
         hoverBg.isHitTestVisible = false
         badgeBg.isHitTestVisible = false
@@ -142,11 +144,33 @@ final class ProjectWidget: Widget {
         setNeedsLayout()
     }
 
+    override func updateAnimation(dt: Float) {
+        super.updateAnimation(dt: dt)
+        let target: Float = hovered ? 1 : 0
+        if abs(hoverAmount - target) > 0.005 {
+            let step = dt / 0.12
+            hoverAmount = target > hoverAmount ? min(1, hoverAmount + step) : max(0, hoverAmount - step)
+            setNeedsLayout()
+            Widget.animationTickRequested = true
+        } else if hoverAmount != target {
+            hoverAmount = target
+            setNeedsLayout()
+        }
+    }
+
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
         hoverBg.frame = bounds
         hoverBg.cornerRadius = 6
-        hoverBg.color = pressed ? palette.pressed : (hovered ? palette.hover : .zero)
+        if pressed {
+            hoverBg.color = palette.pressed
+        } else if hoverAmount > 0.001 {
+            var c = palette.hover
+            c.w *= hoverAmount
+            hoverBg.color = c
+        } else {
+            hoverBg.color = .zero
+        }
 
         let badgeY = ((bounds.height - 20) / 2).rounded()
         badgeBg.frame = CGRect(x: 6, y: badgeY, width: 20, height: 20)
@@ -244,14 +268,16 @@ final class ToolStripeButton: Widget {
 
     private let background = RectangleWidget()
     private let icon: IconWidget
-    private var hovered = false { didSet { setNeedsLayout() } }
+    private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var pressed = false { didSet { setNeedsLayout() } }
+    private var hoverAmount: Float = 0
 
     init(_ symbol: IconSymbol, accessibility: String, isActive: Bool = false, onPress: @escaping () -> Void) {
         self.isActive = isActive
         self.onPress = onPress
         self.icon = IconWidget(symbol, size: 20)
         super.init()
+        cursor = .pointingHand
         accessibilityLabel = accessibility
         background.isHitTestVisible = false
         icon.isHitTestVisible = false
@@ -266,14 +292,32 @@ final class ToolStripeButton: Widget {
         setNeedsLayout()
     }
 
+    override func updateAnimation(dt: Float) {
+        super.updateAnimation(dt: dt)
+        let target: Float = hovered ? 1 : 0
+        if abs(hoverAmount - target) > 0.005 {
+            let step = dt / 0.12
+            hoverAmount = target > hoverAmount ? min(1, hoverAmount + step) : max(0, hoverAmount - step)
+            setNeedsLayout()
+            Widget.animationTickRequested = true
+        } else if hoverAmount != target {
+            hoverAmount = target
+            setNeedsLayout()
+        }
+    }
+
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
         background.frame = bounds
         background.cornerRadius = 6
         if pressed {
             background.color = palette.pressed
-        } else if isActive || hovered {
+        } else if isActive {
             background.color = palette.hover
+        } else if hoverAmount > 0.001 {
+            var c = palette.hover
+            c.w *= hoverAmount
+            background.color = c
         } else {
             background.color = .zero
         }
@@ -307,6 +351,7 @@ final class SearchEverywhereOverlay: Widget {
     private let cardBg = RectangleWidget()
     private let searchIcon = IconWidget(.search, size: 16)
     private let hintLabel: Label
+    private var appearProgress: Float = 0
 
     init(renderer: TextRenderer, onSubmit: @escaping (String) -> Void, onDismiss: @escaping () -> Void) {
         self.field = TextField(textRenderer: renderer, placeholder: "Open file or folder path…")
@@ -314,6 +359,8 @@ final class SearchEverywhereOverlay: Widget {
         self.onSubmit = onSubmit
         self.onDismiss = onDismiss
         super.init()
+        opacity = 0
+        requestAnimationTick()
         field.fontSize = 13
         field.onSubmit = { [weak self] text in
             self?.onSubmit(text)
@@ -338,6 +385,15 @@ final class SearchEverywhereOverlay: Widget {
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func updateAnimation(dt: Float) {
+        super.updateAnimation(dt: dt)
+        if appearProgress < 1 {
+            appearProgress = min(1, appearProgress + dt / 0.12)
+            opacity = appearProgress
+            Widget.animationTickRequested = true
+        }
+    }
 
     override func environmentDidChange() {
         super.environmentDidChange()
@@ -382,6 +438,310 @@ final class SearchEverywhereOverlay: Widget {
             onDismiss()
         }
         return true
+    }
+}
+
+/// 28×28 hamburger menu button (three crisp 1px horizontal bars) with smooth hover animation.
+final class HamburgerMenuButton: Widget {
+    var onPress: () -> Void
+    private let bg = RectangleWidget()
+    private let bars = [RectangleWidget(), RectangleWidget(), RectangleWidget()]
+    private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
+    private var pressed = false { didSet { setNeedsLayout() } }
+    private var hoverAmount: Float = 0
+
+    init(onPress: @escaping () -> Void) {
+        self.onPress = onPress
+        super.init()
+        cursor = .pointingHand
+        accessibilityLabel = "Main Menu"
+        bg.isHitTestVisible = false
+        addChild(bg)
+        for b in bars {
+            b.isHitTestVisible = false
+            addChild(b)
+        }
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: 28, height: 28) }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func updateAnimation(dt: Float) {
+        super.updateAnimation(dt: dt)
+        let target: Float = hovered ? 1 : 0
+        if abs(hoverAmount - target) > 0.005 {
+            let step = dt / 0.12
+            hoverAmount = target > hoverAmount ? min(1, hoverAmount + step) : max(0, hoverAmount - step)
+            setNeedsLayout()
+            Widget.animationTickRequested = true
+        } else if hoverAmount != target {
+            hoverAmount = target
+            setNeedsLayout()
+        }
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        bg.frame = bounds
+        bg.cornerRadius = 6
+        if pressed {
+            bg.color = palette.pressed
+        } else if hoverAmount > 0.001 {
+            var c = palette.hover
+            c.w *= hoverAmount
+            bg.color = c
+        } else {
+            bg.color = .zero
+        }
+        let fg = (hovered || pressed) ? palette.textHeading : palette.textSecondary
+        let x = ((bounds.width - 14) / 2).rounded()
+        let cy = (bounds.height / 2).rounded()
+        let ys: [CGFloat] = [cy - 5, cy, cy + 5]
+        for (idx, bar) in bars.enumerated() {
+            bar.color = fg
+            bar.frame = CGRect(x: x, y: ys[idx], width: 14, height: 1.5)
+        }
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { pressed = true; return true }
+    override func touchCancelled() { pressed = false }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        pressed = false
+        if bounds.contains(localPoint) { onPress() }
+        return true
+    }
+}
+
+/// JetBrains-style floating dropdown menu anchored below a toolbar button.
+final class DropdownMenuOverlay: Widget {
+    enum Item {
+        case action(icon: IconSymbol? = nil, badgeProject: String? = nil, title: String,
+                    shortcut: String = "", enabled: Bool = true, handler: () -> Void)
+        case separator
+    }
+
+    private let anchor: CGPoint
+    private let menuWidth: CGFloat
+    private let onDismiss: () -> Void
+    private let shadow = ShadowWidget()
+    private let borderRect = RectangleWidget()
+    private let cardBg = RectangleWidget()
+    private let rows: [Widget]
+    private var appearProgress: Float = 0
+
+    init(renderer: TextRenderer, anchor: CGPoint, width: CGFloat = 240,
+         items: [Item], onDismiss: @escaping () -> Void) {
+        self.anchor = anchor
+        self.menuWidth = width
+        self.onDismiss = onDismiss
+        var built: [Widget] = []
+        for item in items {
+            switch item {
+            case .separator:
+                built.append(DropdownSeparatorRow())
+            case .action(let icon, let badgeProject, let title, let shortcut, let enabled, let handler):
+                built.append(DropdownActionRow(
+                    renderer: renderer,
+                    icon: icon,
+                    badgeProject: badgeProject,
+                    title: title,
+                    shortcut: shortcut,
+                    enabled: enabled
+                ) {
+                    onDismiss()
+                    handler()
+                })
+            }
+        }
+        self.rows = built
+        super.init()
+        opacity = 0
+        requestAnimationTick()
+        borderRect.isHitTestVisible = false
+        cardBg.isHitTestVisible = false
+        addChild(shadow)
+        addChild(borderRect)
+        addChild(cardBg)
+        for r in rows { addChild(r) }
+    }
+
+    private var menuFrame: CGRect {
+        let totalH: CGFloat = rows.reduce(12) { $0 + $1.sizeThatFits(CGSize(width: menuWidth, height: 40)).height }
+        let x = min(max(8, anchor.x), max(8, bounds.width - menuWidth - 8))
+        let y = min(max(8, anchor.y), max(8, bounds.height - totalH - 8))
+        return CGRect(x: x.rounded(), y: y.rounded(), width: menuWidth, height: totalH)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func updateAnimation(dt: Float) {
+        super.updateAnimation(dt: dt)
+        if appearProgress < 1 {
+            appearProgress = min(1, appearProgress + dt / 0.11)
+            opacity = appearProgress
+            Widget.animationTickRequested = true
+        }
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        let isDark = palette.island == ChillPalette.dark.island
+        let card = menuFrame
+
+        shadow.frame = card
+        shadow.cornerRadius = 8
+        shadow.blurRadius = 18
+        shadow.offsetY = 6
+        shadow.color = SIMD4(0, 0, 0, isDark ? 0.42 : 0.16)
+
+        borderRect.frame = card
+        borderRect.cornerRadius = 8
+        borderRect.color = palette.border
+
+        cardBg.frame = CGRect(x: card.minX + 1, y: card.minY + 1,
+                              width: max(0, card.width - 2), height: max(0, card.height - 2))
+        cardBg.cornerRadius = 7
+        cardBg.color = palette.overlay
+
+        var y = card.minY + 6
+        for r in rows {
+            let h = r.sizeThatFits(CGSize(width: card.width - 10, height: 40)).height
+            r.frame = CGRect(x: card.minX + 5, y: y, width: max(0, card.width - 10), height: h)
+            r.layout()
+            y += h
+        }
+    }
+
+    override func touchBegan(at localPoint: CGPoint) -> Bool {
+        if !menuFrame.contains(localPoint) {
+            onDismiss()
+        }
+        return true
+    }
+}
+
+private final class DropdownSeparatorRow: Widget {
+    private let line = Surface(.divider)
+    override init() {
+        super.init()
+        isHitTestVisible = false
+        addChild(line)
+    }
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: proposed.width, height: 9) }
+    override func layoutSubviews() {
+        line.frame = CGRect(x: 6, y: 4, width: max(0, bounds.width - 12), height: 1)
+        line.layout()
+    }
+}
+
+private final class DropdownActionRow: Widget {
+    private let bg = RectangleWidget()
+    private let icon: IconWidget?
+    private let badgeBg: RectangleWidget?
+    private let badgeLetter: TextWidget?
+    private let badgeProject: String?
+    private let titleLabel: Label
+    private let shortcutLabel: Label?
+    private let enabled: Bool
+    private let onPress: () -> Void
+    private var hovered = false { didSet { if hovered != oldValue { setNeedsLayout() } } }
+
+    init(renderer: TextRenderer, icon: IconSymbol?, badgeProject: String?, title: String,
+         shortcut: String, enabled: Bool, onPress: @escaping () -> Void) {
+        self.icon = icon.map { IconWidget($0, size: 14) }
+        self.badgeProject = badgeProject
+        if let badgeProject {
+            self.badgeBg = RectangleWidget()
+            let boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
+            let l = TextWidget(textRenderer: boldRenderer)
+            l.string = badgeProject.first.map { String($0).uppercased() } ?? "P"
+            l.fontSize = 10
+            l.color = SIMD4(1, 1, 1, 1)
+            self.badgeLetter = l
+        } else {
+            self.badgeBg = nil
+            self.badgeLetter = nil
+        }
+        self.titleLabel = Label(renderer, title, size: 13, role: .primary)
+        self.shortcutLabel = shortcut.isEmpty ? nil : Label(renderer, shortcut, size: 11, role: .muted)
+        self.enabled = enabled
+        self.onPress = onPress
+        super.init()
+        cursor = enabled ? .pointingHand : .arrow
+        opacity = enabled ? 1.0 : 0.4
+        bg.isHitTestVisible = false
+        addChild(bg)
+        if let icon = self.icon { icon.isHitTestVisible = false; addChild(icon) }
+        if let badgeBg { badgeBg.isHitTestVisible = false; addChild(badgeBg) }
+        if let badgeLetter { badgeLetter.isHitTestVisible = false; addChild(badgeLetter) }
+        titleLabel.isHitTestVisible = false
+        addChild(titleLabel)
+        if let shortcutLabel { shortcutLabel.isHitTestVisible = false; addChild(shortcutLabel) }
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        CGSize(width: proposed.width, height: 28)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        bg.frame = bounds
+        bg.cornerRadius = 5
+        bg.color = (enabled && hovered) ? palette.hover : .zero
+
+        var x: CGFloat = 10
+        if let badgeBg, let badgeLetter, let badgeProject {
+            let by = ((bounds.height - 16) / 2).rounded()
+            badgeBg.frame = CGRect(x: x, y: by, width: 16, height: 16)
+            badgeBg.cornerRadius = 4
+            badgeBg.color = ChillPalette.projectAccent(for: badgeProject)
+            let ls = badgeLetter.layoutSize(CGSize(width: 16, height: 16))
+            badgeLetter.frame = CGRect(x: x + ((16 - ls.width) / 2).rounded(), y: by, width: ls.width, height: 16)
+            badgeLetter.layout()
+            x += 24
+        } else if let icon {
+            icon.color = palette.textSecondary
+            icon.frame = CGRect(x: x, y: ((bounds.height - 14) / 2).rounded(), width: 14, height: 14)
+            icon.layout()
+            x += 22
+        }
+
+        var rightX = bounds.width - 10
+        if let shortcutLabel {
+            let sw = shortcutLabel.layoutSize(CGSize(width: 90, height: bounds.height)).width
+            rightX -= sw
+            shortcutLabel.frame = CGRect(x: rightX, y: 0, width: sw, height: bounds.height)
+            shortcutLabel.layout()
+            rightX -= 10
+        }
+        titleLabel.frame = CGRect(x: x, y: 0, width: max(0, rightX - x), height: bounds.height)
+        titleLabel.layout()
+    }
+
+    override var wantsHover: Bool { enabled }
+    override func hoverBegan() { if enabled { hovered = true } }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { enabled }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if enabled && bounds.contains(localPoint) { onPress() }
+        return enabled
     }
 }
 
@@ -542,6 +902,7 @@ private final class ToolPillTab: Widget {
         self.onPress = onPress
         self.label = Label(renderer, title, size: 12, role: .primary)
         super.init()
+        cursor = .pointingHand
         bg.isHitTestVisible = false
         label.isHitTestVisible = false
         addChild(bg)
@@ -773,6 +1134,7 @@ private final class BalloonLinkButton: Widget {
         self.label = TextWidget(textRenderer: renderer)
         self.onPress = onPress
         super.init()
+        cursor = .pointingHand
         label.fontSize = 13
         label.string = title
         label.isHitTestVisible = false
@@ -1060,8 +1422,9 @@ final class IconButton: Widget {
     private let background = RectangleWidget()
     private let icon: IconWidget
     private let side: CGFloat
-    private var hovered = false { didSet { setNeedsLayout() } }
+    private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var pressed = false { didSet { setNeedsLayout() } }
+    private var hoverAmount: Float = 0
 
     init(_ symbol: IconSymbol, side: CGFloat = 28, iconSize: CGFloat = 16, accessibility: String,
          onPress: @escaping () -> Void) {
@@ -1070,6 +1433,7 @@ final class IconButton: Widget {
         self.side = side
         icon = IconWidget(symbol, size: iconSize)
         super.init()
+        cursor = .pointingHand
         accessibilityLabel = accessibility
         addChild(background)
         addChild(icon)
@@ -1082,10 +1446,32 @@ final class IconButton: Widget {
         setNeedsLayout()
     }
 
+    override func updateAnimation(dt: Float) {
+        super.updateAnimation(dt: dt)
+        let target: Float = hovered ? 1 : 0
+        if abs(hoverAmount - target) > 0.005 {
+            let step = dt / 0.12
+            hoverAmount = target > hoverAmount ? min(1, hoverAmount + step) : max(0, hoverAmount - step)
+            setNeedsLayout()
+            Widget.animationTickRequested = true
+        } else if hoverAmount != target {
+            hoverAmount = target
+            setNeedsLayout()
+        }
+    }
+
     override func layoutSubviews() {
         background.frame = bounds
         background.cornerRadius = Float(theme.cornerRadiusSmall)
-        background.color = pressed ? theme.controlFillPressed : (hovered ? theme.controlFillHover : .zero)
+        if pressed {
+            background.color = theme.controlFillPressed
+        } else if hoverAmount > 0.001 {
+            var c = theme.controlFillHover
+            c.w *= hoverAmount
+            background.color = c
+        } else {
+            background.color = .zero
+        }
         icon.color = hovered || pressed ? theme.textPrimary : theme.textSecondary
         let size = icon.sizeThatFits(bounds.size)
         icon.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(),
@@ -1340,6 +1726,7 @@ private final class RecentProjectRow: Widget {
         self.nameLabel = Label(renderer, self.projectName, size: 13, role: .primary)
         self.pathLabel = Label(renderer, path, size: 11, role: .muted)
         super.init()
+        cursor = .pointingHand
         accessibilityLabel = self.projectName
         bg.isHitTestVisible = false
         badgeBg.isHitTestVisible = false
@@ -1421,6 +1808,7 @@ private final class WelcomeActionCard: Widget {
         self.enabled = enabled
         self.onPress = onPress
         super.init()
+        cursor = enabled ? .pointingHand : .arrow
         opacity = enabled ? 1.0 : 0.4
         accessibilityLabel = title
         borderRect.isHitTestVisible = false

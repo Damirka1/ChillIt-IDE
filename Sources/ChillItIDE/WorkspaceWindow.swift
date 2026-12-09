@@ -21,6 +21,7 @@ final class WorkspaceWindow {
     private let io = WorkspaceIO()
     private let editorArea = ZStackWidget()
     private let topBar: TopBar
+    private let menuButton: HamburgerMenuButton
     private let projectWidget: ProjectWidget
     private let branchWidget: BranchWidget
     private let projectStripeButton: ToolStripeButton
@@ -38,6 +39,7 @@ final class WorkspaceWindow {
     private let captionButtons: WindowCaptionButtons?
     private let notifications: NotificationStack
     private var searchOverlay: SearchEverywhereOverlay?
+    private var dropdownOverlay: DropdownMenuOverlay?
     private var welcome: WelcomeView!
     private var folder: URL?
     private var folderEntries: [URL: [WorkspaceEntry]] = [:]
@@ -58,6 +60,7 @@ final class WorkspaceWindow {
         self.renderer = renderer
         self.input = context.inputHandler
         self.appearance = appearance
+        menuButton = HamburgerMenuButton {}
         projectWidget = ProjectWidget(renderer, projectName: "ChillIt") {}
         branchWidget = BranchWidget(renderer)
         projectStripeButton = ToolStripeButton(.folder, accessibility: "Toggle Project Panel", isActive: true) {}
@@ -91,7 +94,7 @@ final class WorkspaceWindow {
         #endif
         let topBar = TopBar(
             leadingInset: context.titleBarLeadingInset,
-            leading: [projectWidget, branchWidget],
+            leading: [menuButton, projectWidget, branchWidget],
             trailing: [searchButton, themeButton],
             captionButtons: windowControls
         )
@@ -143,10 +146,11 @@ final class WorkspaceWindow {
 
         welcome = WelcomeView(
             renderer: renderer,
-            onOpen: { [weak self] in self?.presentSearchEverywhere() },
+            onOpen: { [weak self] in self?.openFolderDialog() },
             onRecent: { [weak self] in self?.open(path: $0) }
         )
-        projectWidget.onPress = { [weak self] in self?.presentSearchEverywhere() }
+        menuButton.onPress = { [weak self] in self?.toggleMainMenu() }
+        projectWidget.onPress = { [weak self] in self?.toggleProjectMenu() }
         projectStripeButton.onPress = { [weak self] in self?.toggleSidebar() }
         problemsStripeButton.onPress = { [weak self] in self?.toggleBottomPanel() }
         bottomPanel.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
@@ -185,9 +189,15 @@ final class WorkspaceWindow {
             [weak self] in self?.toggleSidebar()
         }
         input.globalKeyInterceptor = { [weak self] event in
-            if event.phase == .down, event.key == .escape, self?.searchOverlay != nil {
-                self?.dismissSearchEverywhere()
-                return true
+            if event.phase == .down, event.key == .escape {
+                if self?.dropdownOverlay != nil {
+                    self?.dismissDropdown()
+                    return true
+                }
+                if self?.searchOverlay != nil {
+                    self?.dismissSearchEverywhere()
+                    return true
+                }
             }
             return shortcuts.handleKey(event)
         }
@@ -313,7 +323,91 @@ final class WorkspaceWindow {
         root.requestAnimationTick()
     }
 
+    private func openFolderDialog() {
+        if let path = context.pickFolder() {
+            open(path: path)
+        } else if context.onPickFolder == nil {
+            presentSearchEverywhere()
+        }
+    }
+
+    private func openFileDialog() {
+        if let path = context.pickFile() {
+            open(path: path)
+        } else if context.onPickFile == nil {
+            presentSearchEverywhere()
+        }
+    }
+
+    private func dismissDropdown() {
+        guard let overlay = dropdownOverlay else { return }
+        overlay.removeFromParent()
+        dropdownOverlay = nil
+        root.setNeedsLayout()
+    }
+
+    private func toggleMainMenu() {
+        if dropdownOverlay != nil {
+            dismissDropdown()
+            return
+        }
+        let hasDirty = displayedID.flatMap { documents[$0]?.isDirty } ?? false
+        let themeTitle = appearance == .light ? "Switch to Dark Theme" : "Switch to Light Theme"
+        let items: [DropdownMenuOverlay.Item] = [
+            .action(icon: .folder, title: "Open Folder…") { [weak self] in self?.openFolderDialog() },
+            .action(icon: .file, title: "Open File…") { [weak self] in self?.openFileDialog() },
+            .action(icon: .search, title: "Quick Open Path…", shortcut: "Ctrl+O") { [weak self] in self?.presentSearchEverywhere() },
+            .action(icon: .check, title: "Save", shortcut: "Ctrl+S", enabled: hasDirty) { [weak self] in self?.saveSelected() },
+            .separator,
+            .action(icon: .sidebar, title: sidebarVisible ? "Hide Project Panel" : "Show Project Panel", shortcut: "Ctrl+B") { [weak self] in
+                self?.toggleSidebar()
+            },
+            .action(icon: .warning, title: bottomVisible ? "Hide Problems Panel" : "Show Problems Panel") { [weak self] in
+                self?.toggleBottomPanel()
+            },
+            .action(icon: appearance == .light ? .moon : .sun, title: themeTitle) { [weak self] in
+                self?.toggleTheme()
+            },
+            .separator,
+            .action(icon: .close, title: "Exit") { [weak self] in self?.context.closeWindow() }
+        ]
+        let anchor = CGPoint(x: menuButton.absoluteFrame.minX, y: topBar.absoluteFrame.maxY + 2)
+        presentDropdown(anchor: anchor, width: 256, items: items)
+    }
+
+    private func toggleProjectMenu() {
+        if dropdownOverlay != nil {
+            dismissDropdown()
+            return
+        }
+        var items: [DropdownMenuOverlay.Item] = []
+        let recent = recentWorkspaces
+        for path in recent {
+            let name = (path as NSString).lastPathComponent
+            items.append(.action(badgeProject: name.isEmpty ? path : name, title: name.isEmpty ? path : name) { [weak self] in
+                self?.open(path: path)
+            })
+        }
+        if !items.isEmpty { items.append(.separator) }
+        items.append(.action(icon: .folder, title: "Open Folder…") { [weak self] in self?.openFolderDialog() })
+        items.append(.action(icon: .file, title: "Open File…") { [weak self] in self?.openFileDialog() })
+        items.append(.action(icon: .plus, title: "New Project (Coming soon)", enabled: false) {})
+        let anchor = CGPoint(x: projectWidget.absoluteFrame.minX, y: topBar.absoluteFrame.maxY + 2)
+        presentDropdown(anchor: anchor, width: 264, items: items)
+    }
+
+    private func presentDropdown(anchor: CGPoint, width: CGFloat, items: [DropdownMenuOverlay.Item]) {
+        dismissSearchEverywhere()
+        let menu = DropdownMenuOverlay(renderer: renderer, anchor: anchor, width: width, items: items) { [weak self] in
+            self?.dismissDropdown()
+        }
+        dropdownOverlay = menu
+        root.addChild(menu)
+        root.setNeedsLayout()
+    }
+
     private func presentSearchEverywhere() {
+        dismissDropdown()
         if let existing = searchOverlay {
             input.becomeFirstResponder(existing.field)
             existing.field.selectAll()
