@@ -55,6 +55,20 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         )
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave
+    }
+
+    // A hidden right margin is stored as an explicit null: a missing key means "default".
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(fontSize, forKey: .fontSize)
+        try c.encode(tabWidth, forKey: .tabWidth)
+        try c.encode(rightMargin, forKey: .rightMargin)
+        try c.encode(showIndentGuides, forKey: .showIndentGuides)
+        try c.encode(autoSave, forKey: .autoSave)
+    }
+
     public static func load(from data: Data?) -> EditorSettings {
         guard let data, let settings = try? JSONDecoder().decode(EditorSettings.self, from: data) else {
             return EditorSettings()
