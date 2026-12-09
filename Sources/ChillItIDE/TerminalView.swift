@@ -397,33 +397,33 @@ final class TerminalPane: Widget {
     }
 }
 
-/// The bottom island: Problems or Terminal, one at a time.
+/// The bottom island: switches between Problems, Terminal, Build/Run, Debug, and Git Log.
 final class BottomHost: Widget {
-    enum Tool { case problems, terminal }
+    enum Tool: Hashable { case problems, terminal, run, debug, git }
 
     var tool: Tool = .problems { didSet { if tool != oldValue { setNeedsLayout() } } }
-    private let problems: Widget
-    private let terminal: Widget
+    private let panes: [Tool: Widget]
 
-    init(problems: Widget, terminal: Widget) {
-        self.problems = problems
-        self.terminal = terminal
+    init(panes: [Tool: Widget]) {
+        self.panes = panes
         super.init()
         clipsToBounds = true
-        addChild(problems)
-        addChild(terminal)
+        for pane in panes.values { addChild(pane) }
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
 
     override func layoutSubviews() {
-        let shown = tool == .problems ? problems : terminal
-        let hidden = tool == .problems ? terminal : problems
-        hidden.frame = .zero
-        hidden.isHitTestVisible = false
-        shown.isHitTestVisible = true
-        shown.frame = bounds
-        shown.layout()
+        for (kind, pane) in panes {
+            if kind == tool {
+                pane.isHitTestVisible = true
+                pane.frame = bounds
+                pane.layout()
+            } else {
+                pane.frame = .zero
+                pane.isHitTestVisible = false
+            }
+        }
     }
 }
 

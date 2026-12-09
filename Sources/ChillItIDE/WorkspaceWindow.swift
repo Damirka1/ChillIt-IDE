@@ -27,19 +27,31 @@ final class WorkspaceWindow {
     private let projectWidget: ProjectWidget
     private let branchWidget: BranchWidget
     private let projectStripeButton: ToolStripeButton
+    private let runStripeButton: ToolStripeButton
+    private let debugStripeButton: ToolStripeButton
+    private let gitLogStripeButton: ToolStripeButton
     private let problemsStripeButton: ToolStripeButton
     private let terminalStripeButton: ToolStripeButton
+    private let notificationsStripeButton: ToolStripeButton
+    private let structureStripeButton: ToolStripeButton
+    private let monitoringStripeButton: ToolStripeButton
     private let terminalPane: TerminalPane
+    private let runPane: PlaceholderToolPane
+    private let debugPane: PlaceholderToolPane
+    private let gitLogPane: PlaceholderToolPane
+    private let rightPanel: RightToolPanel
     private var bottomHost: BottomHost!
     private let sidebarTitle: Label
     private let browser: TreeViewWidget
     private let tabs: EditorTabBar
     private let status: ChillStatusBar
     private let split: SplitViewWidget
+    private let rightSplit: SplitViewWidget
     private let verticalSplit: SplitViewWidget
     private let bottomPanel: BottomToolPanel
     private let editorPane: EditorPane
     private let findBar: FindReplaceBar
+    private let runToolbarGroup: RunToolbarGroup
     private let searchButton: IconButton
     private let captionButtons: WindowCaptionButtons?
     private let notifications: NotificationStack
@@ -77,6 +89,8 @@ final class WorkspaceWindow {
     private var sidebarVisible = true
     private var bottomFraction: CGFloat = 0.72
     private var bottomVisible = false
+    private var rightFraction: CGFloat = 0.76
+    private var rightVisible = false
     private let commitStripeButton: ToolStripeButton
     private let commitPane: CommitPane
     private var sidebarHost: SidebarHost!
@@ -96,9 +110,22 @@ final class WorkspaceWindow {
         projectWidget = ProjectWidget(renderer, projectName: "ChillIt") {}
         branchWidget = BranchWidget(renderer)
         projectStripeButton = ToolStripeButton(.folder, glyph: "tool-project", accessibility: "Toggle Project Panel", isActive: true) {}
+        runStripeButton = ToolStripeButton(.play, glyph: "tool-run", accessibility: "Run", isActive: false) {}
+        debugStripeButton = ToolStripeButton(.bug, glyph: "tool-debug", accessibility: "Debug", isActive: false) {}
+        gitLogStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-git-log", accessibility: "Git Log", isActive: false) {}
         problemsStripeButton = ToolStripeButton(.warning, glyph: "tool-problems", accessibility: "Toggle Problems Panel", isActive: false) {}
         terminalStripeButton = ToolStripeButton(.terminal, glyph: "tool-terminal", accessibility: "Terminal (Alt+F12)", isActive: false) {}
+        notificationsStripeButton = ToolStripeButton(.info, glyph: "tool-notifications", accessibility: "Notifications", isActive: false) {}
+        structureStripeButton = ToolStripeButton(.code, glyph: "tool-structure", accessibility: "Structure", isActive: false) {}
+        monitoringStripeButton = ToolStripeButton(.refresh, glyph: "history", accessibility: "Monitoring", isActive: false) {}
         terminalPane = TerminalPane(renderer: renderer)
+        runPane = PlaceholderToolPane(renderer: renderer, title: "Run", glyph: "tool-run", fallback: .play,
+                                      emptyMessage: "No active run session. Press Run in the toolbar to launch the project.")
+        debugPane = PlaceholderToolPane(renderer: renderer, title: "Debug", glyph: "tool-debug", fallback: .bug,
+                                        emptyMessage: "No active debug session. Set a breakpoint and press Debug.")
+        gitLogPane = PlaceholderToolPane(renderer: renderer, title: "Git", glyph: "tool-git-log", fallback: .gitBranch,
+                                         emptyMessage: "Commit history and branch graph will appear here.")
+        rightPanel = RightToolPanel(renderer: renderer)
         commitStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-commit", accessibility: "Commit", isActive: false) {}
         commitPane = CommitPane(renderer: renderer)
         sidebarTitle = Label(renderer, "Project", size: 13, role: .primary)
@@ -107,6 +134,7 @@ final class WorkspaceWindow {
         status = ChillStatusBar(renderer: renderer)
         bottomPanel = BottomToolPanel(renderer: renderer) {}
         notifications = NotificationStack(renderer: renderer)
+        runToolbarGroup = RunToolbarGroup(renderer: renderer, targetName: "ChillIt")
         searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (Ctrl+O)") {}
 
         tabs.style = .pill
@@ -130,7 +158,7 @@ final class WorkspaceWindow {
         let topBar = TopBar(
             leadingInset: context.titleBarLeadingInset,
             leading: [menuButton, projectWidget, branchWidget],
-            trailing: [searchButton],
+            trailing: [runToolbarGroup, searchButton],
             captionButtons: windowControls
         )
         self.topBar = topBar
@@ -158,17 +186,37 @@ final class WorkspaceWindow {
         split.dividerLineThickness = 0
         split.dividerColor = .zero
 
-        let bottom = BottomHost(problems: bottomPanel, terminal: terminalPane)
+        let rightIsland = Island(rightPanel, cornerRadius: 10)
+        rightSplit = SplitViewWidget(axis: .horizontal, fraction: 1.0, first: split, second: rightIsland)
+        rightSplit.minFirst = 360
+        rightSplit.minSecond = 0
+        rightSplit.dividerThickness = 0
+        rightSplit.dividerLineThickness = 0
+        rightSplit.dividerColor = .zero
+
+        let bottom = BottomHost(panes: [
+            .problems: bottomPanel,
+            .terminal: terminalPane,
+            .run: runPane,
+            .debug: debugPane,
+            .git: gitLogPane
+        ])
         let bottomIsland = Island(bottom, cornerRadius: 10)
-        verticalSplit = SplitViewWidget(axis: .vertical, fraction: 1.0, first: split, second: bottomIsland)
+        verticalSplit = SplitViewWidget(axis: .vertical, fraction: 1.0, first: rightSplit, second: bottomIsland)
         verticalSplit.minFirst = 220
         verticalSplit.minSecond = 0
         verticalSplit.dividerThickness = 0
         verticalSplit.dividerLineThickness = 0
         verticalSplit.dividerColor = .zero
 
-        let stripe = ToolStripe(top: [projectStripeButton, commitStripeButton], bottom: [terminalStripeButton, problemsStripeButton])
-        let body = WorkspaceBody(stripe: stripe, content: verticalSplit)
+        let leftStripe = ToolStripe(
+            top: [projectStripeButton, commitStripeButton],
+            bottom: [runStripeButton, debugStripeButton, gitLogStripeButton, terminalStripeButton, problemsStripeButton]
+        )
+        let rightStripe = ToolStripe(
+            top: [notificationsStripeButton, structureStripeButton, monitoringStripeButton]
+        )
+        let body = WorkspaceBody(leftStripe: leftStripe, rightStripe: rightStripe, content: verticalSplit)
 
         root.addChild(Surface(.panel))
         root.addChild(VStackWidget {
@@ -195,6 +243,32 @@ final class WorkspaceWindow {
         bottomHost = bottom
         problemsStripeButton.onPress = { [weak self] in self?.showBottomTool(.problems) }
         terminalStripeButton.onPress = { [weak self] in self?.showBottomTool(.terminal) }
+        runStripeButton.onPress = { [weak self] in self?.showBottomTool(.run) }
+        debugStripeButton.onPress = { [weak self] in self?.showBottomTool(.debug) }
+        gitLogStripeButton.onPress = { [weak self] in self?.showBottomTool(.git) }
+        notificationsStripeButton.onPress = { [weak self] in self?.showRightTool(.notifications) }
+        structureStripeButton.onPress = { [weak self] in self?.showRightTool(.structure) }
+        monitoringStripeButton.onPress = { [weak self] in self?.showRightTool(.monitoring) }
+        rightPanel.onCollapse = { [weak self] in self?.setRightPanel(visible: false) }
+        runPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        debugPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        gitLogPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        runToolbarGroup.onSelectConfig = { [weak self] in
+            self?.notifications.post(
+                kind: .info,
+                title: "Run Configurations",
+                message: "Run and build configurations will be available in an upcoming update.",
+                actions: [.init(title: "Dismiss") {}]
+            )
+        }
+        runToolbarGroup.onRun = { [weak self] in
+            self?.showBottomTool(.run)
+            self?.showRightTool(.monitoring)
+        }
+        runToolbarGroup.onDebug = { [weak self] in
+            self?.showBottomTool(.debug)
+            self?.showRightTool(.monitoring)
+        }
         terminalPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         terminalPane.onRestart = { [weak self] in
             guard let self else { return }
@@ -296,6 +370,10 @@ final class WorkspaceWindow {
         applyTheme()
         if UserDefaults.standard.string(forKey: "workspace.sidebar") == "commit" {
             showSidebarTool(.commit)
+        }
+        if let rightToolArg = UserDefaults.standard.string(forKey: "workspace.rightTool"),
+           let tool = RightToolPanel.Tool(rawValue: rightToolArg) {
+            showRightTool(tool)
         }
         context.onWindowActivated = { [weak self] in
             self?.checkOpenDocuments()
@@ -710,6 +788,7 @@ final class WorkspaceWindow {
         let name = url.lastPathComponent
         projectWidget.projectName = name
         topBar.projectName = name
+        runToolbarGroup.targetName = name
         sidebarTitle.string = name
         let branch = WorkspaceGit.branch(containing: url) ?? ""
         branchWidget.branch = branch
@@ -1023,6 +1102,42 @@ final class WorkspaceWindow {
     private func updateBottomStripe() {
         problemsStripeButton.isActive = bottomVisible && bottomHost.tool == .problems
         terminalStripeButton.isActive = bottomVisible && bottomHost.tool == .terminal
+        runStripeButton.isActive = bottomVisible && bottomHost.tool == .run
+        debugStripeButton.isActive = bottomVisible && bottomHost.tool == .debug
+        gitLogStripeButton.isActive = bottomVisible && bottomHost.tool == .git
+    }
+
+    private func setRightPanel(visible: Bool) {
+        guard rightVisible != visible else { return }
+        rightVisible = visible
+        if visible {
+            rightSplit.minSecond = 220
+            rightSplit.dividerThickness = 6
+            rightSplit.fraction = rightFraction
+        } else {
+            rightFraction = rightSplit.fraction
+            rightSplit.minSecond = 0
+            rightSplit.dividerThickness = 0
+            rightSplit.fraction = 1.0
+        }
+        updateRightStripe()
+    }
+
+    private func updateRightStripe() {
+        notificationsStripeButton.isActive = rightVisible && rightPanel.tool == .notifications
+        structureStripeButton.isActive = rightVisible && rightPanel.tool == .structure
+        monitoringStripeButton.isActive = rightVisible && rightPanel.tool == .monitoring
+    }
+
+    /// Shows a right tool window; clicking the active one hides the panel.
+    private func showRightTool(_ tool: RightToolPanel.Tool) {
+        if rightVisible && rightPanel.tool == tool {
+            setRightPanel(visible: false)
+            return
+        }
+        rightPanel.tool = tool
+        setRightPanel(visible: true)
+        updateRightStripe()
     }
 
     /// Shows a bottom tool; clicking the active one hides the panel.
@@ -1530,31 +1645,35 @@ private final class ToolStripe: Widget {
     }
 }
 
-/// Horizontal layout: 40 px left stripe + main island area with 6 px trailing and 4 px bottom frame gaps.
+/// Horizontal layout: 40 px left stripe + main island area + 40 px right stripe, with 4 px bottom frame gap.
 private final class WorkspaceBody: Widget {
-    private let stripe: ToolStripe
+    private let leftStripe: ToolStripe
+    private let rightStripe: ToolStripe
     private let content: Widget
 
-    init(stripe: ToolStripe, content: Widget) {
-        self.stripe = stripe
+    init(leftStripe: ToolStripe, rightStripe: ToolStripe, content: Widget) {
+        self.leftStripe = leftStripe
+        self.rightStripe = rightStripe
         self.content = content
         super.init()
-        addChild(stripe)
+        addChild(leftStripe)
         addChild(content)
+        addChild(rightStripe)
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
 
     override func layoutSubviews() {
         let stripeW: CGFloat = 40
-        let trailingGap: CGFloat = 6
         let bottomGap: CGFloat = 4
-        stripe.frame = CGRect(x: 0, y: 0, width: stripeW, height: bounds.height)
-        stripe.layout()
+        leftStripe.frame = CGRect(x: 0, y: 0, width: stripeW, height: bounds.height)
+        leftStripe.layout()
+        rightStripe.frame = CGRect(x: max(0, bounds.width - stripeW), y: 0, width: stripeW, height: bounds.height)
+        rightStripe.layout()
         content.frame = CGRect(
             x: stripeW,
             y: 0,
-            width: max(0, bounds.width - stripeW - trailingGap),
+            width: max(0, bounds.width - stripeW * 2),
             height: max(0, bounds.height - bottomGap)
         )
         content.layout()
