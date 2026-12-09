@@ -36,6 +36,7 @@ final class WorkspaceWindow {
     private let searchButton: IconButton
     private let themeButton: IconButton
     private let captionButtons: WindowCaptionButtons?
+    private let notifications: NotificationStack
     private var searchOverlay: SearchEverywhereOverlay?
     private var welcome: WelcomeView!
     private var folder: URL?
@@ -66,6 +67,7 @@ final class WorkspaceWindow {
         tabs = EditorTabBar(textRenderer: renderer)
         status = ChillStatusBar(renderer: renderer)
         bottomPanel = BottomToolPanel(renderer: renderer) {}
+        notifications = NotificationStack(renderer: renderer)
         searchButton = IconButton(.search, side: 28, iconSize: 16, accessibility: "Open File or Folder (Ctrl+O)") {}
         themeButton = IconButton(.moon, side: 28, iconSize: 16, accessibility: "Toggle theme") {}
 
@@ -137,6 +139,7 @@ final class WorkspaceWindow {
             WorkspaceFill(body)
             status.frame(maxWidth: .infinity)
         }.frame(maxWidth: .infinity, maxHeight: .infinity))
+        root.addChild(notifications.frame(maxWidth: .infinity, maxHeight: .infinity))
 
         welcome = WelcomeView(
             renderer: renderer,
@@ -205,6 +208,17 @@ final class WorkspaceWindow {
         }
         welcome.setRecent(recentWorkspaces)
         display(nil)
+        if UserDefaults.standard.bool(forKey: "workspace.demoNotification") {
+            notifications.post(
+                kind: .warning,
+                title: "File changed on disk",
+                message: "The open document was modified outside ChillIt IDE. Reload to keep changes in sync.",
+                actions: [
+                    .init(title: "Show Problems") { [weak self] in self?.setBottomPanel(visible: true) },
+                    .init(title: "Dismiss") {}
+                ]
+            )
+        }
     }
 
     func open(path: String) {
@@ -228,7 +242,15 @@ final class WorkspaceWindow {
                     showDocument(document)
                 case .failure(let error):
                     bottomPanel.recordProblem(error.localizedDescription)
-                    status.setMessage(error.localizedDescription)
+                    notifications.post(
+                        kind: .error,
+                        title: "Unable to open file",
+                        message: error.localizedDescription,
+                        actions: [
+                            .init(title: "Show Problems") { [weak self] in self?.setBottomPanel(visible: true) },
+                            .init(title: "Dismiss") {}
+                        ]
+                    )
                 }
             case .listed(let url, let result, let asRoot):
                 switch result {
@@ -241,7 +263,14 @@ final class WorkspaceWindow {
                     }
                 case .failure(let error):
                     bottomPanel.recordProblem(error.localizedDescription)
-                    status.setMessage(error.localizedDescription)
+                    notifications.post(
+                        kind: .error,
+                        title: "Unable to read folder",
+                        message: error.localizedDescription,
+                        actions: [
+                            .init(title: "Show Problems") { [weak self] in self?.setBottomPanel(visible: true) }
+                        ]
+                    )
                 }
             case .saved(let id, let result):
                 saving.remove(id)
@@ -253,7 +282,14 @@ final class WorkspaceWindow {
                     showStatus(for: document)
                 case .failure(let error):
                     bottomPanel.recordProblem("Save failed: \(error.localizedDescription)")
-                    status.setMessage(error.localizedDescription)
+                    notifications.post(
+                        kind: .error,
+                        title: "Unable to save file",
+                        message: error.localizedDescription,
+                        actions: [
+                            .init(title: "Show Problems") { [weak self] in self?.setBottomPanel(visible: true) }
+                        ]
+                    )
                 }
             }
         }

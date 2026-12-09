@@ -302,6 +302,7 @@ final class SearchEverywhereOverlay: Widget {
     var onDismiss: () -> Void
 
     private let scrim = RectangleWidget()
+    private let shadow = ShadowWidget()
     private let borderRect = RectangleWidget()
     private let cardBg = RectangleWidget()
     private let searchIcon = IconWidget(.search, size: 16)
@@ -323,6 +324,7 @@ final class SearchEverywhereOverlay: Widget {
         searchIcon.isHitTestVisible = false
         hintLabel.isHitTestVisible = false
         addChild(scrim)
+        addChild(shadow)
         addChild(borderRect)
         addChild(cardBg)
         addChild(searchIcon)
@@ -346,6 +348,13 @@ final class SearchEverywhereOverlay: Widget {
         scrim.color = palette.scrim
 
         let card = cardFrame
+        let isDark = palette.island == ChillPalette.dark.island
+        shadow.frame = card
+        shadow.cornerRadius = 10
+        shadow.blurRadius = 20
+        shadow.offsetY = 6
+        shadow.color = SIMD4(0, 0, 0, isDark ? 0.42 : 0.16)
+
         borderRect.frame = card
         borderRect.cornerRadius = 10
         borderRect.color = palette.border
@@ -749,6 +758,253 @@ private final class BottomToolEntryRow: Widget {
         let msgX = 24 + timeW + 10
         msgLabel.frame = CGRect(x: msgX, y: 0, width: max(0, bounds.width - msgX - 6), height: bounds.height)
         msgLabel.layout()
+    }
+}
+
+/// Clickable link action inside a notification balloon (2.9).
+private final class BalloonLinkButton: Widget {
+    private let label: TextWidget
+    private let onPress: () -> Void
+    private var hovered = false { didSet { setNeedsLayout() } }
+
+    init(_ renderer: TextRenderer, title: String, onPress: @escaping () -> Void) {
+        self.label = TextWidget(textRenderer: renderer)
+        self.onPress = onPress
+        super.init()
+        label.fontSize = 13
+        label.string = title
+        label.isHitTestVisible = false
+        addChild(label)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        let s = label.layoutSize(CGSize(width: 200, height: 22))
+        return CGSize(width: s.width, height: 22)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        label.spans = [TextSpan(label.string, color: palette.link, underline: hovered)]
+        label.frame = bounds
+        label.layout()
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { true }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if bounds.contains(localPoint) { onPress() }
+        return true
+    }
+}
+
+/// JetBrains-style floating notification balloon (2.9): 340 px wide, 8 px radius,
+/// soft shadow, 1 px border, severity icon, SemiBold title, wrapping body, and link actions.
+final class NotificationBalloon: Widget {
+    enum Kind { case info, warning, error }
+
+    struct Action {
+        var title: String
+        var handler: () -> Void
+    }
+
+    let autoDismissSeconds: Float?
+    var elapsed: Float = 0
+    var onDismiss: () -> Void
+
+    private let kind: Kind
+    private let shadow = ShadowWidget()
+    private let borderRect = RectangleWidget()
+    private let cardBg = RectangleWidget()
+    private let icon: IconWidget
+    private let titleLabel: TextWidget
+    private let bodyLabel: Label
+    private let closeButton: IconButton
+    private let actionButtons: [BalloonLinkButton]
+
+    init(renderer: TextRenderer, kind: Kind, title: String, message: String,
+         actions: [Action] = [], onDismiss: @escaping () -> Void) {
+        self.kind = kind
+        // Errors stay until explicitly dismissed; info/warning auto-hide after ~8 s.
+        self.autoDismissSeconds = (kind == .error) ? nil : 8.0
+        self.onDismiss = onDismiss
+        let sym: IconSymbol = switch kind {
+        case .info: .info
+        case .warning: .warning
+        case .error: .error
+        }
+        self.icon = IconWidget(sym, size: 16)
+        let boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
+        self.titleLabel = TextWidget(textRenderer: boldRenderer)
+        self.titleLabel.string = title
+        self.titleLabel.fontSize = 13
+        self.bodyLabel = Label(renderer, message, size: 13, role: .secondary)
+        self.bodyLabel.wrapsContent = true
+        self.closeButton = IconButton(.close, side: 22, iconSize: 10, accessibility: "Dismiss notification",
+                                      onPress: onDismiss)
+        self.actionButtons = actions.map { action in
+            BalloonLinkButton(renderer, title: action.title) {
+                action.handler()
+                onDismiss()
+            }
+        }
+        super.init()
+        clipsToBounds = false
+        borderRect.isHitTestVisible = false
+        cardBg.isHitTestVisible = false
+        icon.isHitTestVisible = false
+        titleLabel.isHitTestVisible = false
+        bodyLabel.isHitTestVisible = false
+
+        addChild(shadow)
+        addChild(borderRect)
+        addChild(cardBg)
+        addChild(icon)
+        addChild(titleLabel)
+        addChild(bodyLabel)
+        addChild(closeButton)
+        for btn in actionButtons { addChild(btn) }
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        let w: CGFloat = 340
+        let textW = w - 42 - 28
+        let bodyH = bodyLabel.sizeThatFits(CGSize(width: textW, height: .infinity)).height
+        let actionsH: CGFloat = actionButtons.isEmpty ? 0 : 28
+        return CGSize(width: w, height: (14 + 20 + 4 + bodyH + actionsH + 12).rounded(.up))
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        let isDark = palette.island == ChillPalette.dark.island
+        shadow.frame = bounds
+        shadow.cornerRadius = 8
+        shadow.blurRadius = 16
+        shadow.offsetY = 4
+        shadow.color = SIMD4(0, 0, 0, isDark ? 0.38 : 0.14)
+
+        borderRect.frame = bounds
+        borderRect.cornerRadius = 8
+        borderRect.color = palette.border
+
+        cardBg.frame = CGRect(x: 1, y: 1, width: max(0, bounds.width - 2), height: max(0, bounds.height - 2))
+        cardBg.cornerRadius = 7
+        cardBg.color = palette.overlay
+
+        switch kind {
+        case .info: icon.color = palette.info
+        case .warning: icon.color = palette.warning
+        case .error: icon.color = palette.danger
+        }
+        icon.frame = CGRect(x: 14, y: 15, width: 16, height: 16)
+        icon.layout()
+
+        closeButton.frame = CGRect(x: bounds.width - 28, y: 10, width: 22, height: 22)
+        closeButton.layout()
+
+        let textX: CGFloat = 38
+        let textW = max(0, bounds.width - textX - 30)
+        titleLabel.color = palette.textHeading
+        titleLabel.frame = CGRect(x: textX, y: 12, width: textW, height: 20)
+        titleLabel.layout()
+
+        let bodySize = bodyLabel.sizeThatFits(CGSize(width: textW, height: .infinity))
+        bodyLabel.frame = CGRect(x: textX, y: 34, width: textW, height: bodySize.height)
+        bodyLabel.layout()
+
+        var ax = textX
+        let ay = 34 + bodySize.height + 8
+        for btn in actionButtons {
+            let bs = btn.sizeThatFits(bounds.size)
+            btn.frame = CGRect(x: ax, y: ay, width: bs.width, height: bs.height)
+            btn.layout()
+            ax += bs.width + 16
+        }
+    }
+}
+
+/// Bottom-right notification stack anchored above the status bar; transparent to hits outside balloons.
+final class NotificationStack: Widget {
+    private let renderer: TextRenderer
+    private var balloons: [NotificationBalloon] = []
+
+    init(renderer: TextRenderer) {
+        self.renderer = renderer
+        super.init()
+        clipsToBounds = false
+    }
+
+    var hasTimedBalloons: Bool {
+        balloons.contains { $0.autoDismissSeconds != nil }
+    }
+
+    func post(kind: NotificationBalloon.Kind, title: String, message: String,
+              actions: [NotificationBalloon.Action] = []) {
+        var balloonRef: NotificationBalloon?
+        let balloon = NotificationBalloon(renderer: renderer, kind: kind, title: title, message: message,
+                                          actions: actions) { [weak self] in
+            if let b = balloonRef { self?.dismiss(b) }
+        }
+        balloonRef = balloon
+        balloons.append(balloon)
+        if balloons.count > 3 {
+            let oldest = balloons.removeFirst()
+            oldest.removeFromParent()
+        }
+        addChild(balloon)
+        setNeedsLayout()
+    }
+
+    private func dismiss(_ balloon: NotificationBalloon) {
+        balloons.removeAll { $0 === balloon }
+        balloon.removeFromParent()
+        setNeedsLayout()
+    }
+
+    override func updateAnimation(dt: Float) {
+        super.updateAnimation(dt: dt)
+        var expired: [NotificationBalloon] = []
+        for b in balloons {
+            if let limit = b.autoDismissSeconds {
+                b.elapsed += dt
+                if b.elapsed >= limit {
+                    expired.append(b)
+                } else {
+                    Widget.animationTickRequested = true
+                }
+            }
+        }
+        for b in expired { dismiss(b) }
+    }
+
+    override func hitTest(_ point: CGPoint) -> Widget? {
+        for b in balloons.reversed() {
+            let local = CGPoint(x: point.x - b.frame.origin.x, y: point.y - b.frame.origin.y)
+            if let hit = b.hitTest(local) { return hit }
+        }
+        return nil
+    }
+
+    override func layoutSubviews() {
+        var bottomY = bounds.height - 36
+        for b in balloons.reversed() {
+            let size = b.sizeThatFits(bounds.size)
+            bottomY -= size.height
+            b.frame = CGRect(x: max(12, bounds.width - size.width - 18), y: bottomY, width: size.width, height: size.height)
+            b.layout()
+            bottomY -= 10
+        }
     }
 }
 
