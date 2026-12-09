@@ -42,7 +42,12 @@ final class WorkspaceWindow {
     private var swiftProducts: [String]?
     /// A run waiting for pending saves to finish.
     private var runAfterSaving: RunConfiguration?
-    private let debugPane: PlaceholderToolPane
+    private let debugPane: DebugPane
+    private var debugController: DebugController!
+    /// Breakpoints per lowercased display path.
+    private var breakpointsByPath: [String: (url: URL, lines: [Int: SourceBreakpoint])] = [:]
+    /// Where the debugger stopped: lowercased display path and line.
+    private var executionLocation: (key: String, line: Int)?
     private let gitLogPane: PlaceholderToolPane
     private let rightPanel: RightToolPanel
     private var bottomHost: BottomHost!
@@ -134,8 +139,7 @@ final class WorkspaceWindow {
         monitoringStripeButton = ToolStripeButton(.refresh, glyph: "history", accessibility: "Monitoring", isActive: false) {}
         terminalPane = TerminalPane(renderer: renderer)
         runPane = RunPane(renderer: renderer)
-        debugPane = PlaceholderToolPane(renderer: renderer, title: "Debug", glyph: "tool-debug", fallback: .bug,
-                                        emptyMessage: "No active debug session. Set a breakpoint and press Debug.")
+        debugPane = DebugPane(renderer: renderer)
         gitLogPane = PlaceholderToolPane(renderer: renderer, title: "Git", glyph: "tool-git-log", fallback: .gitBranch,
                                          emptyMessage: "Commit history and branch graph will appear here.")
         rightPanel = RightToolPanel(renderer: renderer)
@@ -269,7 +273,10 @@ final class WorkspaceWindow {
         gitLogPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         runToolbarGroup.onSelectConfig = { [weak self] in self?.toggleRunMenu() }
         runToolbarGroup.onRun = { [weak self] in self?.runSelected() }
-        runToolbarGroup.onStop = { [weak self] in self?.stopRun() }
+        runToolbarGroup.onStop = { [weak self] in
+            guard let self else { return }
+            if self.debugController.isActive { self.debugController.stop() } else { self.stopRun() }
+        }
         runPane.onRerun = { [weak self] in self?.runSelected() }
         runPane.onStop = { [weak self] in self?.stopRun() }
         runPane.terminal.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
@@ -278,10 +285,16 @@ final class WorkspaceWindow {
             self?.runPane.isRunning = false
             self?.bottomPanel.recordLog("\(self?.runPane.title ?? "Run") finished with exit code \(code)")
         }
-        runToolbarGroup.onDebug = { [weak self] in
-            self?.showBottomTool(.debug)
-            self?.showRightTool(.monitoring)
-        }
+        runToolbarGroup.onDebug = { [weak self] in self?.startDebugging() }
+        debugController = DebugController(wake: { [weak context] in context?.wakeFromBackground() })
+        debugPane.onResume = { [weak self] in self?.debugController.resume() }
+        debugPane.onStepOver = { [weak self] in self?.debugController.stepOver() }
+        debugPane.onStepInto = { [weak self] in self?.debugController.stepInto() }
+        debugPane.onStepOut = { [weak self] in self?.debugController.stepOut() }
+        debugPane.onStop = { [weak self] in self?.debugController.stop() }
+        debugPane.onSelectFrame = { [weak self] frame in self?.showFrame(frame) }
+        debugPane.onExpandVariable = { [weak self] reference in self?.debugController.loadChildren(of: reference) }
+        debugPane.console.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
         terminalPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         terminalPane.onRestart = { [weak self] in
             guard let self else { return }
@@ -337,6 +350,18 @@ final class WorkspaceWindow {
         }
         shortcuts.register(id: "terminal", title: "Terminal", shortcut: KeyChord(.f12, modifiers: .alt)) {
             [weak self] in self?.showBottomTool(.terminal)
+        }
+        shortcuts.register(id: "stepOver", title: "Step Over", shortcut: KeyChord(.f8)) {
+            [weak self] in self?.debugController.stepOver()
+        }
+        shortcuts.register(id: "stepInto", title: "Step Into", shortcut: KeyChord(.f7)) {
+            [weak self] in self?.debugController.stepInto()
+        }
+        shortcuts.register(id: "stepOut", title: "Step Out", shortcut: KeyChord(.f8, modifiers: .shift)) {
+            [weak self] in self?.debugController.stepOut()
+        }
+        shortcuts.register(id: "resume", title: "Resume Program", shortcut: KeyChord(.f9)) {
+            [weak self] in self?.debugController.resume()
         }
         shortcuts.register(id: "complete", title: "Code Completion",
                            shortcut: KeyChord(.character(" "), modifiers: .primary)) {
@@ -458,6 +483,7 @@ final class WorkspaceWindow {
     func update() {
         terminalPane.terminal.drain()
         runPane.terminal.drain()
+        for event in debugController.drain() { handle(event) }
         if let pending = runAfterSaving, saving.isEmpty {
             runAfterSaving = nil
             start(pending)
@@ -932,6 +958,13 @@ final class WorkspaceWindow {
                     self.root.requestAnimationTick()
                 }
             }
+            editor.onGutterClick = { [weak self] line, alternate in
+                self?.toggleBreakpoint(url: document.url, line: line, askCondition: alternate)
+            }
+            editor.breakpoints = editorBreakpoints(for: document.url)
+            if let location = executionLocation, location.key == WorkspacePaths.display(document.url).lowercased() {
+                editor.executionLine = location.line
+            }
             editor.onCursorChange = { [weak self] line, column in
                 self?.updatePosition(line: line, column: column)
                 self?.markSessionDirty()
@@ -1387,6 +1420,135 @@ final class WorkspaceWindow {
         let name = path.split(separator: "/").last.map(String.init) ?? path
         let iconTex = ChillIcons.shared.fileIcon(forFileName: name, dark: appearance == .dark)
         tabs.openTab(EditorTabItem(id: id, title: "Diff: " + name, icon: .gitBranch, iconTexture: iconTex))
+    }
+
+    // MARK: - Debug
+
+    private func editorBreakpoints(for url: URL) -> [Int: EditorBreakpoint] {
+        let lines = breakpointsByPath[WorkspacePaths.display(url).lowercased()]?.lines ?? [:]
+        return lines.mapValues { EditorBreakpoint(isConditional: $0.condition != nil) }
+    }
+
+    private func toggleBreakpoint(url: URL, line: Int, askCondition: Bool) {
+        let key = WorkspacePaths.display(url).lowercased()
+        if askCondition {
+            let current = breakpointsByPath[key]?.lines[line]?.condition ?? ""
+            let overlay = TextPromptOverlay(
+                renderer: renderer, title: "Breakpoint condition", placeholder: "i == 3",
+                hint: "Line \(line + 1) · the program stops only when this is true · Enter to set",
+                onSubmit: { [weak self] condition in
+                    self?.dismissPrompt()
+                    self?.setBreakpoint(url: url, line: line, breakpoint: SourceBreakpoint(line: line, condition: condition))
+                },
+                onDismiss: { [weak self] in self?.dismissPrompt() })
+            overlay.field.text = current
+            promptOverlay = overlay
+            root.addChild(overlay)
+            root.setNeedsLayout()
+            input.becomeFirstResponder(overlay.field)
+            return
+        }
+        let exists = breakpointsByPath[key]?.lines[line] != nil
+        setBreakpoint(url: url, line: line, breakpoint: exists ? nil : SourceBreakpoint(line: line))
+    }
+
+    private func setBreakpoint(url: URL, line: Int, breakpoint: SourceBreakpoint?) {
+        let key = WorkspacePaths.display(url).lowercased()
+        var entry = breakpointsByPath[key] ?? (url, [:])
+        entry.lines[line] = breakpoint
+        breakpointsByPath[key] = entry.lines.isEmpty ? nil : entry
+        for document in documents.values where WorkspacePaths.display(document.saved.url).lowercased() == key {
+            document.editor.breakpoints = editorBreakpoints(for: url)
+        }
+        debugController.setBreakpoints(url, Array(entry.lines.values))
+    }
+
+    private func startDebugging() {
+        refreshRunConfigurations()
+        guard let config = selectedRunConfiguration else {
+            notifications.post(kind: .info, title: "Nothing to debug",
+                               message: "Open a Python script or a Swift package with an executable.",
+                               actions: [.init(title: "Dismiss") {}])
+            return
+        }
+        let breakpoints = breakpointsByPath.values.map { ($0.url, Array($0.lines.values)) }
+        let prepare: @Sendable () throws -> DebugLaunch
+        switch config.kind {
+        case .python:
+            guard let file = config.file else { return }
+            prepare = { DebugLaunch(adapter: .debugpy, program: file, directory: config.directory) }
+        case .swiftPackage where config.command.count == 3 && config.command[1] == "run":
+            let product = config.command[2]
+            let directory = config.directory
+            prepare = {
+                let build = try ProcessRunner.run("swift", ["build", "--product", product], in: directory)
+                guard build.succeeded else {
+                    throw GitError(message: "swift build failed:\n" + build.stdoutText.suffix(1500) + build.stderrText.suffix(500))
+                }
+                let program = directory.appendingPathComponent(".build/debug/\(product).exe")
+                return DebugLaunch(adapter: .lldb, program: program, directory: directory)
+            }
+        default:
+            notifications.post(kind: .info, title: "Debugging \(config.name) is not supported yet",
+                               message: "The debugger runs Python scripts (debugpy) and Swift package executables (lldb-dap).",
+                               actions: [.init(title: "Dismiss") {}])
+            return
+        }
+        for (id, document) in documents where document.isDirty { save(id) }
+        debugPane.title = "Debug: \(config.name)"
+        debugPane.console.clear()
+        debugPane.clearState()
+        debugPane.isActive = true
+        debugPane.isPaused = false
+        runToolbarGroup.isRunning = true
+        showBottomTool(.debug)
+        if config.kind == .swiftPackage { debugPane.console.appendOutput("Building \(config.name)…\n") }
+        debugController.start(breakpoints: breakpoints, prepare: prepare)
+    }
+
+    private func handle(_ event: DebugController.Event) {
+        switch event {
+        case .started:
+            debugPane.console.appendOutput("Debugger attached.\n")
+        case .stopped(_, let reason):
+            debugPane.isPaused = true
+            status.setMessage("Paused: \(reason)")
+            debugController.loadFrames()
+        case .frames(let frames):
+            debugPane.setFrames(frames)
+            if let top = frames.first(where: { $0.url != nil }) { showFrame(top) }
+        case .variables(let parent, let items):
+            debugPane.setVariables(items, parent: parent)
+        case .continued:
+            debugPane.isPaused = false
+            setExecutionLocation(nil)
+        case .output(let text):
+            debugPane.console.appendOutput(text)
+        case .ended(let message):
+            debugPane.isActive = false
+            debugPane.isPaused = false
+            runToolbarGroup.isRunning = false
+            setExecutionLocation(nil)
+            debugPane.clearState()
+            status.setMessage(message)
+            debugPane.console.appendOutput("\n\(message)\n")
+            bottomPanel.recordLog(message)
+        }
+    }
+
+    private func showFrame(_ frame: DebugStackFrame) {
+        guard let url = frame.url else { return }
+        setExecutionLocation((WorkspacePaths.display(url).lowercased(), frame.line))
+        reveal(url, line: frame.line, column: 0, length: 0)
+        debugController.loadVariables(frame: frame.id)
+    }
+
+    private func setExecutionLocation(_ location: (key: String, line: Int)?) {
+        executionLocation = location
+        for document in documents.values {
+            let key = WorkspacePaths.display(document.saved.url).lowercased()
+            document.editor.executionLine = key == location?.key ? location?.line : nil
+        }
     }
 
     // MARK: - Run

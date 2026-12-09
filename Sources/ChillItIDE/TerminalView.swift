@@ -30,6 +30,19 @@ final class TerminalView: Widget, KeyInputReceiver {
     private var generation = 0
 
     var isRunning: Bool { terminal != nil && !hasExited }
+    var screenForOutput: TerminalScreen { screen }
+
+    func refreshAfterOutput() {
+        let follow = isFollowingOutput
+        reload()
+        if follow { scrollToBottom() }
+    }
+
+    func clear() {
+        stop()
+        screen.feed("\u{1B}[2J\u{1B}[3J\u{1B}[H")
+        reload()
+    }
 
     init(renderer: TextRenderer) {
         self.renderer = FontRegistry.shared.renderer(for: .mono) ?? renderer
@@ -509,5 +522,13 @@ final class RunPane: Widget {
         rerunButton.layout()
         terminal.frame = CGRect(x: 0, y: header, width: bounds.width, height: max(0, bounds.height - header - 4))
         terminal.layout()
+    }
+}
+
+extension TerminalView {
+    /// Shows text that does not come from a process (debug console output).
+    func appendOutput(_ text: String) {
+        screenForOutput.feed(text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n"))
+        refreshAfterOutput()
     }
 }

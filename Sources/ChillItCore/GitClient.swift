@@ -21,6 +21,7 @@ public struct GitFileStatus: Sendable, Equatable {
 
 public struct GitError: LocalizedError, Equatable {
     public let message: String
+    public init(message: String) { self.message = message }
     public var errorDescription: String? { message }
 }
 
