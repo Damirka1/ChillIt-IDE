@@ -11,6 +11,7 @@ final class WorkspaceIO: Sendable {
         case saved(String, Result<WorkspaceDocument, any Error>)
         case indexed(WorkspaceFileIndex, testTargets: [TestTarget])
         case tests(UUID, Result<TestRunReport, any Error>)
+        case runExecutable(UUID, Result<URL, any Error>)
         /// Executable products of the Swift package in `folder` (empty when none).
         case swiftProducts(folder: URL, [String])
         /// A file reopened from the saved session.
@@ -41,6 +42,7 @@ final class WorkspaceIO: Sendable {
     /// Indexing and searching run apart from file reads and saves so they never delay them.
     private let searchQueue = DispatchQueue(label: "ChillItIDE.search")
     private let testQueue = DispatchQueue(label: "ChillItIDE.tests")
+    private let runPreparation = DispatchQueue(label: "ChillItIDE.runPreparation")
     private let historyQueue = DispatchQueue(label: "ChillItIDE.gitHistory")
     private let commitQueue = DispatchQueue(label: "ChillItIDE.gitCommit")
     private let latestHistory = Mutex<UUID?>(nil)
@@ -75,6 +77,14 @@ final class WorkspaceIO: Sendable {
         testQueue.async {
             let result = Result { try TestRunner.perform(action, on: target) }
             self.completions.withLock { $0.append(.tests(id, result)) }
+            wake()
+        }
+    }
+
+    func prepareRun(_ config: RunConfiguration, id: UUID, wake: @escaping @Sendable () -> Void) {
+        runPreparation.async {
+            let result = Result { try DebugPreparation.prepare(config).program }
+            self.completions.withLock { $0.append(.runExecutable(id, result)) }
             wake()
         }
     }

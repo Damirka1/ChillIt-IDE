@@ -331,6 +331,10 @@ public final class LanguageServerClient: @unchecked Sendable {
         }
     }
 
+    func executeCommand(_ command: String, completion: @escaping @Sendable (JSONValue?) -> Void) {
+        sendRequest("workspace/executeCommand", ["command": .string(command), "arguments": []], reply: completion)
+    }
+
     // MARK: Transport
 
     private func sendRequest(_ method: String, _ params: JSONValue?, beforeInitialized: Bool = false,

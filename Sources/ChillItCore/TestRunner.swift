@@ -318,7 +318,9 @@ private struct TestRunSession {
         try FileIOGate.write(JSONEncoder().encode(byTask), to: selection)
         try FileIOGate.write(Data(Self.gradleInit.utf8), to: initScript)
 
-        let (tool, prefix) = gradleCommand()
+        let command = RunConfigurations.gradleCommand(in: target.directory)
+        let tool = command[0]
+        let prefix = Array(command.dropFirst())
         var args = prefix + ["-I", initScript.path, "--console=plain", "--no-configuration-cache", "--no-build-cache",
                              "-Dchillit.results=\(results.path)", "-Dchillit.selection=\(selection.path)", "test"]
         if action.isDiscovery { args.append("--test-dry-run") }
@@ -331,26 +333,6 @@ private struct TestRunSession {
             }
         }
         return report(tests, output: result)
-    }
-
-    private func gradleCommand() -> (String, [String]) {
-        let wrapper = target.directory.appendingPathComponent("gradlew").path
-        #if !os(Windows)
-        if FileManager.default.isExecutableFile(atPath: wrapper) { return (wrapper, []) }
-        #endif
-        let jar = target.directory.appendingPathComponent("gradle/wrapper/gradle-wrapper.jar").path
-        if FileManager.default.fileExists(atPath: jar) {
-            let java = ProcessInfo.processInfo.environment["JAVA_HOME"].map {
-                URL(fileURLWithPath: $0).appendingPathComponent("bin/java").path
-            } ?? "java"
-            #if os(Windows)
-            let executable = java == "java" ? java : java + ".exe"
-            #else
-            let executable = java
-            #endif
-            return (executable, ["-classpath", jar, "org.gradle.wrapper.GradleWrapperMain"])
-        }
-        return ("gradle", [])
     }
 
     private static let gradleInit = """

@@ -17,7 +17,7 @@ final class DebugController {
     }
 
     private final class Inbox: Sendable {
-        let events = Mutex<[SendableEvent]>([])
+        let events = Mutex<[(UUID, SendableEvent)]>([])
     }
 
     private enum SendableEvent: Sendable {
@@ -34,12 +34,12 @@ final class DebugController {
     /// Set from the background thread that starts the adapter. (No `Task { @MainActor }`:
     /// the Win32 message loop does not run the main actor's queue.)
     private let sessionBox = SessionBox()
-    private var session: DebugSession? { sessionBox.session.withLock { $0 } }
+    private var session: DebugSession? { sessionBox.state.withLock { $0.session } }
     private(set) var stoppedThread: Int?
     private(set) var isActive = false
 
     private final class SessionBox: Sendable {
-        let session = Mutex<DebugSession?>(nil)
+        let state = Mutex((id: UUID(), session: Optional<DebugSession>.none))
     }
 
     init(wake: @escaping @Sendable () -> Void) {
@@ -51,6 +51,7 @@ final class DebugController {
                prepare: @escaping @Sendable () throws -> DebugLaunch) {
         stop()
         isActive = true
+        let id = sessionBox.state.withLock { $0.id }
         let inbox = self.inbox
         let wake = self.wake
         let sessionBox = self.sessionBox
@@ -70,24 +71,33 @@ final class DebugController {
                     case .breakpointsVerified: nil
                     }
                     if let mapped {
-                        inbox.events.withLock { $0.append(mapped) }
+                        inbox.events.withLock { $0.append((id, mapped)) }
                         wake()
                     }
                 }
                 for (url, items) in breakpoints { session.setBreakpoints(url, items, send: false) }
-                sessionBox.session.withLock { $0 = session }
-                try session.start()
+                let current = sessionBox.state.withLock { state -> Bool in
+                    guard state.id == id else { return false }
+                    state.session = session
+                    return true
+                }
+                if current { try session.start() }
             } catch {
-                inbox.events.withLock { $0.append(.ended(error.localizedDescription)) }
+                inbox.events.withLock { $0.append((id, .ended(error.localizedDescription))) }
                 wake()
             }
         }
     }
 
     func stop() {
+        let session = sessionBox.state.withLock { state in
+            let previous = state.session
+            state = (UUID(), nil)
+            return previous
+        }
         session?.stop()
-        sessionBox.session.withLock { $0 = nil }
         stoppedThread = nil
+        isActive = false
     }
 
     func setBreakpoints(_ url: URL, _ items: [SourceBreakpoint]) {
@@ -101,32 +111,36 @@ final class DebugController {
 
     func loadFrames() {
         guard let thread = stoppedThread else { return }
+        let id = sessionBox.state.withLock { $0.id }
         session?.stackTrace(thread: thread) { [inbox, wake] frames in
-            inbox.events.withLock { $0.append(.frames(frames)) }
+            inbox.events.withLock { $0.append((id, .frames(frames))) }
             wake()
         }
     }
 
     func loadVariables(frame: Int) {
+        let id = sessionBox.state.withLock { $0.id }
         session?.variables(frame: frame) { [inbox, wake] items in
-            inbox.events.withLock { $0.append(.variables(nil, items)) }
+            inbox.events.withLock { $0.append((id, .variables(nil, items))) }
             wake()
         }
     }
 
     func loadChildren(of reference: Int) {
+        let id = sessionBox.state.withLock { $0.id }
         session?.children(of: reference) { [inbox, wake] items in
-            inbox.events.withLock { $0.append(.variables(reference, items)) }
+            inbox.events.withLock { $0.append((id, .variables(reference, items))) }
             wake()
         }
     }
 
     func drain() -> [Event] {
-        let events = inbox.events.withLock { queue -> [SendableEvent] in
+        let events = inbox.events.withLock { queue -> [(UUID, SendableEvent)] in
             defer { queue.removeAll() }
             return queue
         }
-        return events.map { event -> Event in
+        return events.compactMap { id, event -> Event? in
+            guard sessionBox.state.withLock({ $0.id == id }) else { return nil }
             switch event {
             case .started: return .started
             case .continued:
@@ -137,9 +151,7 @@ final class DebugController {
                 return .stopped(thread: thread, reason: reason)
             case .output(let text): return .output(text)
             case .ended(let message):
-                sessionBox.session.withLock { $0 = nil }
-                stoppedThread = nil
-                isActive = false
+                stop()
                 return .ended(message)
             case .frames(let frames): return .frames(frames)
             case .variables(let parent, let items): return .variables(parent: parent, items)

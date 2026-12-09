@@ -43,7 +43,7 @@ public enum DebugEvent: Sendable {
 
 /// How to start a program under a debug adapter.
 public struct DebugLaunch: Sendable {
-    public enum Adapter: Sendable { case debugpy, lldb }
+    public enum Adapter: String, Sendable { case debugpy, lldb = "lldb-dap", netcoredbg, java }
     public let adapter: Adapter
     public let program: URL
     public let arguments: [String]
@@ -68,16 +68,17 @@ public struct DebugLaunch: Sendable {
             let python = candidates.first { ProcessRunner.locate($0) != nil }
             return python.map { [$0, "-m", "debugpy.adapter"] }
         case .lldb:
-            if ProcessRunner.locate("lldb-dap") != nil {
-                return ["lldb-dap"]
-            }
             #if os(macOS)
             if let out = try? ProcessRunner.run("/usr/bin/xcrun", ["--find", "lldb-dap"]), out.succeeded {
                 let path = out.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !path.isEmpty { return [path] }
             }
             #endif
-            return nil
+            return ProcessRunner.locate("lldb-dap") == nil ? nil : ["lldb-dap"]
+        case .netcoredbg:
+            return ProcessRunner.locate("netcoredbg") == nil ? nil : ["netcoredbg", "--interpreter=vscode"]
+        case .java:
+            return nil // The runtime obtains a per-session port from the Java Debug Server.
         }
     }
 
@@ -91,7 +92,20 @@ public struct DebugLaunch: Sendable {
                     "console": "internalConsole", "justMyCode": true, "redirectOutput": true]
         case .lldb:
             return ["program": program, "cwd": cwd, "args": args, "stopOnEntry": false]
+        case .netcoredbg:
+            return ["type": "coreclr", "request": "launch", "program": program, "cwd": cwd, "args": args,
+                    "console": "internalConsole", "stopAtEntry": false, "justMyCode": true]
+        case .java:
+            return [:]
         }
+    }
+
+    func javaAttachArguments(port: Int) -> JSONValue {
+        let sources = ["src/main/java", "src/main/kotlin"].map {
+            JSONValue.string(WorkspacePaths.display(directory.appendingPathComponent($0)))
+        }
+        return ["type": "java", "request": "attach", "hostName": "127.0.0.1", "port": .number(Double(port)),
+                "sourcePaths": .array(sources)]
     }
 }
 
@@ -102,9 +116,9 @@ public final class DebugSession: @unchecked Sendable {
 
     private let launch: DebugLaunch
     private let process = Process()
+    private let java: JavaDebugRuntime?
     /// Created with the process inside FileIOGate.
-    private var input: Pipe!
-    private var output: Pipe!
+    private var input: Pipe?
     private let writeLock = NSLock()
     private let state = Mutex(State())
 
@@ -118,34 +132,65 @@ public final class DebugSession: @unchecked Sendable {
 
     public init(launch: DebugLaunch) {
         self.launch = launch
+        java = launch.adapter == .java ? JavaDebugRuntime(root: launch.directory) : nil
     }
 
     /// Starts the adapter and the program; breakpoints set before this are sent
     /// when the adapter reports `initialized`.
     public func start() throws {
-        guard let command = launch.adapterCommand, let tool = ProcessRunner.locate(command[0]) else {
-            throw ProcessRunner.Failure.toolNotFound(launch.adapter == .debugpy ? "Python with debugpy" : "lldb-dap")
+        let command: [String]
+        let arguments: JSONValue
+        let launchCommand: String
+        if let java {
+            let runtime = try java.start { [weak self] text in self?.onEvent?(.output(category: "stdout", text: text)) }
+            command = runtime.command
+            arguments = launch.javaAttachArguments(port: runtime.jdwpPort)
+            launchCommand = "attach"
+        } else {
+            guard let adapterCommand = launch.adapterCommand else {
+                throw ProcessRunner.Failure.toolNotFound(launch.adapter == .debugpy ? "Python with debugpy" : launch.adapter.rawValue)
+            }
+            command = adapterCommand
+            arguments = launch.launchArguments
+            launchCommand = "launch"
         }
+        let executable = command[0]
+        let tool = executable.contains("/") || executable.contains("\\")
+            ? URL(fileURLWithPath: executable) : ProcessRunner.locate(executable)
+        guard let tool else { throw ProcessRunner.Failure.toolNotFound(executable) }
         process.executableURL = tool
         process.arguments = Array(command.dropFirst())
         process.currentDirectoryURL = launch.directory
 
-        let pipes = try FileIOGate.launch(process, input: true, captureError: false)
-        input = pipes.input
-        output = pipes.output
-        let reader = Thread { [weak self] in self?.readLoop() }
+        let pipes = try state.withLock { status in
+            guard !status.ended else { throw DebugPreparation.Failure("Debug session stopped.") }
+            let pipes = try FileIOGate.launch(process, input: true, captureError: false)
+            writeLock.lock()
+            input = pipes.input
+            writeLock.unlock()
+            return pipes
+        }
+        let reading = pipes.output.fileHandleForReading
+        let reader = Thread { [weak self] in self?.readLoop(reading) }
         reader.name = "ChillIt DAP reader"
         reader.start()
 
         request("initialize", [
-            "clientID": "chillit", "clientName": "ChillIt IDE", "adapterID": launch.adapter == .debugpy ? "debugpy" : "lldb-dap",
+            "clientID": "chillit", "clientName": "ChillIt IDE", "adapterID": .string(launch.adapter.rawValue),
             "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path",
             "supportsVariableType": true, "supportsRunInTerminalRequest": false
         ]) { [weak self] ok, _ in
             guard let self else { return }
-            if !ok { self.onEvent?(.failed("The debug adapter did not initialize.")); return }
-            self.request("launch", self.launch.launchArguments) { [weak self] ok, body in
-                if !ok { self?.onEvent?(.failed(body?["message"]?.stringValue ?? "Launch failed.")) }
+            guard ok else {
+                self.onEvent?(.failed("The debug adapter did not initialize."))
+                self.stop()
+                return
+            }
+            self.request(launchCommand, arguments) { [weak self] ok, body in
+                if !ok {
+                    self?.onEvent?(.failed(body?["message"]?.stringValue ?? "Debug launch failed."))
+                    self?.stop()
+                }
             }
         }
     }
@@ -233,10 +278,17 @@ public final class DebugSession: @unchecked Sendable {
             return state.ended
         }
         guard !alreadyEnded else { return }
-        request("disconnect", ["terminateDebuggee": true]) { [process] _, _ in
+        guard process.isRunning else { java?.stop(); return }
+        disconnect()
+    }
+
+    private func disconnect() {
+        request("disconnect", ["terminateDebuggee": true]) { [process, java] _, _ in
+            java?.stop()
             if process.isRunning { process.terminate() }
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [process] in
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [process, java] in
+            java?.stop()
             if process.isRunning { process.terminate() }
         }
     }
@@ -258,11 +310,10 @@ public final class DebugSession: @unchecked Sendable {
     private func write(_ body: Data) {
         writeLock.lock()
         defer { writeLock.unlock() }
-        try? input.fileHandleForWriting.write(contentsOf: LSPFraming.frame(body))
+        try? input?.fileHandleForWriting.write(contentsOf: LSPFraming.frame(body))
     }
 
-    private func readLoop() {
-        let reader = output.fileHandleForReading
+    private func readLoop(_ reader: FileHandle) {
         while true {
             let chunk = reader.availableData
             if chunk.isEmpty { break }
@@ -271,7 +322,11 @@ public final class DebugSession: @unchecked Sendable {
                 if let message = JSONValue.decode(body) { handle(message) }
             }
         }
-        let wasEnded = state.withLock { $0.ended }
+        java?.stop()
+        let wasEnded = state.withLock { state in
+            defer { state.ended = true }
+            return state.ended
+        }
         if !wasEnded { onEvent?(.terminated) }
     }
 
@@ -280,7 +335,10 @@ public final class DebugSession: @unchecked Sendable {
         case "response":
             guard let seq = message["request_seq"]?.intValue else { return }
             let reply = state.withLock { $0.pending.removeValue(forKey: seq) }
-            reply?(message["success"]?.boolValue == true, message["body"] ?? (message["message"].map { ["message": $0] }))
+            let success = message["success"]?.boolValue == true
+            let body = message["body"]
+            let error = body?["error"]?["format"] ?? message["message"]
+            reply?(success, success ? body : (error.map { ["message": $0] } ?? body))
         case "event":
             let body = message["body"]
             switch message["event"]?.stringValue {
@@ -306,7 +364,7 @@ public final class DebugSession: @unchecked Sendable {
             case "terminated":
                 state.withLock { $0.ended = true }
                 onEvent?(.terminated)
-                if process.isRunning { request("disconnect", ["terminateDebuggee": true]) }
+                if process.isRunning { disconnect() }
             default:
                 break
             }

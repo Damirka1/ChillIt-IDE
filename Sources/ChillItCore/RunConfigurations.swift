@@ -26,13 +26,21 @@ public struct RunConfiguration: Sendable, Equatable, Hashable {
     public var commandLine: String {
         command.map { $0.contains(" ") || $0.isEmpty ? "\"\($0)\"" : $0 }.joined(separator: " ")
     }
+
+    public var terminalCommandLine: String {
+        #if os(Windows)
+        commandLine
+        #else
+        command.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+        #endif
+    }
 }
 
 public enum RunConfigurations {
     /// Configurations for a project folder, plus one for `activeFile` when it is a script.
     /// `swiftExecutables` lets callers pass products already read from `swift package describe`.
     public static func detect(in folder: URL, activeFile: URL? = nil,
-                              swiftExecutables: [String]? = nil) -> [RunConfiguration] {
+                              swiftExecutables: [String]? = nil, dotnetProjects: [String]? = nil) -> [RunConfiguration] {
         let fm = FileManager.default
         func exists(_ name: String) -> Bool { fm.fileExists(atPath: folder.appendingPathComponent(name).path) }
         var result: [RunConfiguration] = []
@@ -51,27 +59,29 @@ public enum RunConfigurations {
             result.append(RunConfiguration(name: "swift test", kind: .swiftPackage, command: ["swift", "test"], directory: folder))
         }
 
-        let entries = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
-        if let project = entries.first(where: { $0.hasSuffix(".sln") || $0.hasSuffix(".slnx") || $0.hasSuffix(".csproj") }) {
-            if project.hasSuffix(".csproj") {
-                result.append(RunConfiguration(name: "dotnet run", kind: .dotnet, command: ["dotnet", "run"], directory: folder))
-            }
+        let entries = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+        let projects = dotnetProjects ?? entries.filter { $0.hasSuffix(".csproj") }
+        for project in projects {
+            let name = projects.count == 1 ? "dotnet run" : "dotnet run \(project)"
+            result.append(RunConfiguration(name: name, kind: .dotnet, command: ["dotnet", "run", "--project", project],
+                                           directory: folder))
+        }
+        let solution = entries.first { $0.hasSuffix(".sln") || $0.hasSuffix(".slnx") }
+        if let project = solution ?? projects.first {
             result.append(RunConfiguration(name: "dotnet build \(project)", kind: .dotnet,
                                            command: ["dotnet", "build", project], directory: folder))
         }
 
-        #if os(Windows)
-        let gradlew = exists("gradlew.bat") ? "gradlew.bat" : (exists("gradlew") ? "./gradlew" : nil)
-        #else
-        let gradlew = exists("gradlew") ? "./gradlew" : (exists("gradlew.bat") ? "gradlew.bat" : nil)
-        #endif
-        if exists("build.gradle") || exists("build.gradle.kts") || gradlew != nil {
-            let tool = gradlew.map { folder.appendingPathComponent($0).path } ?? "gradle"
-            result.append(RunConfiguration(name: "gradle run", kind: .gradle, command: [tool, "run"], directory: folder))
-            result.append(RunConfiguration(name: "gradle build", kind: .gradle, command: [tool, "build"], directory: folder))
+        if ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "gradlew", "gradlew.bat"]
+            .contains(where: exists) {
+            let command = gradleCommand(in: folder)
+            result.append(RunConfiguration(name: "gradle run", kind: .gradle, command: command + ["run"], directory: folder))
+            result.append(RunConfiguration(name: "gradle build", kind: .gradle, command: command + ["build"], directory: folder))
         }
 
         if exists("CMakeLists.txt") {
+            result.append(RunConfiguration(name: "cmake run", kind: .cmake,
+                                           command: ["cmake", "--build", "build"], directory: folder))
             result.append(RunConfiguration(name: "cmake build", kind: .cmake,
                                            command: ["cmake", "-S", ".", "-B", "build"], directory: folder))
         }
@@ -96,6 +106,30 @@ public enum RunConfigurations {
             }
         }
         return result
+    }
+
+    static func javaCommand() -> String {
+        guard let home = ProcessInfo.processInfo.environment["JAVA_HOME"], !home.isEmpty else { return "java" }
+        #if os(Windows)
+        return URL(fileURLWithPath: home).appendingPathComponent("bin/java.exe").path
+        #else
+        return URL(fileURLWithPath: home).appendingPathComponent("bin/java").path
+        #endif
+    }
+
+    /// Launch the wrapper directly when possible. On Windows, Java can invoke the wrapper without cmd.exe.
+    static func gradleCommand(in folder: URL) -> [String] {
+        let wrapper = folder.appendingPathComponent("gradlew").path
+        #if !os(Windows)
+        if FileManager.default.isExecutableFile(atPath: wrapper) { return [wrapper] }
+        #endif
+        let jar = folder.appendingPathComponent("gradle/wrapper/gradle-wrapper.jar").path
+        if FileManager.default.fileExists(atPath: jar) {
+            return [javaCommand(), "-classpath", jar, "org.gradle.wrapper.GradleWrapperMain"]
+        }
+        let batch = folder.appendingPathComponent("gradlew.bat").path
+        if FileManager.default.fileExists(atPath: batch) { return [batch] }
+        return ["gradle"]
     }
 
     /// Executable product names of a Swift package (runs `swift package describe`; slow, call off the main thread).

@@ -43,6 +43,8 @@ final class WorkspaceWindow {
     private var swiftProducts: [String]?
     /// A run waiting for pending saves to finish.
     private var runAfterSaving: RunConfiguration?
+    private var debugAfterSaving: RunConfiguration?
+    private var preparingRun: (id: UUID, directory: URL)?
     private let debugPane: DebugPane
     private var debugController: DebugController!
     /// Breakpoints per lowercased display path.
@@ -306,7 +308,7 @@ final class WorkspaceWindow {
         runToolbarGroup.onRun = { [weak self] in self?.runSelected() }
         runToolbarGroup.onStop = { [weak self] in
             guard let self else { return }
-            if self.debugController.isActive { self.debugController.stop() } else { self.stopRun() }
+            if self.debugController.isActive { self.stopDebugging() } else { self.stopRun() }
         }
         runPane.onRerun = { [weak self] in self?.runSelected() }
         runPane.onStop = { [weak self] in self?.stopRun() }
@@ -322,7 +324,7 @@ final class WorkspaceWindow {
         debugPane.onStepOver = { [weak self] in self?.debugController.stepOver() }
         debugPane.onStepInto = { [weak self] in self?.debugController.stepInto() }
         debugPane.onStepOut = { [weak self] in self?.debugController.stepOut() }
-        debugPane.onStop = { [weak self] in self?.debugController.stop() }
+        debugPane.onStop = { [weak self] in self?.stopDebugging() }
         debugPane.onSelectFrame = { [weak self] frame in self?.showFrame(frame) }
         debugPane.onExpandVariable = { [weak self] reference in self?.debugController.loadChildren(of: reference) }
         debugPane.console.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
@@ -530,6 +532,10 @@ final class WorkspaceWindow {
             runAfterSaving = nil
             start(pending)
         }
+        if let pending = debugAfterSaving, saving.isEmpty {
+            debugAfterSaving = nil
+            beginDebugging(pending)
+        }
         for event in languageServices.drain() { handle(event) }
         for completion in io.drain() {
             switch completion {
@@ -598,9 +604,23 @@ final class WorkspaceWindow {
                 guard index.root == folder else { continue }
                 fileIndex = index
                 testsPane.setTargets(targets)
+                refreshRunConfigurations()
                 if let overlay = searchOverlay { runQuickSearch(overlay.mode, overlay.field.text) }
             case .tests(let id, let result):
                 testsPane.finish(id, result)
+            case .runExecutable(let id, let result):
+                guard let pending = preparingRun, pending.id == id else { continue }
+                preparingRun = nil
+                switch result {
+                case .success(let program):
+                    let launch = RunConfiguration(name: program.lastPathComponent, kind: .cmake,
+                                                  command: [WorkspacePaths.display(program)], directory: pending.directory)
+                    runPane.terminal.run(launch.terminalCommandLine, in: launch.directory)
+                case .failure(let error):
+                    runPane.terminal.appendOutput(error.localizedDescription + "\n")
+                    runPane.isRunning = false
+                    runToolbarGroup.isRunning = false
+                }
             case .textSearched(let generation, let query, let hits, let isTruncated):
                 guard generation == textSearchGeneration else { continue }
                 showTextResults(hits, query: query, isTruncated: isTruncated)
@@ -645,6 +665,7 @@ final class WorkspaceWindow {
                     bottomPanel.recordLog("Saved \(document.url.lastPathComponent)")
                     showStatus(for: document)
                 case .failure(let error):
+                    debugAfterSaving = nil
                     bottomPanel.recordProblem("Save failed: \(error.localizedDescription)")
                     notifications.post(
                         kind: .error,
@@ -1814,49 +1835,34 @@ final class WorkspaceWindow {
 
     private func startDebugging() {
         refreshRunConfigurations()
-        guard let config = selectedRunConfiguration else {
-            notifications.post(kind: .info, title: "Nothing to debug",
-                               message: "Open a Python script or a Swift package with an executable.",
-                               actions: [.init(title: "Dismiss") {}])
-            return
-        }
-        let breakpoints = breakpointsByPath.values.map { ($0.url, Array($0.lines.values)) }
-        let prepare: @Sendable () throws -> DebugLaunch
-        switch config.kind {
-        case .python:
-            guard let file = config.file else { return }
-            prepare = { DebugLaunch(adapter: .debugpy, program: file, directory: config.directory) }
-        case .swiftPackage where config.command.count == 3 && config.command[1] == "run":
-            let product = config.command[2]
-            let directory = config.directory
-            prepare = {
-                let build = try ProcessRunner.run("swift", ["build", "--product", product], in: directory)
-                guard build.succeeded else {
-                    throw GitError(message: "swift build failed:\n" + build.stdoutText.suffix(1500) + build.stderrText.suffix(500))
-                }
-                #if os(Windows)
-                let program = directory.appendingPathComponent(".build/debug/\(product).exe")
-                #else
-                let program = directory.appendingPathComponent(".build/debug/\(product)")
-                #endif
-                return DebugLaunch(adapter: .lldb, program: program, directory: directory)
-            }
-        default:
-            notifications.post(kind: .info, title: "Debugging \(config.name) is not supported yet",
-                               message: "The debugger runs Python scripts (debugpy) and Swift package executables (lldb-dap).",
+        guard let config = selectedRunConfiguration, DebugPreparation.supports(config) else {
+            notifications.post(kind: .info, title: "Select a runnable configuration",
+                               message: "Debugging is available for Python, Swift, CMake, .NET and Gradle applications.",
                                actions: [.init(title: "Dismiss") {}])
             return
         }
         for (id, document) in documents where document.isDirty { save(id) }
+        if saving.isEmpty { beginDebugging(config) } else { debugAfterSaving = config }
+    }
+
+    private func beginDebugging(_ config: RunConfiguration) {
+        let breakpoints = breakpointsByPath.values.map { ($0.url, Array($0.lines.values)) }
+        if runPane.isRunning { stopRun() }
         debugPane.title = "Debug: \(config.name)"
         debugPane.console.clear()
         debugPane.clearState()
         debugPane.isActive = true
         debugPane.isPaused = false
         runToolbarGroup.isRunning = true
-        showBottomTool(.debug)
-        if config.kind == .swiftPackage { debugPane.console.appendOutput("Building \(config.name)…\n") }
-        debugController.start(breakpoints: breakpoints, prepare: prepare)
+        if !bottomVisible || bottomHost.tool != .debug { showBottomTool(.debug) }
+        if config.kind != .python { debugPane.console.appendOutput("Preparing \(config.name)…\n") }
+        debugController.start(breakpoints: breakpoints) { try DebugPreparation.prepare(config) }
+    }
+
+    private func stopDebugging() {
+        debugAfterSaving = nil
+        debugController.stop()
+        handle(.ended("Debug session stopped"))
     }
 
     private func handle(_ event: DebugController.Event) {
@@ -1913,7 +1919,9 @@ final class WorkspaceWindow {
             return
         }
         let active = displayedID.flatMap { documents[$0]?.saved.url }
-        runConfigurations = RunConfigurations.detect(in: folder, activeFile: active, swiftExecutables: swiftProducts)
+        let dotnetProjects = fileIndex?.entries.filter { $0.name.hasSuffix(".csproj") }.map(\.relativePath)
+        runConfigurations = RunConfigurations.detect(in: folder, activeFile: active, swiftExecutables: swiftProducts,
+                                                     dotnetProjects: dotnetProjects)
         if selectedRunName == nil || !runConfigurations.contains(where: { $0.name == selectedRunName }) {
             selectedRunName = runConfigurations.first?.name
         }
@@ -1958,16 +1966,27 @@ final class WorkspaceWindow {
     }
 
     private func start(_ config: RunConfiguration) {
-        showBottomTool(.run)
+        if debugController.isActive { stopDebugging() }
+        if !bottomVisible || bottomHost.tool != .run { showBottomTool(.run) }
+        preparingRun = nil
         runPane.title = "Run: \(config.name)"
         runPane.isRunning = true
         runToolbarGroup.isRunning = true
-        runPane.terminal.run(config.commandLine, in: config.directory)
+        if config.kind == .cmake && DebugPreparation.supports(config) {
+            runPane.terminal.clear()
+            runPane.terminal.appendOutput("Building \(config.directory.lastPathComponent)…\n")
+            let id = UUID()
+            preparingRun = (id, config.directory)
+            io.prepareRun(config, id: id, wake: { [weak context] in context?.wakeFromBackground() })
+        } else {
+            runPane.terminal.run(config.terminalCommandLine, in: config.directory)
+        }
         input.becomeFirstResponder(runPane.terminal)
         bottomPanel.recordLog("Started \(config.commandLine)")
     }
 
     private func stopRun() {
+        preparingRun = nil
         runPane.terminal.stop()
         runPane.isRunning = false
         runToolbarGroup.isRunning = false
