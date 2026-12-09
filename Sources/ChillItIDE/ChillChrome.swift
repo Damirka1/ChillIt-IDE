@@ -1432,7 +1432,7 @@ final class WindowCaptionButton: Widget {
 
     private let background = RectangleWidget()
     private let bars: [RectangleWidget]
-    private let closeIcon: AssetIcon?
+    private let closeImage: ImageWidget?
     private var hovered = false { didSet { setNeedsLayout() } }
     private var pressed = false { didSet { setNeedsLayout() } }
 
@@ -1446,14 +1446,17 @@ final class WindowCaptionButton: Widget {
         switch kind {
         case .minimize:
             self.bars = [RectangleWidget()]
-            self.closeIcon = nil
+            self.closeImage = nil
         case .maximize:
             // Up to 6 crisp 1 px edges for single square (maximize) or overlapping squares (restore).
             self.bars = (0..<6).map { _ in RectangleWidget() }
-            self.closeIcon = nil
+            self.closeImage = nil
         case .close:
             self.bars = []
-            self.closeIcon = AssetIcon(.glyph("window-close"), size: 10, fallbackSymbol: .close)
+            let img = ImageWidget(texture: ChillIcons.shared.nativeWindowCloseGlyph())
+            img.renderMode = .template
+            img.contentMode = .fit
+            self.closeImage = img
         }
         super.init()
         accessibilityLabel = accessibility
@@ -1462,9 +1465,9 @@ final class WindowCaptionButton: Widget {
             bar.isHitTestVisible = false
             addChild(bar)
         }
-        if let closeIcon {
-            closeIcon.isHitTestVisible = false
-            addChild(closeIcon)
+        if let closeImage {
+            closeImage.isHitTestVisible = false
+            addChild(closeImage)
         }
     }
 
@@ -1519,10 +1522,13 @@ final class WindowCaptionButton: Widget {
                 bars[5].frame = CGRect(x: x + s + 1, y: y - 2, width: 1, height: s)
             }
         case .close:
-            if let closeIcon {
-                closeIcon.color = fg
-                closeIcon.frame = CGRect(x: cx - 5, y: cy - 5, width: 10, height: 10)
-                closeIcon.layout()
+            if let closeImage {
+                if closeImage.texture == nil {
+                    closeImage.texture = ChillIcons.shared.nativeWindowCloseGlyph()
+                }
+                closeImage.tintColor = fg
+                closeImage.frame = CGRect(x: cx - 5, y: cy - 5, width: 10, height: 10)
+                closeImage.layout()
             }
         }
     }

@@ -55,6 +55,50 @@ final class ChillIcons {
             ?? texture(relativePath: "Icons/png/\(name).png")
     }
 
+    /// Crisp 10×10 (1 px stroke) Windows 11 close glyph matching the 10×10 maximize square.
+    func nativeWindowCloseGlyph() -> (any GfxTexture)? {
+        guard let store else { return nil }
+        let s = max(1, Int((10 * scale).rounded()))
+        let key = "procedural:win-close-\(s)"
+        if let cached = cache[key] { return cached }
+        // Build an uncompressed 32-bit top-down TGA with a 1 px crisp diagonal X.
+        var tga = Data(count: 18 + s * s * 4)
+        tga[2] = 2 // uncompressed true-color
+        tga[12] = UInt8(s & 0xFF); tga[13] = UInt8((s >> 8) & 0xFF)
+        tga[14] = UInt8(s & 0xFF); tga[15] = UInt8((s >> 8) & 0xFF)
+        tga[16] = 32 // 32 bpp BGRA
+        tga[17] = 0x28 // top-left origin + 8 alpha bits
+        let halfStroke = 0.5 * Double(scale)
+        let pad = 0.5 * Double(scale)
+        let lo = pad, hi = Double(s) - pad
+        let diagLen = max(1.0, (hi - lo) * sqrt(2.0))
+        for y in 0..<s {
+            for x in 0..<s {
+                let px = Double(x) + 0.5
+                let py = Double(y) + 0.5
+                // Distance to diagonal 1: (lo, lo) -> (hi, hi)
+                let d1 = abs((px - lo) - (py - lo)) / sqrt(2.0)
+                let t1 = ((px - lo) + (py - lo)) / (sqrt(2.0) * diagLen)
+                let dist1 = (t1 >= 0 && t1 <= 1) ? d1 : min(hypot(px - lo, py - lo), hypot(px - hi, py - hi))
+                // Distance to diagonal 2: (hi, lo) -> (lo, hi)
+                let d2 = abs((hi - px) - (py - lo)) / sqrt(2.0)
+                let t2 = ((hi - px) + (py - lo)) / (sqrt(2.0) * diagLen)
+                let dist2 = (t2 >= 0 && t2 <= 1) ? d2 : min(hypot(px - hi, py - lo), hypot(px - lo, py - hi))
+                let dist = min(dist1, dist2)
+                let cov = max(0.0, min(1.0, halfStroke + 0.5 - dist))
+                let a = UInt8((cov * 255.0).rounded())
+                let idx = 18 + (y * s + x) * 4
+                tga[idx + 0] = 255
+                tga[idx + 1] = 255
+                tga[idx + 2] = 255
+                tga[idx + 3] = a
+            }
+        }
+        let tex = store.image(data: tga, key: key)
+        if let tex { cache[key] = tex }
+        return tex
+    }
+
     /// Pre-colored status icon from `Assets/Icons/status/<light|dark>/` (use with `.original`).
     func statusIcon(_ name: String, dark: Bool) -> (any GfxTexture)? {
         let mode = dark ? "dark" : "light"

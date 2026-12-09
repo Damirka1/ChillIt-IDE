@@ -135,7 +135,7 @@ final class WorkspaceWindow {
         bottomPanel = BottomToolPanel(renderer: renderer) {}
         notifications = NotificationStack(renderer: renderer)
         runToolbarGroup = RunToolbarGroup(renderer: renderer, targetName: "ChillIt")
-        searchButton = IconButton(.search, side: 28, iconSize: 15, useAsset: false, accessibility: "Search Everywhere (Ctrl+O)") {}
+        searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (Ctrl+O)") {}
 
         tabs.style = .pill
         tabs.barHeight = 38
