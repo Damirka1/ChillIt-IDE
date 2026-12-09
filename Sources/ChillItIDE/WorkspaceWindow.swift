@@ -119,6 +119,7 @@ final class WorkspaceWindow {
     /// Read-only diff editors shown as tabs, keyed by tab id ("diff:<path>").
     private var diffViews: [String: (editor: CodeEditorWidget, path: String)] = [:]
     private var promptOverlay: TextPromptOverlay?
+    private var newProjectOverlay: NewProjectOverlay?
 
     init(context: AlloyAppContext, renderer: TextRenderer, appearance: Appearance) {
         self.context = context
@@ -247,6 +248,7 @@ final class WorkspaceWindow {
         welcome = WelcomeView(
             renderer: renderer,
             onOpen: { [weak self] in self?.openFolderDialog() },
+            onNewProject: { [weak self] in self?.presentNewProject() },
             onRecent: { [weak self] in self?.open(path: $0) }
         )
         menuButton.onPress = { [weak self] in self?.toggleMainMenu() }
@@ -396,6 +398,10 @@ final class WorkspaceWindow {
             if event.phase == .down, event.key == .escape {
                 if self?.promptOverlay != nil {
                     self?.dismissPrompt()
+                    return true
+                }
+                if self?.newProjectOverlay != nil {
+                    self?.dismissNewProject()
                     return true
                 }
                 if self?.settingsOverlay != nil {
@@ -709,7 +715,7 @@ final class WorkspaceWindow {
         if !items.isEmpty { items.append(.separator) }
         items.append(.action(icon: .folder, title: "Open Folder…") { [weak self] in self?.openFolderDialog() })
         items.append(.action(icon: .file, title: "Open File…") { [weak self] in self?.openFileDialog() })
-        items.append(.action(icon: .plus, title: "New Project (Coming soon)", enabled: false) {})
+        items.append(.action(icon: .plus, title: "New Project…") { [weak self] in self?.presentNewProject() })
         let anchor = CGPoint(x: projectWidget.absoluteFrame.minX, y: topBar.absoluteFrame.maxY + 2)
         presentDropdown(anchor: anchor, width: 264, items: items)
     }
@@ -1420,6 +1426,34 @@ final class WorkspaceWindow {
         let name = path.split(separator: "/").last.map(String.init) ?? path
         let iconTex = ChillIcons.shared.fileIcon(forFileName: name, dark: appearance == .dark)
         tabs.openTab(EditorTabItem(id: id, title: "Diff: " + name, icon: .gitBranch, iconTexture: iconTex))
+    }
+
+    // MARK: - New Project
+
+    private func presentNewProject() {
+        dismissDropdown()
+        guard newProjectOverlay == nil else { return }
+        let fallback = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Projects")
+        let location = folder?.deletingLastPathComponent() ?? fallback
+        let overlay = NewProjectOverlay(renderer: renderer, defaultLocation: location)
+        overlay.onBrowse = { [weak self] in self?.context.pickFolder() }
+        overlay.onDismiss = { [weak self] in self?.dismissNewProject() }
+        overlay.onCreate = { [weak self] url in
+            self?.dismissNewProject()
+            self?.bottomPanel.recordLog("Created project \(url.lastPathComponent)")
+            self?.open(url)
+        }
+        newProjectOverlay = overlay
+        root.addChild(overlay)
+        root.setNeedsLayout()
+        input.becomeFirstResponder(overlay.nameField)
+        overlay.nameField.selectAll()
+    }
+
+    private func dismissNewProject() {
+        newProjectOverlay?.removeFromParent()
+        newProjectOverlay = nil
+        root.setNeedsLayout()
     }
 
     /// Ends every child process the IDE started.

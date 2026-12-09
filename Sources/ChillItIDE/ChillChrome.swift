@@ -1892,7 +1892,8 @@ final class WelcomeView: Widget {
     private let divider = Surface(.divider)
     private let onRecent: (String) -> Void
 
-    init(renderer: TextRenderer, onOpen: @escaping () -> Void, onRecent: @escaping (String) -> Void) {
+    init(renderer: TextRenderer, onOpen: @escaping () -> Void, onNewProject: @escaping () -> Void = {},
+         onRecent: @escaping (String) -> Void) {
         self.renderer = renderer
         self.onRecent = onRecent
         let boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
@@ -1906,7 +1907,8 @@ final class WelcomeView: Widget {
         self.openCard = WelcomeActionCard(renderer, icon: .folder, title: "Open…",
                                           subtitle: "File or folder (Ctrl+O)", enabled: true, onPress: onOpen)
         self.newProjectCard = WelcomeActionCard(renderer, icon: .plus, title: "New Project",
-                                                subtitle: "Coming soon", enabled: false, onPress: {})
+                                                subtitle: "Swift, Python, C#, C++, Kotlin, Java", enabled: true,
+                                                onPress: onNewProject)
         super.init()
         recentStack.spacing = 4
         addChild(appIcon)
