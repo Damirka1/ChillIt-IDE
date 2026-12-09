@@ -4,6 +4,8 @@ import Foundation
 
 @MainActor
 final class WorkspaceWindow {
+    static let recentKey = "workspace.recent"
+
     let root = OverlayHost()
 
     private struct OpenDocument {
@@ -17,84 +19,120 @@ final class WorkspaceWindow {
     private let renderer: TextRenderer
     private let input: WidgetInputHandler
     private let io = WorkspaceIO()
-    private let background = RectangleWidget()
     private let editorArea = ZStackWidget()
     private let pathField: TextField
+    private let projectLabel: Label
+    private let sidebarTitle: Label
     private let browser: TreeViewWidget
     private let tabs: EditorTabBar
     private let status: IDEStatusBar
+    private let split: SplitViewWidget
+    private let editorPane: Widget
+    private let themeButton: IconButton
+    private var welcome: WelcomeView!
     private var folder: URL?
+    private var folderEntries: [URL: [WorkspaceEntry]] = [:]
     private var documents: [String: OpenDocument] = [:]
     private var displayedID: String?
     private var nextOpenRequest = 0
     private var opening = false
     private var saving: Set<String> = []
     private var appearance: Appearance
+    private var sidebarFraction: CGFloat = 0.24
 
     init(context: AlloyAppContext, renderer: TextRenderer, appearance: Appearance) {
         self.context = context
         self.renderer = renderer
         self.input = context.inputHandler
         self.appearance = appearance
-        pathField = TextField(textRenderer: renderer, placeholder: "File or folder path")
-        browser = TreeViewWidget(textRenderer: renderer)
+        pathField = TextField(textRenderer: renderer, placeholder: "Open file or folder…   Ctrl+O")
+        projectLabel = Label(renderer, "ChillIt", size: 13, role: .primary)
+        sidebarTitle = Label(renderer, "PROJECT", size: 11, role: .muted)
+        browser = TreeViewWidget(textRenderer: renderer, rowHeight: 26)
         tabs = EditorTabBar(textRenderer: renderer)
         status = IDEStatusBar(textRenderer: renderer)
-        status.statusText = "Enter a file or folder path to start."
+        status.branch = ""
+        themeButton = IconButton(.moon, accessibility: "Toggle theme") {}
 
-        let open = ButtonWidget("Open") { [weak self] in
-            guard let self else { return }
-            self.open(path: self.pathField.text)
-        }
-        let up = ButtonWidget("Up") { [weak self] in self?.openParent() }
-        let save = ButtonWidget("Save") { [weak self] in self?.saveSelected() }
-        let theme = ButtonWidget("Toggle theme") { [weak self] in self?.toggleTheme() }
-        let toolbar = HStackWidget(alignment: .center, spacing: 8) {
-            pathField.frame(maxWidth: .infinity)
-            open
+        tabs.style = .attached
+        tabs.barHeight = 36
+        browser.indentPerLevel = 14
+
+        let sidebarToggle = IconButton(.sidebar, accessibility: "Toggle sidebar") {}
+        let up = IconButton(.arrowUp, side: 24, iconSize: 14, accessibility: "Open parent folder") {}
+        let topBar = TopBar(
+            leading: [sidebarToggle, projectLabel],
+            center: pathField,
+            trailing: [themeButton]
+        )
+        let title = sidebarTitle
+        let sidebarHeader = HStackWidget(alignment: .center, spacing: 4) {
+            title
+            SpacerWidget()
             up
-            save
-            theme
         }
-        let editorPane = VStackWidget {
-            tabs.frame(maxWidth: .infinity)
-            WorkspaceFill(editorArea)
-        }
-        let split = SplitViewWidget(axis: .horizontal, fraction: 0.25, first: browser, second: editorPane)
-        split.minFirst = 140
-        split.minSecond = 280
+        let sidebar = Pane(background: .panel, header: sidebarHeader.padding(horizontal: 12, vertical: 0),
+                           headerHeight: 34, content: browser)
+        editorPane = EditorPane(tabs: tabs, content: editorArea)
+        split = SplitViewWidget(axis: .horizontal, fraction: sidebarFraction, first: sidebar, second: editorPane)
+        split.minFirst = 160
+        split.minSecond = 320
+        split.dividerLineThickness = 1
 
-        root.addChild(background)
-        root.addChild(VStackWidget(spacing: 4) {
-            toolbar.padding(6).frame(maxWidth: .infinity)
+        root.addChild(Surface(.panel))
+        root.addChild(VStackWidget {
+            topBar.frame(maxWidth: .infinity)
+            Surface(.divider).frame(height: 1).frame(maxWidth: .infinity)
             WorkspaceFill(split)
             status.frame(maxWidth: .infinity)
         }.frame(maxWidth: .infinity, maxHeight: .infinity))
-        applyTheme()
 
+        welcome = WelcomeView(
+            renderer: renderer,
+            onOpen: { [weak self] in self?.focusPathField() },
+            onRecent: { [weak self] in self?.open(path: $0) }
+        )
+        sidebarToggle.onPress = { [weak self] in self?.toggleSidebar() }
+        themeButton.onPress = { [weak self] in self?.toggleTheme() }
+        up.onPress = { [weak self] in self?.openParent() }
+
+        pathField.fontSize = 12
         pathField.onSubmit = { [weak self] in self?.open(path: $0) }
-        browser.onSelect = { [weak self] id in
-            guard let url = id.base as? URL else { return }
-            self?.open(url)
+        browser.onActivate = { [weak self] id in
+            guard let self, let url = id.base as? URL else { return }
+            if self.folderEntries.keys.contains(url) || self.isDirectory(url) {
+                self.browser.toggleExpanded(id)
+            } else {
+                self.open(url)
+            }
+        }
+        browser.onExpansionChange = { [weak self] id, expanded in
+            guard let self, expanded, let url = id.base as? URL, self.folderEntries[url] == nil else { return }
+            self.io.list(url, asRoot: false)
+            self.root.requestAnimationTick()
         }
         tabs.onSelect = { [weak self] in self?.display($0) }
         tabs.onClose = { [weak self] id in
             guard let self else { return }
             self.documents.removeValue(forKey: id)
-            if self.displayedID == id { self.display(self.tabs.selectedID) }
+            if self.displayedID == id || self.tabs.tabs.isEmpty { self.display(self.tabs.selectedID) }
         }
 
         let shortcuts = ShortcutManager()
         shortcuts.register(id: "open", title: "Open Path", shortcut: KeyChord(.character("o"), modifiers: .primary)) {
-            [weak self] in
-            guard let self else { return }
-            self.input.becomeFirstResponder(self.pathField)
-            self.pathField.selectAll()
+            [weak self] in self?.focusPathField()
         }
         shortcuts.register(id: "save", title: "Save", shortcut: KeyChord(.character("s"), modifiers: .primary)) {
             [weak self] in self?.saveSelected()
         }
+        shortcuts.register(id: "sidebar", title: "Toggle Sidebar", shortcut: KeyChord(.character("b"), modifiers: .primary)) {
+            [weak self] in self?.toggleSidebar()
+        }
         input.globalKeyInterceptor = { shortcuts.handleKey($0) }
+
+        applyTheme()
+        welcome.setRecent(recentWorkspaces)
+        display(nil)
     }
 
     func open(path: String) {
@@ -117,6 +155,18 @@ final class WorkspaceWindow {
                 case .failure(let error):
                     status.statusText = error.localizedDescription
                 }
+            case .listed(let url, let result, let asRoot):
+                switch result {
+                case .success(let entries):
+                    if asRoot {
+                        showFolder(url, entries: entries)
+                    } else {
+                        folderEntries[url] = entries
+                        rebuildTree()
+                    }
+                case .failure(let error):
+                    status.statusText = error.localizedDescription
+                }
             case .saved(let id, let result):
                 saving.remove(id)
                 switch result {
@@ -132,6 +182,8 @@ final class WorkspaceWindow {
         if opening || !saving.isEmpty { root.requestAnimationTick() }
     }
 
+    // MARK: - Opening
+
     private func open(_ url: URL) {
         nextOpenRequest += 1
         opening = true
@@ -142,23 +194,84 @@ final class WorkspaceWindow {
     private func openParent() {
         guard let folder else { return }
         let parent = folder.deletingLastPathComponent()
-        guard parent != folder else { return }
-        open(parent)
+        guard parent.standardizedFileURL.path != folder.standardizedFileURL.path else { return }
+        io.list(parent, asRoot: true)
+        root.requestAnimationTick()
+    }
+
+    private func focusPathField() {
+        if pathField.text.isEmpty, let folder {
+            pathField.text = WorkspacePaths.display(folder) + "/"
+        }
+        input.becomeFirstResponder(pathField)
+        pathField.selectAll()
     }
 
     private func showFolder(_ url: URL, entries: [WorkspaceEntry]) {
         folder = url
-        pathField.text = url.path(percentEncoded: false)
-        browser.nodes = entries.map {
-            .init(id: $0.url, title: $0.url.lastPathComponent + ($0.isDirectory ? "/" : ""))
+        folderEntries = [url: entries]
+        browser.expandedIDs = []
+        rebuildTree()
+        pathField.text = ""
+        projectLabel.string = url.lastPathComponent
+        sidebarTitle.string = url.lastPathComponent.uppercased()
+        status.branch = WorkspaceGit.branch(containing: url) ?? ""
+        if let id = displayedID, let document = documents[id] {
+            showStatus(for: document.saved)
+        } else {
+            status.statusText = "\(entries.count) items"
         }
-        status.statusText = "\(url.lastPathComponent) · \(entries.count) items"
+        addRecent(WorkspacePaths.display(url))
+        updateTitle()
+        input.resignFirstResponder()
+        if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
+    }
+
+    private func rebuildTree() {
+        guard let folder, let entries = folderEntries[folder] else {
+            browser.nodes = []
+            return
+        }
+        browser.nodes = nodes(for: entries)
+    }
+
+    /// Tool and VCS folders that only add noise to the project tree.
+    private static let hiddenFolders: Set<String> = [
+        ".git", ".build", ".swiftpm", ".vs", ".idea", ".gradle", "node_modules", "DerivedData", "__pycache__"
+    ]
+
+    private func nodes(for entries: [WorkspaceEntry]) -> [TreeViewWidget.Node] {
+        entries.filter { !($0.isDirectory && Self.hiddenFolders.contains($0.url.lastPathComponent)) }.map { entry in
+            let name = entry.url.lastPathComponent
+            guard entry.isDirectory else {
+                return .init(id: entry.url, title: name, icon: Self.fileIcon(for: name))
+            }
+            return .init(
+                id: entry.url, title: name, icon: .folder,
+                isExpandable: true, isExpandedByDefault: false,
+                children: folderEntries[entry.url].map(nodes(for:)) ?? []
+            )
+        }
+    }
+
+    private func isDirectory(_ url: URL) -> Bool {
+        folderEntries.values.contains { $0.contains { $0.url == url && $0.isDirectory } }
+    }
+
+    private static func fileIcon(for name: String) -> IconSymbol {
+        switch SourceLanguage(fileName: name) {
+        case .plainText, .markdown: .file
+        default: .code
+        }
     }
 
     private func showDocument(_ document: WorkspaceDocument) {
         let id = document.url.path(percentEncoded: false)
         if documents[id] == nil {
             let editor = CodeEditorWidget(textRenderer: renderer, text: document.text)
+            editor.separatesGutter = false
+            editor.backgroundCornerRadius = 0
+            editor.gutterWidth = 56
             editor.highlighter = ChillHighlighter.make(for: SourceLanguage(fileName: document.url.lastPathComponent))
             editor.onChange = { [weak self] text in
                 guard let self else { return }
@@ -169,32 +282,62 @@ final class WorkspaceWindow {
                 self?.updatePosition(line: line, column: column)
             }
             documents[id] = OpenDocument(saved: document, editor: editor, text: document.text)
-            tabs.openTab(EditorTabItem(id: id, title: document.url.lastPathComponent, icon: .file))
+            tabs.openTab(EditorTabItem(id: id, title: document.url.lastPathComponent,
+                                       icon: Self.fileIcon(for: document.url.lastPathComponent)))
         } else {
             tabs.selectTab(id: id)
         }
-        status.statusText = id
+        // A file opened on its own brings its folder into the sidebar.
+        let parent = document.url.deletingLastPathComponent()
+        if folder.flatMap({ WorkspacePaths.relative(document.url, to: $0) }) == nil {
+            io.list(parent, asRoot: true)
+            root.requestAnimationTick()
+        }
+        browser.selectedID = AnyHashable(document.url)
     }
 
+    // MARK: - Display
+
     private func display(_ id: String?) {
-        guard displayedID != id else { return }
+        guard displayedID != id || id == nil else { return }
         displayedID = id
+        editorPane.setNeedsLayout()
         editorArea.removeAllChildren()
         if let id, let document = documents[id] {
             editorArea.addChild(document.editor.frame(maxWidth: .infinity, maxHeight: .infinity))
             input.becomeFirstResponder(document.editor)
             updatePosition(line: document.editor.cursorLine, column: document.editor.cursorColumn)
-            status.statusText = id
+            showStatus(for: document.saved)
         } else {
+            welcome.setRecent(recentWorkspaces)
+            editorArea.addChild(welcome.frame(maxWidth: .infinity, maxHeight: .infinity))
             input.resignFirstResponder()
-            updatePosition(line: 0, column: 0)
-            status.statusText = "No open file."
+            status.statusText = folder == nil ? "Ready" : "No open file"
+            status.language = ""
+            status.encoding = ""
+            status.cursorLine = 0
         }
+        updateTitle()
+    }
+
+    private func showStatus(for document: WorkspaceDocument) {
+        let url = document.url
+        status.statusText = folder.flatMap { WorkspacePaths.relative(url, to: $0) } ?? WorkspacePaths.display(url)
+        status.language = SourceLanguage(fileName: url.lastPathComponent).displayName
+        status.encoding = "\(document.encodingName)  ·  \(document.lineEndingName)"
     }
 
     private func updatePosition(line: Int, column: Int) {
         status.cursorLine = line + 1
         status.cursorColumn = column + 1
+    }
+
+    private func updateTitle() {
+        var parts: [String] = []
+        if let id = displayedID, let document = documents[id] { parts.append(document.saved.url.lastPathComponent) }
+        if let folder, folder.lastPathComponent != "ChillIt IDE" { parts.append(folder.lastPathComponent) }
+        parts.append("ChillIt IDE")
+        context.setTitle(parts.joined(separator: " — "))
     }
 
     private func updateTab(_ id: String) {
@@ -215,6 +358,21 @@ final class WorkspaceWindow {
         status.statusText = "Saving \(document.saved.url.lastPathComponent)…"
     }
 
+    // MARK: - Chrome
+
+    private func toggleSidebar() {
+        if split.minFirst > 0 {
+            sidebarFraction = split.fraction
+            split.minFirst = 0
+            split.dividerThickness = 0
+            split.fraction = 0
+        } else {
+            split.minFirst = 160
+            split.dividerThickness = 5
+            split.fraction = sidebarFraction
+        }
+    }
+
     private func toggleTheme() {
         appearance = appearance.toggled
         appearance.save()
@@ -224,9 +382,118 @@ final class WorkspaceWindow {
     private func applyTheme() {
         let palette = ChillPalette.of(appearance)
         root.themeOverride = palette.widgetTheme
-        background.color = palette.panel
         context.renderer.clearColor = palette.clearColor
         context.setDarkTitleBar(appearance == .dark)
+        themeButton.symbol = appearance == .light ? .moon : .sun
+    }
+
+    private var recentWorkspaces: [String] {
+        UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []
+    }
+
+    private func addRecent(_ path: String) {
+        var recent = recentWorkspaces.filter { $0.caseInsensitiveCompare(path) != .orderedSame }
+        recent.insert(path, at: 0)
+        UserDefaults.standard.set(Array(recent.prefix(6)), forKey: Self.recentKey)
+    }
+}
+
+/// Top bar: leading and trailing groups at the edges, the command field centered.
+private final class TopBar: Widget {
+    private let leading: [Widget]
+    private let center: Widget
+    private let trailing: [Widget]
+
+    init(leading: [Widget], center: Widget, trailing: [Widget]) {
+        self.leading = leading
+        self.center = center
+        self.trailing = trailing
+        super.init()
+        for child in leading + [center] + trailing { addChild(child) }
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        CGSize(width: proposed.width.isFinite ? proposed.width : 800, height: 44)
+    }
+
+    override func layoutSubviews() {
+        var x: CGFloat = 8
+        for child in leading {
+            let size = child.layoutSize(CGSize(width: 240, height: bounds.height))
+            child.frame = CGRect(x: x, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+            child.layout()
+            x += size.width + 8
+        }
+        var right = bounds.width - 8
+        for child in trailing.reversed() {
+            let size = child.layoutSize(CGSize(width: 240, height: bounds.height))
+            right -= size.width
+            child.frame = CGRect(x: right, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+            child.layout()
+            right -= 4
+        }
+        let width = max(120, min(520, right - x - 24, bounds.width * 0.42))
+        var centerX = ((bounds.width - width) / 2).rounded()
+        centerX = min(max(centerX, x + 12), right - 12 - width)
+        center.frame = CGRect(x: centerX, y: 7, width: width, height: bounds.height - 14)
+        center.layout()
+    }
+}
+
+/// A panel with a fixed-height header above stretching content.
+private final class Pane: Widget {
+    private let header: Widget
+    private let headerHeight: CGFloat
+    private let content: Widget
+
+    init(background: Surface.Role, header: Widget, headerHeight: CGFloat, content: Widget) {
+        self.header = header
+        self.headerHeight = headerHeight
+        self.content = content
+        super.init()
+        clipsToBounds = true
+        addChild(Surface(background))
+        addChild(header)
+        addChild(content)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func layoutSubviews() {
+        children.first?.frame = bounds
+        children.first?.layout()
+        header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerHeight)
+        header.layout()
+        content.frame = CGRect(x: 6, y: headerHeight, width: max(0, bounds.width - 12),
+                               height: max(0, bounds.height - headerHeight))
+        content.layout()
+    }
+}
+
+/// Tabs above the editor; the tab strip disappears when nothing is open.
+private final class EditorPane: Widget {
+    private let tabs: EditorTabBar
+    private let content: Widget
+
+    init(tabs: EditorTabBar, content: Widget) {
+        self.tabs = tabs
+        self.content = content
+        super.init()
+        addChild(Surface(.editor))
+        addChild(tabs)
+        addChild(content)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func layoutSubviews() {
+        children.first?.frame = bounds
+        children.first?.layout()
+        let tabHeight = tabs.tabs.isEmpty ? 0 : tabs.barHeight
+        tabs.frame = CGRect(x: 0, y: 0, width: bounds.width, height: tabHeight)
+        tabs.layout()
+        content.frame = CGRect(x: 0, y: tabHeight, width: bounds.width, height: max(0, bounds.height - tabHeight))
+        content.layout()
     }
 }
 

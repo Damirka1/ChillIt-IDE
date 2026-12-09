@@ -23,7 +23,8 @@ struct ChillItIDE {
                 registerCodeFont(device: context.renderer.device)
                 let workspace = WorkspaceWindow(context: context, renderer: renderer, appearance: appearance)
                 window = workspace
-                if let path = CommandLine.arguments.dropFirst().first {
+                // `-key value` pairs are UserDefaults overrides, not paths.
+                if let path = CommandLine.arguments.dropFirst().first, !path.hasPrefix("-") {
                     workspace.open(path: path)
                 }
                 return workspace.root
