@@ -114,6 +114,158 @@ final class IconButton: Widget {
     }
 }
 
+/// A native-style 46×40 Windows 11 caption button (minimize, maximize/restore, close).
+final class WindowCaptionButton: Widget {
+    enum Kind { case minimize, maximize, close }
+
+    let kind: Kind
+    var isMaximized = false { didSet { if isMaximized != oldValue { setNeedsLayout() } } }
+    var onPress: () -> Void
+
+    private let background = RectangleWidget()
+    private let bars: [RectangleWidget]
+    private let closeIcon: IconWidget?
+    private var hovered = false { didSet { setNeedsLayout() } }
+    private var pressed = false { didSet { setNeedsLayout() } }
+
+    private static let closeHoverFill = SIMD4<Float>(0xC4 / 255.0, 0x2B / 255.0, 0x1C / 255.0, 1.0)
+    private static let closePressedFill = SIMD4<Float>(0xB2 / 255.0, 0x24 / 255.0, 0x16 / 255.0, 1.0)
+    private static let white = SIMD4<Float>(1, 1, 1, 1)
+
+    init(_ kind: Kind, accessibility: String, onPress: @escaping () -> Void) {
+        self.kind = kind
+        self.onPress = onPress
+        switch kind {
+        case .minimize:
+            self.bars = [RectangleWidget()]
+            self.closeIcon = nil
+        case .maximize:
+            // Up to 6 crisp 1px edges for single square (maximize) or overlapping squares (restore).
+            self.bars = (0..<6).map { _ in RectangleWidget() }
+            self.closeIcon = nil
+        case .close:
+            self.bars = []
+            self.closeIcon = IconWidget(.close, size: 10)
+        }
+        super.init()
+        accessibilityLabel = accessibility
+        addChild(background)
+        for bar in bars {
+            bar.isHitTestVisible = false
+            addChild(bar)
+        }
+        if let closeIcon {
+            closeIcon.isHitTestVisible = false
+            addChild(closeIcon)
+        }
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: 46, height: 40) }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        background.frame = bounds
+        background.cornerRadius = 0
+        if kind == .close {
+            background.color = pressed ? Self.closePressedFill : (hovered ? Self.closeHoverFill : .zero)
+        } else {
+            background.color = pressed ? theme.controlFillPressed : (hovered ? theme.controlFillHover : .zero)
+        }
+
+        let fg: SIMD4<Float>
+        if kind == .close && (hovered || pressed) {
+            fg = Self.white
+        } else {
+            fg = hovered || pressed ? theme.textPrimary : theme.textSecondary
+        }
+
+        let cx = (bounds.width / 2).rounded()
+        let cy = (bounds.height / 2).rounded()
+
+        switch kind {
+        case .minimize:
+            bars[0].color = fg
+            bars[0].frame = CGRect(x: cx - 5, y: cy, width: 10, height: 1)
+        case .maximize:
+            for bar in bars { bar.color = fg }
+            if !isMaximized {
+                let x = cx - 5, y = cy - 5, s: CGFloat = 10
+                bars[0].frame = CGRect(x: x, y: y, width: s, height: 1)
+                bars[1].frame = CGRect(x: x, y: y + s - 1, width: s, height: 1)
+                bars[2].frame = CGRect(x: x, y: y, width: 1, height: s)
+                bars[3].frame = CGRect(x: x + s - 1, y: y, width: 1, height: s)
+                bars[4].frame = .zero
+                bars[5].frame = .zero
+            } else {
+                // Front 8x8 square + back top/right L-edges (2px offset)
+                let x = cx - 5, y = cy - 3, s: CGFloat = 8
+                bars[0].frame = CGRect(x: x, y: y, width: s, height: 1)
+                bars[1].frame = CGRect(x: x, y: y + s - 1, width: s, height: 1)
+                bars[2].frame = CGRect(x: x, y: y, width: 1, height: s)
+                bars[3].frame = CGRect(x: x + s - 1, y: y, width: 1, height: s)
+                bars[4].frame = CGRect(x: x + 2, y: y - 2, width: s, height: 1)
+                bars[5].frame = CGRect(x: x + s + 1, y: y - 2, width: 1, height: s)
+            }
+        case .close:
+            if let closeIcon {
+                closeIcon.color = fg
+                closeIcon.frame = CGRect(x: cx - 5, y: cy - 5, width: 10, height: 10)
+                closeIcon.layout()
+            }
+        }
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { pressed = true; return true }
+    override func touchCancelled() { pressed = false }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        pressed = false
+        if bounds.contains(localPoint) { onPress() }
+        return true
+    }
+}
+
+/// Horizontal group of Minimize, Maximize/Restore, and Close buttons (138×40).
+final class WindowCaptionButtons: Widget {
+    let minimizeButton: WindowCaptionButton
+    let maximizeButton: WindowCaptionButton
+    let closeButton: WindowCaptionButton
+
+    var isMaximized: Bool {
+        get { maximizeButton.isMaximized }
+        set { maximizeButton.isMaximized = newValue }
+    }
+
+    init(onMinimize: @escaping () -> Void, onToggleMaximize: @escaping () -> Void, onClose: @escaping () -> Void) {
+        minimizeButton = WindowCaptionButton(.minimize, accessibility: "Minimize", onPress: onMinimize)
+        maximizeButton = WindowCaptionButton(.maximize, accessibility: "Maximize", onPress: onToggleMaximize)
+        closeButton = WindowCaptionButton(.close, accessibility: "Close", onPress: onClose)
+        super.init()
+        addChild(minimizeButton)
+        addChild(maximizeButton)
+        addChild(closeButton)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: 46 * 3, height: 40) }
+
+    override func layoutSubviews() {
+        let w: CGFloat = 46
+        let h = bounds.height
+        minimizeButton.frame = CGRect(x: 0, y: 0, width: w, height: h)
+        maximizeButton.frame = CGRect(x: w, y: 0, width: w, height: h)
+        closeButton.frame = CGRect(x: w * 2, y: 0, width: w, height: h)
+        minimizeButton.layout()
+        maximizeButton.layout()
+        closeButton.layout()
+    }
+}
+
 /// A full-width clickable row: icon, title, and a trailing detail (path or shortcut).
 final class ActionRow: Widget {
     private let background = RectangleWidget()

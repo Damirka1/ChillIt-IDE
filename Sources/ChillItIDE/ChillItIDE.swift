@@ -21,6 +21,7 @@ struct ChillItIDE {
                 initialHeight: 740,
                 minimumWidth: 640,
                 darkTitleBar: appearance == .dark,
+                titleBar: .custom,
                 fontSource: fontSource,
                 clearColor: palette.clearColor,
                 redrawPolicy: capturePath == nil ? .onDemand : .automatic

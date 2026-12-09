@@ -29,6 +29,7 @@ final class WorkspaceWindow {
     private let split: SplitViewWidget
     private let editorPane: Widget
     private let themeButton: IconButton
+    private let captionButtons: WindowCaptionButtons?
     private var welcome: WelcomeView!
     private var folder: URL?
     private var folderEntries: [URL: [WorkspaceEntry]] = [:]
@@ -61,10 +62,24 @@ final class WorkspaceWindow {
 
         let sidebarToggle = IconButton(.sidebar, accessibility: "Toggle sidebar") {}
         let up = IconButton(.arrowUp, side: 24, iconSize: 14, accessibility: "Open parent folder") {}
+        #if os(Windows)
+        let windowControls = WindowCaptionButtons(
+            onMinimize: { [weak context] in context?.minimizeWindow() },
+            onToggleMaximize: { [weak context] in context?.toggleMaximizeWindow() },
+            onClose: { [weak context] in context?.closeWindow() }
+        )
+        windowControls.isMaximized = context.isWindowMaximized
+        self.captionButtons = windowControls
+        #else
+        let windowControls: WindowCaptionButtons? = nil
+        self.captionButtons = nil
+        #endif
         let topBar = TopBar(
+            leadingInset: context.titleBarLeadingInset,
             leading: [sidebarToggle, projectLabel],
             center: pathField,
-            trailing: [themeButton]
+            trailing: [themeButton],
+            captionButtons: windowControls
         )
         let title = sidebarTitle
         let sidebarHeader = HStackWidget(alignment: .center, spacing: 4) {
@@ -132,6 +147,19 @@ final class WorkspaceWindow {
         input.globalKeyInterceptor = { shortcuts.handleKey($0) }
 
         applyTheme()
+        context.onWindowMaximizedChange = { [weak self] maximized in
+            self?.captionButtons?.isMaximized = maximized
+        }
+        context.titleBarHitTest = { [weak self, weak topBar] point in
+            guard let self, let topBar else { return .client }
+            if let buttons = self.captionButtons {
+                if buttons.minimizeButton.absoluteFrame.contains(point) { return .minimize }
+                if buttons.maximizeButton.absoluteFrame.contains(point) { return .maximize }
+                if buttons.closeButton.absoluteFrame.contains(point) { return .close }
+            }
+            guard topBar.absoluteFrame.contains(point) else { return .client }
+            return topBar.isInteractive(at: point) ? .client : .caption
+        }
         welcome.setRecent(recentWorkspaces)
         display(nil)
     }
@@ -399,33 +427,59 @@ final class WorkspaceWindow {
     }
 }
 
-/// Top bar: leading and trailing groups at the edges, the command field centered.
+/// Top bar (40 px): leading and trailing groups, centered command field, and window controls.
 private final class TopBar: Widget {
+    private let leadingInset: CGFloat
     private let leading: [Widget]
     private let center: Widget
     private let trailing: [Widget]
+    private let captionButtons: WindowCaptionButtons?
 
-    init(leading: [Widget], center: Widget, trailing: [Widget]) {
+    init(leadingInset: CGFloat = 0, leading: [Widget], center: Widget, trailing: [Widget],
+         captionButtons: WindowCaptionButtons? = nil) {
+        self.leadingInset = leadingInset
         self.leading = leading
         self.center = center
         self.trailing = trailing
+        self.captionButtons = captionButtons
         super.init()
         for child in leading + [center] + trailing { addChild(child) }
+        if let captionButtons { addChild(captionButtons) }
+    }
+
+    func isInteractive(at windowPoint: CGPoint) -> Bool {
+        if center.absoluteFrame.contains(windowPoint) { return true }
+        for child in leading where child.wantsHover {
+            if child.absoluteFrame.contains(windowPoint) { return true }
+        }
+        for child in trailing where child.wantsHover {
+            if child.absoluteFrame.contains(windowPoint) { return true }
+        }
+        return false
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        CGSize(width: proposed.width.isFinite ? proposed.width : 800, height: 44)
+        CGSize(width: proposed.width.isFinite ? proposed.width : 800, height: 40)
     }
 
     override func layoutSubviews() {
-        var x: CGFloat = 8
+        var x: CGFloat = 8 + leadingInset
         for child in leading {
             let size = child.layoutSize(CGSize(width: 240, height: bounds.height))
             child.frame = CGRect(x: x, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
             child.layout()
             x += size.width + 8
         }
-        var right = bounds.width - 8
+        var right = bounds.width
+        if let captionButtons {
+            let size = captionButtons.sizeThatFits(bounds.size)
+            right -= size.width
+            captionButtons.frame = CGRect(x: right, y: 0, width: size.width, height: bounds.height)
+            captionButtons.layout()
+            right -= 8
+        } else {
+            right -= 8
+        }
         for child in trailing.reversed() {
             let size = child.layoutSize(CGSize(width: 240, height: bounds.height))
             right -= size.width
@@ -436,7 +490,7 @@ private final class TopBar: Widget {
         let width = max(120, min(520, right - x - 24, bounds.width * 0.42))
         var centerX = ((bounds.width - width) / 2).rounded()
         centerX = min(max(centerX, x + 12), right - 12 - width)
-        center.frame = CGRect(x: centerX, y: 7, width: width, height: bounds.height - 14)
+        center.frame = CGRect(x: centerX, y: 6, width: width, height: bounds.height - 12)
         center.layout()
     }
 }
