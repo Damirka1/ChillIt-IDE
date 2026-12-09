@@ -88,7 +88,7 @@ private final class RunConfigPill: Widget {
     private let background = RectangleWidget()
     private let dot = RectangleWidget()
     private let label: Label
-    private let chevron = AssetIcon(.glyph("chevron-down"), size: 12, fallbackSymbol: .chevronDown)
+    private let chevron = AssetIcon(.glyph("chevron-down"), size: 16, fallbackSymbol: .chevronDown)
     private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var hoverAmount: Float = 0
 
@@ -105,7 +105,7 @@ private final class RunConfigPill: Widget {
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
         let textW = min(130, label.layoutSize(CGSize(width: 130, height: 28)).width)
-        return CGSize(width: 8 + 8 + 6 + textW + 4 + 12 + 6, height: 28)
+        return CGSize(width: 8 + 8 + 6 + textW + 2 + 16 + 4, height: 28)
     }
 
     override func environmentDidChange() {
@@ -139,7 +139,7 @@ private final class RunConfigPill: Widget {
         label.layout()
 
         chevron.color = palette.textSecondary
-        chevron.frame = CGRect(x: 22 + textW + 4, y: ((bounds.height - 12) / 2).rounded(), width: 12, height: 12)
+        chevron.frame = CGRect(x: 22 + textW + 2, y: ((bounds.height - 16) / 2).rounded(), width: 16, height: 16)
         chevron.layout()
     }
 

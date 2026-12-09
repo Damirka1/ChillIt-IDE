@@ -98,7 +98,7 @@ final class ProjectWidget: Widget {
     private let badgeBg = RectangleWidget()
     private let badgeLetter: TextWidget
     private let nameLabel: Label
-    private let chevron = AssetIcon(.glyph("chevron-down"), size: 12, fallbackSymbol: .chevronDown)
+    private let chevron = AssetIcon(.glyph("chevron-down"), size: 16, fallbackSymbol: .chevronDown)
     private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var pressed = false { didSet { setNeedsLayout() } }
     private var hoverAmount: Float = 0
@@ -136,7 +136,7 @@ final class ProjectWidget: Widget {
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
         let nameW = nameLabel.layoutSize(CGSize(width: 220, height: 28)).width
-        return CGSize(width: 6 + 20 + 8 + nameW + 4 + 12 + 6, height: 28)
+        return CGSize(width: 6 + 20 + 8 + nameW + 2 + 16 + 4, height: 28)
     }
 
     override func environmentDidChange() {
@@ -191,7 +191,7 @@ final class ProjectWidget: Widget {
         nameLabel.layout()
 
         chevron.color = palette.textSecondary
-        chevron.frame = CGRect(x: 34 + nameSize.width + 4, y: ((bounds.height - 12) / 2).rounded(), width: 12, height: 12)
+        chevron.frame = CGRect(x: 34 + nameSize.width + 2, y: ((bounds.height - 16) / 2).rounded(), width: 16, height: 16)
         chevron.layout()
     }
 
@@ -222,7 +222,7 @@ final class BranchWidget: Widget {
     private let background = RectangleWidget()
     private let icon = AssetIcon(.glyph("branch"), size: 16, fallbackSymbol: .gitBranch)
     private let label: Label
-    private let chevron = AssetIcon(.glyph("chevron-down"), size: 12, fallbackSymbol: .chevronDown)
+    private let chevron = AssetIcon(.glyph("chevron-down"), size: 16, fallbackSymbol: .chevronDown)
     private var hovered = false { didSet { setNeedsLayout() } }
 
     init(_ renderer: TextRenderer) {
@@ -244,7 +244,7 @@ final class BranchWidget: Widget {
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
         guard !branch.isEmpty else { return .zero }
         let labelW = label.layoutSize(CGSize(width: 180, height: 28)).width
-        return CGSize(width: 6 + 14 + 6 + labelW + 4 + 12 + 6, height: 28)
+        return CGSize(width: 6 + 16 + 5 + labelW + 2 + 16 + 4, height: 28)
     }
 
     override func environmentDidChange() {
@@ -257,16 +257,17 @@ final class BranchWidget: Widget {
         background.frame = bounds
         background.cornerRadius = 6
         background.color = hovered ? palette.hover : .zero
-        icon.color = palette.textSecondary
-        icon.frame = CGRect(x: 6, y: ((bounds.height - 14) / 2).rounded(), width: 14, height: 14)
+        let iconTint = (palette.text + palette.textSecondary) * 0.5
+        icon.color = iconTint
+        icon.frame = CGRect(x: 6, y: ((bounds.height - 16) / 2).rounded(), width: 16, height: 16)
         icon.layout()
 
         let labelSize = label.layoutSize(CGSize(width: 180, height: bounds.height))
-        label.frame = CGRect(x: 26, y: 0, width: labelSize.width, height: bounds.height)
+        label.frame = CGRect(x: 27, y: 0, width: labelSize.width, height: bounds.height)
         label.layout()
 
-        chevron.color = palette.textSecondary
-        chevron.frame = CGRect(x: 26 + labelSize.width + 4, y: ((bounds.height - 12) / 2).rounded(), width: 12, height: 12)
+        chevron.color = iconTint
+        chevron.frame = CGRect(x: 27 + labelSize.width + 2, y: ((bounds.height - 16) / 2).rounded(), width: 16, height: 16)
         chevron.layout()
     }
 
@@ -1322,29 +1323,43 @@ final class Label: TextWidget {
 
 /// A square, borderless icon button with hover and pressed states.
 final class IconButton: Widget {
-    var symbol: IconSymbol { didSet { icon.source = .glyph(ChillIcons.glyphName(for: symbol)) } }
+    var symbol: IconSymbol {
+        didSet {
+            assetIcon?.source = .glyph(ChillIcons.glyphName(for: symbol))
+            vectorIcon?.symbol = symbol
+        }
+    }
     var onPress: () -> Void
 
     private let background = RectangleWidget()
-    private let icon: AssetIcon
+    private let assetIcon: AssetIcon?
+    private let vectorIcon: IconWidget?
     private let side: CGFloat
     private let iconSize: CGFloat
     private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var pressed = false { didSet { setNeedsLayout() } }
     private var hoverAmount: Float = 0
 
-    init(_ symbol: IconSymbol, glyph: String? = nil, side: CGFloat = 28, iconSize: CGFloat = 16, accessibility: String,
+    init(_ symbol: IconSymbol, glyph: String? = nil, side: CGFloat = 28, iconSize: CGFloat = 16,
+         useAsset: Bool = true, accessibility: String,
          onPress: @escaping () -> Void) {
         self.symbol = symbol
         self.onPress = onPress
         self.side = side
         self.iconSize = iconSize
-        icon = AssetIcon(.glyph(glyph ?? ChillIcons.glyphName(for: symbol)), size: iconSize, fallbackSymbol: symbol)
+        if useAsset {
+            assetIcon = AssetIcon(.glyph(glyph ?? ChillIcons.glyphName(for: symbol)), size: iconSize, fallbackSymbol: symbol)
+            vectorIcon = nil
+        } else {
+            assetIcon = nil
+            vectorIcon = IconWidget(symbol, size: iconSize)
+        }
         super.init()
         cursor = .pointingHand
         accessibilityLabel = accessibility
         addChild(background)
-        addChild(icon)
+        if let assetIcon { addChild(assetIcon) }
+        if let vectorIcon { addChild(vectorIcon) }
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: side, height: side) }
@@ -1380,11 +1395,19 @@ final class IconButton: Widget {
         } else {
             background.color = .zero
         }
-        icon.color = hovered || pressed ? theme.textPrimary : theme.textSecondary
-        let size = icon.sizeThatFits(bounds.size)
-        icon.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(),
-                            width: size.width, height: size.height)
-        icon.layout()
+        let fg = hovered || pressed ? theme.textPrimary : theme.textSecondary
+        if let assetIcon {
+            assetIcon.color = fg
+            let size = assetIcon.sizeThatFits(bounds.size)
+            assetIcon.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(),
+                                     width: size.width, height: size.height)
+            assetIcon.layout()
+        } else if let vectorIcon {
+            vectorIcon.color = fg
+            vectorIcon.frame = CGRect(x: ((bounds.width - iconSize) / 2).rounded(), y: ((bounds.height - iconSize) / 2).rounded(),
+                                      width: iconSize, height: iconSize)
+            vectorIcon.layout()
+        }
     }
 
     override var wantsHover: Bool { true }
@@ -1399,25 +1422,17 @@ final class IconButton: Widget {
     }
 }
 
-/// A native-style 46×40 Windows 11 caption button (minimize, maximize/restore, close).
+/// A native-style 46×40 Windows 11 caption button (crisp 1 px minimize, maximize/restore, close).
 final class WindowCaptionButton: Widget {
     enum Kind { case minimize, maximize, close }
 
     let kind: Kind
-    var isMaximized = false {
-        didSet {
-            if isMaximized != oldValue {
-                if kind == .maximize {
-                    glyphIcon.source = .glyph(isMaximized ? "window-restore" : "window-maximize")
-                }
-                setNeedsLayout()
-            }
-        }
-    }
+    var isMaximized = false { didSet { if isMaximized != oldValue { setNeedsLayout() } } }
     var onPress: () -> Void
 
     private let background = RectangleWidget()
-    private let glyphIcon: AssetIcon
+    private let bars: [RectangleWidget]
+    private let closeIcon: AssetIcon?
     private var hovered = false { didSet { setNeedsLayout() } }
     private var pressed = false { didSet { setNeedsLayout() } }
 
@@ -1428,17 +1443,29 @@ final class WindowCaptionButton: Widget {
     init(_ kind: Kind, accessibility: String, onPress: @escaping () -> Void) {
         self.kind = kind
         self.onPress = onPress
-        let glyph: String = switch kind {
-        case .minimize: "window-minimize"
-        case .maximize: "window-maximize"
-        case .close: "window-close"
+        switch kind {
+        case .minimize:
+            self.bars = [RectangleWidget()]
+            self.closeIcon = nil
+        case .maximize:
+            // Up to 6 crisp 1 px edges for single square (maximize) or overlapping squares (restore).
+            self.bars = (0..<6).map { _ in RectangleWidget() }
+            self.closeIcon = nil
+        case .close:
+            self.bars = []
+            self.closeIcon = AssetIcon(.glyph("window-close"), size: 10, fallbackSymbol: .close)
         }
-        let fallback: IconSymbol? = kind == .close ? .close : (kind == .minimize ? .minus : nil)
-        self.glyphIcon = AssetIcon(.glyph(glyph), size: 14, fallbackSymbol: fallback)
         super.init()
         accessibilityLabel = accessibility
         addChild(background)
-        addChild(glyphIcon)
+        for bar in bars {
+            bar.isHitTestVisible = false
+            addChild(bar)
+        }
+        if let closeIcon {
+            closeIcon.isHitTestVisible = false
+            addChild(closeIcon)
+        }
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: 46, height: 40) }
@@ -1461,14 +1488,43 @@ final class WindowCaptionButton: Widget {
         if kind == .close && (hovered || pressed) {
             fg = Self.white
         } else {
-            fg = theme.textPrimary
+            fg = hovered || pressed ? theme.textPrimary : theme.textSecondary
         }
 
         let cx = (bounds.width / 2).rounded()
         let cy = (bounds.height / 2).rounded()
-        glyphIcon.color = fg
-        glyphIcon.frame = CGRect(x: cx - 7, y: cy - 7, width: 14, height: 14)
-        glyphIcon.layout()
+
+        switch kind {
+        case .minimize:
+            bars[0].color = fg
+            bars[0].frame = CGRect(x: cx - 5, y: cy, width: 10, height: 1)
+        case .maximize:
+            for bar in bars { bar.color = fg }
+            if !isMaximized {
+                let x = cx - 5, y = cy - 5, s: CGFloat = 10
+                bars[0].frame = CGRect(x: x, y: y, width: s, height: 1)
+                bars[1].frame = CGRect(x: x, y: y + s - 1, width: s, height: 1)
+                bars[2].frame = CGRect(x: x, y: y, width: 1, height: s)
+                bars[3].frame = CGRect(x: x + s - 1, y: y, width: 1, height: s)
+                bars[4].frame = .zero
+                bars[5].frame = .zero
+            } else {
+                // Front 8x8 square + back top/right L-edges (2px offset)
+                let x = cx - 5, y = cy - 3, s: CGFloat = 8
+                bars[0].frame = CGRect(x: x, y: y, width: s, height: 1)
+                bars[1].frame = CGRect(x: x, y: y + s - 1, width: s, height: 1)
+                bars[2].frame = CGRect(x: x, y: y, width: 1, height: s)
+                bars[3].frame = CGRect(x: x + s - 1, y: y, width: 1, height: s)
+                bars[4].frame = CGRect(x: x + 2, y: y - 2, width: s, height: 1)
+                bars[5].frame = CGRect(x: x + s + 1, y: y - 2, width: 1, height: s)
+            }
+        case .close:
+            if let closeIcon {
+                closeIcon.color = fg
+                closeIcon.frame = CGRect(x: cx - 5, y: cy - 5, width: 10, height: 10)
+                closeIcon.layout()
+            }
+        }
     }
 
     override var wantsHover: Bool { true }
