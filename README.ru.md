@@ -91,7 +91,7 @@ swift test
 Scripts/package-macos.sh --dmg
 ```
 
-Скрипт собирает приложение с `--build-system native`. Сборщик по умолчанию `swiftbuild` игнорирует условия платформ у Vulkan-зависимостей AlloyUI и линкует MoltenVK в бинарник для macOS, хотя ChillIt рисует через Metal.
+На macOS ChillIt рисует через Metal. Нужна версия AlloyUI из ветки `dev` с [коммитом ef6391f](https://github.com/Damirka1/AlloyUI/commit/ef6391f): он не даёт MoltenVK попасть в сборку для macOS.
 
 ## Дальнейшие планы
 

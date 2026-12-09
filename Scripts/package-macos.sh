@@ -32,13 +32,8 @@ step() { printf '\n==> %s\n' "$1"; }
 
 step "Building ChillItIDE (release, arm64)"
 cd "$ROOT"
-# The default swiftbuild engine ignores the platform conditions on AlloyApp's Vulkan
-# dependencies and links AlloyUI's unused Vulkan backend (and MoltenVK) on macOS.
-# The native engine honours them, so the app renders through Metal only.
-BUILD=(swift build -c release --arch arm64 --build-system native)
-"${BUILD[@]}" --product ChillItIDE 2>&1 | grep -v "has been deprecated" || true
-BIN="$("${BUILD[@]}" --show-bin-path 2>/dev/null)"
-[ -x "$BIN/ChillItIDE" ] || { echo "error: release build failed" >&2; exit 1; }
+swift build -c release --arch arm64 --product ChillItIDE
+BIN="$(swift build -c release --arch arm64 --show-bin-path)"
 
 step "Assembling $APP"
 rm -rf "$APP"

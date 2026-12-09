@@ -91,7 +91,7 @@ The following script builds `dist/ChillIt.app` for Apple Silicon with the bundle
 Scripts/package-macos.sh --dmg
 ```
 
-The script builds with `--build-system native`. The default `swiftbuild` engine ignores the platform conditions on AlloyUI's Vulkan dependencies and links MoltenVK into the macOS binary, although ChillIt renders with Metal.
+ChillIt renders with Metal on macOS. It needs an AlloyUI `dev` checkout that includes [commit ef6391f](https://github.com/Damirka1/AlloyUI/commit/ef6391f), which keeps MoltenVK out of macOS builds.
 
 ## Roadmap
 
