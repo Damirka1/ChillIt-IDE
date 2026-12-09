@@ -153,7 +153,11 @@ final class WorkspaceWindow {
         bottomPanel = BottomToolPanel(renderer: renderer) {}
         notifications = NotificationStack(renderer: renderer)
         runToolbarGroup = RunToolbarGroup(renderer: renderer, targetName: "ChillIt")
+        #if os(macOS)
+        searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (Cmd+O)") {}
+        #else
         searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (Ctrl+O)") {}
+        #endif
 
         tabs.style = .pill
         tabs.barHeight = 38
@@ -174,8 +178,13 @@ final class WorkspaceWindow {
         let windowControls: WindowCaptionButtons? = nil
         self.captionButtons = nil
         #endif
+        #if os(macOS)
+        let topBarLeadingInset = max(context.titleBarLeadingInset, 70)
+        #else
+        let topBarLeadingInset = context.titleBarLeadingInset
+        #endif
         let topBar = TopBar(
-            leadingInset: context.titleBarLeadingInset,
+            leadingInset: topBarLeadingInset,
             leading: [menuButton, projectWidget, branchWidget],
             trailing: [runToolbarGroup, searchButton],
             captionButtons: windowControls
@@ -1536,9 +1545,8 @@ final class WorkspaceWindow {
         }
         let name = WorkspaceFileOperations.uniqueName(isFolder ? "folder" : "untitled",
                                                       extension: isFolder ? "" : "txt", in: directory)
-        let created: URL
         do {
-            created = isFolder
+            _ = isFolder
                 ? try WorkspaceFileOperations.createFolder(named: name, in: directory)
                 : try WorkspaceFileOperations.createFile(named: name, in: directory)
         } catch {
@@ -1625,14 +1633,20 @@ final class WorkspaceWindow {
             })
     }
 
+    #if os(Windows)
+    private static let trashName = "Recycle Bin"
+    #else
+    private static let trashName = "Trash"
+    #endif
+
     private func confirmDelete(_ url: URL) {
         let name = url.lastPathComponent
         let affected = openDocuments(under: url)
         let unsaved = affected.contains { documents[$0]?.isDirty == true }
         notifications.post(
             kind: .warning, title: "Delete \(name)?",
-            message: unsaved ? "Unsaved changes will be lost. It moves to the Recycle Bin."
-                             : "It moves to the Recycle Bin.",
+            message: unsaved ? "Unsaved changes will be lost. It moves to the \(Self.trashName)."
+                             : "It moves to the \(Self.trashName).",
             actions: [
                 .init(title: "Delete") { [weak self] in self?.delete(url, closing: affected) },
                 .init(title: "Cancel") {}
@@ -1651,7 +1665,7 @@ final class WorkspaceWindow {
         folderEntries = folderEntries.filter { $0.key != url && !$0.key.path.hasPrefix(url.path + "/") }
         reloadListing(parent)
         if let folder { io.gitRefresh(folder) }
-        bottomPanel.recordLog("Moved \(url.lastPathComponent) to the Recycle Bin")
+        bottomPanel.recordLog("Moved \(url.lastPathComponent) to the \(Self.trashName)")
     }
 
     private func revealInFileManager(_ url: URL) {
@@ -1772,7 +1786,11 @@ final class WorkspaceWindow {
                 guard build.succeeded else {
                     throw GitError(message: "swift build failed:\n" + build.stdoutText.suffix(1500) + build.stderrText.suffix(500))
                 }
+                #if os(Windows)
                 let program = directory.appendingPathComponent(".build/debug/\(product).exe")
+                #else
+                let program = directory.appendingPathComponent(".build/debug/\(product)")
+                #endif
                 return DebugLaunch(adapter: .lldb, program: program, directory: directory)
             }
         default:

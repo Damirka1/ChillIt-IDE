@@ -228,7 +228,12 @@ final class SettingsOverlay: Widget {
 
         section("Files")
         let modes = EditorSettings.AutoSave.allCases
-        row("Auto save", "Ctrl+S always saves", ChoiceControl(renderer, options: ["Off", "On switch", "After delay"],
+        #if os(macOS)
+        let saveHint = "Cmd+S always saves"
+        #else
+        let saveHint = "Ctrl+S always saves"
+        #endif
+        row("Auto save", saveHint, ChoiceControl(renderer, options: ["Off", "On switch", "After delay"],
                                                               selectedIndex: modes.firstIndex(of: settings.autoSave) ?? 0) { index in
             update { $0.autoSave = modes[index] }
         })

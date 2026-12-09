@@ -238,6 +238,12 @@ final class TerminalView: Widget, KeyInputReceiver {
 
     /// Bytes a key sends to the shell (xterm conventions), or nil when the key is not for the terminal.
     static func sequence(for event: KeyEvent, clipboard: () -> String?) -> String? {
+        #if os(macOS)
+        if event.modifiers.contains(.command), case .character(let c) = event.key, c.lowercased() == "v",
+           let text = clipboard() {
+            return text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
+        }
+        #endif
         let ctrl = event.modifiers.contains(.control)
         if ctrl, case .character(let c) = event.key {
             if c == "v", let text = clipboard() {

@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 
 struct PseudoTerminalTests {
-    #if os(Windows)
+    #if os(Windows) || canImport(Darwin)
     @Test
     func runsACommandInAPseudoConsole() throws {
         let terminal = PseudoTerminal()
@@ -12,7 +12,12 @@ struct PseudoTerminalTests {
         let exited = DispatchSemaphore(value: 0)
         terminal.onOutput = { data in output.withLock { $0.append(data) } }
         terminal.onExit = { _ in exited.signal() }
-        try terminal.start(commandLine: "cmd.exe /c echo chillit-terminal-ok",
+        #if os(Windows)
+        let command = "cmd.exe /c echo chillit-terminal-ok"
+        #else
+        let command = "echo chillit-terminal-ok"
+        #endif
+        try terminal.start(commandLine: command,
                            directory: URL(fileURLWithPath: NSTemporaryDirectory()), columns: 80, rows: 10)
         #expect(exited.wait(timeout: .now() + 15) == .success)
         terminal.close()

@@ -60,7 +60,11 @@ public enum RunConfigurations {
                                            command: ["dotnet", "build", project], directory: folder))
         }
 
+        #if os(Windows)
         let gradlew = exists("gradlew.bat") ? "gradlew.bat" : (exists("gradlew") ? "./gradlew" : nil)
+        #else
+        let gradlew = exists("gradlew") ? "./gradlew" : (exists("gradlew.bat") ? "gradlew.bat" : nil)
+        #endif
         if exists("build.gradle") || exists("build.gradle.kts") || gradlew != nil {
             let tool = gradlew.map { folder.appendingPathComponent($0).path } ?? "gradle"
             result.append(RunConfiguration(name: "gradle run", kind: .gradle, command: [tool, "run"], directory: folder))
@@ -75,7 +79,11 @@ public enum RunConfigurations {
         if let file = activeFile {
             switch SourceLanguage(fileName: file.lastPathComponent) {
             case .python:
+                #if os(Windows)
                 let python = ProcessRunner.locate("python") != nil ? "python" : "py"
+                #else
+                let python = ProcessRunner.locate("python3") != nil ? "python3" : "python"
+                #endif
                 result.insert(RunConfiguration(name: file.lastPathComponent, kind: .python,
                                                command: [python, "-u", file.path], directory: file.deletingLastPathComponent(),
                                                file: file), at: 0)

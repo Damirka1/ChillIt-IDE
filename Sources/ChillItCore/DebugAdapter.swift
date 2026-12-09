@@ -60,10 +60,24 @@ public struct DebugLaunch: Sendable {
     public var adapterCommand: [String]? {
         switch adapter {
         case .debugpy:
-            let python = ProcessRunner.locate("python") != nil ? "python" : (ProcessRunner.locate("py") != nil ? "py" : nil)
+            #if os(Windows)
+            let candidates = ["python", "py"]
+            #else
+            let candidates = ["python3", "python"]
+            #endif
+            let python = candidates.first { ProcessRunner.locate($0) != nil }
             return python.map { [$0, "-m", "debugpy.adapter"] }
         case .lldb:
-            return ProcessRunner.locate("lldb-dap") != nil ? ["lldb-dap"] : nil
+            if ProcessRunner.locate("lldb-dap") != nil {
+                return ["lldb-dap"]
+            }
+            #if os(macOS)
+            if let out = try? ProcessRunner.run("/usr/bin/xcrun", ["--find", "lldb-dap"]), out.succeeded {
+                let path = out.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !path.isEmpty { return [path] }
+            }
+            #endif
+            return nil
         }
     }
 

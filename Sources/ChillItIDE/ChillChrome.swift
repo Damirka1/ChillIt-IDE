@@ -1904,8 +1904,13 @@ final class WelcomeView: Widget {
         self.recentHeader = Label(renderer, "Recent Projects", size: 12, role: .secondary)
         self.emptyRecentLabel = Label(renderer, "No recent projects yet. Open a folder to get started.", size: 12, role: .muted)
         self.actionsHeader = Label(renderer, "Get Started", size: 12, role: .secondary)
+        #if os(macOS)
+        let openSubtitle = "File or folder (Cmd+O)"
+        #else
+        let openSubtitle = "File or folder (Ctrl+O)"
+        #endif
         self.openCard = WelcomeActionCard(renderer, icon: .folder, title: "Open…",
-                                          subtitle: "File or folder (Ctrl+O)", enabled: true, onPress: onOpen)
+                                          subtitle: openSubtitle, enabled: true, onPress: onOpen)
         self.newProjectCard = WelcomeActionCard(renderer, icon: .plus, title: "New Project",
                                                 subtitle: "Swift, Python, C#, C++, Kotlin, Java", enabled: true,
                                                 onPress: onNewProject)
@@ -1956,7 +1961,7 @@ final class WelcomeView: Widget {
         subtitleLabel.layout()
 
         let colsY = startY + 78
-        let rightW: CGFloat = min(230, totalW * 0.38)
+        let rightW: CGFloat = min(256, totalW * 0.42)
         let gap: CGFloat = 28
         let leftW = max(140, totalW - rightW - gap)
 
