@@ -218,6 +218,10 @@ final class SettingsOverlay: Widget {
                           selectedIndex: margins.firstIndex(of: settings.rightMargin) ?? 3) { index in
                 update { $0.rightMargin = margins[index] }
             })
+        row("Soft wrap", "Wrap long lines at the window edge",
+            ChoiceControl(renderer, options: ["Off", "On"], selectedIndex: settings.wrapLines ? 1 : 0) { index in
+                update { $0.wrapLines = index == 1 }
+            })
         row("Indent guides", nil, ChoiceControl(renderer, options: ["Off", "On"], selectedIndex: settings.showIndentGuides ? 1 : 0) { index in
             update { $0.showIndentGuides = index == 1 }
         })

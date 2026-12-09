@@ -21,6 +21,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     /// Column of the right margin guide; nil hides it.
     public var rightMargin: Int?
     public var showIndentGuides: Bool
+    /// Soft wrap long lines instead of scrolling sideways.
+    public var wrapLines: Bool = false
     public var autoSave: AutoSave
 
     public init(fontSize: Int = 13, tabWidth: Int = 4, rightMargin: Int? = 120,
@@ -53,10 +55,11 @@ public struct EditorSettings: Codable, Equatable, Sendable {
             showIndentGuides: try c.decodeIfPresent(Bool.self, forKey: .showIndentGuides) ?? d.showIndentGuides,
             autoSave: (try? c.decodeIfPresent(AutoSave.self, forKey: .autoSave)) ?? d.autoSave
         )
+        wrapLines = (try? c.decodeIfPresent(Bool.self, forKey: .wrapLines)) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
-        case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave
+        case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave, wrapLines
     }
 
     // A hidden right margin is stored as an explicit null: a missing key means "default".
@@ -67,6 +70,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(rightMargin, forKey: .rightMargin)
         try c.encode(showIndentGuides, forKey: .showIndentGuides)
         try c.encode(autoSave, forKey: .autoSave)
+        try c.encode(wrapLines, forKey: .wrapLines)
     }
 
     public static func load(from data: Data?) -> EditorSettings {

@@ -1147,6 +1147,7 @@ final class WorkspaceWindow {
         editor.tabSpaces = settings.tabWidth
         editor.indentGuideWidth = settings.tabWidth
         editor.showIndentGuides = settings.showIndentGuides
+        editor.wrapsLines = settings.wrapLines
         editor.rightMarginColumn = settings.rightMargin
     }
 

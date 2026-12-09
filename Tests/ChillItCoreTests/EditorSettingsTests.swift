@@ -38,3 +38,13 @@ struct EditorSettingsTests {
         #expect(EditorSettings(fontSize: 16).lineHeight == 27)
     }
 }
+
+struct EditorSettingsWrapTests {
+    @Test
+    func wrapSettingRoundTripsAndDefaultsOff() {
+        var settings = EditorSettings()
+        #expect(!settings.wrapLines)
+        settings.wrapLines = true
+        #expect(EditorSettings.load(from: settings.encoded()).wrapLines)
+    }
+}
