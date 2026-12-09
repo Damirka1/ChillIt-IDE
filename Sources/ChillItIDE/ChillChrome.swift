@@ -31,6 +31,349 @@ final class Surface: Widget {
     }
 }
 
+/// Rounded "island" panel resting on the window frame (10 px radius, subtle 1 px border).
+final class Island: Widget {
+    private let borderRect = RectangleWidget()
+    private let fillRect = RectangleWidget()
+    private let content: Widget
+    var cornerRadius: Float = 10
+
+    init(_ content: Widget, cornerRadius: Float = 10) {
+        self.content = content
+        self.cornerRadius = cornerRadius
+        super.init()
+        clipsToBounds = true
+        borderRect.isHitTestVisible = false
+        fillRect.isHitTestVisible = false
+        addChild(borderRect)
+        addChild(fillRect)
+        addChild(content)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        borderRect.frame = bounds
+        borderRect.cornerRadius = cornerRadius
+        borderRect.color = palette.border
+
+        let inset: CGFloat = 1
+        let inner = CGRect(
+            x: inset, y: inset,
+            width: max(0, bounds.width - inset * 2),
+            height: max(0, bounds.height - inset * 2)
+        )
+        fillRect.frame = inner
+        fillRect.cornerRadius = max(0, cornerRadius - Float(inset))
+        fillRect.color = palette.island
+
+        // Keep content inset from the rounded corners so scrolled rows don't poke past the curve.
+        content.frame = CGRect(
+            x: inset, y: inset,
+            width: inner.width,
+            height: inner.height
+        )
+        content.layout()
+    }
+}
+
+/// Toolbar project switcher widget: 20×20 colored badge + project name + chevron.
+final class ProjectWidget: Widget {
+    var projectName: String {
+        didSet {
+            guard projectName != oldValue else { return }
+            updateLabels()
+            setNeedsLayout()
+        }
+    }
+    var onPress: () -> Void
+
+    private let hoverBg = RectangleWidget()
+    private let badgeBg = RectangleWidget()
+    private let badgeLetter: TextWidget
+    private let nameLabel: Label
+    private let chevron = IconWidget(.chevronDown, size: 12)
+    private var hovered = false { didSet { setNeedsLayout() } }
+    private var pressed = false { didSet { setNeedsLayout() } }
+
+    init(_ renderer: TextRenderer, projectName: String, onPress: @escaping () -> Void) {
+        self.projectName = projectName
+        self.onPress = onPress
+        let boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
+        self.badgeLetter = TextWidget(textRenderer: boldRenderer)
+        self.badgeLetter.fontSize = 12
+        self.badgeLetter.color = SIMD4(1, 1, 1, 1)
+        self.nameLabel = Label(renderer, projectName, size: 13, role: .primary)
+        super.init()
+        accessibilityLabel = "Project \(projectName)"
+        hoverBg.isHitTestVisible = false
+        badgeBg.isHitTestVisible = false
+        badgeLetter.isHitTestVisible = false
+        nameLabel.isHitTestVisible = false
+        chevron.isHitTestVisible = false
+        addChild(hoverBg)
+        addChild(badgeBg)
+        addChild(badgeLetter)
+        addChild(nameLabel)
+        addChild(chevron)
+        updateLabels()
+    }
+
+    private func updateLabels() {
+        let initial = projectName.first.map { String($0).uppercased() } ?? "C"
+        badgeLetter.string = initial
+        nameLabel.string = projectName
+        accessibilityLabel = "Project \(projectName)"
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        let nameW = nameLabel.layoutSize(CGSize(width: 220, height: 28)).width
+        return CGSize(width: 6 + 20 + 8 + nameW + 4 + 12 + 6, height: 28)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        hoverBg.frame = bounds
+        hoverBg.cornerRadius = 6
+        hoverBg.color = pressed ? palette.pressed : (hovered ? palette.hover : .zero)
+
+        let badgeY = ((bounds.height - 20) / 2).rounded()
+        badgeBg.frame = CGRect(x: 6, y: badgeY, width: 20, height: 20)
+        badgeBg.cornerRadius = 4
+        badgeBg.color = ChillPalette.projectAccent(for: projectName)
+
+        let letterSize = badgeLetter.layoutSize(CGSize(width: 20, height: 20))
+        badgeLetter.frame = CGRect(
+            x: 6 + ((20 - letterSize.width) / 2).rounded(),
+            y: badgeY,
+            width: letterSize.width,
+            height: 20
+        )
+        badgeLetter.layout()
+
+        let nameSize = nameLabel.layoutSize(CGSize(width: max(0, bounds.width - 56), height: bounds.height))
+        nameLabel.frame = CGRect(x: 34, y: 0, width: nameSize.width, height: bounds.height)
+        nameLabel.layout()
+
+        chevron.color = palette.textSecondary
+        chevron.frame = CGRect(x: 34 + nameSize.width + 4, y: ((bounds.height - 12) / 2).rounded(), width: 12, height: 12)
+        chevron.layout()
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { pressed = true; return true }
+    override func touchCancelled() { pressed = false }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        pressed = false
+        if bounds.contains(localPoint) { onPress() }
+        return true
+    }
+}
+
+/// Toolbar VCS branch indicator (shown only when a git branch is active).
+final class BranchWidget: Widget {
+    var branch: String = "" {
+        didSet {
+            guard branch != oldValue else { return }
+            label.string = branch
+            opacity = branch.isEmpty ? 0 : 1
+            setNeedsLayout()
+        }
+    }
+
+    private let icon = IconWidget(.gitBranch, size: 14)
+    private let label: Label
+    private let chevron = IconWidget(.chevronDown, size: 12)
+
+    init(_ renderer: TextRenderer) {
+        self.label = Label(renderer, "", size: 13, role: .primary)
+        super.init()
+        opacity = 0
+        icon.isHitTestVisible = false
+        label.isHitTestVisible = false
+        chevron.isHitTestVisible = false
+        addChild(icon)
+        addChild(label)
+        addChild(chevron)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        guard !branch.isEmpty else { return .zero }
+        let labelW = label.layoutSize(CGSize(width: 180, height: 28)).width
+        return CGSize(width: 6 + 14 + 6 + labelW + 4 + 12 + 6, height: 28)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        icon.color = palette.textSecondary
+        icon.frame = CGRect(x: 6, y: ((bounds.height - 14) / 2).rounded(), width: 14, height: 14)
+        icon.layout()
+
+        let labelSize = label.layoutSize(CGSize(width: 180, height: bounds.height))
+        label.frame = CGRect(x: 26, y: 0, width: labelSize.width, height: bounds.height)
+        label.layout()
+
+        chevron.color = palette.textSecondary
+        chevron.frame = CGRect(x: 26 + labelSize.width + 4, y: ((bounds.height - 12) / 2).rounded(), width: 12, height: 12)
+        chevron.layout()
+    }
+}
+
+/// Tool window stripe icon button (30×30 hit/pill area inside the 40 px side stripe, 20 px icon).
+final class ToolStripeButton: Widget {
+    var isActive: Bool = false { didSet { if isActive != oldValue { setNeedsLayout() } } }
+    var onPress: () -> Void
+
+    private let background = RectangleWidget()
+    private let icon: IconWidget
+    private var hovered = false { didSet { setNeedsLayout() } }
+    private var pressed = false { didSet { setNeedsLayout() } }
+
+    init(_ symbol: IconSymbol, accessibility: String, isActive: Bool = false, onPress: @escaping () -> Void) {
+        self.isActive = isActive
+        self.onPress = onPress
+        self.icon = IconWidget(symbol, size: 20)
+        super.init()
+        accessibilityLabel = accessibility
+        background.isHitTestVisible = false
+        icon.isHitTestVisible = false
+        addChild(background)
+        addChild(icon)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: 30, height: 30) }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        background.frame = bounds
+        background.cornerRadius = 6
+        if pressed {
+            background.color = palette.pressed
+        } else if isActive || hovered {
+            background.color = palette.hover
+        } else {
+            background.color = .zero
+        }
+        icon.color = (isActive || hovered || pressed) ? palette.textHeading : palette.textSecondary
+        icon.frame = CGRect(x: ((bounds.width - 20) / 2).rounded(), y: ((bounds.height - 20) / 2).rounded(),
+                            width: 20, height: 20)
+        icon.layout()
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { pressed = true; return true }
+    override func touchCancelled() { pressed = false }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        pressed = false
+        if bounds.contains(localPoint) { onPress() }
+        return true
+    }
+}
+
+/// Floating "Search Everywhere" command popup triggered by the toolbar search button or Ctrl+O.
+final class SearchEverywhereOverlay: Widget {
+    let field: TextField
+    var onSubmit: (String) -> Void
+    var onDismiss: () -> Void
+
+    private let scrim = RectangleWidget()
+    private let borderRect = RectangleWidget()
+    private let cardBg = RectangleWidget()
+    private let searchIcon = IconWidget(.search, size: 16)
+    private let hintLabel: Label
+
+    init(renderer: TextRenderer, onSubmit: @escaping (String) -> Void, onDismiss: @escaping () -> Void) {
+        self.field = TextField(textRenderer: renderer, placeholder: "Open file or folder path…")
+        self.hintLabel = Label(renderer, "Enter to open  ·  Esc to close", size: 11, role: .muted)
+        self.onSubmit = onSubmit
+        self.onDismiss = onDismiss
+        super.init()
+        field.fontSize = 13
+        field.onSubmit = { [weak self] text in
+            self?.onSubmit(text)
+        }
+        scrim.isHitTestVisible = false
+        borderRect.isHitTestVisible = false
+        cardBg.isHitTestVisible = false
+        searchIcon.isHitTestVisible = false
+        hintLabel.isHitTestVisible = false
+        addChild(scrim)
+        addChild(borderRect)
+        addChild(cardBg)
+        addChild(searchIcon)
+        addChild(field)
+        addChild(hintLabel)
+    }
+
+    private var cardFrame: CGRect {
+        let w = min(540, max(280, bounds.width - 48))
+        return CGRect(x: ((bounds.width - w) / 2).rounded(), y: 56, width: w, height: 74)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        scrim.frame = bounds
+        scrim.color = palette.scrim
+
+        let card = cardFrame
+        borderRect.frame = card
+        borderRect.cornerRadius = 10
+        borderRect.color = palette.border
+
+        cardBg.frame = CGRect(x: card.minX + 1, y: card.minY + 1, width: card.width - 2, height: card.height - 2)
+        cardBg.cornerRadius = 9
+        cardBg.color = palette.overlay
+
+        searchIcon.color = palette.textSecondary
+        searchIcon.frame = CGRect(x: card.minX + 14, y: card.minY + 15, width: 16, height: 16)
+        searchIcon.layout()
+
+        field.frame = CGRect(x: card.minX + 38, y: card.minY + 8, width: card.width - 50, height: 32)
+        field.layout()
+
+        let hintSize = hintLabel.layoutSize(CGSize(width: card.width - 28, height: 20))
+        hintLabel.frame = CGRect(x: card.minX + 14, y: card.maxY - 24, width: hintSize.width, height: 18)
+        hintLabel.layout()
+    }
+
+    override func touchBegan(at localPoint: CGPoint) -> Bool {
+        if !cardFrame.contains(localPoint) {
+            onDismiss()
+        }
+        return true
+    }
+}
+
 /// Text colored by role from the current theme.
 final class Label: TextWidget {
     enum Role { case primary, secondary, muted, accent }

@@ -203,6 +203,40 @@ struct ChillPalette {
         GfxClearColor(red: Double(frame.x), green: Double(frame.y), blue: Double(frame.z), alpha: 1)
     }
 
+    /// Deterministic project badge accent color derived from the folder name (8–10 calm JetBrains-like tones).
+    static func projectAccent(for name: String) -> SIMD4<Float> {
+        let palette: [UInt32] = [
+            0x9E53E0, // lavender purple (Rider reference)
+            0x3574F0, // cobalt blue
+            0x0E9AA7, // teal
+            0x2E9E5B, // emerald
+            0xD9822B, // warm amber
+            0xD65A5A, // coral red
+            0x7B61FF, // iris violet
+            0x3D8BF2, // sky blue
+            0xB8569F  // plum
+        ]
+        var hash: UInt64 = 14695981039346656037
+        for byte in name.lowercased().utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return hex(palette[Int(hash % UInt64(palette.count))])
+    }
+
+    /// Soft toolbar gradient start color tinted by the project accent over `frame`.
+    func toolbarTint(for projectName: String) -> SIMD4<Float> {
+        let accent = Self.projectAccent(for: projectName)
+        let isDark = island == Self.dark.island
+        let strength: Float = isDark ? 0.16 : 0.15
+        return SIMD4(
+            frame.x * (1 - strength) + accent.x * strength,
+            frame.y * (1 - strength) + accent.y * strength,
+            frame.z * (1 - strength) + accent.z * strength,
+            1
+        )
+    }
+
     private static func hex(_ value: UInt32, alpha: Float = 1) -> SIMD4<Float> {
         SIMD4(
             Float((value >> 16) & 0xFF) / 255,

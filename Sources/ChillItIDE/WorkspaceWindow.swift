@@ -20,16 +20,20 @@ final class WorkspaceWindow {
     private let input: WidgetInputHandler
     private let io = WorkspaceIO()
     private let editorArea = ZStackWidget()
-    private let pathField: TextField
-    private let projectLabel: Label
+    private let topBar: TopBar
+    private let projectWidget: ProjectWidget
+    private let branchWidget: BranchWidget
+    private let projectStripeButton: ToolStripeButton
     private let sidebarTitle: Label
     private let browser: TreeViewWidget
     private let tabs: EditorTabBar
     private let status: IDEStatusBar
     private let split: SplitViewWidget
     private let editorPane: Widget
+    private let searchButton: IconButton
     private let themeButton: IconButton
     private let captionButtons: WindowCaptionButtons?
+    private var searchOverlay: SearchEverywhereOverlay?
     private var welcome: WelcomeView!
     private var folder: URL?
     private var folderEntries: [URL: [WorkspaceEntry]] = [:]
@@ -41,26 +45,28 @@ final class WorkspaceWindow {
     var isBusy: Bool { opening || !saving.isEmpty }
     private var appearance: Appearance
     private var sidebarFraction: CGFloat = 0.24
+    private var sidebarVisible = true
 
     init(context: AlloyAppContext, renderer: TextRenderer, appearance: Appearance) {
         self.context = context
         self.renderer = renderer
         self.input = context.inputHandler
         self.appearance = appearance
-        pathField = TextField(textRenderer: renderer, placeholder: "Open file or folder…   Ctrl+O")
-        projectLabel = Label(renderer, "ChillIt", size: 13, role: .primary)
-        sidebarTitle = Label(renderer, "PROJECT", size: 11, role: .muted)
-        browser = TreeViewWidget(textRenderer: renderer, rowHeight: 26)
+        projectWidget = ProjectWidget(renderer, projectName: "ChillIt") {}
+        branchWidget = BranchWidget(renderer)
+        projectStripeButton = ToolStripeButton(.folder, accessibility: "Toggle Project Panel", isActive: true) {}
+        sidebarTitle = Label(renderer, "Project", size: 13, role: .primary)
+        browser = TreeViewWidget(textRenderer: renderer, rowHeight: 24)
         tabs = EditorTabBar(textRenderer: renderer)
         status = IDEStatusBar(textRenderer: renderer)
         status.branch = ""
-        themeButton = IconButton(.moon, accessibility: "Toggle theme") {}
+        searchButton = IconButton(.search, side: 28, iconSize: 16, accessibility: "Open File or Folder (Ctrl+O)") {}
+        themeButton = IconButton(.moon, side: 28, iconSize: 16, accessibility: "Toggle theme") {}
 
         tabs.style = .attached
-        tabs.barHeight = 36
-        browser.indentPerLevel = 14
+        tabs.barHeight = 38
+        browser.indentPerLevel = 20
 
-        let sidebarToggle = IconButton(.sidebar, accessibility: "Toggle sidebar") {}
         let up = IconButton(.arrowUp, side: 24, iconSize: 14, accessibility: "Open parent folder") {}
         #if os(Windows)
         let windowControls = WindowCaptionButtons(
@@ -76,44 +82,50 @@ final class WorkspaceWindow {
         #endif
         let topBar = TopBar(
             leadingInset: context.titleBarLeadingInset,
-            leading: [sidebarToggle, projectLabel],
-            center: pathField,
-            trailing: [themeButton],
+            leading: [projectWidget, branchWidget],
+            trailing: [searchButton, themeButton],
             captionButtons: windowControls
         )
+        self.topBar = topBar
+
         let title = sidebarTitle
         let sidebarHeader = HStackWidget(alignment: .center, spacing: 4) {
             title
             SpacerWidget()
             up
         }
-        let sidebar = Pane(background: .panel, header: sidebarHeader.padding(horizontal: 12, vertical: 0),
-                           headerHeight: 34, content: browser)
+        let sidebarContent = Pane(header: sidebarHeader.padding(horizontal: 12, vertical: 0),
+                                  headerHeight: 38, content: browser)
+        let sidebarIsland = Island(sidebarContent, cornerRadius: 10)
         editorPane = EditorPane(tabs: tabs, content: editorArea)
-        split = SplitViewWidget(axis: .horizontal, fraction: sidebarFraction, first: sidebar, second: editorPane)
-        split.minFirst = 160
+        let editorIsland = Island(editorPane, cornerRadius: 10)
+        split = SplitViewWidget(axis: .horizontal, fraction: sidebarFraction, first: sidebarIsland, second: editorIsland)
+        split.minFirst = 180
         split.minSecond = 320
-        split.dividerLineThickness = 1
+        split.dividerThickness = 6
+        split.dividerLineThickness = 0
+        split.dividerColor = .zero
+
+        let stripe = ToolStripe(top: [projectStripeButton])
+        let body = WorkspaceBody(stripe: stripe, content: split)
 
         root.addChild(Surface(.panel))
         root.addChild(VStackWidget {
             topBar.frame(maxWidth: .infinity)
-            Surface(.divider).frame(height: 1).frame(maxWidth: .infinity)
-            WorkspaceFill(split)
+            WorkspaceFill(body)
             status.frame(maxWidth: .infinity)
         }.frame(maxWidth: .infinity, maxHeight: .infinity))
 
         welcome = WelcomeView(
             renderer: renderer,
-            onOpen: { [weak self] in self?.focusPathField() },
+            onOpen: { [weak self] in self?.presentSearchEverywhere() },
             onRecent: { [weak self] in self?.open(path: $0) }
         )
-        sidebarToggle.onPress = { [weak self] in self?.toggleSidebar() }
+        projectWidget.onPress = { [weak self] in self?.presentSearchEverywhere() }
+        projectStripeButton.onPress = { [weak self] in self?.toggleSidebar() }
+        searchButton.onPress = { [weak self] in self?.presentSearchEverywhere() }
         themeButton.onPress = { [weak self] in self?.toggleTheme() }
         up.onPress = { [weak self] in self?.openParent() }
-
-        pathField.fontSize = 12
-        pathField.onSubmit = { [weak self] in self?.open(path: $0) }
         browser.onActivate = { [weak self] id in
             guard let self, let url = id.base as? URL else { return }
             if self.folderEntries.keys.contains(url) || self.isDirectory(url) {
@@ -136,7 +148,7 @@ final class WorkspaceWindow {
 
         let shortcuts = ShortcutManager()
         shortcuts.register(id: "open", title: "Open Path", shortcut: KeyChord(.character("o"), modifiers: .primary)) {
-            [weak self] in self?.focusPathField()
+            [weak self] in self?.presentSearchEverywhere()
         }
         shortcuts.register(id: "save", title: "Save", shortcut: KeyChord(.character("s"), modifiers: .primary)) {
             [weak self] in self?.saveSelected()
@@ -144,7 +156,13 @@ final class WorkspaceWindow {
         shortcuts.register(id: "sidebar", title: "Toggle Sidebar", shortcut: KeyChord(.character("b"), modifiers: .primary)) {
             [weak self] in self?.toggleSidebar()
         }
-        input.globalKeyInterceptor = { shortcuts.handleKey($0) }
+        input.globalKeyInterceptor = { [weak self] event in
+            if event.phase == .down, event.key == .escape, self?.searchOverlay != nil {
+                self?.dismissSearchEverywhere()
+                return true
+            }
+            return shortcuts.handleKey(event)
+        }
 
         applyTheme()
         context.onWindowMaximizedChange = { [weak self] maximized in
@@ -228,12 +246,39 @@ final class WorkspaceWindow {
         root.requestAnimationTick()
     }
 
-    private func focusPathField() {
-        if pathField.text.isEmpty, let folder {
-            pathField.text = WorkspacePaths.display(folder) + "/"
+    private func presentSearchEverywhere() {
+        if let existing = searchOverlay {
+            input.becomeFirstResponder(existing.field)
+            existing.field.selectAll()
+            return
         }
-        input.becomeFirstResponder(pathField)
-        pathField.selectAll()
+        let overlay = SearchEverywhereOverlay(
+            renderer: renderer,
+            onSubmit: { [weak self] path in
+                self?.dismissSearchEverywhere()
+                self?.open(path: path)
+            },
+            onDismiss: { [weak self] in
+                self?.dismissSearchEverywhere()
+            }
+        )
+        if let folder {
+            overlay.field.text = WorkspacePaths.display(folder) + "/"
+        }
+        searchOverlay = overlay
+        root.addChild(overlay.frame(maxWidth: .infinity, maxHeight: .infinity))
+        root.setNeedsLayout()
+        input.becomeFirstResponder(overlay.field)
+        overlay.field.selectAll()
+    }
+
+    private func dismissSearchEverywhere() {
+        guard let overlay = searchOverlay else { return }
+        overlay.removeFromParent()
+        searchOverlay = nil
+        root.setNeedsLayout()
+        input.resignFirstResponder()
+        if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
     }
 
     private func showFolder(_ url: URL, entries: [WorkspaceEntry]) {
@@ -241,10 +286,13 @@ final class WorkspaceWindow {
         folderEntries = [url: entries]
         browser.expandedIDs = []
         rebuildTree()
-        pathField.text = ""
-        projectLabel.string = url.lastPathComponent
-        sidebarTitle.string = url.lastPathComponent.uppercased()
-        status.branch = WorkspaceGit.branch(containing: url) ?? ""
+        let name = url.lastPathComponent
+        projectWidget.projectName = name
+        topBar.projectName = name
+        sidebarTitle.string = name
+        let branch = WorkspaceGit.branch(containing: url) ?? ""
+        branchWidget.branch = branch
+        status.branch = branch
         if let id = displayedID, let document = documents[id] {
             showStatus(for: document.saved)
         } else {
@@ -390,16 +438,19 @@ final class WorkspaceWindow {
     // MARK: - Chrome
 
     private func toggleSidebar() {
-        if split.minFirst > 0 {
+        if sidebarVisible {
+            sidebarVisible = false
             sidebarFraction = split.fraction
             split.minFirst = 0
             split.dividerThickness = 0
             split.fraction = 0
         } else {
-            split.minFirst = 160
-            split.dividerThickness = 5
+            sidebarVisible = true
+            split.minFirst = 180
+            split.dividerThickness = 6
             split.fraction = sidebarFraction
         }
+        projectStripeButton.isActive = sidebarVisible
     }
 
     private func toggleTheme() {
@@ -427,32 +478,36 @@ final class WorkspaceWindow {
     }
 }
 
-/// Top bar (40 px): leading and trailing groups, centered command field, and window controls.
+/// Top bar (40 px): project-tinted gradient, project/branch widgets on the left,
+/// search, theme toggle, and window controls on the right.
 private final class TopBar: Widget {
+    var projectName: String = "ChillIt" { didSet { setNeedsLayout() } }
+    private let gradient = GradientRectangleWidget()
     private let leadingInset: CGFloat
     private let leading: [Widget]
-    private let center: Widget
     private let trailing: [Widget]
     private let captionButtons: WindowCaptionButtons?
 
-    init(leadingInset: CGFloat = 0, leading: [Widget], center: Widget, trailing: [Widget],
+    init(leadingInset: CGFloat = 0, leading: [Widget], trailing: [Widget],
          captionButtons: WindowCaptionButtons? = nil) {
         self.leadingInset = leadingInset
         self.leading = leading
-        self.center = center
         self.trailing = trailing
         self.captionButtons = captionButtons
         super.init()
-        for child in leading + [center] + trailing { addChild(child) }
+        gradient.isHitTestVisible = false
+        gradient.axis = .horizontal
+        gradient.stopFraction = 0.52
+        addChild(gradient)
+        for child in leading + trailing { addChild(child) }
         if let captionButtons { addChild(captionButtons) }
     }
 
     func isInteractive(at windowPoint: CGPoint) -> Bool {
-        if center.absoluteFrame.contains(windowPoint) { return true }
-        for child in leading where child.wantsHover {
+        for child in leading where child.wantsHover && !child.frame.isEmpty {
             if child.absoluteFrame.contains(windowPoint) { return true }
         }
-        for child in trailing where child.wantsHover {
+        for child in trailing where child.wantsHover && !child.frame.isEmpty {
             if child.absoluteFrame.contains(windowPoint) { return true }
         }
         return false
@@ -462,13 +517,27 @@ private final class TopBar: Widget {
         CGSize(width: proposed.width.isFinite ? proposed.width : 800, height: 40)
     }
 
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
     override func layoutSubviews() {
-        var x: CGFloat = 8 + leadingInset
+        let palette = ChillPalette.of(theme)
+        gradient.startColor = palette.toolbarTint(for: projectName)
+        gradient.endColor = palette.frame
+        gradient.frame = bounds
+
+        var x: CGFloat = 10 + leadingInset
         for child in leading {
-            let size = child.layoutSize(CGSize(width: 240, height: bounds.height))
+            let size = child.layoutSize(CGSize(width: 260, height: bounds.height))
+            if size.width <= 0 {
+                child.frame = .zero
+                continue
+            }
             child.frame = CGRect(x: x, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
             child.layout()
-            x += size.width + 8
+            x += size.width + 6
         }
         var right = bounds.width
         if let captionButtons {
@@ -476,38 +545,92 @@ private final class TopBar: Widget {
             right -= size.width
             captionButtons.frame = CGRect(x: right, y: 0, width: size.width, height: bounds.height)
             captionButtons.layout()
-            right -= 8
+            right -= 6
         } else {
             right -= 8
         }
         for child in trailing.reversed() {
             let size = child.layoutSize(CGSize(width: 240, height: bounds.height))
+            if size.width <= 0 {
+                child.frame = .zero
+                continue
+            }
             right -= size.width
             child.frame = CGRect(x: right, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
             child.layout()
             right -= 4
         }
-        let width = max(120, min(520, right - x - 24, bounds.width * 0.42))
-        var centerX = ((bounds.width - width) / 2).rounded()
-        centerX = min(max(centerX, x + 12), right - 12 - width)
-        center.frame = CGRect(x: centerX, y: 6, width: width, height: bounds.height - 12)
-        center.layout()
     }
 }
 
-/// A panel with a fixed-height header above stretching content.
+/// 40 px left tool window stripe resting directly on the window frame.
+private final class ToolStripe: Widget {
+    private let topButtons: [Widget]
+
+    init(top: [Widget]) {
+        self.topButtons = top
+        super.init()
+        for button in top { addChild(button) }
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        CGSize(width: 40, height: proposed.height.isFinite ? proposed.height : 400)
+    }
+
+    override func layoutSubviews() {
+        var y: CGFloat = 4
+        for button in topButtons {
+            let size = button.sizeThatFits(CGSize(width: 30, height: 30))
+            button.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: y, width: size.width, height: size.height)
+            button.layout()
+            y += size.height + 6
+        }
+    }
+}
+
+/// Horizontal layout: 40 px left stripe + main island area with 6 px trailing and 4 px bottom frame gaps.
+private final class WorkspaceBody: Widget {
+    private let stripe: ToolStripe
+    private let content: Widget
+
+    init(stripe: ToolStripe, content: Widget) {
+        self.stripe = stripe
+        self.content = content
+        super.init()
+        addChild(stripe)
+        addChild(content)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func layoutSubviews() {
+        let stripeW: CGFloat = 40
+        let trailingGap: CGFloat = 6
+        let bottomGap: CGFloat = 4
+        stripe.frame = CGRect(x: 0, y: 0, width: stripeW, height: bounds.height)
+        stripe.layout()
+        content.frame = CGRect(
+            x: stripeW,
+            y: 0,
+            width: max(0, bounds.width - stripeW - trailingGap),
+            height: max(0, bounds.height - bottomGap)
+        )
+        content.layout()
+    }
+}
+
+/// A panel with a fixed-height header above stretching content (sits inside an `Island`).
 private final class Pane: Widget {
     private let header: Widget
     private let headerHeight: CGFloat
     private let content: Widget
 
-    init(background: Surface.Role, header: Widget, headerHeight: CGFloat, content: Widget) {
+    init(header: Widget, headerHeight: CGFloat, content: Widget) {
         self.header = header
         self.headerHeight = headerHeight
         self.content = content
         super.init()
         clipsToBounds = true
-        addChild(Surface(background))
         addChild(header)
         addChild(content)
     }
@@ -515,17 +638,15 @@ private final class Pane: Widget {
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
 
     override func layoutSubviews() {
-        children.first?.frame = bounds
-        children.first?.layout()
         header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerHeight)
         header.layout()
         content.frame = CGRect(x: 6, y: headerHeight, width: max(0, bounds.width - 12),
-                               height: max(0, bounds.height - headerHeight))
+                               height: max(0, bounds.height - headerHeight - 6))
         content.layout()
     }
 }
 
-/// Tabs above the editor; the tab strip disappears when nothing is open.
+/// Tabs above the editor; the tab strip disappears when nothing is open (sits inside an `Island`).
 private final class EditorPane: Widget {
     private let tabs: EditorTabBar
     private let content: Widget
@@ -534,7 +655,7 @@ private final class EditorPane: Widget {
         self.tabs = tabs
         self.content = content
         super.init()
-        addChild(Surface(.editor))
+        clipsToBounds = true
         addChild(tabs)
         addChild(content)
     }
@@ -542,12 +663,10 @@ private final class EditorPane: Widget {
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
 
     override func layoutSubviews() {
-        children.first?.frame = bounds
-        children.first?.layout()
         let tabHeight = tabs.tabs.isEmpty ? 0 : tabs.barHeight
         tabs.frame = CGRect(x: 0, y: 0, width: bounds.width, height: tabHeight)
         tabs.layout()
-        content.frame = CGRect(x: 0, y: tabHeight, width: bounds.width, height: max(0, bounds.height - tabHeight))
+        content.frame = CGRect(x: 0, y: tabHeight, width: bounds.width, height: max(0, bounds.height - tabHeight - 4))
         content.layout()
     }
 }
