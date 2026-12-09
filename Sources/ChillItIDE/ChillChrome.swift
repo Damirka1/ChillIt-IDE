@@ -337,6 +337,8 @@ final class SearchEverywhereOverlay: Widget {
         return CGRect(x: ((bounds.width - w) / 2).rounded(), y: 56, width: w, height: 74)
     }
 
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
     override func environmentDidChange() {
         super.environmentDidChange()
         setNeedsLayout()
@@ -997,9 +999,12 @@ final class NotificationStack: Widget {
         if needsRelayout { setNeedsLayout() }
     }
 
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
     override func hitTest(_ point: CGPoint) -> Widget? {
+        guard isHitTestVisible, isEnabled else { return nil }
+        let local = CGPoint(x: point.x - frame.origin.x, y: point.y - frame.origin.y)
         for b in balloons.reversed() {
-            let local = CGPoint(x: point.x - b.frame.origin.x, y: point.y - b.frame.origin.y)
             if let hit = b.hitTest(local) { return hit }
         }
         return nil

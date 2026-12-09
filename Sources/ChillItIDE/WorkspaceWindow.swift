@@ -139,7 +139,7 @@ final class WorkspaceWindow {
             WorkspaceFill(body)
             status.frame(maxWidth: .infinity)
         }.frame(maxWidth: .infinity, maxHeight: .infinity))
-        root.addChild(notifications.frame(maxWidth: .infinity, maxHeight: .infinity))
+        root.addChild(notifications)
 
         welcome = WelcomeView(
             renderer: renderer,
@@ -333,7 +333,7 @@ final class WorkspaceWindow {
             overlay.field.text = WorkspacePaths.display(folder) + "/"
         }
         searchOverlay = overlay
-        root.addChild(overlay.frame(maxWidth: .infinity, maxHeight: .infinity))
+        root.addChild(overlay)
         root.setNeedsLayout()
         input.becomeFirstResponder(overlay.field)
         overlay.field.selectAll()
