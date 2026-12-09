@@ -54,6 +54,7 @@ struct TestRunnerTests {
         try write("""
         <testsuite><testcase classname="example.ExampleTest" name="testMath(int)[1]" time="0.05">
           <failure message="Asserting"><![CDATA[
+          at org.junit.Assert.assertEquals(Assert.java:89)
           at example.ExampleTest.testMath(ExampleTest.java:11)
           ]]></failure>
         </testcase></testsuite>

@@ -220,7 +220,7 @@ private struct TestRunSession {
             return report(tests, output: result)
         }
         let junit = scratch.appendingPathComponent("swift.xml")
-        var args = ["test", "--xunit-output", junit.path]
+        var args = ["test", "--xunit-output", WorkspacePaths.display(junit)]
         if let filter = exactRegex(selectors(action).compactMap(\.selector)) { args += ["--filter", filter] }
         let result = try run("swift", args)
         let console = result.stdoutText + "\n" + result.stderrText
@@ -234,11 +234,11 @@ private struct TestRunSession {
     mutating func pytest(_ action: TestAction) throws -> TestRunReport {
         let junit = scratch.appendingPathComponent("pytest.xml")
         let collected = scratch.appendingPathComponent("pytest-collected.json")
-        var args = ["-c", Self.pytestBridge, collected.path]
+        var args = ["-c", Self.pytestBridge, WorkspacePaths.display(collected)]
         if action.isDiscovery {
             args += ["--collect-only", "-q"]
         } else {
-            args += ["--junitxml", junit.path]
+            args += ["--junitxml", WorkspacePaths.display(junit)]
             let names = selectors(action).compactMap(\.selector)
             if !names.isEmpty { args += ["--"] + Array(Set(names)).sorted() }
         }
@@ -258,7 +258,7 @@ private struct TestRunSession {
         let candidates = [".venv/bin/python", "venv/bin/python"]
         let installed = ProcessRunner.locate("python3") != nil ? "python3" : "python"
         #endif
-        return candidates.map { target.directory.appendingPathComponent($0).path }
+        return candidates.map { WorkspacePaths.display(target.directory.appendingPathComponent($0)) }
             .first(where: FileManager.default.isExecutableFile(atPath:)) ?? installed
     }
 
@@ -288,7 +288,7 @@ private struct TestRunSession {
             let result = try run("dotnet", args + ["--list-tests"])
             return report(TestReportParser.dotnetList(result.stdoutText), output: result)
         }
-        args += ["--logger", "trx;LogFilePrefix=chillit", "--results-directory", scratch.path]
+        args += ["--logger", "trx;LogFilePrefix=chillit", "--results-directory", WorkspacePaths.display(scratch)]
         if let filter = Self.vstestFilter(selectors(action).compactMap(\.selector)) {
             args += ["--filter", filter]
         }
@@ -321,8 +321,8 @@ private struct TestRunSession {
         let command = RunConfigurations.gradleCommand(in: target.directory)
         let tool = command[0]
         let prefix = Array(command.dropFirst())
-        var args = prefix + ["-I", initScript.path, "--console=plain", "--no-configuration-cache", "--no-build-cache",
-                             "-Dchillit.results=\(results.path)", "-Dchillit.selection=\(selection.path)", "test"]
+        var args = prefix + ["-I", WorkspacePaths.display(initScript), "--console=plain", "--no-configuration-cache", "--no-build-cache",
+                             "-Dchillit.results=\(WorkspacePaths.display(results))", "-Dchillit.selection=\(WorkspacePaths.display(selection))", "test"]
         if action.isDiscovery { args.append("--test-dry-run") }
         let result = try run(tool, args)
         var tests: [TestCaseResult] = []
@@ -368,15 +368,15 @@ private struct TestRunSession {
         let build = rootIsBuild ? root : root.appendingPathComponent("build", isDirectory: true)
         let cache = build.appendingPathComponent("CMakeCache.txt")
         if !rootIsBuild && !fm.fileExists(atPath: cache.path) {
-            let configure = try run("cmake", ["-S", root.path, "-B", build.path])
+            let configure = try run("cmake", ["-S", WorkspacePaths.display(root), "-B", WorkspacePaths.display(build)])
             guard configure.succeeded else { return report(output: configure) }
         }
         if fm.fileExists(atPath: cache.path) {
-            let compile = try run("cmake", ["--build", build.path, "--config", "Debug"])
+            let compile = try run("cmake", ["--build", WorkspacePaths.display(build), "--config", "Debug"])
             guard compile.succeeded else { return report(output: compile) }
         }
 
-        let prefix = ["--test-dir", build.path, "-C", "Debug"]
+        let prefix = ["--test-dir", WorkspacePaths.display(build), "-C", "Debug"]
         let listing = try run("ctest", prefix + ["--show-only=json-v1"])
         guard listing.succeeded else { return report(output: listing) }
         let source = (try? FileIOGate.read(cache)).flatMap { data in
@@ -388,7 +388,7 @@ private struct TestRunSession {
         if action.isDiscovery { return report(discovered, output: listing) }
 
         let junit = scratch.appendingPathComponent("ctest.xml")
-        var args = prefix + ["--output-on-failure", "--output-junit", junit.path]
+        var args = prefix + ["--output-on-failure", "--output-junit", WorkspacePaths.display(junit)]
         if let filter = exactRegex(selectors(action).compactMap(\.selector), capturing: true) {
             args += ["-R", filter]
         }

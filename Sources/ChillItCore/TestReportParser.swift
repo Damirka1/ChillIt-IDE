@@ -171,9 +171,11 @@ enum TestReportParser {
             let declared = attributes["file"].flatMap { file in
                 attributes["line"].flatMap(Int.init).map { TestSourceLocation(path: file, line: $0) }
             }
+            let preferredSource = kind == .gradle ? sourceStem(of: className) : nil
             return TestCaseResult(scope: scope, suite: suite, name: collected?.name ?? name, selector: selector,
                                   status: status, duration: attributes["time"].flatMap(TimeInterval.init), output: details,
-                                  location: sourceLocation(in: details) ?? collected?.location ?? declared)
+                                  location: sourceLocation(in: details, matchingFileStem: preferredSource)
+                                    ?? collected?.location ?? declared)
         }
     }
 
@@ -203,7 +205,7 @@ enum TestReportParser {
             return TestCaseResult(scope: method?.attributes["codeBase"] ?? definition?.attributes["storage"] ?? "",
                                   suite: className.isEmpty ? ".NET" : className, name: name, selector: selector,
                                   status: status, duration: attributes["duration"].flatMap(trxDuration),
-                                  output: details, location: sourceLocation(in: details))
+                                  output: details, location: sourceLocation(in: details, matchingFileStem: sourceStem(of: className)))
         }
     }
 
@@ -232,8 +234,13 @@ enum TestReportParser {
         pattern: #"(?im)([^\r\n]+?\.(?:swift|py|cs|java|kt|kts|cpp|cxx|cc|c|hpp|h|cmake|txt))(?::(?:line\s+)?(\d+)|\((\d+))"#
     )
 
-    static func sourceLocation(in output: String) -> TestSourceLocation? {
+    private static func sourceStem(of className: String) -> String? {
+        className.split(separator: ".").last?.split(whereSeparator: { $0 == "$" || $0 == "+" }).first.map(String.init)
+    }
+
+    static func sourceLocation(in output: String, matchingFileStem stem: String? = nil) -> TestSourceLocation? {
         let range = NSRange(output.startIndex..<output.endIndex, in: output)
+        var fallback: TestSourceLocation?
         for match in sourcePattern.matches(in: output, range: range) {
             guard let file = Range(match.range(at: 1), in: output),
                   let lineRange = Range(match.range(at: 2), in: output) ?? Range(match.range(at: 3), in: output),
@@ -247,9 +254,14 @@ enum TestReportParser {
                 path = String(path[path.index(after: paren)...])
             }
             path = path.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-            if !path.isEmpty { return TestSourceLocation(path: path, line: line) }
+            guard !path.isEmpty else { continue }
+            let location = TestSourceLocation(path: path, line: line)
+            let normal = path.replacingOccurrences(of: "\\", with: "/")
+            let name = (normal as NSString).lastPathComponent
+            if stem == nil || (name as NSString).deletingPathExtension == stem { return location }
+            if fallback == nil { fallback = location }
         }
-        return nil
+        return fallback
     }
 }
 

@@ -14,7 +14,13 @@ public enum DebugPreparation {
         case .dotnet: config.command.count > 3 && config.command[1] == "run"
         case .cmake: config.command.dropFirst().first == "--build"
         case .gradle: config.command.last == "run"
-        case .swiftScript: false
+        case .xcodeRun:
+            #if os(macOS)
+            true
+            #else
+            false
+            #endif
+        case .swiftScript, .xcodeBuild: false
         }
     }
 
@@ -42,8 +48,16 @@ public enum DebugPreparation {
             return DebugLaunch(adapter: .netcoredbg, program: try dotnetExecutable(config.command[3], in: root),
                                directory: root)
         case .gradle:
-            return DebugLaunch(adapter: .java, program: root, directory: root)
-        case .swiftScript:
+            let kotlin = config.file.map { SourceLanguage(fileName: $0.lastPathComponent) == .kotlin }
+                ?? FileManager.default.fileExists(atPath: root.appendingPathComponent("src/main/kotlin").path)
+            return DebugLaunch(adapter: kotlin ? .kotlin : .java, program: root, directory: root)
+        case .xcodeRun:
+            #if os(macOS)
+            return DebugLaunch(adapter: .lldb, program: try XcodeProject.executable(for: config), directory: root)
+            #else
+            throw Failure("Xcode run configurations require macOS.")
+            #endif
+        case .swiftScript, .xcodeBuild:
             throw Failure("Select a runnable configuration to debug.")
         }
     }
@@ -64,8 +78,8 @@ public enum DebugPreparation {
         let query = api.appendingPathComponent("query", isDirectory: true)
         try FileManager.default.createDirectory(at: query, withIntermediateDirectories: true)
         try FileIOGate.write(Data(), to: query.appendingPathComponent("codemodel-v2"))
-        try command("cmake", ["-S", root.path, "-B", build.path, "-DCMAKE_BUILD_TYPE=Debug"], in: root)
-        try command("cmake", ["--build", build.path, "--config", "Debug"], in: root)
+        try command("cmake", ["-S", WorkspacePaths.display(root), "-B", WorkspacePaths.display(build), "-DCMAKE_BUILD_TYPE=Debug"], in: root)
+        try command("cmake", ["--build", WorkspacePaths.display(build), "--config", "Debug"], in: root)
         return try cmakeArtifact(in: build, preferredName: root.lastPathComponent)
     }
 

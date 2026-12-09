@@ -31,6 +31,7 @@ final class WorkspaceWindow {
     private let debugStripeButton: ToolStripeButton
     private let gitLogStripeButton: ToolStripeButton
     private let testsStripeButton: ToolStripeButton
+    private let packagesStripeButton: ToolStripeButton
     private let problemsStripeButton: ToolStripeButton
     private let terminalStripeButton: ToolStripeButton
     private let notificationsStripeButton: ToolStripeButton
@@ -41,10 +42,11 @@ final class WorkspaceWindow {
     private var runConfigurations: [RunConfiguration] = []
     private var selectedRunName: String?
     private var swiftProducts: [String]?
+    private var xcodeConfigurations: [RunConfiguration] = []
     /// A run waiting for pending saves to finish.
     private var runAfterSaving: RunConfiguration?
     private var debugAfterSaving: RunConfiguration?
-    private var preparingRun: (id: UUID, directory: URL)?
+    private var preparingRun: (id: UUID, configuration: RunConfiguration)?
     private let debugPane: DebugPane
     private var debugController: DebugController!
     /// Breakpoints per lowercased display path.
@@ -53,6 +55,7 @@ final class WorkspaceWindow {
     private var executionLocation: (key: String, line: Int)?
     private let gitLogPane: GitLogPane
     private let testsPane: TestRunnerPane
+    private let packagesPane: NuGetPane
     private let rightPanel: RightToolPanel
     private struct MonitorTarget: Equatable {
         let pid: UInt32
@@ -144,6 +147,7 @@ final class WorkspaceWindow {
         debugStripeButton = ToolStripeButton(.bug, glyph: "tool-debug", accessibility: "Debug", isActive: false) {}
         gitLogStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-git-log", accessibility: "Git Log", isActive: false) {}
         testsStripeButton = ToolStripeButton(.check, glyph: "check", accessibility: "Test Runner", isActive: false) {}
+        packagesStripeButton = ToolStripeButton(.code, accessibility: "NuGet", isActive: false) {}
         problemsStripeButton = ToolStripeButton(.warning, glyph: "tool-problems", accessibility: "Toggle Problems Panel", isActive: false) {}
         terminalStripeButton = ToolStripeButton(.terminal, glyph: "tool-terminal", accessibility: "Terminal (Alt+F12)", isActive: false) {}
         notificationsStripeButton = ToolStripeButton(.info, glyph: "tool-notifications", accessibility: "Notifications", isActive: false) {}
@@ -154,6 +158,7 @@ final class WorkspaceWindow {
         debugPane = DebugPane(renderer: renderer)
         gitLogPane = GitLogPane(renderer: renderer)
         testsPane = TestRunnerPane(renderer: renderer)
+        packagesPane = NuGetPane(renderer: renderer)
         rightPanel = RightToolPanel(renderer: renderer)
         commitStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-commit", accessibility: "Commit", isActive: false) {}
         commitPane = CommitPane(renderer: renderer)
@@ -239,7 +244,8 @@ final class WorkspaceWindow {
             .run: runPane,
             .debug: debugPane,
             .git: gitLogPane,
-            .tests: testsPane
+            .tests: testsPane,
+            .packages: packagesPane
         ])
         let bottomIsland = Island(bottom, cornerRadius: 10)
         verticalSplit = SplitViewWidget(axis: .vertical, fraction: 1.0, first: rightSplit, second: bottomIsland)
@@ -251,7 +257,7 @@ final class WorkspaceWindow {
 
         let leftStripe = ToolStripe(
             top: [projectStripeButton, commitStripeButton],
-            bottom: [runStripeButton, debugStripeButton, testsStripeButton, gitLogStripeButton,
+            bottom: [runStripeButton, debugStripeButton, testsStripeButton, packagesStripeButton, gitLogStripeButton,
                      terminalStripeButton, problemsStripeButton]
         )
         let rightStripe = ToolStripe(
@@ -289,6 +295,7 @@ final class WorkspaceWindow {
         debugStripeButton.onPress = { [weak self] in self?.showBottomTool(.debug) }
         gitLogStripeButton.onPress = { [weak self] in self?.showBottomTool(.git) }
         testsStripeButton.onPress = { [weak self] in self?.showBottomTool(.tests) }
+        packagesStripeButton.onPress = { [weak self] in self?.showBottomTool(.packages) }
         notificationsStripeButton.onPress = { [weak self] in self?.showRightTool(.notifications) }
         structureStripeButton.onPress = { [weak self] in self?.showRightTool(.structure) }
         monitoringStripeButton.onPress = { [weak self] in self?.showRightTool(.monitoring) }
@@ -299,6 +306,8 @@ final class WorkspaceWindow {
         testsPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         testsPane.onAction = { [weak self] target, action in self?.runTests(action, on: target) }
         testsPane.onOpenSource = { [weak self] target, location in self?.openTestSource(location, in: target) }
+        packagesPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        packagesPane.onAction = { [weak self] project, action in self?.runNuGet(action, project: project) }
         let wakeGit: @Sendable () -> Void = { [weak context] in context?.wakeFromBackground() }
         gitLogPane.onHistory = { [weak self] id, branch, search, offset in
             guard let self, let folder = self.folder else { return }
@@ -610,6 +619,9 @@ final class WorkspaceWindow {
                 guard index.root == folder else { continue }
                 fileIndex = index
                 testsPane.setTargets(targets)
+                let projects = index.entries.filter { $0.name.hasSuffix(".csproj") }.map(\.url)
+                packagesPane.setProjects(projects, relativeTo: index.root, visible: bottomVisible && bottomHost.tool == .packages)
+                io.readXcodeProjects(index, wake: { [weak context] in context?.wakeFromBackground() })
                 refreshRunConfigurations()
                 if let overlay = searchOverlay { runQuickSearch(overlay.mode, overlay.field.text) }
             case .tests(let id, let result):
@@ -617,13 +629,23 @@ final class WorkspaceWindow {
             case .metrics(let id, let metrics):
                 guard id == monitorRequest else { continue }
                 rightPanel.updateMetrics(metrics)
+            case .nuget(let id, let result):
+                if packagesPane.finish(id, result) {
+                    refreshGit()
+                    checkOpenDocuments()
+                }
+            case .xcodeProjects(let projectFolder, let configs, let errors):
+                guard projectFolder == folder else { continue }
+                xcodeConfigurations = configs
+                refreshRunConfigurations()
+                for error in errors { bottomPanel.recordProblem(error) }
             case .runExecutable(let id, let result):
                 guard let pending = preparingRun, pending.id == id else { continue }
                 preparingRun = nil
                 switch result {
                 case .success(let program):
-                    let launch = RunConfiguration(name: program.lastPathComponent, kind: .cmake,
-                                                  command: [WorkspacePaths.display(program)], directory: pending.directory)
+                    let launch = RunConfiguration(name: program.lastPathComponent, kind: pending.configuration.kind,
+                                                  command: [WorkspacePaths.display(program)], directory: pending.configuration.directory)
                     runPane.terminal.run(launch.terminalCommandLine, in: launch.directory)
                 case .failure(let error):
                     runPane.terminal.appendOutput(error.localizedDescription + "\n")
@@ -915,6 +937,7 @@ final class WorkspaceWindow {
 
     /// Opens `url` (or switches to its tab) and selects the given range.
     private func reveal(_ url: URL, line: Int, column: Int, length: Int) {
+        let url = url.standardizedFileURL.resolvingSymlinksInPath()
         let id = url.path(percentEncoded: false)
         if let document = documents[id] {
             tabs.selectTab(id: id)
@@ -942,8 +965,10 @@ final class WorkspaceWindow {
         if workspaceChanged {
             fileIndex = nil
             testsPane.workspaceChanged()
+            packagesPane.workspaceChanged()
             io.index(url, wake: { [weak context] in context?.wakeFromBackground() })
             swiftProducts = nil
+            xcodeConfigurations = []
             io.readSwiftProducts(url)
             root.requestAnimationTick()
         }
@@ -1051,7 +1076,7 @@ final class WorkspaceWindow {
                 self?.toggleBreakpoint(url: document.url, line: line, askCondition: alternate)
             }
             editor.breakpoints = editorBreakpoints(for: document.url)
-            if let location = executionLocation, location.key == WorkspacePaths.display(document.url).lowercased() {
+            if let location = executionLocation, location.key == Self.debugSourceKey(document.url) {
                 editor.executionLine = location.line
             }
             editor.onCursorChange = { [weak self] line, column in
@@ -1279,6 +1304,7 @@ final class WorkspaceWindow {
             verticalSplit.dividerThickness = 6
             verticalSplit.fraction = bottomFraction
             if bottomHost.tool == .git { gitLogPane.reload() }
+            if bottomHost.tool == .packages { packagesPane.opened() }
         } else {
             bottomFraction = verticalSplit.fraction
             verticalSplit.minSecond = 0
@@ -1297,6 +1323,7 @@ final class WorkspaceWindow {
         debugStripeButton.isActive = bottomVisible && bottomHost.tool == .debug
         gitLogStripeButton.isActive = bottomVisible && bottomHost.tool == .git
         testsStripeButton.isActive = bottomVisible && bottomHost.tool == .tests
+        packagesStripeButton.isActive = bottomVisible && bottomHost.tool == .packages
     }
 
     private func setRightPanel(visible: Bool) {
@@ -1362,6 +1389,7 @@ final class WorkspaceWindow {
         if bottomVisible {
             restoreFocusFromBottomViewer()
             if tool == .git { gitLogPane.reload() }
+            if tool == .packages { packagesPane.opened() }
         }
         bottomHost.tool = tool
         setBottomPanel(visible: true)
@@ -1373,7 +1401,7 @@ final class WorkspaceWindow {
     }
 
     private func restoreFocusFromBottomViewer() {
-        guard bottomHost.tool == .git || bottomHost.tool == .tests else { return }
+        guard bottomHost.tool == .git || bottomHost.tool == .tests || bottomHost.tool == .packages else { return }
         input.resignFirstResponder()
         if let id = displayedID, let document = documents[id] { input.becomeFirstResponder(document.editor) }
     }
@@ -1825,13 +1853,17 @@ final class WorkspaceWindow {
 
     // MARK: - Debug
 
+    private static func debugSourceKey(_ url: URL) -> String {
+        WorkspacePaths.display(url.resolvingSymlinksInPath()).lowercased()
+    }
+
     private func editorBreakpoints(for url: URL) -> [Int: EditorBreakpoint] {
-        let lines = breakpointsByPath[WorkspacePaths.display(url).lowercased()]?.lines ?? [:]
+        let lines = breakpointsByPath[Self.debugSourceKey(url)]?.lines ?? [:]
         return lines.mapValues { EditorBreakpoint(isConditional: $0.condition != nil) }
     }
 
     private func toggleBreakpoint(url: URL, line: Int, askCondition: Bool) {
-        let key = WorkspacePaths.display(url).lowercased()
+        let key = Self.debugSourceKey(url)
         if askCondition {
             let current = breakpointsByPath[key]?.lines[line]?.condition ?? ""
             let overlay = TextPromptOverlay(
@@ -1854,11 +1886,11 @@ final class WorkspaceWindow {
     }
 
     private func setBreakpoint(url: URL, line: Int, breakpoint: SourceBreakpoint?) {
-        let key = WorkspacePaths.display(url).lowercased()
+        let key = Self.debugSourceKey(url)
         var entry = breakpointsByPath[key] ?? (url, [:])
         entry.lines[line] = breakpoint
         breakpointsByPath[key] = entry.lines.isEmpty ? nil : entry
-        for document in documents.values where WorkspacePaths.display(document.saved.url).lowercased() == key {
+        for document in documents.values where Self.debugSourceKey(document.saved.url) == key {
             document.editor.breakpoints = editorBreakpoints(for: url)
         }
         debugController.setBreakpoints(url, Array(entry.lines.values))
@@ -1868,7 +1900,7 @@ final class WorkspaceWindow {
         refreshRunConfigurations()
         guard let config = selectedRunConfiguration, DebugPreparation.supports(config) else {
             notifications.post(kind: .info, title: "Select a runnable configuration",
-                               message: "Debugging is available for Python, Swift, CMake, .NET and Gradle applications.",
+                               message: "Select a Python, Swift, CMake, .NET, Gradle or macOS Xcode application.",
                                actions: [.init(title: "Dismiss") {}])
             return
         }
@@ -1928,7 +1960,7 @@ final class WorkspaceWindow {
 
     private func showFrame(_ frame: DebugStackFrame) {
         guard let url = frame.url else { return }
-        setExecutionLocation((WorkspacePaths.display(url).lowercased(), frame.line))
+        setExecutionLocation((Self.debugSourceKey(url), frame.line))
         reveal(url, line: frame.line, column: 0, length: 0)
         debugController.loadVariables(frame: frame.id)
     }
@@ -1936,7 +1968,7 @@ final class WorkspaceWindow {
     private func setExecutionLocation(_ location: (key: String, line: Int)?) {
         executionLocation = location
         for document in documents.values {
-            let key = WorkspacePaths.display(document.saved.url).lowercased()
+            let key = Self.debugSourceKey(document.saved.url)
             document.editor.executionLine = key == location?.key ? location?.line : nil
         }
     }
@@ -1952,7 +1984,7 @@ final class WorkspaceWindow {
         let active = displayedID.flatMap { documents[$0]?.saved.url }
         let dotnetProjects = fileIndex?.entries.filter { $0.name.hasSuffix(".csproj") }.map(\.relativePath)
         runConfigurations = RunConfigurations.detect(in: folder, activeFile: active, swiftExecutables: swiftProducts,
-                                                     dotnetProjects: dotnetProjects)
+                                                     dotnetProjects: dotnetProjects) + xcodeConfigurations
         if selectedRunName == nil || !runConfigurations.contains(where: { $0.name == selectedRunName }) {
             selectedRunName = runConfigurations.first?.name
         }
@@ -2003,11 +2035,11 @@ final class WorkspaceWindow {
         runPane.title = "Run: \(config.name)"
         runPane.isRunning = true
         runToolbarGroup.isRunning = true
-        if config.kind == .cmake && DebugPreparation.supports(config) {
+        if (config.kind == .cmake && DebugPreparation.supports(config)) || config.kind == .xcodeRun {
             runPane.terminal.clear()
             runPane.terminal.appendOutput("Building \(config.directory.lastPathComponent)…\n")
             let id = UUID()
-            preparingRun = (id, config.directory)
+            preparingRun = (id, config)
             io.prepareRun(config, id: id, wake: { [weak context] in context?.wakeFromBackground() })
         } else {
             runPane.terminal.run(config.terminalCommandLine, in: config.directory)
@@ -2021,6 +2053,23 @@ final class WorkspaceWindow {
         runPane.terminal.stop()
         runPane.isRunning = false
         runToolbarGroup.isRunning = false
+    }
+
+    // MARK: - NuGet
+
+    private func runNuGet(_ action: WorkspaceIO.NuGetAction, project: URL) {
+        guard let folder,
+              WorkspacePaths.relative(project.resolvingSymlinksInPath(), to: folder.resolvingSymlinksInPath()) != nil else { return }
+        if action.mutatesProject && documents.values.contains(where: { document in
+            document.isDirty && (document.saved.url == project || document.saved.url.lastPathComponent == "Directory.Packages.props")
+        }) {
+            notifications.post(kind: .warning, title: "Save package files first",
+                               message: "Save the project or central versions file before editing package references.",
+                               actions: [.init(title: "Dismiss") {}])
+            return
+        }
+        let id = packagesPane.begin(action)
+        io.nuget(action, in: project, id: id, wake: { [weak context] in context?.wakeFromBackground() })
     }
 
     // MARK: - Tests

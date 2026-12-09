@@ -1,5 +1,8 @@
 import Foundation
 import Synchronization
+#if os(macOS)
+import Darwin
+#endif
 
 /// A line breakpoint, optionally conditional.
 public struct SourceBreakpoint: Sendable, Equatable, Hashable {
@@ -44,7 +47,7 @@ public enum DebugEvent: Sendable {
 
 /// How to start a program under a debug adapter.
 public struct DebugLaunch: Sendable {
-    public enum Adapter: String, Sendable { case debugpy, lldb = "lldb-dap", netcoredbg, java }
+    public enum Adapter: String, Sendable { case debugpy, lldb = "lldb-dap", netcoredbg, java, kotlin }
     public let adapter: Adapter
     public let program: URL
     public let arguments: [String]
@@ -78,8 +81,8 @@ public struct DebugLaunch: Sendable {
             return ProcessRunner.locate("lldb-dap") == nil ? nil : ["lldb-dap"]
         case .netcoredbg:
             return ProcessRunner.locate("netcoredbg") == nil ? nil : ["netcoredbg", "--interpreter=vscode"]
-        case .java:
-            return nil // The runtime obtains a per-session port from the Java Debug Server.
+        case .java, .kotlin:
+            return nil // Gradle debugging attaches to a per-session JVM port.
         }
     }
 
@@ -96,12 +99,16 @@ public struct DebugLaunch: Sendable {
         case .netcoredbg:
             return ["type": "coreclr", "request": "launch", "program": program, "cwd": cwd, "args": args,
                     "console": "internalConsole", "stopAtEntry": false, "justMyCode": true]
-        case .java:
+        case .java, .kotlin:
             return [:]
         }
     }
 
-    func javaAttachArguments(port: Int) -> JSONValue {
+    func jvmAttachArguments(port: Int) -> JSONValue {
+        if adapter == .kotlin {
+            return ["type": "kotlin", "request": "attach", "hostName": "127.0.0.1", "port": .number(Double(port)),
+                    "projectRoot": .string(WorkspacePaths.display(directory))]
+        }
         let sources = ["src/main/java", "src/main/kotlin"].map {
             JSONValue.string(WorkspacePaths.display(directory.appendingPathComponent($0)))
         }
@@ -117,7 +124,7 @@ public final class DebugSession: @unchecked Sendable {
 
     private let launch: DebugLaunch
     private let process = Process()
-    private let java: JavaDebugRuntime?
+    private let jvm: GradleDebugRuntime?
     /// Created with the process inside FileIOGate.
     private var input: Pipe?
     private let writeLock = NSLock()
@@ -133,7 +140,8 @@ public final class DebugSession: @unchecked Sendable {
 
     public init(launch: DebugLaunch) {
         self.launch = launch
-        java = launch.adapter == .java ? JavaDebugRuntime(root: launch.directory) : nil
+        jvm = launch.adapter == .java || launch.adapter == .kotlin
+            ? GradleDebugRuntime(root: launch.directory, adapter: launch.adapter) : nil
     }
 
     /// Starts the adapter and the program; breakpoints set before this are sent
@@ -142,10 +150,10 @@ public final class DebugSession: @unchecked Sendable {
         let command: [String]
         let arguments: JSONValue
         let launchCommand: String
-        if let java {
-            let runtime = try java.start { [weak self] text in self?.onEvent?(.output(category: "stdout", text: text)) }
+        if let jvm {
+            let runtime = try jvm.start { [weak self] text in self?.onEvent?(.output(category: "stdout", text: text)) }
             command = runtime.command
-            arguments = launch.javaAttachArguments(port: runtime.jdwpPort)
+            arguments = launch.jvmAttachArguments(port: runtime.jdwpPort)
             launchCommand = "attach"
         } else {
             guard let adapterCommand = launch.adapterCommand else {
@@ -209,8 +217,10 @@ public final class DebugSession: @unchecked Sendable {
             if let condition = breakpoint.condition { item["condition"] = .string(condition) }
             return .object(item)
         }
+        // PDB and other debug symbol paths are usually recorded with symlinks resolved.
+        let path = breakpointPath(url)
         request("setBreakpoints", [
-            "source": ["path": .string(WorkspacePaths.display(url)), "name": .string(url.lastPathComponent)],
+            "source": ["path": .string(path), "name": .string(url.lastPathComponent)],
             "breakpoints": .array(items),
             "lines": .array(breakpoints.map { .number(Double($0.line + 1)) })
         ]) { [weak self] ok, body in
@@ -222,6 +232,18 @@ public final class DebugSession: @unchecked Sendable {
         }
     }
 
+    private func breakpointPath(_ url: URL) -> String {
+        let path = WorkspacePaths.display(url.resolvingSymlinksInPath())
+        #if os(macOS)
+        // Foundation abbreviates /private/tmp even after resolving symlinks; MSBuild's PDB can record the physical path.
+        if launch.adapter == .netcoredbg, let physical = realpath(path, nil) {
+            defer { free(physical) }
+            return String(cString: physical)
+        }
+        #endif
+        return path
+    }
+
     // MARK: Inspection
 
     public func stackTrace(thread: Int, completion: @escaping @Sendable ([DebugStackFrame]) -> Void) {
@@ -229,7 +251,8 @@ public final class DebugSession: @unchecked Sendable {
             let frames = body?["stackFrames"]?.arrayValue?.compactMap { frame -> DebugStackFrame? in
                 guard let id = frame["id"]?.intValue, let name = frame["name"]?.stringValue else { return nil }
                 let path = frame["source"]?["path"]?.stringValue
-                return DebugStackFrame(id: id, name: name, url: path.map { URL(fileURLWithPath: $0) },
+                let url = path.map { LSPText.url(forURI: $0) ?? URL(fileURLWithPath: $0) }
+                return DebugStackFrame(id: id, name: name, url: url,
                                        line: max(0, (frame["line"]?.intValue ?? 1) - 1))
             } ?? []
             completion(frames)
@@ -279,17 +302,17 @@ public final class DebugSession: @unchecked Sendable {
             return state.ended
         }
         guard !alreadyEnded else { return }
-        guard process.isRunning else { java?.stop(); return }
+        guard process.isRunning else { jvm?.stop(); return }
         disconnect()
     }
 
     private func disconnect() {
-        request("disconnect", ["terminateDebuggee": true]) { [process, java] _, _ in
-            java?.stop()
+        request("disconnect", ["terminateDebuggee": true]) { [process, jvm] _, _ in
+            jvm?.stop()
             if process.isRunning { process.terminate() }
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [process, java] in
-            java?.stop()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [process, jvm] in
+            jvm?.stop()
             if process.isRunning { process.terminate() }
         }
     }
@@ -323,7 +346,7 @@ public final class DebugSession: @unchecked Sendable {
                 if let message = JSONValue.decode(body) { handle(message) }
             }
         }
-        java?.stop()
+        jvm?.stop()
         let wasEnded = state.withLock { state in
             defer { state.ended = true }
             return state.ended

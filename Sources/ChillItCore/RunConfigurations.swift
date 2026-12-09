@@ -3,7 +3,7 @@ import Foundation
 /// Something the Run button can start: a command line in a folder.
 public struct RunConfiguration: Sendable, Equatable, Hashable {
     public enum Kind: String, Sendable {
-        case swiftPackage, dotnet, gradle, cmake, python, swiftScript
+        case swiftPackage, dotnet, gradle, cmake, python, swiftScript, xcodeBuild, xcodeRun
     }
 
     public let name: String
@@ -11,7 +11,7 @@ public struct RunConfiguration: Sendable, Equatable, Hashable {
     /// Program and arguments; the first element is looked up on PATH.
     public let command: [String]
     public let directory: URL
-    /// The source file a single-file configuration runs (Python scripts).
+    /// The script to run, or the active Gradle source used for debugger selection.
     public let file: URL?
 
     public init(name: String, kind: Kind, command: [String], directory: URL, file: URL? = nil) {
@@ -75,7 +75,14 @@ public enum RunConfigurations {
         if ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "gradlew", "gradlew.bat"]
             .contains(where: exists) {
             let command = gradleCommand(in: folder)
-            result.append(RunConfiguration(name: "gradle run", kind: .gradle, command: command + ["run"], directory: folder))
+            let source = activeFile.flatMap { file -> URL? in
+                switch SourceLanguage(fileName: file.lastPathComponent) {
+                case .java, .kotlin: file
+                default: nil
+                }
+            }
+            result.append(RunConfiguration(name: "gradle run", kind: .gradle,
+                                           command: command + ["run"], directory: folder, file: source))
             result.append(RunConfiguration(name: "gradle build", kind: .gradle, command: command + ["build"], directory: folder))
         }
 
@@ -111,7 +118,7 @@ public enum RunConfigurations {
     static func javaCommand() -> String {
         guard let home = ProcessInfo.processInfo.environment["JAVA_HOME"], !home.isEmpty else { return "java" }
         #if os(Windows)
-        return URL(fileURLWithPath: home).appendingPathComponent("bin/java.exe").path
+        return WorkspacePaths.display(URL(fileURLWithPath: home).appendingPathComponent("bin/java.exe"))
         #else
         return URL(fileURLWithPath: home).appendingPathComponent("bin/java").path
         #endif
@@ -119,15 +126,28 @@ public enum RunConfigurations {
 
     /// Launch the wrapper directly when possible. On Windows, Java can invoke the wrapper without cmd.exe.
     static func gradleCommand(in folder: URL) -> [String] {
-        let wrapper = folder.appendingPathComponent("gradlew").path
+        let wrapper = WorkspacePaths.display(folder.appendingPathComponent("gradlew"))
         #if !os(Windows)
         if FileManager.default.isExecutableFile(atPath: wrapper) { return [wrapper] }
         #endif
-        let jar = folder.appendingPathComponent("gradle/wrapper/gradle-wrapper.jar").path
+        let jar = WorkspacePaths.display(folder.appendingPathComponent("gradle/wrapper/gradle-wrapper.jar"))
         if FileManager.default.fileExists(atPath: jar) {
             return [javaCommand(), "-classpath", jar, "org.gradle.wrapper.GradleWrapperMain"]
         }
-        let batch = folder.appendingPathComponent("gradlew.bat").path
+        #if os(Windows)
+        if let executable = ProcessRunner.locate("gradle"), executable.pathExtension.lowercased() == "bat" {
+            let lib = executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("lib")
+            let installed = (try? FileManager.default.contentsOfDirectory(at: lib, includingPropertiesForKeys: nil)) ?? []
+            let jars = installed.filter { $0.pathExtension == "jar" }
+            if let launcher = jars.first(where: { $0.lastPathComponent.hasPrefix("gradle-gradle-cli-main-") }) {
+                return [javaCommand(), "-jar", WorkspacePaths.display(launcher)]
+            }
+            if let launcher = jars.first(where: { $0.lastPathComponent.hasPrefix("gradle-launcher-") }) {
+                return [javaCommand(), "-classpath", WorkspacePaths.display(launcher), "org.gradle.launcher.GradleMain"]
+            }
+        }
+        #endif
+        let batch = WorkspacePaths.display(folder.appendingPathComponent("gradlew.bat"))
         if FileManager.default.fileExists(atPath: batch) { return [batch] }
         return ["gradle"]
     }

@@ -13,6 +13,8 @@ final class WorkspaceIO: Sendable {
         case tests(UUID, Result<TestRunReport, any Error>)
         case runExecutable(UUID, Result<URL, any Error>)
         case metrics(UUID, ProcessMetrics?)
+        case nuget(UUID, Result<NuGetResult, any Error>)
+        case xcodeProjects(URL, configs: [RunConfiguration], errors: [String])
         /// Executable products of the Swift package in `folder` (empty when none).
         case swiftProducts(folder: URL, [String])
         /// A file reopened from the saved session.
@@ -39,6 +41,22 @@ final class WorkspaceIO: Sendable {
         let page: GitHistoryPage
     }
 
+    enum NuGetAction: Sendable {
+        case installed, search(String), add(String, String?), remove(String), restore
+
+        var mutatesProject: Bool {
+            switch self {
+            case .add, .remove: true
+            default: false
+            }
+        }
+    }
+
+    enum NuGetResult: Sendable {
+        case installed(NuGetProjectState, message: String?)
+        case search([NuGetPackage])
+    }
+
     private let queue = DispatchQueue(label: "ChillItIDE.workspace")
     /// Indexing and searching run apart from file reads and saves so they never delay them.
     private let searchQueue = DispatchQueue(label: "ChillItIDE.search")
@@ -46,6 +64,10 @@ final class WorkspaceIO: Sendable {
     private let runPreparation = DispatchQueue(label: "ChillItIDE.runPreparation")
     private let metricsQueue = DispatchQueue(label: "ChillItIDE.metrics")
     private let metricsTimer = Mutex<DispatchSourceTimer?>(nil)
+    private let packagesQueue = DispatchQueue(label: "ChillItIDE.packages")
+    #if os(macOS)
+    private let xcodeQueue = DispatchQueue(label: "ChillItIDE.xcodeProjects")
+    #endif
     private let historyQueue = DispatchQueue(label: "ChillItIDE.gitHistory")
     private let commitQueue = DispatchQueue(label: "ChillItIDE.gitCommit")
     private let latestHistory = Mutex<UUID?>(nil)
@@ -109,6 +131,42 @@ final class WorkspaceIO: Sendable {
             timer = source
             source.resume()
         }
+    }
+
+    func nuget(_ action: NuGetAction, in project: URL, id: UUID, wake: @escaping @Sendable () -> Void) {
+        packagesQueue.async {
+            let client = NuGetClient(project: project)
+            let result = Result { () throws -> NuGetResult in
+                let output: String?
+                switch action {
+                case .installed: output = nil
+                case .search(let query): return .search(try client.search(query))
+                case .add(let name, let version): output = try client.addOrUpdate(name, version: version)
+                case .remove(let name): output = try client.remove(name)
+                case .restore: output = try client.restore()
+                }
+                return .installed(try client.installed(), message: output)
+            }
+            self.completions.withLock { $0.append(.nuget(id, result)) }
+            wake()
+        }
+    }
+
+    func readXcodeProjects(_ index: WorkspaceFileIndex, wake: @escaping @Sendable () -> Void) {
+        #if os(macOS)
+        let projects = XcodeProject.locations(in: index)
+        guard !projects.isEmpty else { return }
+        xcodeQueue.async {
+            var configs: [RunConfiguration] = []
+            var errors: [String] = []
+            for project in projects {
+                do { configs += try XcodeProject.read(project).runConfigurations }
+                catch { errors.append(error.localizedDescription) }
+            }
+            self.completions.withLock { $0.append(.xcodeProjects(index.root, configs: configs, errors: errors)) }
+            wake()
+        }
+        #endif
     }
 
     /// Starts a text search; a newer call cancels this one. Returns its generation.

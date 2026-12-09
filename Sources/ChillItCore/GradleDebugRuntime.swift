@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 
 /// Runs the Gradle application with a loopback JDWP listener and obtains a DAP port from JDT LS.
-final class JavaDebugRuntime: Sendable {
+final class GradleDebugRuntime: Sendable {
     private struct State {
         var gradle: Process?
         var server: LanguageServerClient?
@@ -14,13 +14,15 @@ final class JavaDebugRuntime: Sendable {
     }
 
     private let root: URL
+    private let adapter: DebugLaunch.Adapter
     private let scratch: URL
     private let state = Mutex(State())
     private let gradleReady = DispatchSemaphore(value: 0)
     private let serverReady = DispatchSemaphore(value: 0)
 
-    init(root: URL) {
+    init(root: URL, adapter: DebugLaunch.Adapter) {
         self.root = root
+        self.adapter = adapter
         scratch = FileManager.default.temporaryDirectory.appendingPathComponent("chillit-jvm-\(UUID())", isDirectory: true)
     }
 
@@ -30,14 +32,24 @@ final class JavaDebugRuntime: Sendable {
     }
 
     func start(onOutput: @escaping @Sendable (String) -> Void) throws -> (command: [String], jdwpPort: Int) {
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        if adapter == .kotlin {
+            let command = try kotlinCommand()
+            do {
+                try startGradle(onOutput: onOutput)
+                return (command, try waitForGradle())
+            } catch {
+                stop()
+                throw error
+            }
+        }
         let environment = ProcessInfo.processInfo.environment
         guard let bundle = environment["CHILLIT_JAVA_DEBUG_JAR"], FileManager.default.fileExists(atPath: bundle) else {
             throw DebugPreparation.Failure("Set CHILLIT_JAVA_DEBUG_JAR to the Java Debug Server plugin JAR.")
         }
-        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         let jdt = environment["CHILLIT_JDTLS"] ?? "jdtls"
         let server = LanguageServerClient(name: "Java Debug Server",
-                                          command: [jdt, "-data", scratch.appendingPathComponent("jdt").path], root: root)
+                                          command: [jdt, "-data", WorkspacePaths.display(scratch.appendingPathComponent("jdt"))], root: root)
         server.onExit = { [weak self] message in
             guard let self else { return }
             self.state.withLock { $0.serverExited = true }
@@ -61,17 +73,38 @@ final class JavaDebugRuntime: Sendable {
                   (1...65_535).contains(dap) else {
                 throw DebugPreparation.Failure("JDT LS did not start the Java Debug Server. Check the plugin and JDK.")
             }
-            guard gradleReady.wait(timeout: .now() + 120) == .success,
-                  let port = state.withLock({ !$0.stopped && !$0.gradleExited ? $0.jdwpPort : nil }) else {
-                throw DebugPreparation.Failure("Gradle did not start a debug JVM. See the debug console.")
-            }
+            let port = try waitForGradle()
             let relay = scratch.appendingPathComponent("ChillItDapRelay.java")
             try FileIOGate.write(Data(Self.relay.utf8), to: relay)
-            return ([RunConfigurations.javaCommand(), relay.path, String(dap)], port)
+            return ([RunConfigurations.javaCommand(), WorkspacePaths.display(relay), String(dap)], port)
         } catch {
             stop()
             throw error
         }
+    }
+
+    private func waitForGradle() throws -> Int {
+        guard gradleReady.wait(timeout: .now() + 120) == .success,
+              let port = state.withLock({ !$0.stopped && !$0.gradleExited ? $0.jdwpPort : nil }) else {
+            throw DebugPreparation.Failure("Gradle did not start a debug JVM. See the debug console.")
+        }
+        return port
+    }
+
+    private func kotlinCommand() throws -> [String] {
+        let name = ProcessInfo.processInfo.environment["CHILLIT_KOTLIN_DAP"] ?? "kotlin-debug-adapter"
+        let tool = name.contains("/") || name.contains("\\") ? URL(fileURLWithPath: name) : ProcessRunner.locate(name)
+        guard let tool, FileManager.default.fileExists(atPath: tool.path) else {
+            throw DebugPreparation.Failure("Install kotlin-debug-adapter or set CHILLIT_KOTLIN_DAP to its executable.")
+        }
+        #if os(Windows)
+        if tool.pathExtension.lowercased() == "bat" {
+            let lib = tool.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("lib")
+            return [RunConfigurations.javaCommand(), "-classpath", WorkspacePaths.display(lib) + "/*",
+                    "org.javacs.ktda.KDAMainKt"]
+        }
+        #endif
+        return [WorkspacePaths.display(tool)]
     }
 
     private func startGradle(onOutput: @escaping @Sendable (String) -> Void) throws {
@@ -85,7 +118,7 @@ final class JavaDebugRuntime: Sendable {
         process.executableURL = executable
         process.currentDirectoryURL = root
         process.arguments = Array(command.dropFirst()) + ["--no-daemon", "--no-configuration-cache", "--console=plain",
-                                                        "-I", script.path, "run"]
+                                                        "-I", WorkspacePaths.display(script), "run"]
         process.terminationHandler = { [weak self] _ in
             guard let self else { return }
             self.state.withLock { $0.gradleExited = true }

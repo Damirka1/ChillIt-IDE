@@ -442,7 +442,8 @@ public enum LanguageServerCatalog {
             return Entry(name: "Kotlin Language Server", languageID: "kotlin", commands: [["kotlin-language-server"]],
                          installHint: "Install kotlin-language-server and put it on PATH.")
         case .java:
-            return Entry(name: "Eclipse JDT LS", languageID: "java", commands: [["jdtls"]],
+            let custom = ProcessInfo.processInfo.environment["CHILLIT_JDTLS"]
+            return Entry(name: "Eclipse JDT LS", languageID: "java", commands: custom.map { [[$0], ["jdtls"]] } ?? [["jdtls"]],
                          installHint: "Install Eclipse JDT Language Server (jdtls) and put it on PATH.")
         case .json, .markdown, .plainText:
             return nil
@@ -451,6 +452,10 @@ public enum LanguageServerCatalog {
 
     /// The first available command for `entry`, or nil when none is installed.
     public static func availableCommand(for entry: Entry) -> [String]? {
-        entry.commands.first { ProcessRunner.locate($0[0]) != nil }
+        entry.commands.first { command in
+            guard let tool = command.first else { return false }
+            if tool.contains("/") || tool.contains("\\") { return FileManager.default.isExecutableFile(atPath: tool) }
+            return ProcessRunner.locate(tool) != nil
+        }
     }
 }

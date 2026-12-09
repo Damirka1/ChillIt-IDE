@@ -26,12 +26,12 @@ struct DebugPreparationTests {
         #expect(dotnet.launchArguments["type"] == "coreclr")
         #expect(dotnet.launchArguments["request"] == "launch")
         #expect(dotnet.launchArguments["program"]?.stringValue?.hasSuffix("App.dll") == true)
-        let java = DebugLaunch(adapter: .java, program: root, directory: root).javaAttachArguments(port: 37_001)
+        let java = DebugLaunch(adapter: .java, program: root, directory: root).jvmAttachArguments(port: 37_001)
         #expect(java["request"] == "attach")
         #expect(java["hostName"] == "127.0.0.1")
         #expect(java["port"] == 37_001)
         #expect(java["sourcePaths"]?.arrayValue?.count == 2)
-        #expect(JavaDebugRuntime.jdwpPort(in: "Listening for transport dt_socket at address: 37001\r") == 37_001)
-        #expect(JavaDebugRuntime.jdwpPort(in: "Listening for transport dt_socket at address: 90000") == nil)
+        #expect(GradleDebugRuntime.jdwpPort(in: "Listening for transport dt_socket at address: 37001\r") == 37_001)
+        #expect(GradleDebugRuntime.jdwpPort(in: "Listening for transport dt_socket at address: 90000") == nil)
     }
 }
