@@ -12,6 +12,15 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case afterDelay
     }
 
+    public enum PanelVisibility: String, Codable, CaseIterable, Sendable {
+        /// Show only when the opened project uses this tool.
+        case auto
+        /// Always show the tool button and panel.
+        case show
+        /// Always hide the tool button and panel.
+        case hide
+    }
+
     public enum LineSpacing: String, Codable, CaseIterable, Sendable {
         case compact, normal, relaxed
 
@@ -74,6 +83,18 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     /// LSP language ids whose language server is not started.
     public var disabledLanguageServers: [String] = []
 
+    // View — tool panel visibility
+    public var nugetPanel: PanelVisibility = .auto
+    public var gitPanels: PanelVisibility = .auto
+    public var showDebugPanelButton = true
+    public var showTestsPanelButton = true
+    public var showProblemsPanelButton = true
+    public var showTerminalPanelButton = true
+    public var showRunPanelButton = true
+    public var showStructurePanelButton = true
+    public var showMonitoringPanelButton = true
+    public var showNotificationsPanelButton = true
+
     public init(fontSize: Int = 13, tabWidth: Int = 4, rightMargin: Int? = 120,
                 showIndentGuides: Bool = true, autoSave: AutoSave = .off) {
         self.fontSize = fontSize
@@ -104,6 +125,22 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         // C and C++ share clangd.
         let id = languageID == "c" ? "cpp" : languageID
         return !disabledLanguageServers.contains(id)
+    }
+
+    public func isNuGetVisible(in ecosystem: ProjectEcosystem) -> Bool {
+        switch nugetPanel {
+        case .auto: ecosystem.usesNuGet
+        case .show: true
+        case .hide: false
+        }
+    }
+
+    public func isGitVisible(in ecosystem: ProjectEcosystem) -> Bool {
+        switch gitPanels {
+        case .auto: ecosystem.usesGit
+        case .show: true
+        case .hide: false
+        }
     }
 
     // Missing keys fall back to defaults, so new settings never invalidate an old store.
@@ -138,6 +175,16 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         clearRunConsole = value(.clearRunConsole, d.clearRunConsole)
         showDebugPanelOnStart = value(.showDebugPanelOnStart, d.showDebugPanelOnStart)
         disabledLanguageServers = value(.disabledLanguageServers, d.disabledLanguageServers)
+        nugetPanel = value(.nugetPanel, d.nugetPanel)
+        gitPanels = value(.gitPanels, d.gitPanels)
+        showDebugPanelButton = value(.showDebugPanelButton, d.showDebugPanelButton)
+        showTestsPanelButton = value(.showTestsPanelButton, d.showTestsPanelButton)
+        showProblemsPanelButton = value(.showProblemsPanelButton, d.showProblemsPanelButton)
+        showTerminalPanelButton = value(.showTerminalPanelButton, d.showTerminalPanelButton)
+        showRunPanelButton = value(.showRunPanelButton, d.showRunPanelButton)
+        showStructurePanelButton = value(.showStructurePanelButton, d.showStructurePanelButton)
+        showMonitoringPanelButton = value(.showMonitoringPanelButton, d.showMonitoringPanelButton)
+        showNotificationsPanelButton = value(.showNotificationsPanelButton, d.showNotificationsPanelButton)
         normalize()
     }
 
@@ -148,6 +195,10 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, excludedFolders
         case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart
         case disabledLanguageServers
+        case nugetPanel, gitPanels
+        case showDebugPanelButton, showTestsPanelButton, showProblemsPanelButton
+        case showTerminalPanelButton, showRunPanelButton
+        case showStructurePanelButton, showMonitoringPanelButton, showNotificationsPanelButton
     }
 
     // A hidden right margin is stored as an explicit null: a missing key means "default".
@@ -176,6 +227,16 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(clearRunConsole, forKey: .clearRunConsole)
         try c.encode(showDebugPanelOnStart, forKey: .showDebugPanelOnStart)
         try c.encode(disabledLanguageServers, forKey: .disabledLanguageServers)
+        try c.encode(nugetPanel, forKey: .nugetPanel)
+        try c.encode(gitPanels, forKey: .gitPanels)
+        try c.encode(showDebugPanelButton, forKey: .showDebugPanelButton)
+        try c.encode(showTestsPanelButton, forKey: .showTestsPanelButton)
+        try c.encode(showProblemsPanelButton, forKey: .showProblemsPanelButton)
+        try c.encode(showTerminalPanelButton, forKey: .showTerminalPanelButton)
+        try c.encode(showRunPanelButton, forKey: .showRunPanelButton)
+        try c.encode(showStructurePanelButton, forKey: .showStructurePanelButton)
+        try c.encode(showMonitoringPanelButton, forKey: .showMonitoringPanelButton)
+        try c.encode(showNotificationsPanelButton, forKey: .showNotificationsPanelButton)
     }
 
     public static func load(from data: Data?) -> EditorSettings {

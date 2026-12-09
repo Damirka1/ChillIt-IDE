@@ -433,6 +433,24 @@ final class SettingsOverlay: Widget {
                 onAppearance($0 == 0 ? .light : .dark)
             })
 
+        // View
+        page("View")
+        section("Context-aware panels")
+        let visibilityOptions: [(String, EditorSettings.PanelVisibility)] = [
+            ("Auto", .auto), ("Show", .show), ("Hide", .hide)
+        ]
+        choice("NuGet", "Auto shows NuGet only in C# / F# (.NET) projects", visibilityOptions, \.nugetPanel)
+        choice("Git (Commit & Log)", "Auto shows Git panels only inside Git repositories", visibilityOptions, \.gitPanels)
+        section("Tool window buttons")
+        toggle("Run", "Show Run output button in the left stripe", \.showRunPanelButton)
+        toggle("Debug", "Show Debugger button in the left stripe", \.showDebugPanelButton)
+        toggle("Tests", "Show Test Runner button in the left stripe", \.showTestsPanelButton)
+        toggle("Terminal", "Show Terminal button in the left stripe", \.showTerminalPanelButton)
+        toggle("Problems", "Show Problems button in the left stripe", \.showProblemsPanelButton)
+        toggle("Notifications", "Show Notifications button in the right stripe", \.showNotificationsPanelButton)
+        toggle("Structure", "Show File Structure button in the right stripe", \.showStructurePanelButton)
+        toggle("Monitoring", "Show Monitoring button in the right stripe", \.showMonitoringPanelButton)
+
         // Editor
         page("Editor")
         section("Font")

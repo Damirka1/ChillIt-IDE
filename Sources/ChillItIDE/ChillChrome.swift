@@ -284,6 +284,15 @@ final class BranchWidget: Widget {
 /// Tool window stripe icon button (30×30 hit/pill area inside the 40 px side stripe, 20 px icon).
 final class ToolStripeButton: Widget {
     var isActive: Bool = false { didSet { if isActive != oldValue { setNeedsLayout() } } }
+    var isHidden: Bool = false {
+        didSet {
+            guard isHidden != oldValue else { return }
+            isHitTestVisible = !isHidden
+            opacity = isHidden ? 0 : 1
+            if isHidden { hovered = false; pressed = false }
+            parent?.setNeedsLayout()
+        }
+    }
     var onPress: () -> Void
 
     private let background = RectangleWidget()

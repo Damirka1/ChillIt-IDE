@@ -27,6 +27,8 @@ final class WorkspaceWindow {
     private let menuButton: HamburgerMenuButton
     private let projectWidget: ProjectWidget
     private let branchWidget: BranchWidget
+    private let leftStripe: ToolStripe
+    private let rightStripe: ToolStripe
     private let projectStripeButton: ToolStripeButton
     private let runStripeButton: ToolStripeButton
     private let debugStripeButton: ToolStripeButton
@@ -166,6 +168,7 @@ final class WorkspaceWindow {
     private let commitStripeButton: ToolStripeButton
     private let commitPane: CommitPane
     private var sidebarHost: SidebarHost!
+    private var projectEcosystem: ProjectEcosystem = []
     private var gitSnapshot: GitSnapshot?
     /// Status per lowercased display path, for files and the folders that contain them.
     private var gitStatusByPath: [String: GitFileStatus.Kind] = [:]
@@ -297,12 +300,12 @@ final class WorkspaceWindow {
         verticalSplit.dividerLineThickness = 0
         verticalSplit.dividerColor = .zero
 
-        let leftStripe = ToolStripe(
+        self.leftStripe = ToolStripe(
             top: [projectStripeButton, commitStripeButton],
             bottom: [runStripeButton, debugStripeButton, testsStripeButton, packagesStripeButton, gitLogStripeButton,
                      terminalStripeButton, problemsStripeButton]
         )
-        let rightStripe = ToolStripe(
+        self.rightStripe = ToolStripe(
             top: [notificationsStripeButton, structureStripeButton, monitoringStripeButton]
         )
         let body = WorkspaceBody(leftStripe: leftStripe, rightStripe: rightStripe, content: verticalSplit)
@@ -649,6 +652,7 @@ final class WorkspaceWindow {
             self?.reveal(url, line: line, column: column, length: 0)
         }
         welcome.setRecent(recentWorkspaces)
+        updateToolPanelVisibility()
         display(nil)
         if UserDefaults.standard.bool(forKey: "workspace.demoNotification") {
             notifications.post(
@@ -1198,6 +1202,8 @@ final class WorkspaceWindow {
             root.requestAnimationTick()
         }
         folder = url
+        projectEcosystem = ProjectEcosystem.detect(in: url)
+        updateToolPanelVisibility()
         if workspaceChanged {
             gitLogPane.setWorkspaceAvailable(true)
             if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
@@ -1545,7 +1551,51 @@ final class WorkspaceWindow {
         if old.showInlineProblems != new.showInlineProblems { for id in documents.keys { applyMarkers(to: id) } }
         if old.disabledLanguageServers != new.disabledLanguageServers { reattachLanguageServers() }
         if old.excludedFolders != new.excludedFolders, let folder { reindex(folder) }
+        updateToolPanelVisibility()
         if let id = displayedID, let document = documents[id] { showStatus(for: document.saved) }
+    }
+
+    private func updateToolPanelVisibility() {
+        let showNuGet = settings.isNuGetVisible(in: projectEcosystem)
+        let showGit = settings.isGitVisible(in: projectEcosystem)
+
+        packagesStripeButton.isHidden = !showNuGet
+        commitStripeButton.isHidden = !showGit
+        gitLogStripeButton.isHidden = !showGit
+        runStripeButton.isHidden = !settings.showRunPanelButton
+        debugStripeButton.isHidden = !settings.showDebugPanelButton
+        testsStripeButton.isHidden = !settings.showTestsPanelButton
+        terminalStripeButton.isHidden = !settings.showTerminalPanelButton
+        problemsStripeButton.isHidden = !settings.showProblemsPanelButton
+        notificationsStripeButton.isHidden = !settings.showNotificationsPanelButton
+        structureStripeButton.isHidden = !settings.showStructurePanelButton
+        monitoringStripeButton.isHidden = !settings.showMonitoringPanelButton
+
+        if sidebarVisible && sidebarHost.tool == .commit && !showGit {
+            showSidebarTool(.project)
+        }
+        if bottomVisible {
+            let currentHidden = switch bottomHost.tool {
+            case .packages: !showNuGet
+            case .git: !showGit
+            case .run: !settings.showRunPanelButton
+            case .debug: !settings.showDebugPanelButton
+            case .tests: !settings.showTestsPanelButton
+            case .terminal: !settings.showTerminalPanelButton
+            case .problems: !settings.showProblemsPanelButton
+            }
+            if currentHidden { setBottomPanel(visible: false) }
+        }
+        if rightVisible {
+            let currentHidden = switch rightPanel.tool {
+            case .notifications: !settings.showNotificationsPanelButton
+            case .structure: !settings.showStructurePanelButton
+            case .monitoring: !settings.showMonitoringPanelButton
+            }
+            if currentHidden { setRightPanel(visible: false) }
+        }
+        leftStripe.setNeedsLayout()
+        rightStripe.setNeedsLayout()
     }
 
     /// New processes pick the SDKs up; language servers restart with them when Settings closes.
@@ -3417,6 +3467,10 @@ private final class ToolStripe: Widget {
     override func layoutSubviews() {
         var y: CGFloat = 4
         for button in topButtons {
+            if let stripeBtn = button as? ToolStripeButton, stripeBtn.isHidden {
+                button.frame = .zero
+                continue
+            }
             let size = button.sizeThatFits(CGSize(width: 30, height: 30))
             button.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: y, width: size.width, height: size.height)
             button.layout()
@@ -3424,6 +3478,10 @@ private final class ToolStripe: Widget {
         }
         var bottomY = bounds.height - 8
         for button in bottomButtons.reversed() {
+            if let stripeBtn = button as? ToolStripeButton, stripeBtn.isHidden {
+                button.frame = .zero
+                continue
+            }
             let size = button.sizeThatFits(CGSize(width: 30, height: 30))
             bottomY -= size.height
             button.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: bottomY, width: size.width, height: size.height)

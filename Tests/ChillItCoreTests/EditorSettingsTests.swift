@@ -68,7 +68,43 @@ struct EditorSettingsCategoriesTests {
         settings.terminalShell = "/bin/bash"
         settings.disabledLanguageServers = ["kotlin"]
         settings.excludedFolders = ["dist"]
+        settings.nugetPanel = .show
+        settings.gitPanels = .hide
+        settings.showDebugPanelButton = false
+        settings.showTestsPanelButton = false
+        settings.showProblemsPanelButton = false
+        settings.showTerminalPanelButton = false
+        settings.showRunPanelButton = false
+        settings.showStructurePanelButton = false
+        settings.showMonitoringPanelButton = false
+        settings.showNotificationsPanelButton = false
         #expect(EditorSettings.load(from: settings.encoded()) == settings)
+    }
+
+    @Test
+    func viewVisibilityDefaultsAndAutoRules() {
+        let defaults = EditorSettings()
+        #expect(defaults.nugetPanel == .auto)
+        #expect(defaults.gitPanels == .auto)
+        #expect(defaults.showDebugPanelButton)
+        #expect(defaults.showTestsPanelButton)
+        #expect(defaults.showProblemsPanelButton)
+        #expect(defaults.showTerminalPanelButton)
+        #expect(defaults.showRunPanelButton)
+        #expect(defaults.showStructurePanelButton)
+        #expect(defaults.showMonitoringPanelButton)
+        #expect(defaults.showNotificationsPanelButton)
+
+        #expect(defaults.isNuGetVisible(in: [.dotnet]))
+        #expect(!defaults.isNuGetVisible(in: [.swift]))
+        #expect(defaults.isGitVisible(in: [.git]))
+        #expect(!defaults.isGitVisible(in: [.swift]))
+
+        var custom = defaults
+        custom.nugetPanel = .show
+        custom.gitPanels = .hide
+        #expect(custom.isNuGetVisible(in: [.swift]))
+        #expect(!custom.isGitVisible(in: [.git]))
     }
 
     @Test
