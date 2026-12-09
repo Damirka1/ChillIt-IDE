@@ -52,7 +52,9 @@ public final class PseudoTerminal: @unchecked Sendable {
         }
         var hpc: HPCON?
         let size = COORD(X: SHORT(clamping: columns), Y: SHORT(clamping: rows))
-        let result = CreatePseudoConsole(size, inputRead, outputWrite, 0, &hpc)
+        // CreatePseudoConsole starts conhost.exe, which inherits every inheritable handle at that
+        // moment; Foundation briefly marks a launching child's pipes inheritable, so share its gate.
+        let result = FileIOGate.withLock { CreatePseudoConsole(size, inputRead, outputWrite, 0, &hpc) }
         // The pseudo console holds its own copies of these ends.
         CloseHandle(inputRead)
         CloseHandle(outputWrite)
@@ -91,7 +93,7 @@ public final class PseudoTerminal: @unchecked Sendable {
         let directoryPath = directory.map { $0.withUnsafeFileSystemRepresentation { String(cString: $0!) } }
         // Pass the whole STARTUPINFOEXW: a pointer to the StartupInfo field alone may
         // point at a temporary copy, and Windows would not see lpAttributeList after it.
-        let created: Bool = withUnsafeMutablePointer(to: &startup) { extended in
+        let created: Bool = FileIOGate.withLock { withUnsafeMutablePointer(to: &startup) { extended in
           extended.withMemoryRebound(to: STARTUPINFOW.self, capacity: 1) { startupPointer in
             let call = { (cwd: UnsafePointer<WCHAR>?) -> Bool in
                 // bInheritHandles = false: the shell sees only its console, never our open files.
@@ -104,7 +106,7 @@ public final class PseudoTerminal: @unchecked Sendable {
             }
             return call(nil)
           }
-        }
+        } }
         guard created else {
             let code = GetLastError()
             ClosePseudoConsole(hpc)

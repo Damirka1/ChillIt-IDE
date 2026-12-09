@@ -60,27 +60,26 @@ public enum ProcessRunner {
         process.executableURL = executable
         process.arguments = arguments
         if let directory { process.currentDirectoryURL = directory }
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
-        let inPipe = input.map { _ in Pipe() }
-        process.standardInput = inPipe ?? FileHandle.nullDevice
-        try FileIOGate.withLock { try process.run() }
+        let pipes = try FileIOGate.launch(process, input: input != nil, captureError: true)
+        let outPipe = pipes.output
+        let errPipe = pipes.error!
+        let inPipe = pipes.input
         if let input, let inPipe {
             inPipe.fileHandleForWriting.write(input)
             try? inPipe.fileHandleForWriting.close()
         }
         // Read both pipes concurrently so a full stderr buffer cannot block stdout.
+        // A dedicated thread, not a dispatch queue: on Windows the global queues also run
+        // the Swift concurrency pool, and callers blocked there could starve this read.
         let errorData = LockedData()
-        let group = DispatchGroup()
-        group.enter()
-        DispatchQueue.global().async {
+        let errorDone = DispatchSemaphore(value: 0)
+        let errorReader = Thread {
             errorData.set(errPipe.fileHandleForReading.readDataToEndOfFile())
-            group.leave()
+            errorDone.signal()
         }
+        errorReader.start()
         let out = outPipe.fileHandleForReading.readDataToEndOfFile()
-        group.wait()
+        errorDone.wait()
         process.waitUntilExit()
         return Output(status: process.terminationStatus, stdout: out, stderr: errorData.value)
     }

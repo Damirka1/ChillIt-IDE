@@ -177,8 +177,9 @@ public final class LanguageServerClient: @unchecked Sendable {
     public var onExit: (@Sendable (String) -> Void)?
 
     private let process = Process()
-    private let input = Pipe()
-    private let output = Pipe()
+    /// Created with the process inside FileIOGate.
+    private var input: Pipe!
+    private var output: Pipe!
     private let state = Mutex(State())
     private let writeLock = NSLock()
 
@@ -205,15 +206,15 @@ public final class LanguageServerClient: @unchecked Sendable {
         process.executableURL = executable
         process.arguments = Array(command.dropFirst())
         process.currentDirectoryURL = root
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+
         process.terminationHandler = { [weak self] proc in
             guard let self else { return }
             let wasStopped = self.state.withLock { $0.stopped }
             if !wasStopped { self.onExit?("\(self.name) stopped (exit code \(proc.terminationStatus)).") }
         }
-        try FileIOGate.withLock { try process.run() }
+        let pipes = try FileIOGate.launch(process, input: true, captureError: false)
+        input = pipes.input
+        output = pipes.output
         let reader = Thread { [weak self] in self?.readLoop() }
         reader.name = "ChillIt LSP reader (\(name))"
         reader.start()

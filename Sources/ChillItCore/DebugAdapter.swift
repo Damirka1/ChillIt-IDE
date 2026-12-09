@@ -88,8 +88,9 @@ public final class DebugSession: @unchecked Sendable {
 
     private let launch: DebugLaunch
     private let process = Process()
-    private let input = Pipe()
-    private let output = Pipe()
+    /// Created with the process inside FileIOGate.
+    private var input: Pipe!
+    private var output: Pipe!
     private let writeLock = NSLock()
     private let state = Mutex(State())
 
@@ -114,10 +115,10 @@ public final class DebugSession: @unchecked Sendable {
         process.executableURL = tool
         process.arguments = Array(command.dropFirst())
         process.currentDirectoryURL = launch.directory
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        try FileIOGate.withLock { try process.run() }
+
+        let pipes = try FileIOGate.launch(process, input: true, captureError: false)
+        input = pipes.input
+        output = pipes.output
         let reader = Thread { [weak self] in self?.readLoop() }
         reader.name = "ChillIt DAP reader"
         reader.start()
