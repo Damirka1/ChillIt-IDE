@@ -34,6 +34,11 @@ public struct WorkspaceDocument: Sendable {
         self.text = decoded.replacingOccurrences(of: "\r\n", with: "\n")
     }
 
+    /// "UTF-8" or "UTF-8 with BOM", for the status bar.
+    public var encodingName: String { hasByteOrderMark ? "UTF-8 with BOM" : "UTF-8" }
+    /// "LF" or "CRLF".
+    public var lineEndingName: String { lineEnding == "\r\n" ? "CRLF" : "LF" }
+
     public func save(_ editedText: String) throws -> WorkspaceDocument {
         guard try Data(contentsOf: url) == original else {
             throw WorkspaceFileError.changedOnDisk

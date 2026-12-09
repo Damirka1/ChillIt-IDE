@@ -1,0 +1,70 @@
+import Foundation
+
+public enum WorkspacePaths {
+    /// A file path as people write it on this platform: `D:/Swift/App` on
+    /// Windows, where `URL.path` yields `/D:/Swift/App`.
+    public static func display(_ url: URL) -> String {
+        display(path: url.path(percentEncoded: false))
+    }
+
+    static func display(path: String) -> String {
+        var path = path
+        let chars = Array(path)
+        if chars.count >= 3, chars[0] == "/", chars[1].isLetter, chars[2] == ":" {
+            path.removeFirst()
+        }
+        if path.count > 3, path.hasSuffix("/") { path.removeLast() }
+        return path
+    }
+
+    /// `url`'s path relative to `folder`, or nil when it lies outside it.
+    public static func relative(_ url: URL, to folder: URL) -> String? {
+        let base = display(folder)
+        let full = display(url)
+        guard full.count > base.count, full.lowercased().hasPrefix(base.lowercased()) else { return nil }
+        let rest = full.dropFirst(base.count)
+        guard rest.first == "/" else { return nil }
+        return String(rest.dropFirst())
+    }
+}
+
+public enum WorkspaceGit {
+    /// The checked-out branch of the repository containing `url`, read from
+    /// `.git/HEAD`; a short commit hash when HEAD is detached; nil outside a repository.
+    public static func branch(containing url: URL) -> String? {
+        var folder = url.standardizedFileURL
+        let fm = FileManager.default
+        while true {
+            let dotGit = folder.appendingPathComponent(".git")
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: dotGit.path, isDirectory: &isDirectory) {
+                let gitDir: URL
+                if isDirectory.boolValue {
+                    gitDir = dotGit
+                } else if let link = try? String(contentsOf: dotGit, encoding: .utf8),
+                          let target = link.split(separator: "\n").first?
+                              .trimmingCharacters(in: .whitespaces),
+                          target.hasPrefix("gitdir:") {
+                    // Worktrees and submodules point at their git dir from a `.git` file.
+                    let path = target.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+                    gitDir = URL(fileURLWithPath: path, relativeTo: folder).standardizedFileURL
+                } else {
+                    return nil
+                }
+                guard let head = try? String(contentsOf: gitDir.appendingPathComponent("HEAD"), encoding: .utf8)
+                else { return nil }
+                return parseHead(head)
+            }
+            let parent = folder.deletingLastPathComponent()
+            if parent.path == folder.path { return nil }
+            folder = parent
+        }
+    }
+
+    public static func parseHead(_ head: String) -> String? {
+        let line = head.trimmingCharacters(in: .whitespacesAndNewlines)
+        if line.hasPrefix("ref: refs/heads/") { return String(line.dropFirst("ref: refs/heads/".count)) }
+        if line.hasPrefix("ref: ") { return String(line.dropFirst("ref: ".count)) }
+        return line.count >= 7 ? String(line.prefix(7)) : nil
+    }
+}
