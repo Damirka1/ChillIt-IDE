@@ -1,0 +1,309 @@
+import Foundation
+import Synchronization
+
+/// A line breakpoint, optionally conditional.
+public struct SourceBreakpoint: Sendable, Equatable, Hashable {
+    /// Zero-based line.
+    public var line: Int
+    public var condition: String?
+
+    public init(line: Int, condition: String? = nil) {
+        self.line = line
+        self.condition = condition?.isEmpty == true ? nil : condition
+    }
+}
+
+public struct DebugStackFrame: Sendable, Equatable {
+    public let id: Int
+    public let name: String
+    public let url: URL?
+    /// Zero-based line.
+    public let line: Int
+}
+
+public struct DebugVariable: Sendable, Equatable {
+    public let name: String
+    public let value: String
+    public let type: String?
+    /// Non-zero when the variable has children to fetch.
+    public let reference: Int
+}
+
+/// What a debug adapter reports while a session runs.
+public enum DebugEvent: Sendable {
+    case initialized
+    case stopped(threadID: Int, reason: String, description: String?)
+    case continued
+    case output(category: String, text: String)
+    case terminated
+    case exited(code: Int)
+    case breakpointsVerified([Int])
+    case failed(String)
+}
+
+/// How to start a program under a debug adapter.
+public struct DebugLaunch: Sendable {
+    public enum Adapter: Sendable { case debugpy, lldb }
+    public let adapter: Adapter
+    public let program: URL
+    public let arguments: [String]
+    public let directory: URL
+
+    public init(adapter: Adapter, program: URL, arguments: [String] = [], directory: URL) {
+        self.adapter = adapter
+        self.program = program
+        self.arguments = arguments
+        self.directory = directory
+    }
+
+    /// Adapter command line, or nil when the adapter is not installed.
+    public var adapterCommand: [String]? {
+        switch adapter {
+        case .debugpy:
+            let python = ProcessRunner.locate("python") != nil ? "python" : (ProcessRunner.locate("py") != nil ? "py" : nil)
+            return python.map { [$0, "-m", "debugpy.adapter"] }
+        case .lldb:
+            return ProcessRunner.locate("lldb-dap") != nil ? ["lldb-dap"] : nil
+        }
+    }
+
+    var launchArguments: JSONValue {
+        let program = JSONValue.string(WorkspacePaths.display(self.program))
+        let cwd = JSONValue.string(WorkspacePaths.display(directory))
+        let args = JSONValue.array(arguments.map { .string($0) })
+        switch adapter {
+        case .debugpy:
+            return ["type": "python", "request": "launch", "program": program, "cwd": cwd, "args": args,
+                    "console": "internalConsole", "justMyCode": true, "redirectOutput": true]
+        case .lldb:
+            return ["program": program, "cwd": cwd, "args": args, "stopOnEntry": false]
+        }
+    }
+}
+
+/// A Debug Adapter Protocol session over stdio. Events and replies arrive on
+/// a background thread.
+public final class DebugSession: @unchecked Sendable {
+    public var onEvent: (@Sendable (DebugEvent) -> Void)?
+
+    private let launch: DebugLaunch
+    private let process = Process()
+    private let input = Pipe()
+    private let output = Pipe()
+    private let writeLock = NSLock()
+    private let state = Mutex(State())
+
+    private struct State {
+        var seq = 1
+        var pending: [Int: @Sendable (Bool, JSONValue?) -> Void] = [:]
+        var decoder = LSPFrameDecoder()
+        var breakpoints: [String: (url: URL, items: [SourceBreakpoint])] = [:]
+        var ended = false
+    }
+
+    public init(launch: DebugLaunch) {
+        self.launch = launch
+    }
+
+    /// Starts the adapter and the program; breakpoints set before this are sent
+    /// when the adapter reports `initialized`.
+    public func start() throws {
+        guard let command = launch.adapterCommand, let tool = ProcessRunner.locate(command[0]) else {
+            throw ProcessRunner.Failure.toolNotFound(launch.adapter == .debugpy ? "Python with debugpy" : "lldb-dap")
+        }
+        process.executableURL = tool
+        process.arguments = Array(command.dropFirst())
+        process.currentDirectoryURL = launch.directory
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try FileIOGate.withLock { try process.run() }
+        let reader = Thread { [weak self] in self?.readLoop() }
+        reader.name = "ChillIt DAP reader"
+        reader.start()
+
+        request("initialize", [
+            "clientID": "chillit", "clientName": "ChillIt IDE", "adapterID": launch.adapter == .debugpy ? "debugpy" : "lldb-dap",
+            "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path",
+            "supportsVariableType": true, "supportsRunInTerminalRequest": false
+        ]) { [weak self] ok, _ in
+            guard let self else { return }
+            if !ok { self.onEvent?(.failed("The debug adapter did not initialize.")); return }
+            self.request("launch", self.launch.launchArguments) { [weak self] ok, body in
+                if !ok { self?.onEvent?(.failed(body?["message"]?.stringValue ?? "Launch failed.")) }
+            }
+        }
+    }
+
+    /// Replaces the breakpoints of one file (sent at once when the session is running).
+    public func setBreakpoints(_ url: URL, _ breakpoints: [SourceBreakpoint], send: Bool = true) {
+        let key = WorkspacePaths.display(url).lowercased()
+        state.withLock { $0.breakpoints[key] = (url, breakpoints) }
+        if send { sendBreakpoints(url, breakpoints) }
+    }
+
+    private func sendBreakpoints(_ url: URL, _ breakpoints: [SourceBreakpoint]) {
+        let items: [JSONValue] = breakpoints.map { breakpoint in
+            var item: [String: JSONValue] = ["line": .number(Double(breakpoint.line + 1))]
+            if let condition = breakpoint.condition { item["condition"] = .string(condition) }
+            return .object(item)
+        }
+        request("setBreakpoints", [
+            "source": ["path": .string(WorkspacePaths.display(url)), "name": .string(url.lastPathComponent)],
+            "breakpoints": .array(items),
+            "lines": .array(breakpoints.map { .number(Double($0.line + 1)) })
+        ]) { [weak self] ok, body in
+            guard ok else { return }
+            let verified = body?["breakpoints"]?.arrayValue?.compactMap { item -> Int? in
+                item["verified"]?.boolValue == true ? item["line"]?.intValue.map { $0 - 1 } : nil
+            } ?? []
+            self?.onEvent?(.breakpointsVerified(verified))
+        }
+    }
+
+    // MARK: Inspection
+
+    public func stackTrace(thread: Int, completion: @escaping @Sendable ([DebugStackFrame]) -> Void) {
+        request("stackTrace", ["threadId": .number(Double(thread)), "startFrame": 0, "levels": 50]) { _, body in
+            let frames = body?["stackFrames"]?.arrayValue?.compactMap { frame -> DebugStackFrame? in
+                guard let id = frame["id"]?.intValue, let name = frame["name"]?.stringValue else { return nil }
+                let path = frame["source"]?["path"]?.stringValue
+                return DebugStackFrame(id: id, name: name, url: path.map { URL(fileURLWithPath: $0) },
+                                       line: max(0, (frame["line"]?.intValue ?? 1) - 1))
+            } ?? []
+            completion(frames)
+        }
+    }
+
+    /// Variables of a frame's first non-empty scopes (locals first).
+    public func variables(frame: Int, completion: @escaping @Sendable ([DebugVariable]) -> Void) {
+        request("scopes", ["frameId": .number(Double(frame))]) { [weak self] _, body in
+            let scopes = body?["scopes"]?.arrayValue ?? []
+            guard let first = scopes.first(where: { $0["expensive"]?.boolValue != true }) ?? scopes.first,
+                  let reference = first["variablesReference"]?.intValue else { return completion([]) }
+            self?.children(of: reference, completion: completion)
+        }
+    }
+
+    public func children(of reference: Int, completion: @escaping @Sendable ([DebugVariable]) -> Void) {
+        request("variables", ["variablesReference": .number(Double(reference))]) { _, body in
+            let items = body?["variables"]?.arrayValue?.compactMap { item -> DebugVariable? in
+                guard let name = item["name"]?.stringValue else { return nil }
+                return DebugVariable(name: name, value: item["value"]?.stringValue ?? "", type: item["type"]?.stringValue,
+                                     reference: item["variablesReference"]?.intValue ?? 0)
+            } ?? []
+            completion(items)
+        }
+    }
+
+    public func evaluate(_ expression: String, frame: Int?, completion: @escaping @Sendable (String) -> Void) {
+        var arguments: [String: JSONValue] = ["expression": .string(expression), "context": "repl"]
+        if let frame { arguments["frameId"] = .number(Double(frame)) }
+        request("evaluate", .object(arguments)) { ok, body in
+            completion(ok ? (body?["result"]?.stringValue ?? "") : (body?["message"]?.stringValue ?? "error"))
+        }
+    }
+
+    // MARK: Execution
+
+    public func resume(thread: Int) { request("continue", ["threadId": .number(Double(thread))]) }
+    public func stepOver(thread: Int) { request("next", ["threadId": .number(Double(thread))]) }
+    public func stepInto(thread: Int) { request("stepIn", ["threadId": .number(Double(thread))]) }
+    public func stepOut(thread: Int) { request("stepOut", ["threadId": .number(Double(thread))]) }
+    public func pause(thread: Int) { request("pause", ["threadId": .number(Double(thread))]) }
+
+    public func stop() {
+        let alreadyEnded = state.withLock { state -> Bool in
+            defer { state.ended = true }
+            return state.ended
+        }
+        guard !alreadyEnded else { return }
+        request("disconnect", ["terminateDebuggee": true]) { [process] _, _ in
+            if process.isRunning { process.terminate() }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [process] in
+            if process.isRunning { process.terminate() }
+        }
+    }
+
+    // MARK: Transport
+
+    private func request(_ command: String, _ arguments: JSONValue? = nil,
+                         reply: (@Sendable (Bool, JSONValue?) -> Void)? = nil) {
+        let seq = state.withLock { state -> Int in
+            defer { state.seq += 1 }
+            if let reply { state.pending[state.seq] = reply }
+            return state.seq
+        }
+        var message: [String: JSONValue] = ["seq": .number(Double(seq)), "type": "request", "command": .string(command)]
+        if let arguments { message["arguments"] = arguments }
+        write(JSONValue.object(message).encoded())
+    }
+
+    private func write(_ body: Data) {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        try? input.fileHandleForWriting.write(contentsOf: LSPFraming.frame(body))
+    }
+
+    private func readLoop() {
+        let reader = output.fileHandleForReading
+        while true {
+            let chunk = reader.availableData
+            if chunk.isEmpty { break }
+            let bodies = state.withLock { $0.decoder.append(chunk) }
+            for body in bodies {
+                if let message = JSONValue.decode(body) { handle(message) }
+            }
+        }
+        let wasEnded = state.withLock { $0.ended }
+        if !wasEnded { onEvent?(.terminated) }
+    }
+
+    private func handle(_ message: JSONValue) {
+        switch message["type"]?.stringValue {
+        case "response":
+            guard let seq = message["request_seq"]?.intValue else { return }
+            let reply = state.withLock { $0.pending.removeValue(forKey: seq) }
+            reply?(message["success"]?.boolValue == true, message["body"] ?? (message["message"].map { ["message": $0] }))
+        case "event":
+            let body = message["body"]
+            switch message["event"]?.stringValue {
+            case "initialized":
+                // Send every known breakpoint, then let the program run.
+                let all = state.withLock { Array($0.breakpoints.values) }
+                for entry in all { sendBreakpoints(entry.url, entry.items) }
+                request("configurationDone")
+                onEvent?(.initialized)
+            case "stopped":
+                onEvent?(.stopped(threadID: body?["threadId"]?.intValue ?? 1,
+                                  reason: body?["reason"]?.stringValue ?? "pause",
+                                  description: body?["description"]?.stringValue ?? body?["text"]?.stringValue))
+            case "continued":
+                onEvent?(.continued)
+            case "output":
+                let category = body?["category"]?.stringValue ?? "console"
+                if category != "telemetry", let text = body?["output"]?.stringValue {
+                    onEvent?(.output(category: category, text: text))
+                }
+            case "exited":
+                onEvent?(.exited(code: body?["exitCode"]?.intValue ?? 0))
+            case "terminated":
+                state.withLock { $0.ended = true }
+                onEvent?(.terminated)
+                if process.isRunning { request("disconnect", ["terminateDebuggee": true]) }
+            default:
+                break
+            }
+        case "request":
+            // Reverse requests (runInTerminal…) are not supported; answer so the adapter does not wait.
+            if let seq = message["seq"]?.intValue {
+                write(JSONValue.object(["seq": 0, "type": "response", "request_seq": .number(Double(seq)),
+                                        "success": false, "command": message["command"] ?? "",
+                                        "message": "not supported"]).encoded())
+            }
+        default:
+            break
+        }
+    }
+}
