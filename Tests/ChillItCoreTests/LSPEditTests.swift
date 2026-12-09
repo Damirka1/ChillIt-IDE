@@ -117,3 +117,45 @@ struct LSPSymbolAndActionTests {
         #expect(actions[3].disabledReason == "Nothing to inline")
     }
 }
+
+struct LSPSignatureAndWorkspaceSymbolTests {
+    private func json(_ text: String) throws -> JSONValue {
+        try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+    }
+
+    @Test
+    func signatureWithStringParameterLabels() throws {
+        let help = LSPSignatureHelp.parse(try json("""
+        {"signatures":[{"label":"area(width: int, height: int) -> int","documentation":"Area.",
+          "parameters":[{"label":"width: int"},{"label":"height: int"}]}],"activeSignature":0,"activeParameter":1}
+        """))
+        #expect(help?.activeParameter == 17..<28)
+        #expect(help?.documentation == "Area.")
+    }
+
+    @Test
+    func signatureWithUTF16OffsetsAndPerSignatureParameter() throws {
+        let help = LSPSignatureHelp.parse(try json("""
+        {"signatures":[{"label":"f(é: Int, 😀: Int)","activeParameter":1,
+          "parameters":[{"label":[2,8]},{"label":[10,17]}]}],"activeParameter":0}
+        """))
+        // "😀" is two UTF-16 units but one Character.
+        #expect(help?.activeParameter == 10..<16)
+        #expect(LSPSignatureHelp.parse(try json(#"{"signatures":[]}"#)) == nil)
+        #expect(LSPSignatureHelp.parse(nil) == nil)
+    }
+
+    @Test
+    func workspaceSymbolsWithAndWithoutRanges() throws {
+        let symbols = try json("""
+        [{"name":"Circle","kind":5,"containerName":"shapes",
+          "location":{"uri":"file:///p/shapes.py","range":{"start":{"line":3,"character":6},"end":{"line":3,"character":12}}}},
+         {"name":"helper","kind":12,"location":{"uri":"file:///p/util.py"}}]
+        """).arrayValue!.compactMap(LSPWorkspaceSymbol.parse)
+        #expect(symbols.count == 2)
+        #expect(symbols[0].symbol.line == 3 && symbols[0].symbol.character == 6)
+        #expect(symbols[0].symbol.detail == "shapes")
+        #expect(symbols[0].url.path == "/p/shapes.py")
+        #expect(symbols[1].symbol.line == 0)
+    }
+}

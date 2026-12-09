@@ -16,6 +16,9 @@ final class LanguageServices {
         case formatting(request: Int, [LSPTextEdit]?)
         case rename(request: Int, Result<LSPWorkspaceEdit, LSPRequestError>)
         case hover(request: Int, String?)
+        case signatureHelp(request: Int, LSPSignatureHelp?)
+        /// One server's answer; several may arrive for one request.
+        case workspaceSymbols(request: Int, [LSPWorkspaceSymbol])
         case symbols(request: Int, [LSPSymbol])
         case codeActions(request: Int, [LSPCodeAction])
         case resolvedAction(request: Int, LSPCodeAction)
@@ -38,6 +41,8 @@ final class LanguageServices {
         case formatting(Int, [LSPTextEdit]?)
         case rename(Int, Result<LSPWorkspaceEdit, LSPRequestError>)
         case hover(Int, String?)
+        case signatureHelp(Int, LSPSignatureHelp?)
+        case workspaceSymbols(Int, [LSPWorkspaceSymbol])
         case symbols(Int, [LSPSymbol])
         case codeActions(Int, [LSPCodeAction])
         case resolvedAction(Int, LSPCodeAction)
@@ -182,6 +187,34 @@ final class LanguageServices {
         }
     }
 
+    func signatureHelp(id: String, line: Int, column: Int, lineText: String) -> Int? {
+        request(id) { document, request, inbox, wake in
+            document.client.signatureHelp(document.url, line: line,
+                                          character: LSPText.utf16Offset(ofColumn: column, in: lineText)) { help in
+                inbox.events.withLock { $0.append(.signatureHelp(request, help)) }
+                wake()
+            }
+        }
+    }
+
+    /// Number of running servers; workspace symbols come from each of them.
+    var runningServerCount: Int { clients.count }
+
+    /// Asks every running server; each answer arrives as its own `.workspaceSymbols` event.
+    func workspaceSymbols(_ query: String) -> Int? {
+        guard !clients.isEmpty else { return nil }
+        for id in documents.keys { flush(id) }
+        nextRequest += 1
+        let request = nextRequest
+        for client in clients.values {
+            client.workspaceSymbols(query) { [inbox, wake] symbols in
+                inbox.events.withLock { $0.append(.workspaceSymbols(request, symbols)) }
+                wake()
+            }
+        }
+        return request
+    }
+
     func symbols(id: String) -> Int? {
         request(id) { document, request, inbox, wake in
             document.client.documentSymbols(document.url) { symbols in
@@ -250,6 +283,8 @@ final class LanguageServices {
             case .formatting(let request, let edits): .formatting(request: request, edits)
             case .rename(let request, let result): .rename(request: request, result)
             case .hover(let request, let text): .hover(request: request, text)
+            case .signatureHelp(let request, let help): .signatureHelp(request: request, help)
+            case .workspaceSymbols(let request, let symbols): .workspaceSymbols(request: request, symbols)
             case .symbols(let request, let symbols): .symbols(request: request, symbols)
             case .codeActions(let request, let actions): .codeActions(request: request, actions)
             case .resolvedAction(let request, let action): .resolvedAction(request: request, action)
@@ -459,13 +494,43 @@ final class DocumentationPopup: Widget {
     private static let width: CGFloat = 520
     private static let maxHeight: CGFloat = 320
 
+    /// Above the anchor line instead of below it (used for parameter hints).
+    private let prefersAbove: Bool
+
     init(renderer: TextRenderer, anchor: CGPoint, documentation: String) {
         self.anchor = anchor
+        prefersAbove = false
         text = TextWidget(textRenderer: FontRegistry.shared.renderer(for: .mono) ?? renderer)
         super.init()
         text.wrapsContent = true
         text.fontSize = 12
         text.string = Self.clean(documentation)
+        setUp()
+    }
+
+    /// Parameter hint: the signature with the active parameter highlighted.
+    init(renderer: TextRenderer, anchor: CGPoint, signature: LSPSignatureHelp, highlight: SIMD4<Float>) {
+        self.anchor = anchor
+        prefersAbove = true
+        text = TextWidget(textRenderer: FontRegistry.shared.renderer(for: .mono) ?? renderer)
+        super.init()
+        text.wrapsContent = true
+        text.fontSize = 12
+        text.spans = Self.spans(for: signature, highlight: highlight)
+        setUp()
+    }
+
+    static func spans(for signature: LSPSignatureHelp, highlight: SIMD4<Float>) -> [TextSpan] {
+        let characters = Array(signature.label)
+        guard let range = signature.activeParameter, range.lowerBound >= 0, range.upperBound <= characters.count else {
+            return [TextSpan(signature.label)]
+        }
+        return [TextSpan(String(characters[..<range.lowerBound])),
+                TextSpan(String(characters[range]), color: highlight, underline: true),
+                TextSpan(String(characters[range.upperBound...]))]
+    }
+
+    private func setUp() {
         for widget in [border, card, text] as [Widget] { widget.isHitTestVisible = false }
         addChild(shadow)
         addChild(border)
@@ -489,13 +554,19 @@ final class DocumentationPopup: Widget {
         return lines.prefix(40).joined(separator: "\n")
     }
 
+    private var width: CGFloat {
+        prefersAbove ? min(Self.width, (text.sizeThatFits(.zero).width + 26).rounded(.up)) : Self.width
+    }
+
     private var cardFrame: CGRect {
-        let textHeight = min(Self.maxHeight, text.sizeThatFits(CGSize(width: Self.width - 24, height: 0)).height)
+        let width = self.width
+        let textHeight = min(Self.maxHeight, text.sizeThatFits(CGSize(width: width - 24, height: 0)).height)
         let height = textHeight + 20
         var origin = CGPoint(x: anchor.x, y: anchor.y + 4)
-        if origin.y + height > bounds.height - 8 { origin.y = max(8, anchor.y - height - 26) }
-        origin.x = min(max(8, origin.x), max(8, bounds.width - Self.width - 8))
-        return CGRect(x: origin.x.rounded(), y: origin.y.rounded(), width: Self.width, height: height.rounded())
+        let above = anchor.y - height - 26
+        if prefersAbove ? above >= 8 : origin.y + height > bounds.height - 8 { origin.y = max(8, above) }
+        origin.x = min(max(8, origin.x), max(8, bounds.width - width - 8))
+        return CGRect(x: origin.x.rounded(), y: origin.y.rounded(), width: width, height: height.rounded())
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }

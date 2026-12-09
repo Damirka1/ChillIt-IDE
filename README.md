@@ -22,6 +22,8 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 - Show Context Actions (`Alt+Enter`): the server's quick fixes and refactorings at the caret, such as clangd's fix-its.
 - Quick Documentation (`F1` / `Ctrl+Q`): signature and doc comment of the symbol under the caret.
 - File Structure (`Ctrl+F12`): classes, functions and fields of the file, with a filter.
+- Go to Symbol (`Ctrl+Alt+O`, the Symbols tab of Search Everywhere): classes and functions across the project from every running language server.
+- Parameter Info: the signature of the call being typed appears after `(` or `,` with the current parameter highlighted; `Ctrl+P` shows it on demand.
 
 **Run and debug**
 - Run configurations are detected automatically for Swift packages, Python scripts, .NET, CMake, Gradle, and Xcode projects.

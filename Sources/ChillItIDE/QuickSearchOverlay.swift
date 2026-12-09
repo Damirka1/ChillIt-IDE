@@ -6,12 +6,13 @@ import Foundation
 /// and Text (find in files, Ctrl+Shift+F). The owner supplies results; the
 /// overlay handles layout, selection and keyboard navigation.
 final class QuickSearchOverlay: Widget {
-    /// `usages` lists the results of Find Usages; the field filters them.
-    /// `symbols` lists the current file's structure.
+    /// `symbols` searches the language servers' workspace symbols. `usages` lists
+    /// the results of Find Usages and `structure` the current file's symbols; the
+    /// field filters them.
     enum Mode: Int {
-        case files, text, usages, symbols
-        /// Files and Text share the mode switch; the other modes are lists of results.
-        var isSearch: Bool { self == .files || self == .text }
+        case files, text, symbols, usages, structure
+        /// Files, Text and Symbols share the mode switch; the other modes are lists of results.
+        var isSearch: Bool { rawValue <= Mode.symbols.rawValue }
     }
 
     struct Item {
@@ -50,7 +51,7 @@ final class QuickSearchOverlay: Widget {
         self.mode = mode
         field = TextField(textRenderer: renderer, placeholder: "")
         statusLabel = Label(renderer, "", size: 12, role: .muted)
-        modeControl = ChoiceControl(renderer, options: ["Files", "Text"], selectedIndex: min(mode.rawValue, 1)) { _ in }
+        modeControl = ChoiceControl(renderer, options: ["Files", "Text", "Symbols"], selectedIndex: min(mode.rawValue, 2)) { _ in }
         super.init()
         opacity = 0
         requestAnimationTick()
@@ -103,8 +104,9 @@ final class QuickSearchOverlay: Widget {
         field.placeholder = switch mode {
         case .files: "Go to file by name, or type a path…"
         case .text: "Find text in project files…"
+        case .symbols: "Go to class, function or symbol…"
         case .usages: "Filter usages…"
-        case .symbols: "Go to symbol…"
+        case .structure: "Go to symbol in file…"
         }
     }
 

@@ -230,6 +230,59 @@ public struct LSPSymbol: Sendable, Equatable {
     }
 }
 
+/// A symbol found by `workspace/symbol`.
+public struct LSPWorkspaceSymbol: Sendable, Equatable {
+    public let symbol: LSPSymbol
+    public let url: URL
+
+    static func parse(_ value: JSONValue) -> LSPWorkspaceSymbol? {
+        guard let name = value["name"]?.stringValue, let uri = value["location"]?["uri"]?.stringValue,
+              let url = LSPText.url(forURI: uri) else { return nil }
+        // WorkspaceSymbol may omit the range until resolved; the file is still useful.
+        let range = LSPRange.parse(value["location"]?["range"])
+        return LSPWorkspaceSymbol(symbol: LSPSymbol(name: name, detail: value["containerName"]?.stringValue,
+                                                    kind: value["kind"]?.intValue ?? 0, line: range?.startLine ?? 0,
+                                                    character: range?.startCharacter ?? 0, depth: 0), url: url)
+    }
+}
+
+/// The signature being called and which parameter the caret is in.
+public struct LSPSignatureHelp: Sendable, Equatable {
+    public let label: String
+    /// Character range of the active parameter within `label`.
+    public let activeParameter: Range<Int>?
+    public let documentation: String?
+
+    static func parse(_ value: JSONValue?) -> LSPSignatureHelp? {
+        guard let signatures = value?["signatures"]?.arrayValue, !signatures.isEmpty else { return nil }
+        let index = min(max(0, value?["activeSignature"]?.intValue ?? 0), signatures.count - 1)
+        let signature = signatures[index]
+        guard let label = signature["label"]?.stringValue else { return nil }
+        let parameters = signature["parameters"]?.arrayValue ?? []
+        let active = signature["activeParameter"]?.intValue ?? value?["activeParameter"]?.intValue ?? 0
+        var range: Range<Int>?
+        if parameters.indices.contains(active) {
+            let parameterLabel = parameters[active]["label"]
+            if let text = parameterLabel?.stringValue, let found = label.range(of: text) {
+                range = label.distance(from: label.startIndex, to: found.lowerBound)
+                    ..< label.distance(from: label.startIndex, to: found.upperBound)
+            } else if let offsets = parameterLabel?.arrayValue, offsets.count == 2,
+                      let start = offsets[0].intValue, let end = offsets[1].intValue, start <= end {
+                // UTF-16 offsets into the label.
+                let utf16 = label.utf16
+                if let lower = utf16.index(utf16.startIndex, offsetBy: start, limitedBy: utf16.endIndex),
+                   let upper = utf16.index(utf16.startIndex, offsetBy: end, limitedBy: utf16.endIndex),
+                   let lowerIndex = lower.samePosition(in: label), let upperIndex = upper.samePosition(in: label) {
+                    range = label.distance(from: label.startIndex, to: lowerIndex)
+                        ..< label.distance(from: label.startIndex, to: upperIndex)
+                }
+            }
+        }
+        let documentation = signature["documentation"]?.stringValue ?? signature["documentation"]?["value"]?.stringValue
+        return LSPSignatureHelp(label: label, activeParameter: range, documentation: documentation)
+    }
+}
+
 /// A quick fix or refactoring offered for a range.
 public struct LSPCodeAction: Sendable, Equatable {
     public let title: String
@@ -448,6 +501,10 @@ public final class LanguageServerClient: @unchecked Sendable {
                     "completion": ["completionItem": ["snippetSupport": false]],
                     "definition": ["linkSupport": true],
                     "references": [:],
+                    "signatureHelp": ["signatureInformation": [
+                        "documentationFormat": ["plaintext"],
+                        "parameterInformation": ["labelOffsetSupport": true],
+                        "activeParameterSupport": true]],
                     "formatting": [:],
                     "rename": ["prepareSupport": false],
                     "documentSymbol": ["hierarchicalDocumentSymbolSupport": true],
@@ -608,6 +665,19 @@ public final class LanguageServerClient: @unchecked Sendable {
         sendRequestWithError("workspace/executeCommand",
                              ["command": .string(name), "arguments": command["arguments"] ?? []]) { _, error in
             completion(error.map(LSPRequestError.init(message:)))
+        }
+    }
+
+    public func signatureHelp(_ url: URL, line: Int, character: Int,
+                              completion: @escaping @Sendable (LSPSignatureHelp?) -> Void) {
+        sendRequest("textDocument/signatureHelp", position(url, line, character)) { result in
+            completion(LSPSignatureHelp.parse(result))
+        }
+    }
+
+    public func workspaceSymbols(_ query: String, completion: @escaping @Sendable ([LSPWorkspaceSymbol]) -> Void) {
+        sendRequest("workspace/symbol", ["query": .string(query)]) { result in
+            completion((result?.arrayValue ?? []).compactMap(LSPWorkspaceSymbol.parse))
         }
     }
 

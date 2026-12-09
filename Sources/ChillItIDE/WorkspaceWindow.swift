@@ -123,6 +123,12 @@ final class WorkspaceWindow {
     private var formattingRequest: (request: Int, id: String, text: String)?
     private var renameRequest: (request: Int, oldName: String, newName: String)?
     private var hoverRequest: (request: Int, anchor: CGPoint)?
+    private var signatureRequest: (request: Int, anchor: CGPoint)?
+    private var signaturePopup: DocumentationPopup?
+    private var signatureLine: Int?
+    private var workspaceSymbolRequest: Int?
+    private var workspaceSymbolQuery = ""
+    private var workspaceSymbolResults: [LSPWorkspaceSymbol] = []
     private var documentationPopup: DocumentationPopup?
     private var symbolsRequest: (request: Int, id: String)?
     private var fileSymbols: [LSPSymbol] = []
@@ -478,6 +484,14 @@ final class WorkspaceWindow {
         shortcuts.register(id: "quickDocF1", title: "Quick Documentation", shortcut: KeyChord(.f1)) {
             [weak self] in self?.showQuickDocumentation()
         }
+        shortcuts.register(id: "goToSymbol", title: "Go to Symbol",
+                           shortcut: KeyChord(.character("o"), modifiers: [.primary, .alt])) {
+            [weak self] in self?.presentSearchEverywhere(.symbols)
+        }
+        shortcuts.register(id: "parameterInfo", title: "Parameter Info",
+                           shortcut: KeyChord(.character("p"), modifiers: .primary)) {
+            [weak self] in self?.requestSignatureHelp()
+        }
         shortcuts.register(id: "fileStructure", title: "File Structure",
                            shortcut: KeyChord(.f12, modifiers: .primary)) {
             [weak self] in self?.showFileStructure()
@@ -521,6 +535,10 @@ final class WorkspaceWindow {
                 return true
             }
             if event.phase == .down, let self, self.handleTreeKey(event) {
+                return true
+            }
+            if event.phase == .down, event.key == .escape, let self, self.signaturePopup != nil {
+                self.dismissSignatureHelp()
                 return true
             }
             if event.phase == .down, event.key == .escape, !(self?.input.focusedWidget is TreeRenameField) {
@@ -889,6 +907,9 @@ final class WorkspaceWindow {
             .action(icon: .info, title: "Quick Documentation", shortcut: "F1", enabled: hasLanguageServer) {
                 [weak self] in self?.showQuickDocumentation()
             },
+            .action(icon: .search, title: "Go to Symbol…", shortcut: ShortcutLabel.text("Ctrl+Alt+O")) {
+                [weak self] in self?.presentSearchEverywhere(.symbols)
+            },
             .action(icon: .sidebar, title: "File Structure", shortcut: ShortcutLabel.text("Ctrl+F12"), enabled: hasLanguageServer) {
                 [weak self] in self?.showFileStructure()
             },
@@ -998,6 +1019,8 @@ final class WorkspaceWindow {
         case .usages:
             showUsages(filter: trimmed)
         case .symbols:
+            searchWorkspaceSymbols(trimmed)
+        case .structure:
             showSymbols(filter: trimmed)
         case .text:
             guard trimmed.count >= 2 else {
@@ -1056,6 +1079,14 @@ final class WorkspaceWindow {
             dismissSearchEverywhere()
             reveal(usage.url, line: usage.line, column: usage.column, length: usageSymbol.count)
         case .symbols:
+            guard let index, workspaceSymbolResults.indices.contains(index) else { return }
+            let found = workspaceSymbolResults[index]
+            dismissSearchEverywhere()
+            let text = lineText(of: found.url, line: found.symbol.line)
+            reveal(found.url, line: found.symbol.line,
+                   column: LSPText.column(ofUTF16Offset: found.symbol.character, in: text),
+                   length: text.isEmpty ? 0 : found.symbol.name.count)
+        case .structure:
             guard let index, shownSymbols.indices.contains(index), let id = symbolsDocumentID,
                   let document = documents[id] else { return }
             let symbol = shownSymbols[index]
@@ -1199,6 +1230,7 @@ final class WorkspaceWindow {
                 self.updateTab(id)
                 self.languageServices.change(id: id, text: text)
                 self.completionAfterEdit(in: id)
+                self.signatureHelpAfterEdit(in: id)
                 if self.settings.autoSave == .afterDelay {
                     self.pendingAutoSave[id] = Date()
                     self.root.requestAnimationTick()
@@ -1213,6 +1245,7 @@ final class WorkspaceWindow {
             }
             editor.onCursorChange = { [weak self] line, column in
                 self?.dismissDocumentation()
+                if let self, self.signaturePopup != nil, self.signatureLine != line { self.dismissSignatureHelp() }
                 self?.updatePosition(line: line, column: column)
                 self?.markSessionDirty()
             }
@@ -2343,6 +2376,12 @@ final class WorkspaceWindow {
             guard let pending = renameRequest, pending.request == request else { return }
             renameRequest = nil
             applyRename(result, oldName: pending.oldName, newName: pending.newName)
+        case .signatureHelp(let request, let help):
+            guard let pending = signatureRequest, pending.request == request else { return }
+            showSignatureHelp(help, anchor: pending.anchor)
+        case .workspaceSymbols(let request, let symbols):
+            guard request == workspaceSymbolRequest else { return }
+            addWorkspaceSymbols(symbols)
         case .hover(let request, let text):
             guard let pending = hoverRequest, pending.request == request else { return }
             hoverRequest = nil
@@ -2356,7 +2395,7 @@ final class WorkspaceWindow {
             }
             fileSymbols = symbols
             symbolsDocumentID = pending.id
-            presentSearchEverywhere(.symbols)
+            presentSearchEverywhere(.structure)
             searchOverlay?.field.text = ""
             showSymbols(filter: "")
         case .codeActions(let request, let actions):
@@ -2690,6 +2729,103 @@ final class WorkspaceWindow {
         refreshGit()
     }
 
+    // MARK: - Parameter info and workspace symbols
+
+    /// A line of a file: from its open editor, else read from disk.
+    private func lineText(of url: URL, line: Int) -> String {
+        let key = WorkspacePaths.display(url).lowercased()
+        let lines = documents.values.first { WorkspacePaths.display($0.saved.url).lowercased() == key }?.editor.lines
+            ?? (try? FileIOGate.read(url)).flatMap { String(data: $0, encoding: .utf8) }?
+                .replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") ?? []
+        return lines.indices.contains(line) ? lines[line] : ""
+    }
+
+    private func requestSignatureHelp() {
+        guard let id = displayedID, let editor = documents[id]?.editor, editor.lines.indices.contains(editor.cursorLine) else { return }
+        let line = editor.cursorLine
+        guard let request = languageServices.signatureHelp(id: id, line: line, column: editor.cursorColumn,
+                                                           lineText: editor.lines[line]) else { return }
+        // Keep the popup where it is while it updates.
+        let anchor = signaturePopup != nil ? (signatureRequest?.anchor ?? caretAnchor(editor)) : caretAnchor(editor)
+        signatureRequest = (request, anchor)
+        signatureLine = line
+        root.requestAnimationTick()
+    }
+
+    /// Opens parameter info after "(" or "," and keeps an open one up to date.
+    private func signatureHelpAfterEdit(in id: String) {
+        guard id == displayedID, let editor = documents[id]?.editor, editor.lines.indices.contains(editor.cursorLine) else { return }
+        let before = editor.lines[editor.cursorLine].prefix(editor.cursorColumn)
+        if before.last == "(" || before.last == "," || signaturePopup != nil { requestSignatureHelp() }
+    }
+
+    private func showSignatureHelp(_ help: LSPSignatureHelp?, anchor: CGPoint) {
+        signaturePopup?.removeFromParent()
+        signaturePopup = nil
+        guard let help else {
+            root.setNeedsLayout()
+            return
+        }
+        let popup = DocumentationPopup(renderer: renderer, anchor: anchor, signature: help,
+                                       highlight: ChillPalette.of(appearance).accent)
+        signaturePopup = popup
+        root.addChild(popup)
+        root.setNeedsLayout()
+    }
+
+    private func dismissSignatureHelp() {
+        signatureRequest = nil
+        signatureLine = nil
+        signaturePopup?.removeFromParent()
+        signaturePopup = nil
+        root.setNeedsLayout()
+    }
+
+    private func searchWorkspaceSymbols(_ query: String) {
+        guard let overlay = searchOverlay else { return }
+        workspaceSymbolResults = []
+        workspaceSymbolQuery = query
+        guard !query.isEmpty else {
+            workspaceSymbolRequest = nil
+            overlay.setItems([], status: "Type the name of a class, function or other symbol")
+            return
+        }
+        workspaceSymbolRequest = languageServices.workspaceSymbols(query)
+        overlay.setItems([], status: workspaceSymbolRequest == nil
+            ? "Open a source file to start its language server" : "Searching…")
+        root.requestAnimationTick()
+    }
+
+    private func addWorkspaceSymbols(_ symbols: [LSPWorkspaceSymbol]) {
+        guard let overlay = searchOverlay, overlay.mode == .symbols else { return }
+        let root = folder.map { WorkspacePaths.display($0).lowercased() }
+        // Symbols of the project first (not the SDK's), then by how well the name matches.
+        let query = workspaceSymbolQuery.lowercased()
+        func rank(_ found: LSPWorkspaceSymbol) -> (Int, Int, Int, String) {
+            let name = found.symbol.name.lowercased()
+            let inProject = root.map { WorkspacePaths.display(found.url).lowercased().hasPrefix($0) } ?? true
+            let match = name == query ? 0 : name.hasPrefix(query) ? 1 : name.contains(query) ? 2 : 3
+            return (inProject ? 0 : 1, match, name.count, name)
+        }
+        var seen = Set(workspaceSymbolResults.map { "\($0.url.path)|\($0.symbol.line)|\($0.symbol.name)" })
+        for found in symbols where seen.insert("\(found.url.path)|\(found.symbol.line)|\(found.symbol.name)").inserted {
+            workspaceSymbolResults.append(found)
+        }
+        workspaceSymbolResults.sort { rank($0) < rank($1) }
+        workspaceSymbolResults = Array(workspaceSymbolResults.prefix(200))
+        let palette = ChillPalette.of(appearance)
+        overlay.setItems(workspaceSymbolResults.map { found in
+            var spans = [TextSpan(found.symbol.name)]
+            if let container = found.symbol.detail, !container.isEmpty {
+                spans.append(TextSpan("  " + container, color: palette.textSecondary))
+            }
+            let path = folder.flatMap { WorkspacePaths.relative(found.url, to: $0) } ?? found.url.path
+            let kind = found.symbol.kind
+            return .init(title: spans, detail: "\(found.symbol.kindName) · \(path):\(found.symbol.line + 1)",
+                         badge: (nil, kind == 12 || kind == 6 || kind == 9 ? .code : .file, palette.accent))
+        }, status: workspaceSymbolResults.isEmpty ? "No matching symbols" : "\(workspaceSymbolResults.count) symbols")
+    }
+
     // MARK: - Documentation, structure and context actions
 
     private func caretAnchor(_ editor: CodeEditorWidget, column: Int? = nil) -> CGPoint {
@@ -2739,7 +2875,7 @@ final class WorkspaceWindow {
     }
 
     private func showSymbols(filter: String) {
-        guard let overlay = searchOverlay, overlay.mode == .symbols else { return }
+        guard let overlay = searchOverlay, overlay.mode == .structure else { return }
         shownSymbols = filter.isEmpty ? fileSymbols : fileSymbols.filter { $0.name.localizedCaseInsensitiveContains(filter) }
         let palette = ChillPalette.of(appearance)
         overlay.setItems(shownSymbols.map { symbol in
