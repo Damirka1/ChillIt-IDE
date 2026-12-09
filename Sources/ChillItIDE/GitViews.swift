@@ -325,6 +325,7 @@ final class CommitPane: Widget {
     private var changes: [GitFileStatus] = []
     private var excluded: Set<String> = []
     private var isRepository = false
+    private var messageFocused = false
 
     init(renderer: TextRenderer) {
         self.renderer = renderer
@@ -339,7 +340,13 @@ final class CommitPane: Widget {
         super.init()
         clipsToBounds = true
         messageField.isMultiline = true
+        messageField.showsBackground = false
         messageField.fontSize = 13
+        messageField.onFocusChange = { [weak self] focused in
+            guard let self else { return }
+            self.messageFocused = focused
+            self.setNeedsLayout()
+        }
         emptyIcon.isHitTestVisible = false
         emptyLabel.isHitTestVisible = false
         messageBorder.isHitTestVisible = false
@@ -452,15 +459,16 @@ final class CommitPane: Widget {
         divider.frame = CGRect(x: 0, y: footerTop, width: bounds.width, height: 1)
         divider.layout()
 
-        // Framed commit message card (JetBrains style)
-        let msgCard = CGRect(x: 10, y: footerTop + 12, width: max(0, bounds.width - 20), height: 82)
+        // Framed commit message editor (JetBrains New UI style: clean island surface, accent border on focus)
+        let msgCard = CGRect(x: 10, y: footerTop + 10, width: max(0, bounds.width - 20), height: 84)
+        let borderThickness: CGFloat = messageFocused ? 1.5 : 1.0
         messageBorder.frame = msgCard
-        messageBorder.cornerRadius = 7
-        messageBorder.color = palette.border
-        messageBg.frame = msgCard.insetBy(dx: 1, dy: 1)
-        messageBg.cornerRadius = 6
-        messageBg.color = palette.islandAlt
-        messageField.frame = msgCard.insetBy(dx: 4, dy: 4)
+        messageBorder.cornerRadius = 6
+        messageBorder.color = messageFocused ? palette.accent : palette.border
+        messageBg.frame = msgCard.insetBy(dx: borderThickness, dy: borderThickness)
+        messageBg.cornerRadius = 5
+        messageBg.color = palette.island
+        messageField.frame = msgCard.insetBy(dx: 2, dy: 2)
         messageField.layout()
 
         let buttonY = footerTop + 104
@@ -553,7 +561,7 @@ private final class CommitFileRow: Widget {
         statusBadge.frame = CGRect(x: bounds.width - 8 - bSize.width, y: 0, width: bSize.width, height: bounds.height)
         statusBadge.layout()
 
-        let rightLimit = bounds.width - 14 - bSize.width
+        let rightLimit = bounds.width - 20 - bSize.width
         name.spans = [TextSpan(fileName, color: statusColor)]
         let nameSize = name.layoutSize(CGSize(width: max(0, rightLimit - 54), height: bounds.height))
         name.frame = CGRect(x: 54, y: 0, width: min(nameSize.width, max(0, rightLimit - 54)), height: bounds.height)
