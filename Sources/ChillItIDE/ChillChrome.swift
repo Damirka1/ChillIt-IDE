@@ -37,7 +37,7 @@ final class Label: TextWidget {
 
     var role: Role { didSet { setNeedsLayout() } }
 
-    init(_ renderer: TextRenderer, _ text: String = "", size: Float = 12, role: Role = .primary) {
+    init(_ renderer: TextRenderer, _ text: String = "", size: Float = 13, role: Role = .primary) {
         self.role = role
         super.init(textRenderer: renderer)
         string = text
@@ -50,14 +50,12 @@ final class Label: TextWidget {
     }
 
     override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
         switch role {
-        case .primary: color = theme.textPrimary
-        case .secondary: color = theme.textSecondary
-        case .muted:
-            var muted = theme.textSecondary
-            muted.w *= 0.7
-            color = muted
-        case .accent: color = theme.accent
+        case .primary: color = palette.text
+        case .secondary: color = palette.textSecondary
+        case .muted: color = palette.textMuted
+        case .accent: color = palette.link
         }
         super.layoutSubviews()
     }

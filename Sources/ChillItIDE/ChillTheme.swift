@@ -16,91 +16,151 @@ enum Appearance: String {
     var toggled: Appearance { self == .light ? .dark : .light }
 }
 
-/// ChillIt's color roles for one appearance. AlloyUI draws theme colors as
-/// sRGB values, so the hex values below land on screen unchanged.
+/// Design tokens for one appearance (JetBrains New UI / Islands hierarchy).
+/// AlloyUI draws theme colors as sRGB values, so hex values land on screen unchanged.
 struct ChillPalette {
-    var editor: SIMD4<Float>
-    var panel: SIMD4<Float>
-    var chrome: SIMD4<Float>
-    var text: SIMD4<Float>
-    var textSecondary: SIMD4<Float>
-    var textMuted: SIMD4<Float>
-    var accent: SIMD4<Float>
-    var onAccent: SIMD4<Float>
-    var selection: SIMD4<Float>
-    var activeLine: SIMD4<Float>
-    var divider: SIMD4<Float>
+    // Surfaces
+    var frame: SIMD4<Float>
+    var island: SIMD4<Float>
+    var islandAlt: SIMD4<Float>
+    var overlay: SIMD4<Float>
+    var scrim: SIMD4<Float>
+
+    // Lines & interactive fills
+    var border: SIMD4<Float>
     var hover: SIMD4<Float>
     var pressed: SIMD4<Float>
+    var selectionInactive: SIMD4<Float>
+    var selectionActive: SIMD4<Float>
+    var tabSelected: SIMD4<Float>
+    var tabSelectedBorder: SIMD4<Float>
+
+    // Text & icons
+    var text: SIMD4<Float>
+    var textHeading: SIMD4<Float>
+    var textSecondary: SIMD4<Float>
+    var textMuted: SIMD4<Float>
+
+    // Editor chrome
+    var lineNumber: SIMD4<Float>
+    var activeLine: SIMD4<Float>
+    var indentGuide: SIMD4<Float>
+    var rightMargin: SIMD4<Float>
+
+    // Semantic accents
+    var accent: SIMD4<Float>
+    var link: SIMD4<Float>
+    var onAccent: SIMD4<Float>
     var success: SIMD4<Float>
     var warning: SIMD4<Float>
     var danger: SIMD4<Float>
     var info: SIMD4<Float>
-    var overlay: SIMD4<Float>
-    var scrim: SIMD4<Float>
+
+    // Syntax highlighting
     var syntax: [SyntaxRole: SIMD4<Float>]
+    var jsonSyntax: [SyntaxRole: SIMD4<Float>]
 
     static let light = ChillPalette(
-        editor: hex(0xFFFFFF),
-        panel: hex(0xF4F6FA),
-        chrome: hex(0xEBEEF4),
-        text: hex(0x182130),
-        textSecondary: hex(0x526176),
-        textMuted: hex(0x8A96A8),
-        accent: hex(0x1D55B3),
-        onAccent: hex(0xFFFFFF),
-        selection: hex(0xDDE9FF),
-        activeLine: hex(0x1D55B3, alpha: 0.045),
-        divider: hex(0xDDE2EA),
-        hover: hex(0x182130, alpha: 0.06),
-        pressed: hex(0x182130, alpha: 0.11),
-        success: hex(0x1A7F4B),
-        warning: hex(0x875000),
-        danger: hex(0xB42318),
-        info: hex(0x0B6BCB),
+        frame: hex(0xEBECF0),
+        island: hex(0xFFFFFF),
+        islandAlt: hex(0xF7F8FA),
         overlay: hex(0xFFFFFF),
-        scrim: hex(0x182130, alpha: 0.35),
+        scrim: hex(0x000000, alpha: 0.25),
+        border: hex(0xDFE1E5),
+        hover: hex(0xDFE1E5),
+        pressed: hex(0xD3D5DB),
+        selectionInactive: hex(0xDFE1E5),
+        selectionActive: hex(0xD4E2FF),
+        tabSelected: hex(0xEDF3FF),
+        tabSelectedBorder: hex(0xC2D6FC),
+        text: hex(0x000000),
+        textHeading: hex(0x1E1E1E),
+        textSecondary: hex(0x6C707E),
+        textMuted: hex(0x818594),
+        lineNumber: hex(0xA8ADBD),
+        activeLine: hex(0xF5F8FE),
+        indentGuide: hex(0xEBECF0),
+        rightMargin: hex(0xD8D8D8),
+        accent: hex(0x3574F0),
+        link: hex(0x315FBD),
+        onAccent: hex(0xFFFFFF),
+        success: hex(0x208A3C),
+        warning: hex(0xFFAF0F),
+        danger: hex(0xDB3B4B),
+        info: hex(0x3574F0),
         syntax: [
-            .plain: hex(0x182130),
-            .keyword: hex(0xA0237F),
-            .type: hex(0x0B6E8A),
-            .function: hex(0x3A47B0),
-            .string: hex(0xB4410C),
+            .plain: hex(0x080808),
+            .keyword: hex(0x0033B3),
+            .type: hex(0x080808),
+            .function: hex(0x00627A),
+            .property: hex(0x871094),
+            .string: hex(0x067D17),
             .number: hex(0x1750EB),
-            .comment: hex(0x6B7789),
-            .attribute: hex(0x7A5A00)
+            .comment: hex(0x8C8C8C),
+            .attribute: hex(0x9E880D)
+        ],
+        jsonSyntax: [
+            .plain: hex(0x3C3738),
+            .keyword: hex(0x0E53D5),
+            .type: hex(0x0093A1),
+            .function: hex(0x00627A),
+            .property: hex(0x0093A1),
+            .string: hex(0x8C6C41),
+            .number: hex(0xAB2F6B),
+            .comment: hex(0x8C8C8C),
+            .attribute: hex(0x9E880D)
         ]
     )
 
     static let dark = ChillPalette(
-        editor: hex(0x11151D),
-        panel: hex(0x191F2A),
-        chrome: hex(0x151A23),
-        text: hex(0xE5EBF4),
-        textSecondary: hex(0xA3AFC1),
-        textMuted: hex(0x6E7A8D),
-        accent: hex(0x8EB4FF),
-        onAccent: hex(0x0E1830),
-        selection: hex(0x263C63),
-        activeLine: hex(0xFFFFFF, alpha: 0.04),
-        divider: hex(0x262E3B),
-        hover: hex(0xFFFFFF, alpha: 0.06),
-        pressed: hex(0xFFFFFF, alpha: 0.10),
-        success: hex(0x7DD3A0),
-        warning: hex(0xFFCB75),
-        danger: hex(0xFF8A80),
-        info: hex(0x7CC4FA),
-        overlay: hex(0x1E2532),
-        scrim: hex(0x05070A, alpha: 0.6),
+        frame: hex(0x191A1C),
+        island: hex(0x1E1F22),
+        islandAlt: hex(0x2B2D30),
+        overlay: hex(0x2B2D30),
+        scrim: hex(0x000000, alpha: 0.55),
+        border: hex(0x393B40),
+        hover: hex(0x393B40),
+        pressed: hex(0x43454A),
+        selectionInactive: hex(0x393B40),
+        selectionActive: hex(0x2E436E),
+        tabSelected: hex(0x25324D),
+        tabSelectedBorder: hex(0x35538F),
+        text: hex(0xDFE1E5),
+        textHeading: hex(0xDFE1E5),
+        textSecondary: hex(0x868A91),
+        textMuted: hex(0x6F737A),
+        lineNumber: hex(0x4E5157),
+        activeLine: hex(0x26282E),
+        indentGuide: hex(0x313438),
+        rightMargin: hex(0x393B40),
+        accent: hex(0x3574F0),
+        link: hex(0x548AF7),
+        onAccent: hex(0xFFFFFF),
+        success: hex(0x5FB865),
+        warning: hex(0xF2C55C),
+        danger: hex(0xDB5C5C),
+        info: hex(0x548AF7),
         syntax: [
-            .plain: hex(0xE5EBF4),
-            .keyword: hex(0xF38BC5),
-            .type: hex(0x6CD3F0),
-            .function: hex(0xA9B8FF),
-            .string: hex(0xF0A47E),
-            .number: hex(0xD9C67C),
-            .comment: hex(0x7D899C),
-            .attribute: hex(0xE6B566)
+            .plain: hex(0xBCBEC4),
+            .keyword: hex(0xCF8E6D),
+            .type: hex(0xBCBEC4),
+            .function: hex(0x56A8F5),
+            .property: hex(0xC77DBB),
+            .string: hex(0x6AAB73),
+            .number: hex(0x2AACB8),
+            .comment: hex(0x7A7E85),
+            .attribute: hex(0xB3AE60)
+        ],
+        jsonSyntax: [
+            .plain: hex(0xBCBEC4),
+            .keyword: hex(0xCF8E6D),
+            .type: hex(0xC77DBB),
+            .function: hex(0x56A8F5),
+            .property: hex(0xC77DBB),
+            .string: hex(0x6AAB73),
+            .number: hex(0x2AACB8),
+            .comment: hex(0x7A7E85),
+            .attribute: hex(0xB3AE60)
         ]
     )
 
@@ -108,7 +168,11 @@ struct ChillPalette {
 
     /// The palette a widget theme was built from (the highlighter only receives the theme).
     static func of(_ theme: WidgetTheme) -> ChillPalette {
-        theme.cardBackground == dark.editor ? dark : light
+        theme.cardBackground == dark.island ? dark : light
+    }
+
+    func syntaxColors(for language: SourceLanguage) -> [SyntaxRole: SIMD4<Float>] {
+        language == .json ? jsonSyntax : syntax
     }
 
     var widgetTheme: WidgetTheme {
@@ -116,27 +180,27 @@ struct ChillPalette {
         theme.textPrimary = text
         theme.textSecondary = textSecondary
         theme.accent = accent
-        theme.accentBackground = SIMD4(accent.x, accent.y, accent.z, 0.14)
+        theme.accentBackground = tabSelected
         theme.success = success
         theme.info = info
         theme.danger = danger
-        theme.panelBackground = panel
-        theme.cardBackground = editor
-        theme.selectedBackground = selection
-        theme.dividerColor = divider
-        theme.controlFill = hover
+        theme.panelBackground = frame
+        theme.cardBackground = island
+        theme.selectedBackground = selectionActive
+        theme.dividerColor = border
+        theme.controlFill = activeLine
         theme.controlFillHover = hover
         theme.controlFillPressed = pressed
         theme.overlayCardBackground = overlay
         theme.scrim = scrim
-        theme.trackColor = divider
-        theme.cornerRadiusSmall = 5
-        theme.cornerRadiusMedium = 10
+        theme.trackColor = border
+        theme.cornerRadiusSmall = 6
+        theme.cornerRadiusMedium = 8
         return theme
     }
 
     var clearColor: GfxClearColor {
-        GfxClearColor(red: Double(panel.x), green: Double(panel.y), blue: Double(panel.z), alpha: 1)
+        GfxClearColor(red: Double(frame.x), green: Double(frame.y), blue: Double(frame.z), alpha: 1)
     }
 
     private static func hex(_ value: UInt32, alpha: Float = 1) -> SIMD4<Float> {
@@ -152,9 +216,11 @@ struct ChillPalette {
 enum ChillHighlighter {
     static func make(for language: SourceLanguage) -> SyntaxHighlighter {
         { line, theme in
-            let colors = ChillPalette.of(theme).syntax
+            let palette = ChillPalette.of(theme)
+            let colors = palette.syntaxColors(for: language)
+            let fallback = colors[.plain] ?? theme.textPrimary
             return SyntaxTokenizer.tokenize(line, language: language).map {
-                TextSpan($0.text, color: colors[$0.role] ?? theme.textPrimary)
+                TextSpan($0.text, color: colors[$0.role] ?? fallback, underline: $0.underline)
             }
         }
     }

@@ -37,6 +37,7 @@ final class WorkspaceWindow {
     private var nextOpenRequest = 0
     private var opening = false
     private var saving: Set<String> = []
+    var isBusy: Bool { opening || !saving.isEmpty }
     private var appearance: Appearance
     private var sidebarFraction: CGFloat = 0.24
 

@@ -99,16 +99,18 @@ public enum SourceLanguage: String, Sendable, CaseIterable {
 
 /// The role of a run of source text; the theme maps each role to a color.
 public enum SyntaxRole: Sendable, Equatable {
-    case plain, keyword, type, function, string, number, comment, attribute
+    case plain, keyword, type, function, property, string, number, comment, attribute
 }
 
 public struct SyntaxToken: Sendable, Equatable {
     public var text: String
     public var role: SyntaxRole
+    public var underline: Bool
 
-    public init(_ text: String, _ role: SyntaxRole) {
+    public init(_ text: String, _ role: SyntaxRole, underline: Bool = false) {
         self.text = text
         self.role = role
+        self.underline = underline
     }
 }
 
@@ -137,12 +139,34 @@ public enum SyntaxTokenizer {
         let comment = language.lineComment.map(Array.init)
         var i = 0
 
-        func emit(_ range: Range<Int>, _ role: SyntaxRole) {
+        func emit(_ range: Range<Int>, _ role: SyntaxRole, underline: Bool = false) {
             let text = String(chars[range])
-            if let last = tokens.last, last.role == role {
+            if let last = tokens.last, last.role == role, last.underline == underline {
                 tokens[tokens.count - 1].text += text
             } else {
-                tokens.append(SyntaxToken(text, role))
+                tokens.append(SyntaxToken(text, role, underline: underline))
+            }
+        }
+        func emitStringWithURLs(_ range: Range<Int>) {
+            // Split out http:// and https:// URLs inside string literals so they can be underlined.
+            var cursor = range.lowerBound
+            let upper = range.upperBound
+            while cursor < upper {
+                let isHTTPS = starts(["h", "t", "t", "p", "s", ":", "/", "/"], at: cursor)
+                let isHTTP = !isHTTPS && starts(["h", "t", "t", "p", ":", "/", "/"], at: cursor)
+                if isHTTPS || isHTTP {
+                    var urlEnd = cursor + (isHTTPS ? 8 : 7)
+                    while urlEnd < upper {
+                        let ch = chars[urlEnd]
+                        if ch == "\"" || ch == "'" || ch == " " || ch == "\t" || ch == ")" || ch == ">" { break }
+                        urlEnd += 1
+                    }
+                    emit(cursor..<urlEnd, .string, underline: true)
+                    cursor = urlEnd
+                } else {
+                    emit(cursor..<cursor + 1, .string, underline: false)
+                    cursor += 1
+                }
             }
         }
         func starts(_ prefix: [Character], at index: Int) -> Bool {
@@ -178,7 +202,11 @@ public enum SyntaxTokenizer {
                 var after = end
                 while after < chars.count, chars[after] == " " { after += 1 }
                 let isKey = language == .json && after < chars.count && chars[after] == ":"
-                emit(i..<end, isKey ? .type : .string)
+                if isKey {
+                    emit(i..<end, .property)
+                } else {
+                    emitStringWithURLs(i..<end)
+                }
                 i = end
                 continue
             }

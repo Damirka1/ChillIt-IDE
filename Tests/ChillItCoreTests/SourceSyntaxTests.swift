@@ -50,9 +50,17 @@ struct SourceSyntaxTests {
     @Test
     func jsonKeysDifferFromValues() {
         let tokens = SyntaxTokenizer.tokenize(#""name": "chill", "on": true"#, language: .json)
-        #expect(tokens.contains(SyntaxToken(#""name""#, .type)))
+        #expect(tokens.contains(SyntaxToken(#""name""#, .property)))
         #expect(tokens.contains(SyntaxToken(#""chill""#, .string)))
         #expect(tokens.contains(SyntaxToken("true", .keyword)))
+    }
+
+    @Test
+    func underlinesURLsInsideStrings() {
+        let tokens = SyntaxTokenizer.tokenize(#""Authority": "https://example.com/auth/realms/app""#, language: .json)
+        #expect(tokens.contains(SyntaxToken(#""Authority""#, .property)))
+        #expect(tokens.contains(SyntaxToken("https://example.com/auth/realms/app", .string, underline: true)))
+        #expect(tokens.contains(SyntaxToken(#"""#, .string, underline: false)))
     }
 
     @Test
