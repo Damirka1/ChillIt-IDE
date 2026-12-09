@@ -30,6 +30,7 @@ jobs:
           repository: Damirka1/AlloyUI
           ref: dev
           path: AlloyUI
+          token: ${{ secrets.ALLOYUI_TOKEN || github.token }}
 
       - name: Resolve version
         id: ver
@@ -72,6 +73,7 @@ jobs:
           repository: Damirka1/AlloyUI
           ref: dev
           path: AlloyUI
+          token: ${{ secrets.ALLOYUI_TOKEN || github.token }}
 
       - name: Setup Swift
         uses: swift-actions/setup-swift@v2
