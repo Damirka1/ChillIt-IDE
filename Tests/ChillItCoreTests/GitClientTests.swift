@@ -219,4 +219,17 @@ struct GitClientTests {
         try clientA.push()
         #expect(clientA.aheadBehind().ahead == 0)
     }
+
+    @Test(.enabled(if: ProcessRunner.locate("git") != nil))
+    func initializesRepositoryWithMasterBranch() throws {
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("git-init-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        #expect(GitClient.repository(containing: folder) == nil)
+        let client = try GitClient.initializeRepository(at: folder)
+        #expect(GitClient.repository(containing: folder) != nil)
+        let head = try client.git(["symbolic-ref", "--short", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(head == "master")
+    }
 }

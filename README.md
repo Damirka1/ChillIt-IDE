@@ -9,7 +9,7 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 **Editor and workspace**
 - Project tree with context menu, inline rename, and deletion to the Trash / Recycle Bin.
 - Tabs, Find/Replace (`Ctrl+F` / `Ctrl+H`), Go to File (`Ctrl+O`), and Find in Files (`Ctrl+Shift+F`).
-- Recent Files (`Ctrl+E`) and Go to Line (`Ctrl+L`, `line` or `line:column`).
+- Recent Files (`Ctrl+E`), Go to Line (`Ctrl+L`, `line` or `line:column`), and up to 10 Recent Projects in the app menu, Welcome screen, macOS Dock menu, and Windows Taskbar/Start Jump List.
 - Smart typing: brackets and quotes close themselves (and typing the closer steps over it), Enter after `{`, `(`, `[` or Python's `:` indents the next line, Tab/Shift+Tab indent and outdent the selected lines, Backspace removes a whole indent level and Home goes to the first non-blank character. Each can be turned off in Settings → Editor.
 - Line commands on the caret's line or every selected line: Comment with Line Comment (`Ctrl+/`, in any language with line comments, also shell, YAML, SQL and similar files), Duplicate (`Ctrl+D`), Delete (`Ctrl+Backspace`) and Move Up/Down (`Alt+Shift+Up/Down`). Each is one undo step.
 - UTF-8 with or without BOM, LF/CRLF preservation, background reads and saves, and external-change conflict detection.
@@ -34,7 +34,7 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 
 **Tool windows**
 - Integrated terminal (POSIX PTY on macOS, ConPTY on Windows).
-- Git: commit panel (with Commit & Push), Fetch / Pull (fast-forward with merge/rebase fallback) / Push (auto `-u` on first push), ahead/behind counters on the branch widget, Git Log with a branch graph, branch and text filters, commit details, and a visual diff viewer.
+- Git: commit panel (with Commit & Push), Initialize Git Repository (`master` by default) for non-Git folders, Fetch / Pull (fast-forward with merge/rebase fallback) / Push (auto `-u` on first push), ahead/behind counters on the branch widget, Git Log with a branch graph, branch and text filters, commit details, and a visual diff viewer.
 - Test Runner for `swift test`, `pytest`, `dotnet test`, Gradle `test`, and `ctest`, with a tree of suites and tests, durations, failure output, jump to the failing line, and rerun of all or failed tests.
 - NuGet (shown automatically in C# / F# `.NET` projects, configurable in Settings → View): search, install, update, remove, and restore packages, including central package management through `Directory.Packages.props`.
 - Monitoring: live CPU, memory, and thread metrics of the running or debugged process.

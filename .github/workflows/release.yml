@@ -79,9 +79,13 @@ jobs:
           swift-version: "6.3"
 
       - name: Install Vulkan SDK
-        uses: humbletim/install-vulkan-sdk@v1.2.1
-        with:
-          version: "1.4.304.0"
+        shell: pwsh
+        run: |
+          $installer = "$env:TEMP\vulkan-sdk.exe"
+          Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-sdk.exe" -OutFile $installer
+          Start-Process -FilePath $installer -ArgumentList "--root", "C:\VulkanSDK", "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait
+          "VULKAN_SDK=C:\VulkanSDK" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "C:\VulkanSDK\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
 
       - name: Resolve version
         id: ver

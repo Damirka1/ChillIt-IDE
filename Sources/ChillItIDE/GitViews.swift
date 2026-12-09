@@ -308,6 +308,7 @@ final class CommitPane: Widget {
     var onOpenDiff: (String) -> Void = { _ in }
     var onCommit: (String, [String]) -> Void = { _, _ in }
     var onCommitAndPush: (String, [String]) -> Void = { _, _ in }
+    var onInitRepository: () -> Void = {}
     var onRefresh: () -> Void = {}
 
     let messageField: TextField
@@ -318,6 +319,7 @@ final class CommitPane: Widget {
     private let list: VirtualListWidget
     private let emptyIcon = AssetIcon(.status("inspection-ok"), size: 18, fallbackSymbol: .check)
     private let emptyLabel: Label
+    private let initRepoButton: PrimaryButton
     private let divider = Surface(.divider)
     private let messageBorder = RectangleWidget()
     private let messageBg = RectangleWidget()
@@ -336,6 +338,7 @@ final class CommitPane: Widget {
         groupHeader = CommitGroupHeader(renderer: renderer) {}
         list = VirtualListWidget(itemCount: 0, rowHeight: 26, rowSpacing: 1) { _ in Widget() }
         emptyLabel = Label(renderer, "", size: 12, role: .muted)
+        initRepoButton = PrimaryButton(renderer, title: "Initialize Git Repository") {}
         messageField = TextField(textRenderer: renderer, placeholder: "Commit message…")
         commitButton = PrimaryButton(renderer, title: "Commit") {}
         commitAndPushButton = TextButton(renderer, "Commit & Push") {}
@@ -355,11 +358,12 @@ final class CommitPane: Widget {
         messageBorder.isHitTestVisible = false
         messageBg.isHitTestVisible = false
         hintLabel.isHitTestVisible = false
-        for w in [title, refresh, groupHeader, list, emptyIcon, emptyLabel, divider,
+        for w in [title, refresh, groupHeader, list, emptyIcon, emptyLabel, initRepoButton, divider,
                   messageBorder, messageBg, messageField, commitButton, commitAndPushButton, hintLabel] as [Widget] {
             addChild(w)
         }
         refresh.onPress = { [weak self] in self?.onRefresh() }
+        initRepoButton.onPress = { [weak self] in self?.onInitRepository() }
         groupHeader.onToggleAll = { [weak self] in self?.toggleAll() }
         commitButton.onPress = { [weak self] in
             guard let self else { return }
@@ -459,9 +463,18 @@ final class CommitPane: Widget {
             emptyIcon.layout()
             emptyLabel.frame = CGRect(x: 14 + iconW, y: header + 7, width: max(0, bounds.width - 28 - iconW), height: 20)
             emptyLabel.layout()
+            if !isRepository {
+                let initSize = initRepoButton.sizeThatFits(.zero)
+                let initW = min(max(0, bounds.width - 24), initSize.width)
+                initRepoButton.frame = CGRect(x: 12, y: header + 34, width: initW, height: 30)
+                initRepoButton.layout()
+            } else {
+                initRepoButton.frame = .zero
+            }
         } else {
             emptyIcon.frame = .zero
             emptyLabel.frame = .zero
+            initRepoButton.frame = .zero
         }
 
         let footerTop = listTop + listHeight

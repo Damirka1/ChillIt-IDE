@@ -87,6 +87,23 @@ public struct GitClient: Sendable {
         return path.isEmpty ? nil : GitClient(root: URL(fileURLWithPath: path))
     }
 
+    /// Initializes a new Git repository in `directory` with `defaultBranch` (defaults to `master`).
+    @discardableResult
+    public static func initializeRepository(at directory: URL, defaultBranch: String = "master") throws -> GitClient {
+        let trimmed = defaultBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let branch = trimmed.isEmpty ? "master" : trimmed
+        let withBranch = try ProcessRunner.run("git", ["init", "-b", branch], in: directory)
+        if !withBranch.succeeded {
+            let fallback = try ProcessRunner.run("git", ["init"], in: directory)
+            guard fallback.succeeded else {
+                let message = fallback.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
+                throw GitError(message: message.isEmpty ? "git init failed" : message)
+            }
+            _ = try? ProcessRunner.run("git", ["symbolic-ref", "HEAD", "refs/heads/\(branch)"], in: directory)
+        }
+        return GitClient(root: directory)
+    }
+
     @discardableResult
     func git(_ arguments: [String]) throws -> String {
         let output = try ProcessRunner.run("git", ["-c", "core.quotepath=off"] + arguments, in: root)

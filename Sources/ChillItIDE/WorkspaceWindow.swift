@@ -336,6 +336,7 @@ final class WorkspaceWindow {
         commitPane.onOpenDiff = { [weak self] in self?.openDiff($0) }
         commitPane.onCommit = { [weak self] message, paths in self?.commit(message: message, paths: paths, pushAfter: false) }
         commitPane.onCommitAndPush = { [weak self] message, paths in self?.commit(message: message, paths: paths, pushAfter: true) }
+        commitPane.onInitRepository = { [weak self] in self?.initializeGitRepository() }
         bottomHost = bottom
         problemsStripeButton.onPress = { [weak self] in self?.showBottomTool(.problems) }
         terminalStripeButton.onPress = { [weak self] in self?.showBottomTool(.terminal) }
@@ -659,6 +660,8 @@ final class WorkspaceWindow {
             self?.reveal(url, line: line, column: column, length: 0)
         }
         welcome.setRecent(recentWorkspaces)
+        context.onOpenRecentItem = { [weak self] path in self?.open(path: path) }
+        publishRecentProjects()
         updateToolPanelVisibility()
         display(nil)
         if UserDefaults.standard.bool(forKey: "workspace.demoNotification") {
@@ -841,6 +844,11 @@ final class WorkspaceWindow {
                     bottomPanel.recordLog(action)
                     status.setMessage(action)
                     if action.hasPrefix("Committed") { commitPane.clearMessage() }
+                    if action == "Initialized Git repository", let folder {
+                        projectEcosystem = ProjectEcosystem.detect(in: folder)
+                        updateToolPanelVisibility()
+                        showSidebarTool(.commit)
+                    }
                     if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
                 case .failure(let error):
                     bottomPanel.recordProblem("\(action) failed: \(error.localizedDescription)")
@@ -960,7 +968,7 @@ final class WorkspaceWindow {
         }
         let hasDirty = displayedID.flatMap { documents[$0]?.isDirty } ?? false
         let hasLanguageServer = displayedID.map { analyzedDocuments.contains($0) } ?? false
-        let items: [DropdownMenuOverlay.Item] = [
+        var items: [DropdownMenuOverlay.Item] = [
             .action(icon: .folder, title: "Open Folder…") { [weak self] in self?.openFolderDialog() },
             .action(icon: .file, title: "Open File…") { [weak self] in self?.openFileDialog() },
             .action(icon: .search, title: "Go to File…", shortcut: ShortcutLabel.text("Ctrl+O")) { [weak self] in self?.presentSearchEverywhere(.files) },
@@ -1022,6 +1030,11 @@ final class WorkspaceWindow {
             .separator,
             .action(icon: .close, title: "Exit") { [weak self] in self?.context.closeWindow() }
         ]
+        if folder != nil && gitSnapshot == nil {
+            items.insert(.action(icon: .gitBranch, title: "Initialize Git Repository (master)") { [weak self] in
+                self?.initializeGitRepository()
+            }, at: max(0, items.count - 3))
+        }
         let anchor = CGPoint(x: menuButton.absoluteFrame.minX, y: topBar.absoluteFrame.maxY + 2)
         presentDropdown(anchor: anchor, width: 256, items: items)
     }
@@ -1043,6 +1056,12 @@ final class WorkspaceWindow {
         items.append(.action(icon: .folder, title: "Open Folder…") { [weak self] in self?.openFolderDialog() })
         items.append(.action(icon: .file, title: "Open File…") { [weak self] in self?.openFileDialog() })
         items.append(.action(icon: .plus, title: "New Project…") { [weak self] in self?.presentNewProject() })
+        if folder != nil && gitSnapshot == nil {
+            items.append(.separator)
+            items.append(.action(icon: .gitBranch, title: "Initialize Git Repository (master)") { [weak self] in
+                self?.initializeGitRepository()
+            })
+        }
         let anchor = CGPoint(x: projectWidget.absoluteFrame.minX, y: topBar.absoluteFrame.maxY + 2)
         presentDropdown(anchor: anchor, width: 264, items: items)
     }
@@ -1920,6 +1939,14 @@ final class WorkspaceWindow {
         promptOverlay = nil
         root.setNeedsLayout()
         if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
+    }
+
+    private func initializeGitRepository() {
+        guard let folder else { return }
+        status.setMessage("Initializing Git repository…")
+        io.git(folder, action: "Initialized Git repository") { _ in
+            try GitClient.initializeRepository(at: folder, defaultBranch: "master")
+        }
     }
 
     private func gitFetch(root: URL) {
@@ -3485,6 +3512,8 @@ final class WorkspaceWindow {
     }
 
     /// Recent folders that still exist; moved or deleted ones drop out of the list.
+    private static let maxRecentProjects = 10
+
     private var recentWorkspaces: [String] {
         (UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []).filter {
             FileManager.default.fileExists(atPath: ($0 as NSString).expandingTildeInPath)
@@ -3494,7 +3523,16 @@ final class WorkspaceWindow {
     private func addRecent(_ path: String) {
         var recent = recentWorkspaces.filter { $0.caseInsensitiveCompare(path) != .orderedSame }
         recent.insert(path, at: 0)
-        Preferences.set(Array(recent.prefix(6)), forKey: Self.recentKey)
+        Preferences.set(Array(recent.prefix(Self.maxRecentProjects)), forKey: Self.recentKey)
+        publishRecentProjects()
+    }
+
+    private func publishRecentProjects() {
+        let items = recentWorkspaces.prefix(Self.maxRecentProjects).map { path -> AlloyRecentItem in
+            let name = (path as NSString).lastPathComponent
+            return AlloyRecentItem(title: name.isEmpty ? path : name, path: path)
+        }
+        context.setRecentItems(items)
     }
 }
 
