@@ -1,0 +1,95 @@
+@testable import ChillItCore
+import Foundation
+import Synchronization
+import Testing
+
+struct LanguageServerTests {
+    @Test
+    func framesSurviveArbitraryChunks() {
+        let a = LSPFraming.frame(Data(#"{"id":1}"#.utf8))
+        let b = LSPFraming.frame(Data(#"{"method":"x","params":"привет"}"#.utf8))
+        let stream = a + b
+        var decoder = LSPFrameDecoder()
+        var bodies: [Data] = []
+        // Feed one byte at a time.
+        for byte in stream { bodies += decoder.append(Data([byte])) }
+        #expect(bodies.map { String(decoding: $0, as: UTF8.self) } == [#"{"id":1}"#, #"{"method":"x","params":"привет"}"#])
+    }
+
+    @Test
+    func jsonRoundTrip() {
+        let value: JSONValue = ["a": 1, "b": [true, nil, "x"], "c": ["d": 2.5]]
+        #expect(JSONValue.decode(value.encoded()) == value)
+        #expect(value["b"]?[2]?.stringValue == "x")
+        #expect(value["a"]?.intValue == 1)
+    }
+
+    @Test
+    func convertsUTF16Positions() {
+        let line = "let 🙂 = \"ё\""
+        #expect(LSPText.utf16Offset(ofColumn: 5, in: line) == 6)   // the emoji is two UTF-16 units
+        #expect(LSPText.column(ofUTF16Offset: 6, in: line) == 5)
+        #expect(LSPText.column(ofUTF16Offset: 100, in: line) == line.count)
+    }
+
+    @Test
+    func buildsAndParsesFileURIs() {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("My Project/main.swift")
+        let uri = LSPText.uri(for: url)
+        #expect(uri.hasPrefix("file:///"))
+        #expect(uri.contains("My%20Project/main.swift"))
+        #expect(LSPText.url(forURI: uri).map(WorkspacePaths.display) == WorkspacePaths.display(url))
+    }
+
+    @Test
+    func stripsSnippetPlaceholders() {
+        #expect(LSPCompletionItem.stripSnippet("print(${1:items})$0") == "print(items)")
+        #expect(LSPCompletionItem.stripSnippet("plain") == "plain")
+    }
+
+    /// End to end against a real server: diagnostics, completion and definition.
+    @Test(.enabled(if: ProcessRunner.locate("clangd") != nil))
+    func clangdReportsDiagnosticsCompletesAndFindsDefinitions() throws {
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lsp-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("main.c")
+        let text = "int counter_total = 1;\nint main(void) {\n    return counter_tot + missing;\n}\n"
+        try FileIOGate.write(Data(text.utf8), to: file)
+
+        let client = LanguageServerClient(name: "clangd", command: ["clangd"], root: folder)
+        let diagnostics = Mutex<[LSPDiagnostic]>([])
+        let gotDiagnostics = DispatchSemaphore(value: 0)
+        client.onDiagnostics = { url, items in
+            guard url.lastPathComponent == "main.c", !items.isEmpty else { return }
+            diagnostics.withLock { $0 = items }
+            gotDiagnostics.signal()
+        }
+        try client.start()
+        client.open(file, languageID: "c", text: text)
+        #expect(gotDiagnostics.wait(timeout: .now() + 30) == .success)
+        let found = diagnostics.withLock { $0 }
+        #expect(found.contains { $0.line == 2 && $0.severity == .error && $0.message.contains("missing") })
+
+        let items = Mutex<[LSPCompletionItem]>([])
+        let gotCompletion = DispatchSemaphore(value: 0)
+        client.completion(file, line: 2, character: 22) { result in
+            items.withLock { $0 = result }
+            gotCompletion.signal()
+        }
+        #expect(gotCompletion.wait(timeout: .now() + 30) == .success)
+        #expect(items.withLock { $0 }.contains { $0.insertText.contains("counter_total") })
+
+        let locations = Mutex<[LSPLocation]>([])
+        let gotDefinition = DispatchSemaphore(value: 0)
+        let fixed = "int counter_total = 1;\nint main(void) {\n    return counter_total;\n}\n"
+        client.change(file, text: fixed)
+        client.definition(file, line: 2, character: 12) { result in
+            locations.withLock { $0 = result }
+            gotDefinition.signal()
+        }
+        #expect(gotDefinition.wait(timeout: .now() + 30) == .success)
+        #expect(locations.withLock { $0 }.first?.line == 0)
+        client.stop()
+    }
+}
