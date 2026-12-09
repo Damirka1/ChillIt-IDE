@@ -56,6 +56,27 @@ public struct WorkspaceDocument: Sendable {
         return savedDocument
     }
 
+    public enum DiskChange: Sendable {
+        case unchanged
+        /// Another program changed the file; the payload is the new version.
+        case modified(WorkspaceDocument)
+        case deleted
+        /// The file changed into something this editor cannot open (binary, mixed line endings…).
+        case unreadable(String)
+    }
+
+    /// Compares the file on disk with the version this document was read from.
+    public func diskChange() -> DiskChange {
+        guard FileManager.default.fileExists(atPath: url.path) else { return .deleted }
+        guard let data = try? Data(contentsOf: url) else { return .deleted }
+        if data == original { return .unchanged }
+        do {
+            return .modified(try WorkspaceDocument(url: url, original: data))
+        } catch {
+            return .unreadable(error.localizedDescription)
+        }
+    }
+
     private static let utf8BOM: [UInt8] = [0xEF, 0xBB, 0xBF]
 }
 

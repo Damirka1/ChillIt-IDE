@@ -34,6 +34,27 @@ struct WorkspaceFilesTests {
     }
 
     @Test
+    func reportsDiskChanges() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("main.swift")
+        try Data("original\n".utf8).write(to: file)
+        let document = try readDocument(file)
+        guard case .unchanged = document.diskChange() else { Issue.record("expected unchanged"); return }
+
+        try Data("external\r\n".utf8).write(to: file, options: .atomic)
+        guard case .modified(let updated) = document.diskChange() else { Issue.record("expected modified"); return }
+        #expect(updated.text == "external\n")
+        #expect(updated.lineEndingName == "CRLF")
+
+        try Data([0, 1]).write(to: file)
+        guard case .unreadable = document.diskChange() else { Issue.record("expected unreadable"); return }
+
+        try FileManager.default.removeItem(at: file)
+        guard case .deleted = document.diskChange() else { Issue.record("expected deleted"); return }
+    }
+
+    @Test
     func rejectsBinaryAndMixedLineEndings() throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

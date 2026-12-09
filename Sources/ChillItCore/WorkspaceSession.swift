@@ -1,0 +1,73 @@
+import Foundation
+
+/// What ChillIt restores on the next launch: the folder, open files with their
+/// caret positions, the active file and the panel layout.
+public struct WorkspaceSession: Codable, Equatable, Sendable {
+    public struct OpenFile: Codable, Equatable, Sendable {
+        public var path: String
+        public var line: Int
+        public var column: Int
+
+        public init(path: String, line: Int = 0, column: Int = 0) {
+            self.path = path
+            self.line = max(0, line)
+            self.column = max(0, column)
+        }
+    }
+
+    public var folder: String?
+    public var openFiles: [OpenFile]
+    public var activeFile: String?
+    public var sidebarVisible: Bool
+    public var sidebarFraction: Double
+    public var bottomPanelVisible: Bool
+    public var bottomPanelFraction: Double
+
+    public init(folder: String? = nil, openFiles: [OpenFile] = [], activeFile: String? = nil,
+                sidebarVisible: Bool = true, sidebarFraction: Double = 0.24,
+                bottomPanelVisible: Bool = false, bottomPanelFraction: Double = 0.72) {
+        self.folder = folder
+        self.openFiles = openFiles
+        self.activeFile = activeFile
+        self.sidebarVisible = sidebarVisible
+        self.sidebarFraction = sidebarFraction
+        self.bottomPanelVisible = bottomPanelVisible
+        self.bottomPanelFraction = bottomPanelFraction
+        normalize()
+    }
+
+    public static let maxOpenFiles = 30
+
+    /// Keeps fractions usable, drops duplicates and caps the number of tabs.
+    public mutating func normalize() {
+        if !(0.1...0.6).contains(sidebarFraction) { sidebarFraction = 0.24 }
+        if !(0.3...0.9).contains(bottomPanelFraction) { bottomPanelFraction = 0.72 }
+        var seen = Set<String>()
+        openFiles = openFiles.filter { seen.insert($0.path.lowercased()).inserted }
+        if openFiles.count > Self.maxOpenFiles { openFiles = Array(openFiles.suffix(Self.maxOpenFiles)) }
+        if let active = activeFile, !openFiles.contains(where: { $0.path == active }) {
+            activeFile = openFiles.last?.path
+        }
+    }
+
+    /// The session without files and folders that no longer exist.
+    public func existingOnly(fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> WorkspaceSession {
+        var copy = self
+        if let folder = copy.folder, !fileExists(folder) { copy.folder = nil }
+        copy.openFiles = copy.openFiles.filter { fileExists($0.path) }
+        copy.normalize()
+        return copy
+    }
+
+    public static func load(from data: Data?) -> WorkspaceSession? {
+        guard let data, var session = try? JSONDecoder().decode(WorkspaceSession.self, from: data) else { return nil }
+        session.normalize()
+        return session
+    }
+
+    public func encoded() -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(self)) ?? Data()
+    }
+}
