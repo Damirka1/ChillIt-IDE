@@ -1,0 +1,18 @@
+# SwiftPM and Xcode build output
+/.build/
+/.swiftpm/
+/DerivedData/
+xcuserdata/
+*.xcuserstate
+
+# Local IDE and OS metadata
+.vs/
+.idea/
+/.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local project documents
+/ТЗ.md
+/План разработки.md

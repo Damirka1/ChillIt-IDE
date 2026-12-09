@@ -1,0 +1,78 @@
+import ChillItCore
+import Foundation
+import Testing
+
+struct WorkspaceFilesTests {
+    @Test
+    func savesUTF8WithBOMAndCRLF() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("пример.swift")
+        let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
+        try Data(bom + Array("let word = \"привет\"\r\n".utf8)).write(to: file)
+
+        let document = try readDocument(file)
+        #expect(document.text == "let word = \"привет\"\n")
+        let updated = try document.save("let word = \"мир\"\n")
+        #expect(try Data(contentsOf: file) == Data(bom + Array("let word = \"мир\"\r\n".utf8)))
+        _ = try updated.save("let word = \"ещё\"\n")
+    }
+
+    @Test
+    func detectsExternalChangesBeforeSaving() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("main.swift")
+        try Data("original".utf8).write(to: file)
+        let document = try readDocument(file)
+        try Data("external".utf8).write(to: file, options: .atomic)
+
+        #expect(throws: WorkspaceFileError.changedOnDisk) {
+            _ = try document.save("local")
+        }
+        #expect(try String(contentsOf: file, encoding: .utf8) == "external")
+    }
+
+    @Test
+    func rejectsBinaryAndMixedLineEndings() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let binary = folder.appendingPathComponent("binary")
+        try Data([0, 1, 2]).write(to: binary)
+        let mixed = folder.appendingPathComponent("mixed.txt")
+        try Data("first\nsecond\r\n".utf8).write(to: mixed)
+
+        #expect(throws: WorkspaceFileError.unsupportedText) { _ = try WorkspaceFiles.open(binary) }
+        #expect(throws: WorkspaceFileError.unsupportedLineEndings) { _ = try WorkspaceFiles.open(mixed) }
+    }
+
+    @Test
+    func listsDirectoriesBeforeFiles() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(
+            at: folder.appendingPathComponent("Sources"), withIntermediateDirectories: false
+        )
+        try Data().write(to: folder.appendingPathComponent("README.md"))
+
+        guard case .directory(_, let entries) = try WorkspaceFiles.open(folder) else {
+            Issue.record("Expected a directory")
+            return
+        }
+        #expect(entries.map { $0.url.lastPathComponent } == ["Sources", "README.md"])
+        #expect(entries.map(\.isDirectory) == [true, false])
+    }
+
+    private func makeFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        return folder
+    }
+
+    private func readDocument(_ url: URL) throws -> WorkspaceDocument {
+        guard case .document(let document) = try WorkspaceFiles.open(url) else {
+            throw WorkspaceFileError.unsupportedItem
+        }
+        return document
+    }
+}

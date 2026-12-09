@@ -1,0 +1,101 @@
+import Foundation
+
+public struct WorkspaceEntry: Sendable {
+    public let url: URL
+    public let isDirectory: Bool
+}
+
+public struct WorkspaceDocument: Sendable {
+    public let url: URL
+    public let text: String
+
+    private let original: Data
+    private let hasByteOrderMark: Bool
+    private let lineEnding: String
+
+    fileprivate init(url: URL, original: Data) throws {
+        let hasByteOrderMark = original.starts(with: Self.utf8BOM)
+        let contents = hasByteOrderMark ? original.dropFirst(Self.utf8BOM.count) : original[...]
+        guard let decoded = String(data: contents, encoding: .utf8), !decoded.utf8.contains(0) else {
+            throw WorkspaceFileError.unsupportedText
+        }
+
+        let lineEndings = Set(decoded.compactMap { character -> String? in
+            character.isNewline ? String(character) : nil
+        })
+        guard lineEndings.count <= 1, lineEndings.allSatisfy({ ["\n", "\r\n"].contains($0) }) else {
+            throw WorkspaceFileError.unsupportedLineEndings
+        }
+
+        self.url = url
+        self.original = original
+        self.hasByteOrderMark = hasByteOrderMark
+        self.lineEnding = lineEndings.first ?? "\n"
+        self.text = decoded.replacingOccurrences(of: "\r\n", with: "\n")
+    }
+
+    public func save(_ editedText: String) throws -> WorkspaceDocument {
+        guard try Data(contentsOf: url) == original else {
+            throw WorkspaceFileError.changedOnDisk
+        }
+        guard !editedText.utf8.contains(0) else {
+            throw WorkspaceFileError.unsupportedText
+        }
+        let normalizedText = editedText.replacingOccurrences(of: "\r\n", with: "\n")
+        let encodedText = normalizedText.replacingOccurrences(of: "\n", with: lineEnding)
+        var updated = hasByteOrderMark ? Data(Self.utf8BOM) : Data()
+        updated.append(contentsOf: encodedText.utf8)
+
+        let savedDocument = try WorkspaceDocument(url: url, original: updated)
+        try updated.write(to: url, options: .atomic)
+        return savedDocument
+    }
+
+    private static let utf8BOM: [UInt8] = [0xEF, 0xBB, 0xBF]
+}
+
+public enum WorkspaceItem: Sendable {
+    case directory(URL, [WorkspaceEntry])
+    case document(WorkspaceDocument)
+}
+
+public enum WorkspaceFiles {
+    public static func open(_ location: URL) throws -> WorkspaceItem {
+        let url = location.standardizedFileURL.resolvingSymlinksInPath()
+        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+        if values.isDirectory == true {
+            let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+            let children = try FileManager.default.contentsOfDirectory(
+                at: url, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]
+            )
+            let entries = children.compactMap { child -> WorkspaceEntry? in
+                guard let info = try? child.resourceValues(forKeys: Set(keys)),
+                      info.isSymbolicLink != true,
+                      info.isDirectory == true || info.isRegularFile == true else { return nil }
+                return WorkspaceEntry(url: child, isDirectory: info.isDirectory == true)
+            }.sorted {
+                if $0.isDirectory != $1.isDirectory { return $0.isDirectory }
+                return $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending
+            }
+            return .directory(url, entries)
+        }
+        guard values.isRegularFile == true else { throw WorkspaceFileError.unsupportedItem }
+        return .document(try WorkspaceDocument(url: url, original: Data(contentsOf: url)))
+    }
+}
+
+public enum WorkspaceFileError: LocalizedError, Equatable {
+    case unsupportedItem
+    case unsupportedText
+    case unsupportedLineEndings
+    case changedOnDisk
+
+    public var errorDescription: String? {
+        switch self {
+        case .unsupportedItem: "Choose a file or folder."
+        case .unsupportedText: "This prototype opens UTF-8 text files."
+        case .unsupportedLineEndings: "This file uses mixed or unsupported line endings."
+        case .changedOnDisk: "The file changed on disk. Your edits are still open."
+        }
+    }
+}
