@@ -816,6 +816,7 @@ final class NotificationBalloon: Widget {
 
     let autoDismissSeconds: Float?
     var elapsed: Float = 0
+    var appearProgress: Float = 0
     var onDismiss: () -> Void
 
     private let kind: Kind
@@ -975,7 +976,14 @@ final class NotificationStack: Widget {
     override func updateAnimation(dt: Float) {
         super.updateAnimation(dt: dt)
         var expired: [NotificationBalloon] = []
+        var needsRelayout = false
         for b in balloons {
+            if b.appearProgress < 1 {
+                b.appearProgress = min(1, b.appearProgress + dt / 0.13)
+                b.opacity = b.appearProgress
+                needsRelayout = true
+                Widget.animationTickRequested = true
+            }
             if let limit = b.autoDismissSeconds {
                 b.elapsed += dt
                 if b.elapsed >= limit {
@@ -986,6 +994,7 @@ final class NotificationStack: Widget {
             }
         }
         for b in expired { dismiss(b) }
+        if needsRelayout { setNeedsLayout() }
     }
 
     override func hitTest(_ point: CGPoint) -> Widget? {
@@ -1302,55 +1311,276 @@ final class ActionRow: Widget {
     }
 }
 
-/// Shown in the editor area when no file is open: start actions and recent workspaces.
-final class WelcomeView: Widget {
-    private let renderer: TextRenderer
-    private let content: VStackWidget = {
-        let stack = VStackWidget()
-        stack.spacing = 6
-        return stack
-    }()
-    private let onOpen: () -> Void
-    private let onRecent: (String) -> Void
+/// Recent project row for the JetBrains-style Welcome screen: colored 28×28 badge + name + path.
+private final class RecentProjectRow: Widget {
+    private let bg = RectangleWidget()
+    private let badgeBg = RectangleWidget()
+    private let badgeLetter: TextWidget
+    private let nameLabel: Label
+    private let pathLabel: Label
+    private let projectName: String
+    private let onPress: () -> Void
+    private var hovered = false { didSet { setNeedsLayout() } }
+    private var pressed = false { didSet { setNeedsLayout() } }
 
-    init(renderer: TextRenderer, onOpen: @escaping () -> Void, onRecent: @escaping (String) -> Void) {
-        self.renderer = renderer
-        self.onOpen = onOpen
-        self.onRecent = onRecent
+    init(_ renderer: TextRenderer, path: String, onPress: @escaping () -> Void) {
+        let name = (path as NSString).lastPathComponent
+        self.projectName = name.isEmpty ? path : name
+        self.onPress = onPress
+        let boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
+        self.badgeLetter = TextWidget(textRenderer: boldRenderer)
+        self.badgeLetter.string = self.projectName.first.map { String($0).uppercased() } ?? "P"
+        self.badgeLetter.fontSize = 13
+        self.badgeLetter.color = SIMD4(1, 1, 1, 1)
+        self.nameLabel = Label(renderer, self.projectName, size: 13, role: .primary)
+        self.pathLabel = Label(renderer, path, size: 11, role: .muted)
         super.init()
-        addChild(Surface(.editor))
-        addChild(content)
-        setRecent([])
+        accessibilityLabel = self.projectName
+        bg.isHitTestVisible = false
+        badgeBg.isHitTestVisible = false
+        badgeLetter.isHitTestVisible = false
+        nameLabel.isHitTestVisible = false
+        pathLabel.isHitTestVisible = false
+        addChild(bg)
+        addChild(badgeBg)
+        addChild(badgeLetter)
+        addChild(nameLabel)
+        addChild(pathLabel)
     }
 
-    func setRecent(_ paths: [String]) {
-        content.removeAllChildren()
-        content.addChild(Label(renderer, "ChillIt IDE", size: 26, role: .primary))
-        content.addChild(Label(renderer, "Calm, fast editing for every project.", size: 13, role: .secondary))
-        content.addChild(SpacerWidget().frame(height: 22))
-        content.addChild(Label(renderer, "START", size: 11, role: .muted))
-        content.addChild(ActionRow(renderer, icon: .folder, title: "Open File or Folder…",
-                                   detail: "Ctrl+O", onPress: onOpen))
-        if !paths.isEmpty {
-            content.addChild(SpacerWidget().frame(height: 16))
-            content.addChild(Label(renderer, "RECENT", size: 11, role: .muted))
-            for path in paths {
-                let name = (path as NSString).lastPathComponent
-                content.addChild(ActionRow(renderer, icon: .folder, title: name, detail: path) { [weak self] in
-                    self?.onRecent(path)
-                })
-            }
-        }
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        CGSize(width: proposed.width.isFinite ? proposed.width : 340, height: 48)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
         setNeedsLayout()
     }
 
     override func layoutSubviews() {
-        children.first?.frame = bounds
-        children.first?.layout()
-        let width = min(520, max(0, bounds.width - 48))
-        let size = content.sizeThatFits(CGSize(width: width, height: .infinity))
-        let y = max(24, (bounds.height - size.height) * 0.4)
-        content.frame = CGRect(x: ((bounds.width - width) / 2).rounded(), y: y.rounded(), width: width, height: size.height)
-        content.layout()
+        let palette = ChillPalette.of(theme)
+        bg.frame = bounds
+        bg.cornerRadius = 8
+        bg.color = pressed ? palette.pressed : (hovered ? palette.hover : .zero)
+
+        let badgeY = ((bounds.height - 28) / 2).rounded()
+        badgeBg.frame = CGRect(x: 10, y: badgeY, width: 28, height: 28)
+        badgeBg.cornerRadius = 6
+        badgeBg.color = ChillPalette.projectAccent(for: projectName)
+
+        let letterSize = badgeLetter.layoutSize(CGSize(width: 28, height: 28))
+        badgeLetter.frame = CGRect(x: 10 + ((28 - letterSize.width) / 2).rounded(), y: badgeY,
+                                   width: letterSize.width, height: 28)
+        badgeLetter.layout()
+
+        let textX: CGFloat = 48
+        let textW = max(0, bounds.width - textX - 10)
+        nameLabel.frame = CGRect(x: textX, y: 7, width: textW, height: 18)
+        nameLabel.layout()
+        pathLabel.frame = CGRect(x: textX, y: 25, width: textW, height: 16)
+        pathLabel.layout()
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { pressed = true; return true }
+    override func touchCancelled() { pressed = false }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        pressed = false
+        if bounds.contains(localPoint) { onPress() }
+        return true
+    }
+}
+
+/// Large action card on the Welcome screen (active or clearly disabled at 40% opacity with no hover).
+private final class WelcomeActionCard: Widget {
+    private let borderRect = RectangleWidget()
+    private let bg = RectangleWidget()
+    private let icon: IconWidget
+    private let titleLabel: TextWidget
+    private let subtitleLabel: Label
+    private let enabled: Bool
+    private let onPress: () -> Void
+    private var hovered = false { didSet { setNeedsLayout() } }
+    private var pressed = false { didSet { setNeedsLayout() } }
+
+    init(_ renderer: TextRenderer, icon symbol: IconSymbol, title: String, subtitle: String,
+         enabled: Bool = true, onPress: @escaping () -> Void) {
+        self.icon = IconWidget(symbol, size: 18)
+        let boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
+        self.titleLabel = TextWidget(textRenderer: boldRenderer)
+        self.titleLabel.string = title
+        self.titleLabel.fontSize = 13
+        self.subtitleLabel = Label(renderer, subtitle, size: 12, role: .muted)
+        self.enabled = enabled
+        self.onPress = onPress
+        super.init()
+        opacity = enabled ? 1.0 : 0.4
+        accessibilityLabel = title
+        borderRect.isHitTestVisible = false
+        bg.isHitTestVisible = false
+        icon.isHitTestVisible = false
+        titleLabel.isHitTestVisible = false
+        subtitleLabel.isHitTestVisible = false
+        addChild(borderRect)
+        addChild(bg)
+        addChild(icon)
+        addChild(titleLabel)
+        addChild(subtitleLabel)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        CGSize(width: proposed.width.isFinite ? proposed.width : 220, height: 60)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        borderRect.frame = bounds
+        borderRect.cornerRadius = 8
+        borderRect.color = (enabled && hovered) ? palette.accent : palette.border
+
+        bg.frame = CGRect(x: 1, y: 1, width: max(0, bounds.width - 2), height: max(0, bounds.height - 2))
+        bg.cornerRadius = 7
+        if enabled && pressed {
+            bg.color = palette.pressed
+        } else if enabled && hovered {
+            bg.color = palette.islandAlt
+        } else {
+            bg.color = palette.islandAlt
+        }
+
+        icon.color = enabled ? palette.accent : palette.textSecondary
+        icon.frame = CGRect(x: 14, y: ((bounds.height - 18) / 2).rounded(), width: 18, height: 18)
+        icon.layout()
+
+        titleLabel.color = palette.textHeading
+        let textX: CGFloat = 44
+        let textW = max(0, bounds.width - textX - 12)
+        titleLabel.frame = CGRect(x: textX, y: 12, width: textW, height: 18)
+        titleLabel.layout()
+        subtitleLabel.frame = CGRect(x: textX, y: 31, width: textW, height: 16)
+        subtitleLabel.layout()
+    }
+
+    override var wantsHover: Bool { enabled }
+    override func hoverBegan() { if enabled { hovered = true } }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool {
+        guard enabled else { return false }
+        pressed = true
+        return true
+    }
+    override func touchCancelled() { pressed = false }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        pressed = false
+        if enabled && bounds.contains(localPoint) { onPress() }
+        return enabled
+    }
+}
+
+/// JetBrains-style Welcome screen shown when no file is open:
+/// recent projects with colored badges on the left, large action cards on the right.
+final class WelcomeView: Widget {
+    private let renderer: TextRenderer
+    private let titleLabel: TextWidget
+    private let subtitleLabel: Label
+    private let recentHeader: Label
+    private let emptyRecentLabel: Label
+    private let recentStack = VStackWidget()
+    private let actionsHeader: Label
+    private let openCard: WelcomeActionCard
+    private let newProjectCard: WelcomeActionCard
+    private let divider = Surface(.divider)
+    private let onRecent: (String) -> Void
+
+    init(renderer: TextRenderer, onOpen: @escaping () -> Void, onRecent: @escaping (String) -> Void) {
+        self.renderer = renderer
+        self.onRecent = onRecent
+        let boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
+        self.titleLabel = TextWidget(textRenderer: boldRenderer)
+        self.titleLabel.string = "ChillIt IDE"
+        self.titleLabel.fontSize = 24
+        self.subtitleLabel = Label(renderer, "Calm, fast editing for every project.", size: 13, role: .secondary)
+        self.recentHeader = Label(renderer, "Recent Projects", size: 12, role: .secondary)
+        self.emptyRecentLabel = Label(renderer, "No recent projects yet. Open a folder to get started.", size: 12, role: .muted)
+        self.actionsHeader = Label(renderer, "Get Started", size: 12, role: .secondary)
+        self.openCard = WelcomeActionCard(renderer, icon: .folder, title: "Open…",
+                                          subtitle: "File or folder (Ctrl+O)", enabled: true, onPress: onOpen)
+        self.newProjectCard = WelcomeActionCard(renderer, icon: .plus, title: "New Project",
+                                                subtitle: "Coming soon", enabled: false, onPress: {})
+        super.init()
+        recentStack.spacing = 4
+        addChild(titleLabel)
+        addChild(subtitleLabel)
+        addChild(recentHeader)
+        addChild(emptyRecentLabel)
+        addChild(recentStack)
+        addChild(divider)
+        addChild(actionsHeader)
+        addChild(openCard)
+        addChild(newProjectCard)
+        setRecent([])
+    }
+
+    func setRecent(_ paths: [String]) {
+        recentStack.removeAllChildren()
+        emptyRecentLabel.opacity = paths.isEmpty ? 1 : 0
+        for path in paths {
+            recentStack.addChild(RecentProjectRow(renderer, path: path) { [weak self] in
+                self?.onRecent(path)
+            })
+        }
+        setNeedsLayout()
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        titleLabel.color = palette.textHeading
+
+        let totalW = min(640, max(320, bounds.width - 64))
+        let startX = ((bounds.width - totalW) / 2).rounded()
+        let startY = max(40, ((bounds.height - 320) * 0.36).rounded())
+
+        titleLabel.frame = CGRect(x: startX, y: startY, width: totalW, height: 32)
+        titleLabel.layout()
+        subtitleLabel.frame = CGRect(x: startX, y: startY + 34, width: totalW, height: 20)
+        subtitleLabel.layout()
+
+        let colsY = startY + 78
+        let rightW: CGFloat = min(230, totalW * 0.38)
+        let gap: CGFloat = 28
+        let leftW = max(140, totalW - rightW - gap)
+
+        recentHeader.frame = CGRect(x: startX, y: colsY, width: leftW, height: 20)
+        recentHeader.layout()
+        let recentH = max(48, bounds.height - colsY - 48)
+        emptyRecentLabel.frame = CGRect(x: startX, y: colsY + 28, width: leftW, height: 20)
+        emptyRecentLabel.layout()
+        recentStack.frame = CGRect(x: startX - 6, y: colsY + 26, width: leftW + 6, height: recentH)
+        recentStack.setNeedsLayout()
+        recentStack.layout()
+
+        let divX = startX + leftW + (gap / 2).rounded()
+        divider.frame = CGRect(x: divX, y: colsY, width: 1, height: 180)
+        divider.layout()
+
+        let rightX = startX + leftW + gap
+        actionsHeader.frame = CGRect(x: rightX, y: colsY, width: rightW, height: 20)
+        actionsHeader.layout()
+        openCard.frame = CGRect(x: rightX, y: colsY + 28, width: rightW, height: 60)
+        openCard.layout()
+        newProjectCard.frame = CGRect(x: rightX, y: colsY + 98, width: rightW, height: 60)
+        newProjectCard.layout()
     }
 }

@@ -14,7 +14,7 @@ The editor supports UTF-8 with or without a byte-order mark and preserves the fi
 
 Use Swift 6.3 or later. On Windows, install Visual Studio 2022 Build Tools with the C++ workload and Windows SDK, and install the LunarG Vulkan SDK. Set `VULKAN_SDK` to the SDK location and use a graphics driver with Vulkan support. The planned macOS baseline is macOS 26 or later on Apple Silicon with Metal 4 support and Xcode with a Swift 6.3+ toolchain.
 
-ChillIt uses a local Swift Package dependency named `../AlloyUI`. From the ChillIt IDE directory, clone it if that sibling directory is missing. The `dev` branch contains the Windows build fix required by the prototype. If the directory already exists, use a checkout that includes [AlloyUI commit 35646bc](https://github.com/Damirka1/AlloyUI/commit/35646bc).
+ChillIt uses a local Swift Package dependency named `../AlloyUI`. From the ChillIt IDE directory, clone it if that sibling directory is missing. The `dev` branch contains the Windows build fix and UI extensions required by the prototype. If the directory already exists, use a checkout that includes [AlloyUI commit a3c768a](https://github.com/Damirka1/AlloyUI/commit/a3c768a).
 
 ```powershell
 git clone --branch dev https://github.com/Damirka1/AlloyUI.git ../AlloyUI
