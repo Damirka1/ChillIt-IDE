@@ -171,7 +171,9 @@ public final class TerminalScreen {
             guard index < numbers.count, let value = numbers[index], value > 0 else { return fallback }
             return value
         }
-        pendingWrap = false
+        // Moving or erasing cancels a pending wrap; colors and modes do not (xterm),
+        // and ConPTY often changes color exactly when the cursor sits past the last column.
+        if !"mhl".unicodeScalars.contains(scalar) { pendingWrap = false }
         switch scalar {
         case "A": cursorRow = max(scrollTopFor(cursorRow), cursorRow - arg(0))
         case "B": cursorRow = min(scrollBottomFor(cursorRow), cursorRow + arg(0))

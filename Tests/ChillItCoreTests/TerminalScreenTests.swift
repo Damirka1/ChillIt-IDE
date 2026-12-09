@@ -55,6 +55,17 @@ struct TerminalScreenTests {
         #expect(screen.text(ofLine: 1).isEmpty && screen.text(ofLine: 2) == "xyz")
     }
 
+    /// A color change at the right margin must not cancel the pending wrap
+    /// (recorded from ConPTY + PSReadLine: "git log --oneline" wrapping).
+    @Test
+    func colorChangeKeepsPendingWrap() {
+        let screen = TerminalScreen(columns: 8, rows: 3)
+        screen.feed("git log \u{1B}[90m--one")
+        #expect(screen.text(ofLine: 0) == "git log")
+        #expect(screen.lines[0][7].character == " ")
+        #expect(screen.text(ofLine: 1) == "--one")
+    }
+
     @Test
     func alternateScreenRestoresMainScreen() {
         let screen = TerminalScreen(columns: 8, rows: 2)
