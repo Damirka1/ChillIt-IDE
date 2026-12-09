@@ -30,6 +30,7 @@ final class WorkspaceWindow {
     private let runStripeButton: ToolStripeButton
     private let debugStripeButton: ToolStripeButton
     private let gitLogStripeButton: ToolStripeButton
+    private let testsStripeButton: ToolStripeButton
     private let problemsStripeButton: ToolStripeButton
     private let terminalStripeButton: ToolStripeButton
     private let notificationsStripeButton: ToolStripeButton
@@ -49,6 +50,7 @@ final class WorkspaceWindow {
     /// Where the debugger stopped: lowercased display path and line.
     private var executionLocation: (key: String, line: Int)?
     private let gitLogPane: GitLogPane
+    private let testsPane: TestRunnerPane
     private let rightPanel: RightToolPanel
     private var bottomHost: BottomHost!
     private let sidebarTitle: Label
@@ -133,6 +135,7 @@ final class WorkspaceWindow {
         runStripeButton = ToolStripeButton(.play, glyph: "tool-run", accessibility: "Run", isActive: false) {}
         debugStripeButton = ToolStripeButton(.bug, glyph: "tool-debug", accessibility: "Debug", isActive: false) {}
         gitLogStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-git-log", accessibility: "Git Log", isActive: false) {}
+        testsStripeButton = ToolStripeButton(.check, glyph: "check", accessibility: "Test Runner", isActive: false) {}
         problemsStripeButton = ToolStripeButton(.warning, glyph: "tool-problems", accessibility: "Toggle Problems Panel", isActive: false) {}
         terminalStripeButton = ToolStripeButton(.terminal, glyph: "tool-terminal", accessibility: "Terminal (Alt+F12)", isActive: false) {}
         notificationsStripeButton = ToolStripeButton(.info, glyph: "tool-notifications", accessibility: "Notifications", isActive: false) {}
@@ -142,6 +145,7 @@ final class WorkspaceWindow {
         runPane = RunPane(renderer: renderer)
         debugPane = DebugPane(renderer: renderer)
         gitLogPane = GitLogPane(renderer: renderer)
+        testsPane = TestRunnerPane(renderer: renderer)
         rightPanel = RightToolPanel(renderer: renderer)
         commitStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-commit", accessibility: "Commit", isActive: false) {}
         commitPane = CommitPane(renderer: renderer)
@@ -226,7 +230,8 @@ final class WorkspaceWindow {
             .terminal: terminalPane,
             .run: runPane,
             .debug: debugPane,
-            .git: gitLogPane
+            .git: gitLogPane,
+            .tests: testsPane
         ])
         let bottomIsland = Island(bottom, cornerRadius: 10)
         verticalSplit = SplitViewWidget(axis: .vertical, fraction: 1.0, first: rightSplit, second: bottomIsland)
@@ -238,7 +243,8 @@ final class WorkspaceWindow {
 
         let leftStripe = ToolStripe(
             top: [projectStripeButton, commitStripeButton],
-            bottom: [runStripeButton, debugStripeButton, gitLogStripeButton, terminalStripeButton, problemsStripeButton]
+            bottom: [runStripeButton, debugStripeButton, testsStripeButton, gitLogStripeButton,
+                     terminalStripeButton, problemsStripeButton]
         )
         let rightStripe = ToolStripe(
             top: [notificationsStripeButton, structureStripeButton, monitoringStripeButton]
@@ -274,6 +280,7 @@ final class WorkspaceWindow {
         runStripeButton.onPress = { [weak self] in self?.showBottomTool(.run) }
         debugStripeButton.onPress = { [weak self] in self?.showBottomTool(.debug) }
         gitLogStripeButton.onPress = { [weak self] in self?.showBottomTool(.git) }
+        testsStripeButton.onPress = { [weak self] in self?.showBottomTool(.tests) }
         notificationsStripeButton.onPress = { [weak self] in self?.showRightTool(.notifications) }
         structureStripeButton.onPress = { [weak self] in self?.showRightTool(.structure) }
         monitoringStripeButton.onPress = { [weak self] in self?.showRightTool(.monitoring) }
@@ -281,6 +288,9 @@ final class WorkspaceWindow {
         runPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         debugPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         gitLogPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        testsPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        testsPane.onAction = { [weak self] target, action in self?.runTests(action, on: target) }
+        testsPane.onOpenSource = { [weak self] target, location in self?.openTestSource(location, in: target) }
         let wakeGit: @Sendable () -> Void = { [weak context] in context?.wakeFromBackground() }
         gitLogPane.onHistory = { [weak self] id, branch, search, offset in
             guard let self, let folder = self.folder else { return }
@@ -584,10 +594,13 @@ final class WorkspaceWindow {
                 guard productFolder == folder else { continue }
                 swiftProducts = products
                 refreshRunConfigurations()
-            case .indexed(let index):
+            case .indexed(let index, let targets):
                 guard index.root == folder else { continue }
                 fileIndex = index
+                testsPane.setTargets(targets)
                 if let overlay = searchOverlay { runQuickSearch(overlay.mode, overlay.field.text) }
+            case .tests(let id, let result):
+                testsPane.finish(id, result)
             case .textSearched(let generation, let query, let hits, let isTruncated):
                 guard generation == textSearchGeneration else { continue }
                 showTextResults(hits, query: query, isTruncated: isTruncated)
@@ -897,7 +910,8 @@ final class WorkspaceWindow {
         let workspaceChanged = folder != url
         if workspaceChanged {
             fileIndex = nil
-            io.index(url)
+            testsPane.workspaceChanged()
+            io.index(url, wake: { [weak context] in context?.wakeFromBackground() })
             swiftProducts = nil
             io.readSwiftProducts(url)
             root.requestAnimationTick()
@@ -1239,7 +1253,7 @@ final class WorkspaceWindow {
             verticalSplit.minSecond = 0
             verticalSplit.dividerThickness = 0
             verticalSplit.fraction = 1.0
-            restoreFocusFromGitLog()
+            restoreFocusFromBottomViewer()
         }
         updateBottomStripe()
         markSessionDirty()
@@ -1251,6 +1265,7 @@ final class WorkspaceWindow {
         runStripeButton.isActive = bottomVisible && bottomHost.tool == .run
         debugStripeButton.isActive = bottomVisible && bottomHost.tool == .debug
         gitLogStripeButton.isActive = bottomVisible && bottomHost.tool == .git
+        testsStripeButton.isActive = bottomVisible && bottomHost.tool == .tests
     }
 
     private func setRightPanel(visible: Bool) {
@@ -1294,7 +1309,7 @@ final class WorkspaceWindow {
             return
         }
         if bottomVisible {
-            restoreFocusFromGitLog()
+            restoreFocusFromBottomViewer()
             if tool == .git { gitLogPane.reload() }
         }
         bottomHost.tool = tool
@@ -1306,8 +1321,8 @@ final class WorkspaceWindow {
         }
     }
 
-    private func restoreFocusFromGitLog() {
-        guard bottomHost.tool == .git else { return }
+    private func restoreFocusFromBottomViewer() {
+        guard bottomHost.tool == .git || bottomHost.tool == .tests else { return }
         input.resignFirstResponder()
         if let id = displayedID, let document = documents[id] { input.becomeFirstResponder(document.editor) }
     }
@@ -1956,6 +1971,40 @@ final class WorkspaceWindow {
         runPane.terminal.stop()
         runPane.isRunning = false
         runToolbarGroup.isRunning = false
+    }
+
+    // MARK: - Tests
+
+    private func runTests(_ action: TestAction, on target: TestTarget) {
+        guard target.directory == folder else { return }
+        if documents.values.contains(where: {
+            $0.isDirty && WorkspacePaths.relative($0.saved.url, to: target.directory) != nil
+        }) {
+            notifications.post(kind: .warning, title: "Save files before testing",
+                               message: "The test runner reads files from disk.",
+                               actions: [.init(title: "Dismiss") {}])
+            return
+        }
+        let id = testsPane.begin(action, target: target)
+        io.runTests(action, on: target, id: id, wake: { [weak context] in context?.wakeFromBackground() })
+    }
+
+    private func openTestSource(_ location: TestSourceLocation, in target: TestTarget) {
+        let path = location.path.replacingOccurrences(of: "\\", with: "/")
+        let isAbsolute = path.hasPrefix("/") || path.dropFirst().first == ":"
+        let url = (isAbsolute ? URL(fileURLWithPath: path) : target.directory.appendingPathComponent(path))
+            .standardizedFileURL
+        let files = FileManager.default
+        if files.fileExists(atPath: url.path) {
+            reveal(url, line: max(0, location.line - 1), column: 0, length: 0)
+            return
+        }
+        let matches = fileIndex?.entries.filter { $0.relativePath == path || $0.relativePath.hasSuffix("/" + path) }
+        if let matches, matches.count == 1, let match = matches.first, files.fileExists(atPath: match.url.path) {
+            reveal(match.url, line: max(0, location.line - 1), column: 0, length: 0)
+        } else {
+            status.setMessage("Could not locate \(location.path)")
+        }
     }
 
     // MARK: - Language services

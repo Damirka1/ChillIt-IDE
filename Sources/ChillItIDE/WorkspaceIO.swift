@@ -9,7 +9,8 @@ final class WorkspaceIO: Sendable {
         /// A folder's entries for the project tree; `asRoot` makes it the workspace folder.
         case listed(URL, Result<[WorkspaceEntry], any Error>, asRoot: Bool)
         case saved(String, Result<WorkspaceDocument, any Error>)
-        case indexed(WorkspaceFileIndex)
+        case indexed(WorkspaceFileIndex, testTargets: [TestTarget])
+        case tests(UUID, Result<TestRunReport, any Error>)
         /// Executable products of the Swift package in `folder` (empty when none).
         case swiftProducts(folder: URL, [String])
         /// A file reopened from the saved session.
@@ -39,6 +40,7 @@ final class WorkspaceIO: Sendable {
     private let queue = DispatchQueue(label: "ChillItIDE.workspace")
     /// Indexing and searching run apart from file reads and saves so they never delay them.
     private let searchQueue = DispatchQueue(label: "ChillItIDE.search")
+    private let testQueue = DispatchQueue(label: "ChillItIDE.tests")
     private let historyQueue = DispatchQueue(label: "ChillItIDE.gitHistory")
     private let commitQueue = DispatchQueue(label: "ChillItIDE.gitCommit")
     private let latestHistory = Mutex<UUID?>(nil)
@@ -55,14 +57,25 @@ final class WorkspaceIO: Sendable {
         }
     }
 
-    func index(_ root: URL) {
+    func index(_ root: URL, wake: @escaping @Sendable () -> Void) {
         let generation = indexGeneration.add(1, ordering: .relaxed).newValue
         searchQueue.async {
             let index = WorkspaceFileIndex.build(root: root) {
                 self.indexGeneration.load(ordering: .relaxed) != generation
             }
             guard self.indexGeneration.load(ordering: .relaxed) == generation else { return }
-            self.completions.withLock { $0.append(.indexed(index)) }
+            let targets = TestRunner.detect(in: index)
+            guard self.indexGeneration.load(ordering: .relaxed) == generation else { return }
+            self.completions.withLock { $0.append(.indexed(index, testTargets: targets)) }
+            wake()
+        }
+    }
+
+    func runTests(_ action: TestAction, on target: TestTarget, id: UUID, wake: @escaping @Sendable () -> Void) {
+        testQueue.async {
+            let result = Result { try TestRunner.perform(action, on: target) }
+            self.completions.withLock { $0.append(.tests(id, result)) }
+            wake()
         }
     }
 
