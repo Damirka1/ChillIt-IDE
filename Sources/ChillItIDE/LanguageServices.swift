@@ -1,0 +1,316 @@
+import AlloyApp
+import ChillItCore
+import Foundation
+import Synchronization
+
+/// Runs one language server per (language, project root), keeps open
+/// documents in sync and hands results to the main thread through `drain()`.
+@MainActor
+final class LanguageServices {
+    enum Event {
+        case diagnostics(URL, [LSPDiagnostic])
+        case completion(request: Int, [LSPCompletionItem])
+        case definition(request: Int, [LSPLocation])
+        case serverStopped(String)
+    }
+
+    /// Server events gathered from reader threads.
+    private final class Inbox: Sendable {
+        let events = Mutex<[SendableEvent]>([])
+    }
+
+    private enum SendableEvent: Sendable {
+        case diagnostics(URL, [LSPDiagnostic])
+        case completion(Int, [LSPCompletionItem])
+        case definition(Int, [LSPLocation])
+        case stopped(String)
+    }
+
+    private struct Document {
+        let url: URL
+        let client: LanguageServerClient
+        var text: String
+        var changedAt: Date?
+    }
+
+    /// Called once per language whose server is not installed.
+    var onMissingServer: (LanguageServerCatalog.Entry) -> Void = { _ in }
+
+    private let wake: @Sendable () -> Void
+    private let inbox = Inbox()
+    private var clients: [String: LanguageServerClient] = [:]
+    private var documents: [String: Document] = [:]
+    private var reportedMissing: Set<String> = []
+    private var nextRequest = 0
+    private static let changeDelay: TimeInterval = 0.25
+
+    init(wake: @escaping @Sendable () -> Void) {
+        self.wake = wake
+    }
+
+    var hasPendingChanges: Bool { documents.values.contains { $0.changedAt != nil } }
+
+    /// Starts tracking a document; returns false when no server handles it.
+    @discardableResult
+    func open(id: String, url: URL, text: String, root: URL) -> Bool {
+        let language = SourceLanguage(fileName: url.lastPathComponent)
+        guard let entry = LanguageServerCatalog.entry(for: language, fileName: url.lastPathComponent) else { return false }
+        guard let client = client(for: entry, root: root) else { return false }
+        documents[id] = Document(url: url, client: client, text: text)
+        client.open(url, languageID: entry.languageID, text: text)
+        return true
+    }
+
+    func change(id: String, text: String) {
+        guard documents[id] != nil else { return }
+        documents[id]?.text = text
+        documents[id]?.changedAt = Date()
+    }
+
+    func save(id: String) {
+        flush(id)
+        documents[id].map { $0.client.save($0.url) }
+    }
+
+    func close(id: String) {
+        guard let document = documents.removeValue(forKey: id) else { return }
+        document.client.close(document.url)
+    }
+
+    func stopAll() {
+        for client in clients.values { client.stop() }
+        clients.removeAll()
+        documents.removeAll()
+    }
+
+    /// Requests completions at a Character position; the result arrives as `.completion(request:)`.
+    func completion(id: String, line: Int, column: Int, lineText: String) -> Int? {
+        guard let document = documents[id] else { return nil }
+        flush(id)
+        nextRequest += 1
+        let request = nextRequest
+        document.client.completion(document.url, line: line, character: LSPText.utf16Offset(ofColumn: column, in: lineText)) {
+            [inbox, wake] items in
+            inbox.events.withLock { $0.append(.completion(request, items)) }
+            wake()
+        }
+        return request
+    }
+
+    func definition(id: String, line: Int, column: Int, lineText: String) -> Int? {
+        guard let document = documents[id] else { return nil }
+        flush(id)
+        nextRequest += 1
+        let request = nextRequest
+        document.client.definition(document.url, line: line, character: LSPText.utf16Offset(ofColumn: column, in: lineText)) {
+            [inbox, wake] locations in
+            inbox.events.withLock { $0.append(.definition(request, locations)) }
+            wake()
+        }
+        return request
+    }
+
+    /// Sends debounced edits and returns events that arrived since the last call.
+    func drain() -> [Event] {
+        let now = Date()
+        for (id, document) in documents {
+            if let changedAt = document.changedAt, now.timeIntervalSince(changedAt) >= Self.changeDelay { flush(id) }
+        }
+        let events = inbox.events.withLock { queue -> [SendableEvent] in
+            defer { queue.removeAll() }
+            return queue
+        }
+        return events.map {
+            switch $0 {
+            case .diagnostics(let url, let items): .diagnostics(url, items)
+            case .completion(let request, let items): .completion(request: request, items)
+            case .definition(let request, let locations): .definition(request: request, locations)
+            case .stopped(let message): .serverStopped(message)
+            }
+        }
+    }
+
+    private func flush(_ id: String) {
+        guard let document = documents[id], document.changedAt != nil else { return }
+        documents[id]?.changedAt = nil
+        document.client.change(document.url, text: document.text)
+    }
+
+    private func client(for entry: LanguageServerCatalog.Entry, root: URL) -> LanguageServerClient? {
+        let key = entry.name + "|" + WorkspacePaths.display(root).lowercased()
+        if let existing = clients[key] { return existing }
+        guard let command = LanguageServerCatalog.availableCommand(for: entry) else {
+            if reportedMissing.insert(entry.name).inserted { onMissingServer(entry) }
+            return nil
+        }
+        let client = LanguageServerClient(name: entry.name, command: command, root: root)
+        client.onDiagnostics = { [inbox, wake] url, items in
+            inbox.events.withLock { $0.append(.diagnostics(url, items)) }
+            wake()
+        }
+        client.onExit = { [inbox, wake] message in
+            inbox.events.withLock { $0.append(.stopped(message)) }
+            wake()
+        }
+        do {
+            try client.start()
+        } catch {
+            inbox.events.withLock { $0.append(.stopped("\(entry.name): \(error.localizedDescription)")) }
+            return nil
+        }
+        clients[key] = client
+        return client
+    }
+}
+
+/// Popup list of completion items anchored at the caret.
+final class CompletionPopup: Widget {
+    private(set) var items: [LSPCompletionItem] = []
+    private var selected = 0
+    private let anchor: CGPoint
+    private let renderer: TextRenderer
+    private let shadow = ShadowWidget()
+    private let border = RectangleWidget()
+    private let card = RectangleWidget()
+    private var rows: [Widget] = []
+    var onChoose: (LSPCompletionItem) -> Void = { _ in }
+    private static let rowHeight: CGFloat = 24
+    private static let maxRows = 10
+
+    init(renderer: TextRenderer, anchor: CGPoint) {
+        self.renderer = FontRegistry.shared.renderer(for: .mono) ?? renderer
+        self.anchor = anchor
+        super.init()
+        border.isHitTestVisible = false
+        card.isHitTestVisible = false
+        addChild(shadow)
+        addChild(border)
+        addChild(card)
+    }
+
+    var selectedItem: LSPCompletionItem? { items.indices.contains(selected) ? items[selected] : nil }
+
+    func setItems(_ items: [LSPCompletionItem]) {
+        self.items = items
+        selected = 0
+        setNeedsLayout()
+    }
+
+    func move(_ delta: Int) {
+        guard !items.isEmpty else { return }
+        selected = (selected + delta + items.count) % items.count
+        setNeedsLayout()
+    }
+
+    private var cardFrame: CGRect {
+        let shown = min(items.count, Self.maxRows)
+        let height = CGFloat(shown) * Self.rowHeight + 8
+        let width: CGFloat = 420
+        var origin = CGPoint(x: anchor.x, y: anchor.y + 4)
+        if origin.y + height > bounds.height - 8 { origin.y = anchor.y - height - 26 }
+        origin.x = min(max(8, origin.x), max(8, bounds.width - width - 8))
+        return CGRect(x: origin.x.rounded(), y: origin.y.rounded(), width: width, height: height)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func hitTest(_ point: CGPoint) -> Widget? {
+        // Only the card takes clicks; the rest of the window stays usable.
+        cardFrame.contains(point) ? super.hitTest(point) : nil
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        let isDark = palette.island == ChillPalette.dark.island
+        let frame = cardFrame
+        shadow.frame = frame
+        shadow.cornerRadius = 8
+        shadow.blurRadius = 16
+        shadow.offsetY = 4
+        shadow.color = SIMD4(0, 0, 0, isDark ? 0.42 : 0.16)
+        border.frame = frame
+        border.cornerRadius = 8
+        border.color = palette.border
+        card.frame = frame.insetBy(dx: 1, dy: 1)
+        card.cornerRadius = 7
+        card.color = palette.overlay
+        for row in rows { row.removeFromParent() }
+        rows.removeAll()
+        let first = max(0, min(selected - Self.maxRows + 1, items.count - Self.maxRows))
+        for (slot, index) in (first..<min(items.count, first + Self.maxRows)).enumerated() {
+            let row = CompletionRow(renderer: renderer, item: items[index], isSelected: index == selected) { [weak self] in
+                guard let self else { return }
+                self.onChoose(self.items[index])
+            }
+            row.frame = CGRect(x: frame.minX + 4, y: frame.minY + 4 + CGFloat(slot) * Self.rowHeight,
+                               width: frame.width - 8, height: Self.rowHeight)
+            addChild(row)
+            row.layout()
+            rows.append(row)
+        }
+    }
+}
+
+private final class CompletionRow: Widget {
+    private let item: LSPCompletionItem
+    private let isSelected: Bool
+    private let onPress: () -> Void
+    private let background = RectangleWidget()
+    private let kind: Label
+    private let label: TextWidget
+    private let detail: Label
+
+    init(renderer: TextRenderer, item: LSPCompletionItem, isSelected: Bool, onPress: @escaping () -> Void) {
+        self.item = item
+        self.isSelected = isSelected
+        self.onPress = onPress
+        kind = Label(renderer, Self.kindBadge(item.kind), size: 11, role: .muted)
+        label = TextWidget(textRenderer: renderer)
+        detail = Label(renderer, item.detail ?? "", size: 11, role: .muted)
+        super.init()
+        cursor = .pointingHand
+        label.string = item.label
+        label.fontSize = 13
+        for w in [background, kind, label, detail] as [Widget] {
+            w.isHitTestVisible = false
+            addChild(w)
+        }
+    }
+
+    static func kindBadge(_ kind: Int) -> String {
+        switch kind {
+        case 2, 3, 4: "ƒ"
+        case 5, 10: "p"
+        case 6: "v"
+        case 7, 8, 22: "C"
+        case 9: "m"
+        case 13, 20: "e"
+        case 14: "k"
+        case 21: "c"
+        default: "·"
+        }
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        background.frame = bounds
+        background.cornerRadius = 4
+        background.color = isSelected ? palette.selectionActive : .zero
+        kind.frame = CGRect(x: 8, y: 0, width: 16, height: bounds.height)
+        kind.layout()
+        label.color = palette.text
+        let size = label.layoutSize(CGSize(width: bounds.width * 0.6, height: bounds.height))
+        label.frame = CGRect(x: 28, y: ((bounds.height - size.height) / 2).rounded(), width: min(size.width, bounds.width * 0.6),
+                             height: size.height)
+        label.layout()
+        let detailX = label.frame.maxX + 12
+        detail.frame = CGRect(x: detailX, y: 0, width: max(0, bounds.width - detailX - 8), height: bounds.height)
+        detail.layout()
+    }
+
+    override func touchBegan(at localPoint: CGPoint) -> Bool { true }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if bounds.contains(localPoint) { onPress() }
+        return true
+    }
+}

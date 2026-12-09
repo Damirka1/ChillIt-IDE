@@ -51,6 +51,13 @@ final class WorkspaceWindow {
     private let bottomPanel: BottomToolPanel
     private let editorPane: EditorPane
     private let findBar: FindReplaceBar
+    private var languageServices: LanguageServices!
+    /// Latest diagnostics per lowercased display path.
+    private var diagnosticsByPath: [String: (url: URL, items: [LSPDiagnostic])] = [:]
+    private var completionPopup: CompletionPopup?
+    private var completionRequest: Int?
+    private var completionItems: [LSPCompletionItem] = []
+    private var definitionRequest: Int?
     private let runToolbarGroup: RunToolbarGroup
     private let searchButton: IconButton
     private let captionButtons: WindowCaptionButtons?
@@ -178,7 +185,7 @@ final class WorkspaceWindow {
         let host = SidebarHost(project: sidebarContent, commit: commitPane)
         let sidebarIsland = Island(host, cornerRadius: 10)
         findBar = FindReplaceBar(renderer: renderer)
-        editorPane = EditorPane(tabs: tabs, findBar: findBar, content: editorArea)
+        editorPane = EditorPane(renderer: renderer, tabs: tabs, findBar: findBar, content: editorArea)
         let editorIsland = Island(editorPane, cornerRadius: 10)
         split = SplitViewWidget(axis: .horizontal, fraction: sidebarFraction, first: sidebarIsland, second: editorIsland)
         split.minFirst = 180
@@ -299,6 +306,8 @@ final class WorkspaceWindow {
         tabs.onClose = { [weak self] id in
             guard let self else { return }
             self.documents.removeValue(forKey: id)
+            self.languageServices.close(id: id)
+            self.dismissCompletion()
             self.announcedDiskChange[id] = nil
             self.diffViews[id] = nil
             self.markSessionDirty()
@@ -323,6 +332,17 @@ final class WorkspaceWindow {
         shortcuts.register(id: "terminal", title: "Terminal", shortcut: KeyChord(.f12, modifiers: .alt)) {
             [weak self] in self?.showBottomTool(.terminal)
         }
+        shortcuts.register(id: "complete", title: "Code Completion",
+                           shortcut: KeyChord(.character(" "), modifiers: .primary)) {
+            [weak self] in self?.requestCompletion()
+        }
+        shortcuts.register(id: "definition", title: "Go to Declaration",
+                           shortcut: KeyChord(.character("b"), modifiers: .primary)) {
+            [weak self] in self?.goToDefinition()
+        }
+        shortcuts.register(id: "definitionF12", title: "Go to Declaration", shortcut: KeyChord(.f12)) {
+            [weak self] in self?.goToDefinition()
+        }
         shortcuts.register(id: "find", title: "Find", shortcut: KeyChord(.character("f"), modifiers: .primary)) {
             [weak self] in self?.openFind(replace: false)
         }
@@ -339,6 +359,9 @@ final class WorkspaceWindow {
             [weak self] in self?.toggleSidebar()
         }
         input.globalKeyInterceptor = { [weak self] event in
+            if event.phase == .down, let self, self.completionPopup != nil, self.handleCompletionKey(event) {
+                return true
+            }
             if event.phase == .down, event.key == .escape {
                 if self?.promptOverlay != nil {
                     self?.dismissPrompt()
@@ -396,6 +419,15 @@ final class WorkspaceWindow {
             return topBar.isInteractive(at: point) ? .client : .caption
         }
         findBar.onClose = { [weak self] in self?.closeFind() }
+        languageServices = LanguageServices(wake: { [weak context] in context?.wakeFromBackground() })
+        languageServices.onMissingServer = { [weak self] entry in
+            self?.notifications.post(kind: .info, title: "\(entry.name) is not installed",
+                                     message: "Code analysis and completion need it. \(entry.installHint)",
+                                     actions: [.init(title: "Dismiss") {}])
+        }
+        bottomPanel.onOpenLocation = { [weak self] url, line, column in
+            self?.reveal(url, line: line, column: column, length: 0)
+        }
         welcome.setRecent(recentWorkspaces)
         display(nil)
         if UserDefaults.standard.bool(forKey: "workspace.demoNotification") {
@@ -419,6 +451,7 @@ final class WorkspaceWindow {
 
     func update() {
         terminalPane.terminal.drain()
+        for event in languageServices.drain() { handle(event) }
         for completion in io.drain() {
             switch completion {
             case .opened(let request, let result):
@@ -513,6 +546,7 @@ final class WorkspaceWindow {
                 switch result {
                 case .success(let document):
                     refreshGit()
+                    languageServices.save(id: id)
                     documents[id]?.saved = document
                     updateTab(id)
                     bottomPanel.recordLog("Saved \(document.url.lastPathComponent)")
@@ -534,7 +568,8 @@ final class WorkspaceWindow {
         if let since = sessionDirtySince, Date().timeIntervalSince(since) >= 1 {
             saveSession()
         }
-        if opening || !saving.isEmpty || !pendingAutoSave.isEmpty || sessionDirtySince != nil {
+        if opening || !saving.isEmpty || !pendingAutoSave.isEmpty || sessionDirtySince != nil
+            || languageServices.hasPendingChanges {
             root.requestAnimationTick()
         }
     }
@@ -761,6 +796,8 @@ final class WorkspaceWindow {
             tabs.selectTab(id: id)
             document.editor.select(from: CodePosition(line: line, column: column),
                                    to: CodePosition(line: line, column: column + length))
+            browser.isPanelFocused = false
+            input.becomeFirstResponder(document.editor)
         } else {
             pendingReveal = (id, line, column, length)
             open(url)
@@ -870,6 +907,8 @@ final class WorkspaceWindow {
                 guard let self else { return }
                 self.documents[id]?.text = text
                 self.updateTab(id)
+                self.languageServices.change(id: id, text: text)
+                self.completionAfterEdit(in: id)
                 if self.settings.autoSave == .afterDelay {
                     self.pendingAutoSave[id] = Date()
                     self.root.requestAnimationTick()
@@ -880,6 +919,10 @@ final class WorkspaceWindow {
                 self?.markSessionDirty()
             }
             documents[id] = OpenDocument(saved: document, editor: editor, text: document.text)
+            editor.warningColor = palette.warning
+            languageServices.open(id: id, url: document.url, text: document.text,
+                                  root: folder ?? document.url.deletingLastPathComponent())
+            applyMarkers(to: id)
             if let caret = pendingCursor.removeValue(forKey: Self.sessionPath(document.url)) {
                 editor.select(from: caret, to: caret)
             }
@@ -930,6 +973,8 @@ final class WorkspaceWindow {
             editorArea.addChild(document.editor.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(document.editor)
             editorPane.showInspectionCheck = true
+            applyMarkers(to: id)
+            dismissCompletion()
             browser.isPanelFocused = false
             input.becomeFirstResponder(document.editor)
             updatePosition(line: document.editor.cursorLine, column: document.editor.cursorColumn)
@@ -1323,6 +1368,191 @@ final class WorkspaceWindow {
         tabs.openTab(EditorTabItem(id: id, title: "Diff: " + name, icon: .gitBranch, iconTexture: iconTex))
     }
 
+    // MARK: - Language services
+
+    private func handle(_ event: LanguageServices.Event) {
+        switch event {
+        case .diagnostics(let url, let items):
+            let key = WorkspacePaths.display(url).lowercased()
+            if items.isEmpty { diagnosticsByPath[key] = nil } else { diagnosticsByPath[key] = (url, items) }
+            for (id, document) in documents where WorkspacePaths.display(document.saved.url).lowercased() == key {
+                applyMarkers(to: id)
+            }
+            refreshProblems()
+        case .completion(let request, let items):
+            guard request == completionRequest else { return }
+            completionItems = items
+            refilterCompletion()
+        case .definition(let request, let locations):
+            guard request == definitionRequest else { return }
+            definitionRequest = nil
+            guard let location = locations.first else {
+                status.setMessage("No declaration found")
+                return
+            }
+            // LSP columns are UTF-16: convert with the line when the file is open.
+            var column = location.character
+            let key = WorkspacePaths.display(location.url).lowercased()
+            if let document = documents.values.first(where: { WorkspacePaths.display($0.saved.url).lowercased() == key }),
+               document.editor.lines.indices.contains(location.line) {
+                column = LSPText.column(ofUTF16Offset: location.character, in: document.editor.lines[location.line])
+            }
+            reveal(location.url, line: location.line, column: column, length: 0)
+        case .serverStopped(let message):
+            bottomPanel.recordLog(message)
+        }
+    }
+
+    private func markers(for id: String) -> [EditorMarker] {
+        guard let document = documents[id],
+              let entry = diagnosticsByPath[WorkspacePaths.display(document.saved.url).lowercased()] else { return [] }
+        let lines = document.editor.lines
+        return entry.items.compactMap { item in
+            guard lines.indices.contains(item.line) else { return nil }
+            let text = lines[item.line]
+            let start = LSPText.column(ofUTF16Offset: item.startCharacter, in: text)
+            let end = item.endLine == item.line ? LSPText.column(ofUTF16Offset: item.endCharacter, in: text) : text.count
+            let severity: EditorMarker.Severity = switch item.severity {
+            case .error: .error
+            case .warning: .warning
+            case .information, .hint: .info
+            }
+            return EditorMarker(line: item.line, startColumn: start, endColumn: max(end, start + 1),
+                                severity: severity, message: item.message)
+        }
+    }
+
+    private func applyMarkers(to id: String) {
+        guard let document = documents[id] else { return }
+        let list = markers(for: id)
+        document.editor.markers = list
+        if id == displayedID {
+            editorPane.problemCounts = (list.filter { $0.severity == .error }.count,
+                                        list.filter { $0.severity == .warning }.count)
+        }
+    }
+
+    /// Problems panel: every file's diagnostics, errors first, then by file and line.
+    private func refreshProblems() {
+        func rank(_ severity: LSPDiagnostic.Severity) -> Int { severity.rawValue }
+        var all: [(url: URL, item: LSPDiagnostic)] = []
+        for value in diagnosticsByPath.values {
+            for item in value.items { all.append((value.url, item)) }
+        }
+        all.sort {
+            (rank($0.item.severity), $0.url.lastPathComponent, $0.item.line)
+                < (rank($1.item.severity), $1.url.lastPathComponent, $1.item.line)
+        }
+        bottomPanel.setDiagnostics(all.map { url, item in
+            let severity: BottomToolPanel.Entry.Severity = switch item.severity {
+            case .error: .error
+            case .warning: .warning
+            case .information, .hint: .info
+            }
+            return .init(severity: severity, message: item.message, timestamp: "\(url.lastPathComponent):\(item.line + 1)",
+                         location: (url, item.line, item.startCharacter))
+        })
+    }
+
+    private func requestCompletion() {
+        guard let id = displayedID, let editor = documents[id]?.editor else { return }
+        let line = editor.cursorLine
+        completionRequest = languageServices.completion(id: id, line: line, column: editor.cursorColumn,
+                                                        lineText: editor.lines[line])
+        if completionRequest == nil { status.setMessage("No language server for this file") }
+        root.requestAnimationTick()
+    }
+
+    /// Opens completion after "." and keeps an open popup filtered while typing.
+    private func completionAfterEdit(in id: String) {
+        guard id == displayedID, let editor = documents[id]?.editor else { return }
+        let before = editor.lines[editor.cursorLine].prefix(editor.cursorColumn)
+        if before.last == "." {
+            requestCompletion()
+        } else if completionPopup != nil || completionRequest != nil {
+            if let last = before.last, last.isLetter || last.isNumber || last == "_" {
+                refilterCompletion()
+            } else {
+                dismissCompletion()
+            }
+        }
+    }
+
+    /// The identifier being typed before the caret.
+    private func completionPrefix() -> (text: String, start: Int)? {
+        guard let id = displayedID, let editor = documents[id]?.editor else { return nil }
+        let line = Array(editor.lines[editor.cursorLine])
+        let end = min(editor.cursorColumn, line.count)
+        var start = end
+        while start > 0, line[start - 1].isLetter || line[start - 1].isNumber || line[start - 1] == "_" { start -= 1 }
+        return (String(line[start..<end]), start)
+    }
+
+    private func refilterCompletion() {
+        guard let prefix = completionPrefix(), !completionItems.isEmpty else { return }
+        let needle = prefix.text.lowercased()
+        let starts = completionItems.filter { needle.isEmpty || $0.label.lowercased().hasPrefix(needle) }
+        let fuzzy = needle.isEmpty ? [] : completionItems.filter {
+            !$0.label.lowercased().hasPrefix(needle) && FuzzyMatcher.match(needle, in: $0.label) != nil
+        }
+        let filtered = starts + fuzzy
+        guard !filtered.isEmpty else {
+            dismissCompletion()
+            return
+        }
+        if completionPopup == nil, let id = displayedID, let editor = documents[id]?.editor {
+            let index = editor.characterIndex(for: CodePosition(line: editor.cursorLine, column: prefix.start))
+            let caret = editor.caretRect(for: index)
+            let anchor = CGPoint(x: editor.absoluteFrame.minX + caret.minX, y: editor.absoluteFrame.minY + caret.maxY)
+            let popup = CompletionPopup(renderer: renderer, anchor: anchor)
+            popup.onChoose = { [weak self] item in self?.insertCompletion(item) }
+            completionPopup = popup
+            root.addChild(popup)
+            root.setNeedsLayout()
+        }
+        completionPopup?.setItems(Array(filtered.prefix(200)))
+    }
+
+    private func insertCompletion(_ item: LSPCompletionItem) {
+        guard let id = displayedID, let editor = documents[id]?.editor, let prefix = completionPrefix() else { return }
+        dismissCompletion()
+        editor.select(from: CodePosition(line: editor.cursorLine, column: prefix.start),
+                      to: CodePosition(line: editor.cursorLine, column: editor.cursorColumn))
+        editor.insertString(item.insertText)
+        input.becomeFirstResponder(editor)
+    }
+
+    private func dismissCompletion() {
+        completionRequest = nil
+        completionItems = []
+        completionPopup?.removeFromParent()
+        completionPopup = nil
+        root.setNeedsLayout()
+    }
+
+    /// Keys for an open completion popup; returns true when consumed.
+    private func handleCompletionKey(_ event: KeyEvent) -> Bool {
+        guard let popup = completionPopup, event.modifiers.intersection([.command, .control]).isEmpty else { return false }
+        switch event.key {
+        case .up: popup.move(-1)
+        case .down: popup.move(1)
+        case .return, .tab:
+            if let item = popup.selectedItem { insertCompletion(item) }
+        case .escape: dismissCompletion()
+        default: return false
+        }
+        return true
+    }
+
+    private func goToDefinition() {
+        guard let id = displayedID, let editor = documents[id]?.editor else { return }
+        let line = editor.cursorLine
+        definitionRequest = languageServices.definition(id: id, line: line, column: editor.cursorColumn,
+                                                        lineText: editor.lines[line])
+        if definitionRequest == nil { status.setMessage("No language server for this file") }
+        root.requestAnimationTick()
+    }
+
     // MARK: - Session
 
     private static func sessionPath(_ url: URL) -> String {
@@ -1711,22 +1941,37 @@ private final class Pane: Widget {
 /// Tabs above the editor; the tab strip disappears when nothing is open (sits inside an `Island`).
 private final class EditorPane: Widget {
     var showInspectionCheck = false { didSet { if showInspectionCheck != oldValue { setNeedsLayout() } } }
+    /// Problems in the shown file; zero shows the green check.
+    var problemCounts = (errors: 0, warnings: 0) {
+        didSet { if problemCounts != oldValue { updateCounts(); setNeedsLayout() } }
+    }
     private let tabs: EditorTabBar
     private let findBar: FindReplaceBar
     private let content: Widget
     private let inspectionCheck = AssetIcon(.status("inspection-ok"), size: 16, fallbackSymbol: .check)
+    private let errorIcon = AssetIcon(.status("error"), size: 14, fallbackSymbol: .error)
+    private let warningIcon = AssetIcon(.status("warning"), size: 14, fallbackSymbol: .warning)
+    private let errorCount: Label
+    private let warningCount: Label
 
-    init(tabs: EditorTabBar, findBar: FindReplaceBar, content: Widget) {
+    init(renderer: TextRenderer, tabs: EditorTabBar, findBar: FindReplaceBar, content: Widget) {
         self.tabs = tabs
         self.findBar = findBar
         self.content = content
+        errorCount = Label(renderer, "", size: 12, role: .secondary)
+        warningCount = Label(renderer, "", size: 12, role: .secondary)
         super.init()
         clipsToBounds = true
-        inspectionCheck.isHitTestVisible = false
+        for w in [inspectionCheck, errorIcon, warningIcon, errorCount, warningCount] as [Widget] { w.isHitTestVisible = false }
         addChild(tabs)
         addChild(content)
         addChild(findBar)
-        addChild(inspectionCheck)
+        for w in [inspectionCheck, errorIcon, warningIcon, errorCount, warningCount] as [Widget] { addChild(w) }
+    }
+
+    private func updateCounts() {
+        errorCount.string = "\(problemCounts.errors)"
+        warningCount.string = "\(problemCounts.warnings)"
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
@@ -1747,12 +1992,27 @@ private final class EditorPane: Widget {
         let top = tabHeight + findHeight
         content.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top - 4))
         content.layout()
-        if showInspectionCheck && bounds.width > 40 {
+        for w in [inspectionCheck, errorIcon, warningIcon, errorCount, warningCount] as [Widget] { w.frame = .zero }
+        guard showInspectionCheck && bounds.width > 40 else { return }
+        // Right-aligned before the scrollbar: "⛔ 2  ⚠ 1", or a check when clean.
+        var x = bounds.width - 26
+        if problemCounts.errors == 0 && problemCounts.warnings == 0 {
             inspectionCheck.color = palette.success
-            inspectionCheck.frame = CGRect(x: bounds.width - 26, y: top + 6, width: 16, height: 16)
+            inspectionCheck.frame = CGRect(x: x, y: top + 6, width: 16, height: 16)
             inspectionCheck.layout()
-        } else {
-            inspectionCheck.frame = .zero
+            return
+        }
+        for (count, icon, label, color) in [(problemCounts.warnings, warningIcon, warningCount, palette.warning),
+                                            (problemCounts.errors, errorIcon, errorCount, palette.danger)] where count > 0 {
+            let size = label.layoutSize(CGSize(width: 60, height: 18))
+            x -= size.width
+            label.frame = CGRect(x: x, y: top + 5, width: size.width, height: 18)
+            label.layout()
+            x -= 17
+            icon.color = color
+            icon.frame = CGRect(x: x, y: top + 7, width: 14, height: 14)
+            icon.layout()
+            x -= 10
         }
     }
 }

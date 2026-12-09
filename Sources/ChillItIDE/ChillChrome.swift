@@ -799,6 +799,10 @@ final class ChillStatusBar: Widget {
 private final class ToolPillTab: Widget {
     var isSelected: Bool { didSet { if isSelected != oldValue { setNeedsLayout() } } }
     var onPress: () -> Void
+    var title: String {
+        get { label.string }
+        set { label.string = newValue; setNeedsLayout(); parent?.setNeedsLayout() }
+    }
 
     private let bg = RectangleWidget()
     private let label: Label
@@ -857,19 +861,23 @@ private final class ToolPillTab: Widget {
 /// Bottom tool window island (2.7): "Problems" with Errors & Activity Log pill tabs,
 /// left vertical mini-action column (clear, collapse), and virtualized entry list.
 final class BottomToolPanel: Widget {
-    enum Tab { case problems, log }
+    enum Tab { case code, problems, log }
 
     struct Entry {
         enum Severity { case info, warning, error }
         var severity: Severity
         var message: String
         var timestamp: String
+        /// Where the problem is; rows with a location open it when clicked.
+        var location: (url: URL, line: Int, column: Int)? = nil
     }
 
     var onCollapse: (() -> Void)?
+    var onOpenLocation: ((URL, Int, Int) -> Void)?
 
     private let renderer: TextRenderer
     private let titleLabel: Label
+    private let codeTab: ToolPillTab
     private let problemsTab: ToolPillTab
     private let logTab: ToolPillTab
     private let clearButton: IconButton
@@ -878,7 +886,8 @@ final class BottomToolPanel: Widget {
     private let list: VirtualListWidget
     private let emptyLabel: Label
 
-    private var activeTab: Tab = .problems { didSet { refreshList() } }
+    private var activeTab: Tab = .code { didSet { refreshList() } }
+    private var diagnostics: [Entry] = []
     private var problems: [Entry] = []
     private var logs: [Entry] = []
 
@@ -886,21 +895,25 @@ final class BottomToolPanel: Widget {
         self.renderer = renderer
         self.onCollapse = onCollapse
         self.titleLabel = Label(renderer, "Problems", size: 13, role: .primary)
-        self.problemsTab = ToolPillTab(renderer, title: "File Errors", isSelected: true) {}
+        self.codeTab = ToolPillTab(renderer, title: "Code Analysis", isSelected: true) {}
+        self.problemsTab = ToolPillTab(renderer, title: "File Errors", isSelected: false) {}
         self.logTab = ToolPillTab(renderer, title: "Log", isSelected: false) {}
         self.clearButton = IconButton(.trash, side: 24, iconSize: 14, accessibility: "Clear entries") {}
         self.collapseButton = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide bottom panel") {}
         self.emptyLabel = Label(renderer, "No problems detected.", size: 12, role: .muted)
+        emptyLabel.isHitTestVisible = false
         self.list = VirtualListWidget(itemCount: 0, rowHeight: 24, rowSpacing: 0) { _ in Widget() }
         super.init()
         clipsToBounds = true
 
+        codeTab.onPress = { [weak self] in self?.select(.code) }
         problemsTab.onPress = { [weak self] in self?.select(.problems) }
         logTab.onPress = { [weak self] in self?.select(.log) }
         clearButton.onPress = { [weak self] in self?.clearActive() }
         collapseButton.onPress = { [weak self] in self?.onCollapse?() }
 
         addChild(titleLabel)
+        addChild(codeTab)
         addChild(problemsTab)
         addChild(logTab)
         addChild(clearButton)
@@ -916,6 +929,14 @@ final class BottomToolPanel: Widget {
         if activeTab == .problems { refreshList() }
     }
 
+    /// Replaces the language-server diagnostics shown on the Code Analysis tab.
+    func setDiagnostics(_ entries: [Entry]) {
+        diagnostics = entries
+        codeTab.title = entries.isEmpty ? "Code Analysis" : "Code Analysis \(entries.count)"
+        if activeTab == .code { refreshList() }
+        setNeedsLayout()
+    }
+
     func recordLog(_ message: String) {
         logs.insert(Entry(severity: .info, message: message, timestamp: Self.nowString()), at: 0)
         if logs.count > 200 { logs.removeLast() }
@@ -924,22 +945,40 @@ final class BottomToolPanel: Widget {
 
     private func select(_ tab: Tab) {
         activeTab = tab
+        codeTab.isSelected = tab == .code
         problemsTab.isSelected = tab == .problems
         logTab.isSelected = tab == .log
     }
 
     private func clearActive() {
-        if activeTab == .problems { problems.removeAll() } else { logs.removeAll() }
+        switch activeTab {
+        case .code: break // Diagnostics follow the language servers.
+        case .problems: problems.removeAll()
+        case .log: logs.removeAll()
+        }
         refreshList()
     }
 
     private func refreshList() {
-        let items = activeTab == .problems ? problems : logs
-        emptyLabel.string = activeTab == .problems ? "No problems detected." : "No background activity yet."
+        let items: [Entry]
+        switch activeTab {
+        case .code:
+            items = diagnostics
+            emptyLabel.string = "No problems found by language servers in open files."
+        case .problems:
+            items = problems
+            emptyLabel.string = "No problems detected."
+        case .log:
+            items = logs
+            emptyLabel.string = "No background activity yet."
+        }
         emptyLabel.opacity = items.isEmpty ? 1 : 0
         list.reloadData(itemCount: items.count) { [weak self] idx in
             guard let self, idx >= 0, idx < items.count else { return Widget() }
-            return BottomToolEntryRow(renderer: self.renderer, entry: items[idx])
+            let entry = items[idx]
+            return BottomToolEntryRow(renderer: self.renderer, entry: entry) { [weak self] in
+                if let location = entry.location { self?.onOpenLocation?(location.url, location.line, location.column) }
+            }
         }
         setNeedsLayout()
     }
@@ -959,6 +998,10 @@ final class BottomToolPanel: Widget {
         titleLabel.layout()
 
         var tabX = 12 + titleSize.width + 14
+        let cSize = codeTab.sizeThatFits(bounds.size)
+        codeTab.frame = CGRect(x: tabX, y: ((headerH - cSize.height) / 2).rounded(), width: cSize.width, height: cSize.height)
+        codeTab.layout()
+        tabX += cSize.width + 6
         let pSize = problemsTab.sizeThatFits(bounds.size)
         problemsTab.frame = CGRect(x: tabX, y: ((headerH - pSize.height) / 2).rounded(), width: pSize.width, height: pSize.height)
         problemsTab.layout()
@@ -996,9 +1039,13 @@ private final class BottomToolEntryRow: Widget {
     private let timeLabel: Label
     private let msgLabel: Label
     private let severity: BottomToolPanel.Entry.Severity
+    private let onPress: (() -> Void)?
+    private let background = RectangleWidget()
+    private var hovered = false { didSet { setNeedsLayout() } }
 
-    init(renderer: TextRenderer, entry: BottomToolPanel.Entry) {
+    init(renderer: TextRenderer, entry: BottomToolPanel.Entry, onPress: (() -> Void)? = nil) {
         self.severity = entry.severity
+        self.onPress = entry.location == nil ? nil : onPress
         let (statusName, sym): (String, IconSymbol) = switch entry.severity {
         case .error: ("error", .error)
         case .warning: ("warning", .warning)
@@ -1008,6 +1055,9 @@ private final class BottomToolEntryRow: Widget {
         self.timeLabel = Label(renderer, entry.timestamp, size: 11, role: .muted)
         self.msgLabel = Label(renderer, entry.message, size: 12, role: .primary)
         super.init()
+        if self.onPress != nil { cursor = .pointingHand }
+        background.isHitTestVisible = false
+        addChild(background)
         addChild(icon)
         addChild(timeLabel)
         addChild(msgLabel)
@@ -1028,6 +1078,18 @@ private final class BottomToolEntryRow: Widget {
         let msgX = 24 + timeW + 10
         msgLabel.frame = CGRect(x: msgX, y: 0, width: max(0, bounds.width - msgX - 6), height: bounds.height)
         msgLabel.layout()
+        background.frame = bounds
+        background.cornerRadius = 4
+        background.color = hovered && onPress != nil ? palette.hover : .zero
+    }
+
+    override var wantsHover: Bool { onPress != nil }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { onPress != nil }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if bounds.contains(localPoint) { onPress?() }
+        return true
     }
 }
 
