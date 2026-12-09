@@ -317,6 +317,10 @@ final class WorkspaceWindow {
                 self.open(url)
             }
         }
+        browser.onContextMenu = { [weak self] id, point in
+            self?.browser.isPanelFocused = true
+            self?.presentTreeMenu(for: id, at: point)
+        }
         browser.onExpansionChange = { [weak self] id, expanded in
             guard let self, expanded, let url = id.base as? URL, self.folderEntries[url] == nil else { return }
             self.io.list(url, asRoot: false)
@@ -395,7 +399,10 @@ final class WorkspaceWindow {
             if event.phase == .down, let self, self.completionPopup != nil, self.handleCompletionKey(event) {
                 return true
             }
-            if event.phase == .down, event.key == .escape {
+            if event.phase == .down, let self, self.handleTreeKey(event) {
+                return true
+            }
+            if event.phase == .down, event.key == .escape, !(self?.input.focusedWidget is TreeRenameField) {
                 if self?.promptOverlay != nil {
                     self?.dismissPrompt()
                     return true
@@ -1427,6 +1434,242 @@ final class WorkspaceWindow {
         let name = path.split(separator: "/").last.map(String.init) ?? path
         let iconTex = ChillIcons.shared.fileIcon(forFileName: name, dark: appearance == .dark)
         tabs.openTab(EditorTabItem(id: id, title: "Diff: " + name, icon: .gitBranch, iconTexture: iconTex))
+    }
+
+    // MARK: - Project tree actions
+
+    private func isFolderURL(_ url: URL) -> Bool {
+        url == folder || folderEntries.keys.contains(url) || isDirectory(url)
+    }
+
+    /// The listed folder that holds `url` (tree ids are the listing's own URLs).
+    private func listedParent(of url: URL) -> URL? {
+        folderEntries.first { $0.value.contains { $0.url == url } }?.key
+    }
+
+    /// Where New File/Folder go: the clicked folder, the clicked file's folder, or the project root.
+    private func creationFolder(for id: AnyHashable?) -> URL? {
+        guard let folder else { return nil }
+        guard let url = id?.base as? URL else { return folder }
+        return isFolderURL(url) ? url : (listedParent(of: url) ?? folder)
+    }
+
+    private func reloadListing(_ directory: URL) {
+        if case .directory(_, let entries)? = try? WorkspaceFiles.open(directory) {
+            if directory == folder || folderEntries[directory] != nil || browser.isExpanded(AnyHashable(directory)) {
+                folderEntries[directory] = entries
+            }
+        }
+        rebuildTree()
+    }
+
+    private func presentTreeMenu(for id: AnyHashable?, at point: CGPoint) {
+        dismissDropdown()
+        guard folder != nil else { return }
+        let url = id?.base as? URL
+        var items: [DropdownMenuOverlay.Item] = [
+            .action(icon: .file, title: "New File") { [weak self] in self?.createInTree(isFolder: false, near: id) },
+            .action(icon: .folder, title: "New Folder") { [weak self] in self?.createInTree(isFolder: true, near: id) }
+        ]
+        if let url {
+            if !isFolderURL(url) {
+                items.insert(.action(icon: .code, title: "Open") { [weak self] in self?.open(url) }, at: 0)
+                items.insert(.separator, at: 1)
+            }
+            items += [
+                .separator,
+                .action(icon: .pencil, title: "Rename…", shortcut: "F2") { [weak self] in self?.renameInTree(url) },
+                .action(icon: .trash, title: "Delete…", shortcut: "Delete") { [weak self] in self?.confirmDelete(url) },
+                .separator,
+                .action(icon: .file, title: "Copy Path") { [weak self] in
+                    self?.input.platform.clipboardString = WorkspacePaths.display(url)
+                    self?.status.setMessage("Copied path")
+                },
+                .action(icon: .file, title: "Copy Relative Path") { [weak self] in
+                    guard let self, let folder = self.folder else { return }
+                    self.input.platform.clipboardString = WorkspacePaths.relative(url, to: folder) ?? WorkspacePaths.display(url)
+                    self.status.setMessage("Copied relative path")
+                }
+            ]
+        }
+        let revealTarget = url ?? folder
+        items += [
+            .separator,
+            .action(icon: .folderOpen, title: Self.revealTitle) { [weak self] in
+                if let revealTarget { self?.revealInFileManager(revealTarget) }
+            },
+            .action(icon: .refresh, title: "Refresh") { [weak self] in self?.refreshTree() },
+            .separator,
+            .action(icon: .plus, title: "New Project…") { [weak self] in self?.presentNewProject() }
+        ]
+        presentDropdown(anchor: point, width: 240, items: items)
+    }
+
+    #if os(Windows)
+    private static let revealTitle = "Show in Explorer"
+    #else
+    private static let revealTitle = "Reveal in Finder"
+    #endif
+
+    private func refreshTree() {
+        for directory in Array(folderEntries.keys) { reloadListing(directory) }
+        if let folder { io.gitRefresh(folder) }
+    }
+
+    /// F2 renames and Delete deletes the selected tree item while the Project panel has focus.
+    private func handleTreeKey(_ event: KeyEvent) -> Bool {
+        guard browser.isPanelFocused, input.focusedWidget == nil, sidebarVisible,
+              event.modifiers.isEmpty, let url = browser.selectedID?.base as? URL else { return false }
+        switch event.key {
+        case .f2: renameInTree(url)
+        case .delete: confirmDelete(url)
+        default: return false
+        }
+        return true
+    }
+
+    private func createInTree(isFolder: Bool, near id: AnyHashable?) {
+        guard let directory = creationFolder(for: id) else { return }
+        if directory != folder {
+            folderEntries[directory] = folderEntries[directory] ?? []
+            browser.setExpanded(true, for: AnyHashable(directory))
+        }
+        let name = WorkspaceFileOperations.uniqueName(isFolder ? "folder" : "untitled",
+                                                      extension: isFolder ? "" : "txt", in: directory)
+        let created: URL
+        do {
+            created = isFolder
+                ? try WorkspaceFileOperations.createFolder(named: name, in: directory)
+                : try WorkspaceFileOperations.createFile(named: name, in: directory)
+        } catch {
+            reportFileError("Could not create \(name)", error)
+            return
+        }
+        reloadListing(directory)
+        guard let placed = folderEntries[directory]?.first(where: { $0.url.lastPathComponent == name })?.url else { return }
+        browser.selectedID = AnyHashable(placed)
+        browser.beginEditing(
+            AnyHashable(placed), text: name,
+            selection: isFolder ? nil : WorkspaceFileOperations.stemRange(of: name),
+            onCommit: { [weak self] newName in self?.finishCreate(placed, in: directory, newName: newName, isFolder: isFolder) },
+            onCancel: { [weak self] in
+                // Escape abandons the new item.
+                try? FileManager.default.removeItem(at: placed)
+                self?.reloadListing(directory)
+            })
+    }
+
+    private func finishCreate(_ url: URL, in directory: URL, newName: String, isFolder: Bool) {
+        let trimmed = newName.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+            reloadListing(directory)
+            return
+        }
+        var final = url
+        do {
+            final = try WorkspaceFileOperations.rename(url, to: trimmed)
+        } catch {
+            reportFileError("Could not name it \(trimmed)", error)
+        }
+        reloadListing(directory)
+        let placed = folderEntries[directory]?.first { $0.url.lastPathComponent == final.lastPathComponent }?.url ?? final
+        browser.selectedID = AnyHashable(placed)
+        io.gitRefresh(folder ?? directory)
+        if !isFolder { open(placed) }
+    }
+
+    /// Open documents at `url` or inside it (when it is a folder).
+    private func openDocuments(under url: URL) -> [String] {
+        let path = WorkspacePaths.display(url).lowercased()
+        return documents.compactMap { id, document in
+            let documentPath = WorkspacePaths.display(document.saved.url).lowercased()
+            return documentPath == path || documentPath.hasPrefix(path + "/") ? id : nil
+        }
+    }
+
+    private func renameInTree(_ url: URL) {
+        let affected = openDocuments(under: url)
+        if affected.contains(where: { documents[$0]?.isDirty == true }) {
+            notifications.post(kind: .warning, title: "Save before renaming",
+                               message: "\(url.lastPathComponent) has unsaved changes.",
+                               actions: [.init(title: "Dismiss") {}])
+            return
+        }
+        let name = url.lastPathComponent
+        let isFolder = isFolderURL(url)
+        browser.selectedID = AnyHashable(url)
+        browser.beginEditing(
+            AnyHashable(url), text: name,
+            selection: isFolder ? nil : WorkspaceFileOperations.stemRange(of: name),
+            onCommit: { [weak self] newName in
+                guard let self else { return }
+                let trimmed = newName.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.isEmpty, trimmed != name else { return }
+                let parent = self.listedParent(of: url) ?? url.deletingLastPathComponent()
+                let wasDisplayed = affected.contains { $0 == self.displayedID }
+                do {
+                    let renamed = try WorkspaceFileOperations.rename(url, to: trimmed)
+                    for id in affected { self.tabs.closeTab(id: id) }
+                    if isFolder {
+                        self.folderEntries = self.folderEntries.filter { !$0.key.path.hasPrefix(url.path) }
+                    }
+                    self.reloadListing(parent)
+                    let placed = self.folderEntries[parent]?.first { $0.url.lastPathComponent == trimmed }?.url ?? renamed
+                    self.browser.selectedID = AnyHashable(placed)
+                    if !isFolder, !affected.isEmpty || wasDisplayed { self.open(placed) }
+                    if let folder = self.folder { self.io.gitRefresh(folder) }
+                } catch {
+                    self.reportFileError("Could not rename \(name)", error)
+                }
+            })
+    }
+
+    private func confirmDelete(_ url: URL) {
+        let name = url.lastPathComponent
+        let affected = openDocuments(under: url)
+        let unsaved = affected.contains { documents[$0]?.isDirty == true }
+        notifications.post(
+            kind: .warning, title: "Delete \(name)?",
+            message: unsaved ? "Unsaved changes will be lost. It moves to the Recycle Bin."
+                             : "It moves to the Recycle Bin.",
+            actions: [
+                .init(title: "Delete") { [weak self] in self?.delete(url, closing: affected) },
+                .init(title: "Cancel") {}
+            ])
+    }
+
+    private func delete(_ url: URL, closing affected: [String]) {
+        let parent = listedParent(of: url) ?? url.deletingLastPathComponent()
+        do {
+            try WorkspaceFileOperations.moveToTrash(url)
+        } catch {
+            reportFileError("Could not delete \(url.lastPathComponent)", error)
+            return
+        }
+        for id in affected { tabs.closeTab(id: id) }
+        folderEntries = folderEntries.filter { $0.key != url && !$0.key.path.hasPrefix(url.path + "/") }
+        reloadListing(parent)
+        if let folder { io.gitRefresh(folder) }
+        bottomPanel.recordLog("Moved \(url.lastPathComponent) to the Recycle Bin")
+    }
+
+    private func revealInFileManager(_ url: URL) {
+        let process = Process()
+        #if os(Windows)
+        process.executableURL = URL(fileURLWithPath: "C:\\Windows\\explorer.exe")
+        let path = url.withUnsafeFileSystemRepresentation { String(cString: $0!) }.replacingOccurrences(of: "/", with: "\\")
+        process.arguments = [url == folder ? path : "/select," + path]
+        #else
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = ["-R", url.path]
+        #endif
+        FileIOGate.withLock { try? process.run() }
+    }
+
+    private func reportFileError(_ title: String, _ error: Error) {
+        notifications.post(kind: .error, title: title, message: error.localizedDescription,
+                           actions: [.init(title: "Dismiss") {}])
     }
 
     // MARK: - New Project
