@@ -1281,7 +1281,7 @@ final class WorkspaceWindow {
             editor.backgroundCornerRadius = 0
             editor.gutterWidth = 64
             editor.lineNumberRightPadding = 20
-            apply(settings, to: editor)
+            apply(settings, to: editor, fileName: document.url.lastPathComponent)
             editor.lineNumberColor = palette.lineNumber
             editor.indentGuideColor = palette.indentGuide
             editor.rightMarginColor = palette.rightMargin
@@ -1485,7 +1485,11 @@ final class WorkspaceWindow {
 
     // MARK: - Settings
 
-    private func apply(_ settings: EditorSettings, to editor: CodeEditorWidget) {
+    private func apply(_ settings: EditorSettings, to editor: CodeEditorWidget, fileName: String) {
+        let rules = LineEditing.typingRules(fileName: fileName)
+        editor.autoClosingPairs = settings.autoCloseBrackets ? rules.pairs : [:]
+        editor.indentAfter = settings.smartIndent ? rules.indentAfter : []
+        editor.smartHome = settings.smartHome
         editor.fontSize = Float(settings.fontSize)
         editor.lineHeight = CGFloat(settings.lineHeight)
         editor.tabSpaces = settings.tabWidth
@@ -1536,7 +1540,7 @@ final class WorkspaceWindow {
         let old = settings
         settings = new
         Preferences.set(new.encoded(), forKey: Self.settingsKey)
-        for document in documents.values { apply(new, to: document.editor) }
+        for document in documents.values { apply(new, to: document.editor, fileName: document.saved.url.lastPathComponent) }
         for terminal in [terminalPane.terminal, runPane.terminal] { apply(new, to: terminal) }
         if old.showInlineProblems != new.showInlineProblems { for id in documents.keys { applyMarkers(to: id) } }
         if old.disabledLanguageServers != new.disabledLanguageServers { reattachLanguageServers() }

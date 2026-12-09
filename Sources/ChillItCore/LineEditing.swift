@@ -15,6 +15,23 @@ public enum LineEditing {
         public let caretShift: Int
     }
 
+    /// Brackets and quotes typing closes, and characters after which Enter indents,
+    /// for a file. Plain text and Markdown get none.
+    public static func typingRules(fileName: String) -> (pairs: [Character: Character], indentAfter: Set<Character>) {
+        let language = SourceLanguage(fileName: fileName)
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        let isCode = language != .plainText && language != .markdown
+            || commentPrefix(fileName: fileName) != nil && !["yml", "yaml", "toml", "ini", "conf", "properties"].contains(ext)
+        guard isCode else { return ([:], []) }
+        var pairs: [Character: Character] = ["(": ")", "[": "]", "{": "}", "\"": "\""]
+        // Single quotes delimit strings or characters, except in Swift where they are rare.
+        if language != .swift { pairs["'"] = "'" }
+        if language == .json { pairs["'"] = nil }
+        var indentAfter: Set<Character> = ["{", "(", "["]
+        if language == .python { indentAfter.insert(":") }
+        return (pairs, indentAfter)
+    }
+
     /// Line comment marker for a file, also for files without syntax colouring.
     public static func commentPrefix(fileName: String) -> String? {
         if let prefix = SourceLanguage(fileName: fileName).lineComment { return prefix }

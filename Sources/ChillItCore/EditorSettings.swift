@@ -43,6 +43,12 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var lineSpacing = LineSpacing.normal
     public var showLineNumbers = true
     public var highlightCurrentLine = true
+    /// Typing an opening bracket or quote inserts its closer.
+    public var autoCloseBrackets = true
+    /// Enter after `{`, `(`, `[` (and `:` in Python) indents the new line.
+    public var smartIndent = true
+    /// Home goes to the first non-blank character, then to the line start.
+    public var smartHome = true
     /// Underline diagnostics in the editor; the Problems panel always lists them.
     public var showInlineProblems = true
 
@@ -118,6 +124,9 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         lineSpacing = value(.lineSpacing, d.lineSpacing)
         showLineNumbers = value(.showLineNumbers, d.showLineNumbers)
         highlightCurrentLine = value(.highlightCurrentLine, d.highlightCurrentLine)
+        autoCloseBrackets = value(.autoCloseBrackets, d.autoCloseBrackets)
+        smartIndent = value(.smartIndent, d.smartIndent)
+        smartHome = value(.smartHome, d.smartHome)
         showInlineProblems = value(.showInlineProblems, d.showInlineProblems)
         autoSaveDelay = value(.autoSaveDelay, d.autoSaveDelay)
         trimTrailingWhitespace = value(.trimTrailingWhitespace, d.trimTrailingWhitespace)
@@ -135,6 +144,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave, wrapLines
         case lineSpacing, showLineNumbers, highlightCurrentLine, showInlineProblems
+        case autoCloseBrackets, smartIndent, smartHome
         case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, excludedFolders
         case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart
         case disabledLanguageServers
@@ -152,6 +162,9 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(lineSpacing, forKey: .lineSpacing)
         try c.encode(showLineNumbers, forKey: .showLineNumbers)
         try c.encode(highlightCurrentLine, forKey: .highlightCurrentLine)
+        try c.encode(autoCloseBrackets, forKey: .autoCloseBrackets)
+        try c.encode(smartIndent, forKey: .smartIndent)
+        try c.encode(smartHome, forKey: .smartHome)
         try c.encode(showInlineProblems, forKey: .showInlineProblems)
         try c.encode(autoSaveDelay, forKey: .autoSaveDelay)
         try c.encode(trimTrailingWhitespace, forKey: .trimTrailingWhitespace)

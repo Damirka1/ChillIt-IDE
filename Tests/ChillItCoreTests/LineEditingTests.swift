@@ -1,4 +1,5 @@
 @testable import ChillItCore
+import Foundation
 import Testing
 
 struct LineEditingTests {
@@ -64,5 +65,32 @@ struct LineEditingTests {
         #expect(LineEditing.commentPrefix(fileName: "Makefile") == "#")
         #expect(LineEditing.commentPrefix(fileName: "query.sql") == "--")
         #expect(LineEditing.commentPrefix(fileName: "notes.txt") == nil)
+    }
+}
+
+struct TypingRulesTests {
+    @Test
+    func rulesFollowTheLanguage() {
+        let python = LineEditing.typingRules(fileName: "app.py")
+        #expect(python.pairs["'"] == "'")
+        #expect(python.indentAfter.contains(":"))
+        let swift = LineEditing.typingRules(fileName: "App.swift")
+        #expect(swift.pairs["("] == ")" && swift.pairs["'"] == nil)
+        #expect(!swift.indentAfter.contains(":"))
+        #expect(LineEditing.typingRules(fileName: "data.json").pairs["'"] == nil)
+        #expect(LineEditing.typingRules(fileName: "run.sh").pairs["{"] == "}")
+        #expect(LineEditing.typingRules(fileName: "notes.txt").pairs.isEmpty)
+        #expect(LineEditing.typingRules(fileName: "README.md").pairs.isEmpty)
+        #expect(LineEditing.typingRules(fileName: "config.yaml").pairs.isEmpty)
+    }
+
+    @Test
+    func typingSettingsDefaultOnAndRoundTrip() throws {
+        var settings = EditorSettings()
+        #expect(settings.autoCloseBrackets && settings.smartIndent && settings.smartHome)
+        settings.autoCloseBrackets = false
+        settings.smartHome = false
+        let decoded = try JSONDecoder().decode(EditorSettings.self, from: JSONEncoder().encode(settings))
+        #expect(!decoded.autoCloseBrackets && decoded.smartIndent && !decoded.smartHome)
     }
 }

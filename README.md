@@ -10,6 +10,7 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 - Project tree with context menu, inline rename, and deletion to the Trash / Recycle Bin.
 - Tabs, Find/Replace (`Ctrl+F` / `Ctrl+H`), Go to File (`Ctrl+O`), and Find in Files (`Ctrl+Shift+F`).
 - Recent Files (`Ctrl+E`) and Go to Line (`Ctrl+L`, `line` or `line:column`).
+- Smart typing: brackets and quotes close themselves (and typing the closer steps over it), Enter after `{`, `(`, `[` or Python's `:` indents the next line, Tab/Shift+Tab indent and outdent the selected lines, Backspace removes a whole indent level and Home goes to the first non-blank character. Each can be turned off in Settings → Editor.
 - Line commands on the caret's line or every selected line: Comment with Line Comment (`Ctrl+/`, in any language with line comments, also shell, YAML, SQL and similar files), Duplicate (`Ctrl+D`), Delete (`Ctrl+Backspace`) and Move Up/Down (`Alt+Shift+Up/Down`). Each is one undo step.
 - UTF-8 with or without BOM, LF/CRLF preservation, background reads and saves, and external-change conflict detection.
 - Settings window with categories: appearance, editor, files (autosave, clean-ups on save, excluded folders), terminal, run and debug, per-language servers, SDKs and the keymap. The open session is restored on the next launch.
