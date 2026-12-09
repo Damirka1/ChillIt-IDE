@@ -9,10 +9,45 @@ final class WorkspaceIO: Sendable {
         /// A folder's entries for the project tree; `asRoot` makes it the workspace folder.
         case listed(URL, Result<[WorkspaceEntry], any Error>, asRoot: Bool)
         case saved(String, Result<WorkspaceDocument, any Error>)
+        case indexed(WorkspaceFileIndex)
+        /// Find-in-files results for the query of request `generation`.
+        case textSearched(generation: Int, query: String, hits: [TextSearchHit], isTruncated: Bool)
     }
 
     private let queue = DispatchQueue(label: "ChillItIDE.workspace")
+    /// Indexing and searching run apart from file reads and saves so they never delay them.
+    private let searchQueue = DispatchQueue(label: "ChillItIDE.search")
     private let completions = Mutex<[Completion]>([])
+    private let indexGeneration = Atomic<Int>(0)
+    private let searchGeneration = Atomic<Int>(0)
+
+    func index(_ root: URL) {
+        let generation = indexGeneration.add(1, ordering: .relaxed).newValue
+        searchQueue.async {
+            let index = WorkspaceFileIndex.build(root: root) {
+                self.indexGeneration.load(ordering: .relaxed) != generation
+            }
+            guard self.indexGeneration.load(ordering: .relaxed) == generation else { return }
+            self.completions.withLock { $0.append(.indexed(index)) }
+        }
+    }
+
+    /// Starts a text search; a newer call cancels this one. Returns its generation.
+    @discardableResult
+    func searchText(_ query: String, caseSensitive: Bool, in index: WorkspaceFileIndex) -> Int {
+        let generation = searchGeneration.add(1, ordering: .relaxed).newValue
+        searchQueue.async {
+            let isStale = { self.searchGeneration.load(ordering: .relaxed) != generation }
+            guard !isStale() else { return }
+            let result = WorkspaceTextSearch.search(query, in: index, caseSensitive: caseSensitive, isCancelled: isStale)
+            guard !isStale() else { return }
+            self.completions.withLock {
+                $0.append(.textSearched(generation: generation, query: query, hits: result.hits,
+                                        isTruncated: result.isTruncated))
+            }
+        }
+        return generation
+    }
 
     func open(_ url: URL, request: Int) {
         queue.async {

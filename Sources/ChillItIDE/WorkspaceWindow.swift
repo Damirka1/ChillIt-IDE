@@ -39,7 +39,13 @@ final class WorkspaceWindow {
     private let searchButton: IconButton
     private let captionButtons: WindowCaptionButtons?
     private let notifications: NotificationStack
-    private var searchOverlay: SearchEverywhereOverlay?
+    private var searchOverlay: QuickSearchOverlay?
+    private var fileIndex: WorkspaceFileIndex?
+    private var quickFileResults: [WorkspaceFileIndex.Entry] = []
+    private var textResults: [TextSearchHit] = []
+    private var textSearchGeneration = 0
+    /// Range to select once the document with this id finishes opening.
+    private var pendingReveal: (id: String, line: Int, column: Int, length: Int)?
     private var dropdownOverlay: DropdownMenuOverlay?
     private var settingsOverlay: SettingsOverlay?
     private var settings = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey))
@@ -193,6 +199,10 @@ final class WorkspaceWindow {
                            shortcut: KeyChord(.character("s"), modifiers: [.primary, .alt])) {
             [weak self] in self?.presentSettings()
         }
+        shortcuts.register(id: "findInFiles", title: "Find in Files",
+                           shortcut: KeyChord(.character("f"), modifiers: [.primary, .shift])) {
+            [weak self] in self?.presentSearchEverywhere(.text)
+        }
         shortcuts.register(id: "find", title: "Find", shortcut: KeyChord(.character("f"), modifiers: .primary)) {
             [weak self] in self?.openFind(replace: false)
         }
@@ -226,6 +236,10 @@ final class WorkspaceWindow {
                     self?.closeFind()
                     return true
                 }
+            }
+            if event.phase == .down, let overlay = self?.searchOverlay {
+                if event.key == .up { overlay.moveSelection(-1); return true }
+                if event.key == .down { overlay.moveSelection(1); return true }
             }
             return shortcuts.handleKey(event)
         }
@@ -311,6 +325,13 @@ final class WorkspaceWindow {
                         ]
                     )
                 }
+            case .indexed(let index):
+                guard index.root == folder else { continue }
+                fileIndex = index
+                if let overlay = searchOverlay { runQuickSearch(overlay.mode, overlay.field.text) }
+            case .textSearched(let generation, let query, let hits, let isTruncated):
+                guard generation == textSearchGeneration else { continue }
+                showTextResults(hits, query: query, isTruncated: isTruncated)
             case .saved(let id, let result):
                 saving.remove(id)
                 switch result {
@@ -385,7 +406,10 @@ final class WorkspaceWindow {
         let items: [DropdownMenuOverlay.Item] = [
             .action(icon: .folder, title: "Open Folder…") { [weak self] in self?.openFolderDialog() },
             .action(icon: .file, title: "Open File…") { [weak self] in self?.openFileDialog() },
-            .action(icon: .search, title: "Quick Open Path…", shortcut: "Ctrl+O") { [weak self] in self?.presentSearchEverywhere() },
+            .action(icon: .search, title: "Go to File…", shortcut: "Ctrl+O") { [weak self] in self?.presentSearchEverywhere(.files) },
+            .action(icon: .search, title: "Find in Files…", shortcut: "Ctrl+Shift+F") { [weak self] in
+                self?.presentSearchEverywhere(.text)
+            },
             .action(icon: .check, title: "Save", shortcut: "Ctrl+S", enabled: hasDirty) { [weak self] in self?.saveSelected() },
             .separator,
             .action(icon: .search, title: "Find…", shortcut: "Ctrl+F", enabled: displayedID != nil) { [weak self] in
@@ -442,31 +466,123 @@ final class WorkspaceWindow {
         root.setNeedsLayout()
     }
 
-    private func presentSearchEverywhere() {
+    private func presentSearchEverywhere(_ mode: QuickSearchOverlay.Mode = .files) {
         dismissDropdown()
         if let existing = searchOverlay {
+            existing.setMode(mode)
             input.becomeFirstResponder(existing.field)
             existing.field.selectAll()
             return
         }
-        let overlay = SearchEverywhereOverlay(
-            renderer: renderer,
-            onSubmit: { [weak self] path in
-                self?.dismissSearchEverywhere()
-                self?.open(path: path)
-            },
-            onDismiss: { [weak self] in
-                self?.dismissSearchEverywhere()
-            }
-        )
-        if let folder {
-            overlay.field.text = WorkspacePaths.display(folder) + "/"
+        let overlay = QuickSearchOverlay(renderer: renderer, mode: mode)
+        overlay.onQueryChange = { [weak self] mode, query in self?.runQuickSearch(mode, query) }
+        overlay.onActivate = { [weak self] mode, index in self?.activateQuickSearch(mode, index) }
+        overlay.onDismiss = { [weak self] in self?.dismissSearchEverywhere() }
+        if mode == .text, let selected = displayedID.flatMap({ documents[$0]?.editor.selectedText }),
+           !selected.isEmpty, !selected.contains("\n") {
+            overlay.field.text = selected
         }
         searchOverlay = overlay
         root.addChild(overlay)
         root.setNeedsLayout()
         input.becomeFirstResponder(overlay.field)
         overlay.field.selectAll()
+        runQuickSearch(mode, overlay.field.text)
+    }
+
+    private func runQuickSearch(_ mode: QuickSearchOverlay.Mode, _ query: String) {
+        guard let overlay = searchOverlay else { return }
+        quickFileResults = []
+        textResults = []
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        switch mode {
+        case .files:
+            guard let index = fileIndex else {
+                overlay.setItems([], status: folder == nil ? "Type a file or folder path and press Enter"
+                                                         : "Indexing project files…")
+                return
+            }
+            let results = index.search(trimmed, limit: 60)
+            quickFileResults = results.map(\.entry)
+            let palette = ChillPalette.of(appearance)
+            overlay.setItems(results.map { result in
+                let name = String(result.entry.name)
+                let folderPath = String(result.entry.relativePath.dropLast(name.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                let offset = result.entry.relativePath.count - name.count
+                let matched = Set(result.match.positions.filter { $0 >= offset }.map { $0 - offset })
+                let spans = name.enumerated().map { i, ch in
+                    TextSpan(String(ch), color: matched.contains(i) ? palette.accent : nil)
+                }
+                let badge = ChillPalette.fileBadge(for: name)
+                return .init(title: spans, detail: folderPath, badge: (badge.badge, badge.icon, badge.color))
+            }, status: results.isEmpty
+                ? (trimmed.isEmpty ? "" : "No matching files · Enter opens it as a path")
+                : "\(index.entries.count) files\(index.isTruncated ? " (first \(index.entries.count) indexed)" : "")")
+        case .text:
+            guard trimmed.count >= 2 else {
+                overlay.setItems([], status: "Type at least 2 characters")
+                return
+            }
+            guard let index = fileIndex else {
+                overlay.setItems([], status: folder == nil ? "Open a folder to search its files" : "Indexing project files…")
+                return
+            }
+            textSearchGeneration = io.searchText(query, caseSensitive: false, in: index)
+            overlay.setItems([], status: "Searching…")
+            root.requestAnimationTick()
+        }
+    }
+
+    private func showTextResults(_ hits: [TextSearchHit], query: String, isTruncated: Bool) {
+        guard let overlay = searchOverlay, overlay.mode == .text else { return }
+        textResults = hits
+        let palette = ChillPalette.of(appearance)
+        overlay.setItems(hits.map { hit in
+            // Highlight the first occurrence in the preview.
+            var spans = [TextSpan(hit.preview)]
+            if let range = hit.preview.range(of: query, options: .caseInsensitive) {
+                spans = [TextSpan(String(hit.preview[..<range.lowerBound])),
+                         TextSpan(String(hit.preview[range]), color: palette.accent),
+                         TextSpan(String(hit.preview[range.upperBound...]))]
+            }
+            let name = hit.url.lastPathComponent
+            let badge = ChillPalette.fileBadge(for: name)
+            return .init(title: spans, detail: "\(hit.relativePath):\(hit.line + 1)", badge: (badge.badge, badge.icon, badge.color))
+        }, status: hits.isEmpty ? "No results" : "\(hits.count)\(isTruncated ? "+" : "") matches")
+    }
+
+    private func activateQuickSearch(_ mode: QuickSearchOverlay.Mode, _ index: Int?) {
+        guard let overlay = searchOverlay else { return }
+        let query = overlay.field.text
+        switch mode {
+        case .files:
+            if let index, quickFileResults.indices.contains(index) {
+                let url = quickFileResults[index].url
+                dismissSearchEverywhere()
+                open(url)
+            } else if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                dismissSearchEverywhere()
+                open(path: query)
+            }
+        case .text:
+            guard let index, textResults.indices.contains(index) else { return }
+            let hit = textResults[index]
+            dismissSearchEverywhere()
+            reveal(hit.url, line: hit.line, column: hit.column, length: hit.length)
+        }
+    }
+
+    /// Opens `url` (or switches to its tab) and selects the given range.
+    private func reveal(_ url: URL, line: Int, column: Int, length: Int) {
+        let id = url.path(percentEncoded: false)
+        if let document = documents[id] {
+            tabs.selectTab(id: id)
+            document.editor.select(from: CodePosition(line: line, column: column),
+                                   to: CodePosition(line: line, column: column + length))
+        } else {
+            pendingReveal = (id, line, column, length)
+            open(url)
+        }
     }
 
     private func dismissSearchEverywhere() {
@@ -479,6 +595,11 @@ final class WorkspaceWindow {
     }
 
     private func showFolder(_ url: URL, entries: [WorkspaceEntry]) {
+        if folder != url {
+            fileIndex = nil
+            io.index(url)
+            root.requestAnimationTick()
+        }
         folder = url
         folderEntries = [url: entries]
         browser.expandedIDs = []
@@ -563,6 +684,11 @@ final class WorkspaceWindow {
                 self?.updatePosition(line: line, column: column)
             }
             documents[id] = OpenDocument(saved: document, editor: editor, text: document.text)
+            if let reveal = pendingReveal, reveal.id == id {
+                pendingReveal = nil
+                editor.select(from: CodePosition(line: reveal.line, column: reveal.column),
+                              to: CodePosition(line: reveal.line, column: reveal.column + reveal.length))
+            }
             let badge = ChillPalette.fileBadge(for: fileName)
             tabs.openTab(EditorTabItem(id: id, title: fileName, icon: badge.icon,
                                        iconColor: badge.color, badgeText: badge.badge))
