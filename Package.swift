@@ -17,7 +17,8 @@ let package = Package(
             dependencies: [
                 "ChillItCore",
                 .product(name: "AlloyApp", package: "AlloyUI")
-            ]
+            ],
+            resources: [.copy("Resources/Fonts")]
         ),
         .testTarget(name: "ChillItCoreTests", dependencies: ["ChillItCore"])
     ]

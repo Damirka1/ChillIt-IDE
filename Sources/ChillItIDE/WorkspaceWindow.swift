@@ -4,8 +4,6 @@ import Foundation
 
 @MainActor
 final class WorkspaceWindow {
-    static let lightThemeKey = "workspace.lightTheme"
-
     let root = OverlayHost()
 
     private struct OpenDocument {
@@ -15,6 +13,7 @@ final class WorkspaceWindow {
         var isDirty: Bool { !text.utf8.elementsEqual(saved.text.utf8) }
     }
 
+    private let context: AlloyAppContext
     private let renderer: TextRenderer
     private let input: WidgetInputHandler
     private let io = WorkspaceIO()
@@ -30,10 +29,13 @@ final class WorkspaceWindow {
     private var nextOpenRequest = 0
     private var opening = false
     private var saving: Set<String> = []
+    private var appearance: Appearance
 
-    init(renderer: TextRenderer, input: WidgetInputHandler) {
+    init(context: AlloyAppContext, renderer: TextRenderer, appearance: Appearance) {
+        self.context = context
         self.renderer = renderer
-        self.input = input
+        self.input = context.inputHandler
+        self.appearance = appearance
         pathField = TextField(textRenderer: renderer, placeholder: "File or folder path")
         browser = TreeViewWidget(textRenderer: renderer)
         tabs = EditorTabBar(textRenderer: renderer)
@@ -157,9 +159,7 @@ final class WorkspaceWindow {
         let id = document.url.path(percentEncoded: false)
         if documents[id] == nil {
             let editor = CodeEditorWidget(textRenderer: renderer, text: document.text)
-            if document.url.pathExtension.lowercased() != "swift" {
-                editor.highlighter = { line, theme in [TextSpan(line, color: theme.textPrimary)] }
-            }
+            editor.highlighter = ChillHighlighter.make(for: SourceLanguage(fileName: document.url.lastPathComponent))
             editor.onChange = { [weak self] text in
                 guard let self else { return }
                 self.documents[id]?.text = text
@@ -216,16 +216,17 @@ final class WorkspaceWindow {
     }
 
     private func toggleTheme() {
-        let defaults = UserDefaults.standard
-        defaults.set(!defaults.bool(forKey: Self.lightThemeKey), forKey: Self.lightThemeKey)
+        appearance = appearance.toggled
+        appearance.save()
         applyTheme()
     }
 
     private func applyTheme() {
-        let light = UserDefaults.standard.bool(forKey: Self.lightThemeKey)
-        let theme: WidgetTheme = light ? .light : .inspectorDefault
-        root.themeOverride = theme
-        background.color = theme.panelBackground
+        let palette = ChillPalette.of(appearance)
+        root.themeOverride = palette.widgetTheme
+        background.color = palette.panel
+        context.renderer.clearColor = palette.clearColor
+        context.setDarkTitleBar(appearance == .dark)
     }
 }
 

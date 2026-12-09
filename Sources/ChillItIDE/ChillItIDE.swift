@@ -6,19 +6,22 @@ struct ChillItIDE {
     @MainActor
     static func main() {
         var window: WorkspaceWindow?
-        let lightTheme = UserDefaults.standard.bool(forKey: WorkspaceWindow.lightThemeKey)
+        let appearance = Appearance.saved
+        let palette = ChillPalette.of(appearance)
         let result = AlloyApplication.run(
             configuration: .init(
                 title: "ChillIt IDE",
                 initialWidth: 1100,
                 initialHeight: 740,
                 minimumWidth: 640,
-                darkTitleBar: !lightTheme,
+                darkTitleBar: appearance == .dark,
+                clearColor: palette.clearColor,
                 redrawPolicy: .onDemand
             ),
             buildRoot: { context in
                 guard let renderer = context.textRenderer else { return Widget() }
-                let workspace = WorkspaceWindow(renderer: renderer, input: context.inputHandler)
+                registerCodeFont(device: context.renderer.device)
+                let workspace = WorkspaceWindow(context: context, renderer: renderer, appearance: appearance)
                 window = workspace
                 if let path = CommandLine.arguments.dropFirst().first {
                     workspace.open(path: path)
@@ -28,5 +31,20 @@ struct ChillItIDE {
             onFrame: { _, _ in window?.update() }
         )
         if result != 0 { exit(result) }
+    }
+
+    /// IBM Plex Mono becomes the `.mono` font, which `CodeEditorWidget` uses for code.
+    private static func registerCodeFont(device: any GfxDevice) {
+        guard let url = Bundle.module.url(forResource: "IBMPlexMono-Regular", withExtension: "ttf",
+                                          subdirectory: "Fonts"),
+              let data = try? Data(contentsOf: url) else {
+            print("ChillIt: IBM Plex Mono is missing from the bundle; code uses the UI font.")
+            return
+        }
+        do {
+            try FontRegistry.shared.register(ttfData: data, for: .mono, device: device, atlasSize: 2048)
+        } catch {
+            print("ChillIt: could not load IBM Plex Mono: \(error)")
+        }
     }
 }
