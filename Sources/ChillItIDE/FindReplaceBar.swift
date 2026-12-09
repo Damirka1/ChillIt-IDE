@@ -15,6 +15,7 @@ final class TextToggle: Widget {
         self.onChange = onChange
         label = Label(renderer, text, size: 12, role: .secondary)
         super.init()
+        clipsToBounds = true
         cursor = .pointingHand
         accessibilityLabel = accessibility
         background.isHitTestVisible = false
@@ -62,6 +63,7 @@ final class TextButton: Widget {
         self.onPress = onPress
         label = Label(renderer, title, size: 12, role: .primary)
         super.init()
+        clipsToBounds = true
         cursor = .pointingHand
         accessibilityLabel = title
         background.isHitTestVisible = false
@@ -71,7 +73,8 @@ final class TextButton: Widget {
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        CGSize(width: label.layoutSize(CGSize(width: 200, height: 24)).width + 16, height: 24)
+        let textW = ceil(label.layoutSize(CGSize(width: 240, height: 24)).width)
+        return CGSize(width: textW + 22, height: 24)
     }
 
     override func environmentDidChange() {
@@ -84,7 +87,8 @@ final class TextButton: Widget {
         background.frame = bounds
         background.cornerRadius = 5
         background.color = hovered ? palette.pressed : palette.hover
-        label.frame = CGRect(x: 8, y: 0, width: bounds.width - 16, height: bounds.height)
+        let textW = min(max(0, bounds.width - 12), ceil(label.layoutSize(CGSize(width: 240, height: bounds.height)).width) + 2)
+        label.frame = CGRect(x: ((bounds.width - textW) / 2).rounded(), y: 0, width: textW, height: bounds.height)
         label.layout()
     }
 
@@ -266,7 +270,17 @@ final class FindReplaceBar: Widget {
         searchIcon.color = palette.textSecondary
 
         let rowH: CGFloat = 26
-        let fieldW = min(360, max(160, bounds.width * 0.42))
+        let closeX = max(8, bounds.width - 32)
+        let countSize = countLabel.layoutSize(CGSize(width: 120, height: rowH))
+        let countW = max(56, ceil(countSize.width) + 4)
+        // Reserve room for right-side controls so buttons never overflow or overlap close.
+        let oneSize = replaceOne.sizeThatFits(.zero)
+        let allSize = replaceAll.sizeThatFits(.zero)
+        let topControlsW: CGFloat = 6 + 26 + 6 + countW + 6 + 24 + 2 + 24 + 8 + 32
+        let replaceControlsW: CGFloat = showsReplace ? (6 + oneSize.width + 6 + allSize.width + 12) : 0
+        let maxFieldW = max(100, bounds.width - 32 - max(topControlsW, replaceControlsW))
+        let fieldW = min(360, min(maxFieldW, max(120, bounds.width * 0.42)))
+
         var y: CGFloat = 6
         searchIcon.frame = CGRect(x: 12, y: y + 6, width: 14, height: 14)
         searchIcon.layout()
@@ -276,25 +290,22 @@ final class FindReplaceBar: Widget {
         matchCase.frame = CGRect(x: x, y: y + 1, width: 26, height: 24)
         matchCase.layout()
         x += 32
-        let countSize = countLabel.layoutSize(CGSize(width: 120, height: rowH))
-        countLabel.frame = CGRect(x: x, y: y, width: max(64, countSize.width), height: rowH)
+        countLabel.frame = CGRect(x: x, y: y, width: countW, height: rowH)
         countLabel.layout()
-        x += max(64, countSize.width) + 6
+        x += countW + 6
         previous.frame = CGRect(x: x, y: y + 1, width: 24, height: 24)
         previous.layout()
         next.frame = CGRect(x: x + 26, y: y + 1, width: 24, height: 24)
         next.layout()
-        close.frame = CGRect(x: bounds.width - 32, y: y + 1, width: 24, height: 24)
+        close.frame = CGRect(x: closeX, y: y + 1, width: 24, height: 24)
         close.layout()
 
         if showsReplace {
             y += 34
             replaceField.frame = CGRect(x: 32, y: y, width: fieldW, height: rowH)
             replaceField.layout()
-            let oneSize = replaceOne.sizeThatFits(.zero)
             replaceOne.frame = CGRect(x: 32 + fieldW + 6, y: y + 1, width: oneSize.width, height: 24)
             replaceOne.layout()
-            let allSize = replaceAll.sizeThatFits(.zero)
             replaceAll.frame = CGRect(x: replaceOne.frame.maxX + 6, y: y + 1, width: allSize.width, height: 24)
             replaceAll.layout()
         } else {

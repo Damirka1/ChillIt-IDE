@@ -25,6 +25,28 @@ public struct GitError: LocalizedError, Equatable {
     public var errorDescription: String? { message }
 }
 
+public struct GitCommit: Sendable, Equatable {
+    public let hash: String
+    public let parents: [String]
+    public let author: String
+    public let date: Date
+    public let refs: [String]
+    public let subject: String
+    public let message: String
+}
+
+public struct GitHistoryPage: Sendable, Equatable {
+    public let commits: [GitCommit]
+    public let hasMore: Bool
+}
+
+public struct GitCommitFile: Sendable, Equatable {
+    /// Git's name-status code, including the similarity score for a rename.
+    public let status: String
+    public let path: String
+    public let oldPath: String?
+}
+
 /// Git operations through the `git` command line, rooted at a repository.
 /// All calls block; run them off the main thread.
 public struct GitClient: Sendable {
@@ -94,6 +116,84 @@ public struct GitClient: Sendable {
         try git(["branch", "--format=%(refname:short)"])
             .split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty }
     }
+
+    /// Full ref names keep branch filters unambiguous when a tag has the same name.
+    public func historyBranches() throws -> [String] {
+        try git(["for-each-ref", "--format=%(refname)%00%(symref)", "refs/heads", "refs/remotes"])
+            .split(whereSeparator: \.isNewline).compactMap { line in
+                // Skip aliases such as refs/remotes/origin/HEAD.
+                line.hasSuffix("\0") ? String(line.dropLast()) : nil
+            }
+    }
+
+    /// Reads commits reachable from a full branch ref, or all refs and HEAD.
+    /// The search matches a literal substring of the commit message, including its body.
+    public func history(branch: String? = nil, search: String = "", offset: Int = 0,
+                        limit: Int = 100) throws -> GitHistoryPage {
+        guard offset >= 0, limit > 0, limit < Int.max else {
+            throw GitError(message: "Invalid Git history page.")
+        }
+        var args = ["log", "--topo-order", "--no-patch", "--no-color", "--no-notes", "--no-show-signature",
+                    "--clear-decorations", "--decorate=short", "--encoding=UTF-8", "-z",
+                    "--format=%H%x00%P%x00%an%x00%at%x00%D%x00%s%x00%B", "--skip=\(offset)", "--max-count=\(limit + 1)"]
+        if !search.isEmpty {
+            args += ["--fixed-strings", "--regexp-ignore-case", "--grep=\(search)"]
+        }
+        if let branch {
+            guard branch.hasPrefix("refs/heads/") || branch.hasPrefix("refs/remotes/") else {
+                throw GitError(message: "Expected a full Git branch ref.")
+            }
+            let hash = try git(["show-ref", "--verify", "--hash", "--", branch])
+                .trimmingCharacters(in: .newlines)
+            args.append(hash)
+        } else {
+            args.append("--all")
+        }
+        let raw = try git(args + ["--"])
+        guard !raw.isEmpty else { return GitHistoryPage(commits: [], hasMore: false) }
+        let fields = raw.dropLast().split(separator: "\0", omittingEmptySubsequences: false)
+        guard raw.hasSuffix("\0"), fields.count.isMultiple(of: 7) else {
+            throw GitError(message: "Unexpected Git history output.")
+        }
+        let commits = try stride(from: 0, to: fields.count, by: 7).map { i in
+            guard let timestamp = TimeInterval(fields[i + 3]) else {
+                throw GitError(message: "Invalid Git commit date.")
+            }
+            return GitCommit(hash: String(fields[i]), parents: fields[i + 1].split(separator: " ").map(String.init),
+                             author: String(fields[i + 2]),
+                             date: Date(timeIntervalSince1970: timestamp),
+                             refs: fields[i + 4].components(separatedBy: ", ").filter { !$0.isEmpty },
+                             subject: String(fields[i + 5]), message: String(fields[i + 6]))
+        }
+        return GitHistoryPage(commits: Array(commits.prefix(limit)), hasMore: commits.count > limit)
+    }
+
+    /// Paths changed by a commit, relative to its first parent (or the empty tree for a root commit).
+    public func commitFiles(_ commit: GitCommit) throws -> [GitCommitFile] {
+        let raw = try git(Self.commitDiffArguments + ["--name-status", "-z", commit.hash, "--"])
+        var fields = raw.split(separator: "\0").makeIterator()
+        var files: [GitCommitFile] = []
+        while let status = fields.next() {
+            guard let firstPath = fields.next() else { throw GitError(message: "Missing Git change path.") }
+            if status.hasPrefix("R") || status.hasPrefix("C") {
+                guard let path = fields.next() else { throw GitError(message: "Missing Git rename destination.") }
+                files.append(GitCommitFile(status: String(status), path: String(path), oldPath: String(firstPath)))
+            } else {
+                files.append(GitCommitFile(status: String(status), path: String(firstPath), oldPath: nil))
+            }
+        }
+        return files
+    }
+
+    /// The commit's unified patch, optionally scoped to one changed file.
+    public func commitDiff(_ commit: GitCommit, file: GitCommitFile? = nil) throws -> String {
+        let paths = file.map { [$0.oldPath, $0.path].compactMap { $0 } } ?? []
+        return try git(["--literal-pathspecs"] + Self.commitDiffArguments + ["--patch",
+                       "--no-color", "--no-ext-diff", "--no-textconv", commit.hash, "--"] + paths)
+    }
+
+    private static let commitDiffArguments = ["diff-tree", "--no-commit-id", "--root",
+                                              "--diff-merges=first-parent", "-r", "-M"]
 
     public func checkout(_ branch: String) throws {
         try git(["checkout", branch])

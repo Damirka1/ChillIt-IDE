@@ -48,7 +48,7 @@ final class WorkspaceWindow {
     private var breakpointsByPath: [String: (url: URL, lines: [Int: SourceBreakpoint])] = [:]
     /// Where the debugger stopped: lowercased display path and line.
     private var executionLocation: (key: String, line: Int)?
-    private let gitLogPane: PlaceholderToolPane
+    private let gitLogPane: GitLogPane
     private let rightPanel: RightToolPanel
     private var bottomHost: BottomHost!
     private let sidebarTitle: Label
@@ -116,8 +116,8 @@ final class WorkspaceWindow {
     private var gitSnapshot: GitSnapshot?
     /// Status per lowercased display path, for files and the folders that contain them.
     private var gitStatusByPath: [String: GitFileStatus.Kind] = [:]
-    /// Read-only diff editors shown as tabs, keyed by tab id ("diff:<path>").
-    private var diffViews: [String: (editor: CodeEditorWidget, path: String)] = [:]
+    /// Visual diff tabs, keyed by tab id ("diff:<path>").
+    private var diffViews: [String: (viewer: DiffViewerWidget, path: String)] = [:]
     private var promptOverlay: TextPromptOverlay?
     private var newProjectOverlay: NewProjectOverlay?
 
@@ -141,8 +141,7 @@ final class WorkspaceWindow {
         terminalPane = TerminalPane(renderer: renderer)
         runPane = RunPane(renderer: renderer)
         debugPane = DebugPane(renderer: renderer)
-        gitLogPane = PlaceholderToolPane(renderer: renderer, title: "Git", glyph: "tool-git-log", fallback: .gitBranch,
-                                         emptyMessage: "Commit history and branch graph will appear here.")
+        gitLogPane = GitLogPane(renderer: renderer)
         rightPanel = RightToolPanel(renderer: renderer)
         commitStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-commit", accessibility: "Commit", isActive: false) {}
         commitPane = CommitPane(renderer: renderer)
@@ -282,6 +281,17 @@ final class WorkspaceWindow {
         runPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         debugPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         gitLogPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        let wakeGit: @Sendable () -> Void = { [weak context] in context?.wakeFromBackground() }
+        gitLogPane.onHistory = { [weak self] id, branch, search, offset in
+            guard let self, let folder = self.folder else { return }
+            self.io.gitHistory(folder, id: id, branch: branch, search: search, offset: offset, wake: wakeGit)
+        }
+        gitLogPane.onFiles = { [weak self] root, id, commit in
+            self?.io.gitCommitFiles(root, id: id, commit: commit, wake: wakeGit)
+        }
+        gitLogPane.onDiff = { [weak self] root, id, commit, file in
+            self?.io.gitCommitDiff(root, id: id, commit: commit, file: file, wake: wakeGit)
+        }
         runToolbarGroup.onSelectConfig = { [weak self] in self?.toggleRunMenu() }
         runToolbarGroup.onRun = { [weak self] in self?.runSelected() }
         runToolbarGroup.onStop = { [weak self] in
@@ -584,6 +594,12 @@ final class WorkspaceWindow {
             case .gitState(let gitFolder, let result):
                 guard gitFolder == folder else { continue }
                 applyGit(result)
+            case .gitHistory(let id, let result):
+                gitLogPane.applyHistory(id, result)
+            case .gitCommitFiles(let id, let result):
+                gitLogPane.applyFiles(id, result)
+            case .gitCommitDiff(let id, let result):
+                gitLogPane.applyDiff(id, result)
             case .gitDiff(let path, let result):
                 switch result {
                 case .success(let diff): showDiff(diff, for: path)
@@ -596,6 +612,7 @@ final class WorkspaceWindow {
                 case .success:
                     bottomPanel.recordLog(action)
                     if action.hasPrefix("Committed") { commitPane.clearMessage() }
+                    if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
                 case .failure(let error):
                     bottomPanel.recordProblem("\(action) failed: \(error.localizedDescription)")
                     notifications.post(kind: .error, title: "\(action) failed", message: error.localizedDescription,
@@ -877,7 +894,8 @@ final class WorkspaceWindow {
     }
 
     private func showFolder(_ url: URL, entries: [WorkspaceEntry]) {
-        if folder != url {
+        let workspaceChanged = folder != url
+        if workspaceChanged {
             fileIndex = nil
             io.index(url)
             swiftProducts = nil
@@ -885,6 +903,10 @@ final class WorkspaceWindow {
             root.requestAnimationTick()
         }
         folder = url
+        if workspaceChanged {
+            gitLogPane.setWorkspaceAvailable(true)
+            if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
+        }
         folderEntries = [url: entries]
         refreshRunConfigurations()
         browser.expandedIDs = []
@@ -1038,10 +1060,9 @@ final class WorkspaceWindow {
         editorPane.setNeedsLayout()
         editorArea.removeAllChildren()
         if let id, let diff = diffViews[id] {
-            editorArea.addChild(diff.editor.frame(maxWidth: .infinity, maxHeight: .infinity))
-            findBar.attach(diff.editor)
+            editorArea.addChild(diff.viewer.frame(maxWidth: .infinity, maxHeight: .infinity))
+            findBar.attach(nil)
             editorPane.showInspectionCheck = false
-            input.becomeFirstResponder(diff.editor)
             status.setBreadcrumbs(["Diff", diff.path])
             status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "Diff")
         } else if let id, let document = documents[id] {
@@ -1212,11 +1233,13 @@ final class WorkspaceWindow {
             verticalSplit.minSecond = 120
             verticalSplit.dividerThickness = 6
             verticalSplit.fraction = bottomFraction
+            if bottomHost.tool == .git { gitLogPane.reload() }
         } else {
             bottomFraction = verticalSplit.fraction
             verticalSplit.minSecond = 0
             verticalSplit.dividerThickness = 0
             verticalSplit.fraction = 1.0
+            restoreFocusFromGitLog()
         }
         updateBottomStripe()
         markSessionDirty()
@@ -1270,6 +1293,10 @@ final class WorkspaceWindow {
             if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
             return
         }
+        if bottomVisible {
+            restoreFocusFromGitLog()
+            if tool == .git { gitLogPane.reload() }
+        }
         bottomHost.tool = tool
         setBottomPanel(visible: true)
         updateBottomStripe()
@@ -1277,6 +1304,12 @@ final class WorkspaceWindow {
             terminalPane.terminal.startIfNeeded(in: folder)
             input.becomeFirstResponder(terminalPane.terminal)
         }
+    }
+
+    private func restoreFocusFromGitLog() {
+        guard bottomHost.tool == .git else { return }
+        input.resignFirstResponder()
+        if let id = displayedID, let document = documents[id] { input.becomeFirstResponder(document.editor) }
     }
 
     private func toggleSidebar() {
@@ -1421,25 +1454,25 @@ final class WorkspaceWindow {
 
     private func showDiff(_ diff: String, for path: String) {
         let id = "diff:" + path
-        let text = diff.isEmpty ? "No differences." : diff.replacingOccurrences(of: "\r\n", with: "\n")
         if let existing = diffViews[id] {
-            existing.editor.text = text
+            existing.viewer.update(rawDiff: diff)
             tabs.selectTab(id: id)
             return
         }
-        let editor = CodeEditorWidget(textRenderer: renderer, text: text)
-        editor.isEditable = false
-        editor.separatesGutter = false
-        editor.showGutterDivider = true
-        editor.backgroundCornerRadius = 0
-        editor.gutterWidth = 64
-        editor.lineNumberRightPadding = 20
-        apply(settings, to: editor)
-        editor.showIndentGuides = false
-        editor.rightMarginColumn = nil
-        editor.lineNumberColor = ChillPalette.of(appearance).lineNumber
-        editor.highlighter = DiffHighlighter.make()
-        diffViews[id] = (editor, path)
+        let viewer = DiffViewerWidget(renderer: renderer, path: path, rawDiff: diff)
+        viewer.apply(settings: settings)
+        viewer.onOpenFile = { [weak self] line in
+            guard let self, let root = self.gitSnapshot?.root else { return }
+            let url = root.appendingPathComponent(path)
+            guard FileManager.default.fileExists(atPath: url.path) else { return }
+            if let line, line > 0 {
+                self.reveal(url, line: line - 1, column: 0, length: 0)
+            } else {
+                self.open(url)
+            }
+        }
+        viewer.onRefresh = { [weak self] in self?.openDiff(path) }
+        diffViews[id] = (viewer, path)
         let name = path.split(separator: "/").last.map(String.init) ?? path
         let iconTex = ChillIcons.shared.fileIcon(forFileName: name, dark: appearance == .dark)
         tabs.openTab(EditorTabItem(id: id, title: "Diff: " + name, icon: .gitBranch, iconTexture: iconTex))

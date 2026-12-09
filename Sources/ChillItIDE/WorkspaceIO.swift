@@ -19,15 +19,30 @@ final class WorkspaceIO: Sendable {
         /// Repository state for `folder`; nil when the folder is not in a repository.
         case gitState(folder: URL, Result<GitSnapshot?, any Error>)
         case gitDiff(path: String, Result<String, any Error>)
+        case gitHistory(UUID, Result<GitHistory?, any Error>)
+        case gitCommitFiles(UUID, Result<[GitCommitFile], any Error>)
+        case gitCommitDiff(UUID, Result<String, any Error>)
         /// A git command finished; `action` names it for messages.
         case gitDone(action: String, Result<Void, any Error>)
         /// Find-in-files results for the query of request `generation`.
         case textSearched(generation: Int, query: String, hits: [TextSearchHit], isTruncated: Bool)
     }
 
+    struct GitHistory: Sendable {
+        let root: URL
+        let branches: [String]
+        let branch: String?
+        let offset: Int
+        let page: GitHistoryPage
+    }
+
     private let queue = DispatchQueue(label: "ChillItIDE.workspace")
     /// Indexing and searching run apart from file reads and saves so they never delay them.
     private let searchQueue = DispatchQueue(label: "ChillItIDE.search")
+    private let historyQueue = DispatchQueue(label: "ChillItIDE.gitHistory")
+    private let commitQueue = DispatchQueue(label: "ChillItIDE.gitCommit")
+    private let latestHistory = Mutex<UUID?>(nil)
+    private let latestCommit = Mutex<UUID?>(nil)
     private let completions = Mutex<[Completion]>([])
     private let indexGeneration = Atomic<Int>(0)
     private let searchGeneration = Atomic<Int>(0)
@@ -106,6 +121,50 @@ final class WorkspaceIO: Sendable {
         queue.async {
             let result = Result { try GitClient(root: root).diff(path) }
             self.completions.withLock { $0.append(.gitDiff(path: path, result)) }
+        }
+    }
+
+    func gitHistory(_ folder: URL, id: UUID, branch: String?, search: String, offset: Int,
+                    wake: @escaping @Sendable () -> Void) {
+        latestHistory.withLock { $0 = id }
+        historyQueue.async {
+            guard self.latestHistory.withLock({ $0 == id }) else { return }
+            let result = Result { () throws -> GitHistory? in
+                guard let client = GitClient.repository(containing: folder) else { return nil }
+                let branches = try client.historyBranches()
+                let selected = branch.flatMap { branches.contains($0) ? $0 : nil }
+                let pageOffset = selected == branch ? offset : 0
+                let page = try client.history(branch: selected, search: search, offset: pageOffset)
+                return GitHistory(root: client.root, branches: branches, branch: selected, offset: pageOffset, page: page)
+            }
+            guard self.latestHistory.withLock({ $0 == id }) else { return }
+            self.completions.withLock { $0.append(.gitHistory(id, result)) }
+            wake()
+        }
+    }
+
+    func gitCommitFiles(_ root: URL, id: UUID, commit: GitCommit, wake: @escaping @Sendable () -> Void) {
+        readCommit(in: root, id: id, wake: wake) { client in
+            .gitCommitFiles(id, Result { try client.commitFiles(commit) })
+        }
+    }
+
+    func gitCommitDiff(_ root: URL, id: UUID, commit: GitCommit, file: GitCommitFile?,
+                       wake: @escaping @Sendable () -> Void) {
+        readCommit(in: root, id: id, wake: wake) { client in
+            .gitCommitDiff(id, Result { try client.commitDiff(commit, file: file) })
+        }
+    }
+
+    private func readCommit(in root: URL, id: UUID, wake: @escaping @Sendable () -> Void,
+                            _ read: @escaping @Sendable (GitClient) -> Completion) {
+        latestCommit.withLock { $0 = id }
+        commitQueue.async {
+            guard self.latestCommit.withLock({ $0 == id }) else { return }
+            let result = read(GitClient(root: root))
+            guard self.latestCommit.withLock({ $0 == id }) else { return }
+            self.completions.withLock { $0.append(result) }
+            wake()
         }
     }
 

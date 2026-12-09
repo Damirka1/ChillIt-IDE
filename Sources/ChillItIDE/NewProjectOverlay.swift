@@ -99,7 +99,7 @@ final class NewProjectOverlay: Widget {
     }
 
     private var cardFrame: CGRect {
-        let width = min(560, max(360, bounds.width - 48))
+        let width = min(620, max(380, bounds.width - 48))
         let height = 56 + CGFloat(templateRows.count) * 40 + 150
         return CGRect(x: ((bounds.width - width) / 2).rounded(), y: max(20, ((bounds.height - height) * 0.3).rounded()),
                       width: width, height: height)
@@ -156,8 +156,6 @@ final class NewProjectOverlay: Widget {
         y += 34
         pathPreview.frame = CGRect(x: frame.minX + inset + 84, y: y, width: width - 84, height: 18)
         pathPreview.layout()
-        errorLabel.frame = CGRect(x: frame.minX + inset, y: frame.maxY - 44, width: width - 200, height: 28)
-        errorLabel.layout()
         let createSize = createButton.sizeThatFits(.zero)
         createButton.frame = CGRect(x: frame.maxX - inset - createSize.width, y: frame.maxY - 44, width: createSize.width, height: 28)
         createButton.layout()
@@ -165,6 +163,9 @@ final class NewProjectOverlay: Widget {
         cancelButton.frame = CGRect(x: createButton.frame.minX - 8 - cancelSize.width, y: frame.maxY - 42,
                                     width: cancelSize.width, height: 24)
         cancelButton.layout()
+        let errorW = max(0, cancelButton.frame.minX - (frame.minX + inset) - 12)
+        errorLabel.frame = CGRect(x: frame.minX + inset, y: frame.maxY - 44, width: errorW, height: 28)
+        errorLabel.layout()
     }
 
     override func touchBegan(at localPoint: CGPoint) -> Bool {
@@ -203,6 +204,7 @@ private final class TemplateRow: Widget {
         title = Label(renderer, template.title, size: 13, role: .primary)
         summary = Label(renderer, template.summary, size: 12, role: .muted)
         super.init()
+        clipsToBounds = true
         cursor = .pointingHand
         accessibilityLabel = template.title
         for w in [background, badge, title, summary] as [Widget] {
@@ -218,10 +220,10 @@ private final class TemplateRow: Widget {
         background.color = isSelected ? palette.selectionActive : (hovered ? palette.hover : .zero)
         badge.frame = CGRect(x: 10, y: ((bounds.height - 16) / 2).rounded(), width: 16, height: 16)
         badge.layout()
-        let size = title.layoutSize(CGSize(width: 220, height: bounds.height))
-        title.frame = CGRect(x: 36, y: 0, width: size.width, height: bounds.height)
+        let titleW = ceil(title.layoutSize(CGSize(width: 240, height: bounds.height)).width) + 2
+        title.frame = CGRect(x: 36, y: 0, width: titleW, height: bounds.height)
         title.layout()
-        summary.frame = CGRect(x: 36 + size.width + 12, y: 0, width: max(0, bounds.width - size.width - 56), height: bounds.height)
+        summary.frame = CGRect(x: 36 + titleW + 10, y: 0, width: max(0, bounds.width - titleW - 56), height: bounds.height)
         summary.layout()
     }
 

@@ -95,6 +95,7 @@ private final class RunConfigPill: Widget {
     init(label: Label) {
         self.label = label
         super.init()
+        clipsToBounds = true
         cursor = .pointingHand
         accessibilityLabel = "Run Configuration"
         for w in [background, dot, label, chevron] as [Widget] {
@@ -104,8 +105,8 @@ private final class RunConfigPill: Widget {
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        let textW = min(130, label.layoutSize(CGSize(width: 130, height: 28)).width)
-        return CGSize(width: 8 + 8 + 6 + textW + 2 + 16 + 4, height: 28)
+        let textW = min(160, ceil(label.layoutSize(CGSize(width: 160, height: 28)).width) + 2)
+        return CGSize(width: 8 + 8 + 6 + textW + 2 + 16 + 6, height: 28)
     }
 
     override func environmentDidChange() {

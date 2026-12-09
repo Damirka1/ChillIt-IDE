@@ -590,6 +590,7 @@ private final class DropdownActionRow: Widget {
         self.enabled = enabled
         self.onPress = onPress
         super.init()
+        clipsToBounds = true
         cursor = enabled ? .pointingHand : .arrow
         opacity = enabled ? 1.0 : 0.4
         bg.isHitTestVisible = false
@@ -636,7 +637,7 @@ private final class DropdownActionRow: Widget {
 
         var rightX = bounds.width - 10
         if let shortcutLabel {
-            let sw = shortcutLabel.layoutSize(CGSize(width: 90, height: bounds.height)).width
+            let sw = ceil(shortcutLabel.layoutSize(CGSize(width: 100, height: bounds.height)).width) + 2
             rightX -= sw
             shortcutLabel.frame = CGRect(x: rightX, y: 0, width: sw, height: bounds.height)
             shortcutLabel.layout()
@@ -813,6 +814,7 @@ private final class ToolPillTab: Widget {
         self.onPress = onPress
         self.label = Label(renderer, title, size: 12, role: .primary)
         super.init()
+        clipsToBounds = true
         cursor = .pointingHand
         bg.isHitTestVisible = false
         label.isHitTestVisible = false
@@ -821,8 +823,8 @@ private final class ToolPillTab: Widget {
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        let s = label.layoutSize(CGSize(width: 160, height: 24))
-        return CGSize(width: s.width + 18, height: 24)
+        let s = label.layoutSize(CGSize(width: 180, height: 24))
+        return CGSize(width: ceil(s.width) + 22, height: 24)
     }
 
     override func environmentDidChange() {
@@ -844,7 +846,8 @@ private final class ToolPillTab: Widget {
             bg.color = .zero
             label.role = .secondary
         }
-        label.frame = CGRect(x: 9, y: 0, width: max(0, bounds.width - 18), height: bounds.height)
+        let textW = min(max(0, bounds.width - 12), ceil(label.layoutSize(CGSize(width: 180, height: bounds.height)).width) + 2)
+        label.frame = CGRect(x: ((bounds.width - textW) / 2).rounded(), y: 0, width: textW, height: bounds.height)
         label.layout()
     }
 
@@ -1725,6 +1728,7 @@ private final class RecentProjectRow: Widget {
         self.nameLabel = Label(renderer, self.projectName, size: 13, role: .primary)
         self.pathLabel = Label(renderer, path, size: 11, role: .muted)
         super.init()
+        clipsToBounds = true
         cursor = .pointingHand
         accessibilityLabel = self.projectName
         bg.isHitTestVisible = false
@@ -1807,6 +1811,7 @@ private final class WelcomeActionCard: Widget {
         self.enabled = enabled
         self.onPress = onPress
         super.init()
+        clipsToBounds = true
         cursor = enabled ? .pointingHand : .arrow
         opacity = enabled ? 1.0 : 0.4
         accessibilityLabel = title

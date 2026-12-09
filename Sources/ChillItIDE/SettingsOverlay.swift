@@ -16,6 +16,7 @@ final class ChoiceControl: Widget {
         self.selectedIndex = selectedIndex
         self.onChange = onChange
         super.init()
+        clipsToBounds = true
         cursor = .pointingHand
         track.isHitTestVisible = false
         thumb.isHitTestVisible = false
@@ -36,7 +37,7 @@ final class ChoiceControl: Widget {
     }
 
     private var segmentWidths: [CGFloat] {
-        options.map { max(44, $0.layoutSize(CGSize(width: 200, height: 24)).width + 22) }
+        options.map { max(46, ceil($0.layoutSize(CGSize(width: 220, height: 24)).width) + 24) }
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
@@ -62,9 +63,9 @@ final class ChoiceControl: Widget {
                 thumb.color = palette.tabSelected
             }
             label.role = index == selectedIndex ? .primary : .secondary
-            let size = label.layoutSize(segment.size)
-            label.frame = CGRect(x: (segment.midX - size.width / 2).rounded(), y: segment.minY,
-                                 width: size.width, height: segment.height)
+            let textW = min(segment.width - 4, ceil(label.layoutSize(segment.size).width) + 2)
+            label.frame = CGRect(x: (segment.midX - textW / 2).rounded(), y: segment.minY,
+                                 width: textW, height: segment.height)
             label.layout()
             x += width
         }
@@ -260,7 +261,7 @@ final class SettingsOverlay: Widget {
             if case .section = item { return total + 34 }
             return total + 44
         }
-        let width = min(520, max(320, bounds.width - 48))
+        let width = min(580, max(340, bounds.width - 48))
         return CGRect(x: ((bounds.width - width) / 2).rounded(), y: max(24, ((bounds.height - height) * 0.35).rounded()),
                       width: width, height: height)
     }
