@@ -88,7 +88,7 @@ public enum SourceLanguage: String, Sendable, CaseIterable {
         }
     }
 
-    fileprivate var lineComment: String? {
+    public var lineComment: String? {
         switch self {
         case .python: "#"
         case .json, .markdown, .plainText: nil

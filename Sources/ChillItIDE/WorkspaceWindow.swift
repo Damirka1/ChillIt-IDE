@@ -129,6 +129,13 @@ final class WorkspaceWindow {
     private var workspaceSymbolRequest: Int?
     private var workspaceSymbolQuery = ""
     private var workspaceSymbolResults: [LSPWorkspaceSymbol] = []
+    /// Documents in the order they were last shown, most recent first.
+    private var recentDocumentIDs: [String] = []
+    private var shownRecent: [URL] = []
+    /// Shortcuts that act on the editor and must not fire while a text field has focus.
+    private var editorOnlyChords: [KeyChord] = []
+    /// Set when a menu closes; the editor gets focus back unless an action focused a field.
+    private var refocusEditor = false
     private var documentationPopup: DocumentationPopup?
     private var symbolsRequest: (request: Int, id: String)?
     private var fileSymbols: [LSPSymbol] = []
@@ -484,6 +491,30 @@ final class WorkspaceWindow {
         shortcuts.register(id: "quickDocF1", title: "Quick Documentation", shortcut: KeyChord(.f1)) {
             [weak self] in self?.showQuickDocumentation()
         }
+        let lineCommands: [(String, String, KeyChord, () -> Void)] = [
+            ("commentLine", "Comment with Line Comment", KeyChord(.character("/"), modifiers: .primary),
+             { [weak self] in self?.toggleLineComment() }),
+            ("duplicateLine", "Duplicate Line or Selection", KeyChord(.character("d"), modifiers: .primary),
+             { [weak self] in self?.applyLineEdit { LineEditing.duplicate($0, range: $1) } }),
+            ("deleteLine", "Delete Line", KeyChord(.backspace, modifiers: .primary),
+             { [weak self] in self?.applyLineEdit { LineEditing.delete($0, range: $1) } }),
+            ("moveLineUp", "Move Line Up", KeyChord(.up, modifiers: [.alt, .shift]),
+             { [weak self] in self?.applyLineEdit { LineEditing.move($0, range: $1, up: true) } }),
+            ("moveLineDown", "Move Line Down", KeyChord(.down, modifiers: [.alt, .shift]),
+             { [weak self] in self?.applyLineEdit { LineEditing.move($0, range: $1, up: false) } }),
+        ]
+        for (id, title, chord, handler) in lineCommands {
+            shortcuts.register(id: id, title: title, shortcut: chord, handler: handler)
+            editorOnlyChords.append(chord)
+        }
+        shortcuts.register(id: "goToLine", title: "Go to Line",
+                           shortcut: KeyChord(.character("l"), modifiers: .primary)) {
+            [weak self] in self?.promptGoToLine()
+        }
+        shortcuts.register(id: "recentFiles", title: "Recent Files",
+                           shortcut: KeyChord(.character("e"), modifiers: .primary)) {
+            [weak self] in self?.presentSearchEverywhere(.recent)
+        }
         shortcuts.register(id: "goToSymbol", title: "Go to Symbol",
                            shortcut: KeyChord(.character("o"), modifiers: [.primary, .alt])) {
             [weak self] in self?.presentSearchEverywhere(.symbols)
@@ -570,6 +601,10 @@ final class WorkspaceWindow {
             if event.phase == .down, let overlay = self?.searchOverlay {
                 if event.key == .up { overlay.moveSelection(-1); return true }
                 if event.key == .down { overlay.moveSelection(1); return true }
+            }
+            if let self, self.editorOnlyChords.contains(where: { $0.matches(event) }),
+               !(self.input.focusedWidget is CodeEditorWidget) {
+                return false
             }
             return shortcuts.handleKey(event)
         }
@@ -661,6 +696,14 @@ final class WorkspaceWindow {
             beginDebugging(pending)
         }
         for event in languageServices.drain() { handle(event) }
+        if refocusEditor {
+            refocusEditor = false
+            if !(input.focusedWidget is TextField), !(input.focusedWidget is CodeEditorWidget), !(input.focusedWidget is TerminalView),
+               promptOverlay == nil, searchOverlay == nil, settingsOverlay == nil, newProjectOverlay == nil,
+               let id = displayedID, let editor = documents[id]?.editor {
+                input.becomeFirstResponder(editor)
+            }
+        }
         for completion in io.drain() {
             switch completion {
             case .opened(let request, let result):
@@ -867,6 +910,9 @@ final class WorkspaceWindow {
         overlay.removeFromParent()
         dropdownOverlay = nil
         root.setNeedsLayout()
+        // Give the keyboard back to the editor on the next frame, after the tap ends.
+        refocusEditor = true
+        root.requestAnimationTick()
     }
 
     private func toggleMainMenu() {
@@ -906,6 +952,15 @@ final class WorkspaceWindow {
             },
             .action(icon: .info, title: "Quick Documentation", shortcut: "F1", enabled: hasLanguageServer) {
                 [weak self] in self?.showQuickDocumentation()
+            },
+            .action(icon: .file, title: "Recent Files…", shortcut: ShortcutLabel.text("Ctrl+E")) {
+                [weak self] in self?.presentSearchEverywhere(.recent)
+            },
+            .action(icon: .chevronRight, title: "Go to Line…", shortcut: ShortcutLabel.text("Ctrl+L"), enabled: displayedID != nil) {
+                [weak self] in self?.promptGoToLine()
+            },
+            .action(icon: .code, title: "Comment Line", shortcut: ShortcutLabel.text("Ctrl+/"), enabled: displayedID != nil) {
+                [weak self] in self?.toggleLineComment()
             },
             .action(icon: .search, title: "Go to Symbol…", shortcut: ShortcutLabel.text("Ctrl+Alt+O")) {
                 [weak self] in self?.presentSearchEverywhere(.symbols)
@@ -1018,6 +1073,8 @@ final class WorkspaceWindow {
                 : "\(index.entries.count) files\(index.isTruncated ? " (first \(index.entries.count) indexed)" : "")")
         case .usages:
             showUsages(filter: trimmed)
+        case .recent:
+            showRecentFiles(filter: trimmed)
         case .symbols:
             searchWorkspaceSymbols(trimmed)
         case .structure:
@@ -1078,6 +1135,11 @@ final class WorkspaceWindow {
             let usage = shownUsages[index]
             dismissSearchEverywhere()
             reveal(usage.url, line: usage.line, column: usage.column, length: usageSymbol.count)
+        case .recent:
+            guard let index, shownRecent.indices.contains(index) else { return }
+            let url = shownRecent[index]
+            dismissSearchEverywhere()
+            open(url)
         case .symbols:
             guard let index, workspaceSymbolResults.indices.contains(index) else { return }
             let found = workspaceSymbolResults[index]
@@ -1289,6 +1351,11 @@ final class WorkspaceWindow {
             save(previous)
         }
         displayedID = id
+        if let id {
+            recentDocumentIDs.removeAll { $0 == id }
+            recentDocumentIDs.insert(id, at: 0)
+            if recentDocumentIDs.count > 50 { recentDocumentIDs.removeLast() }
+        }
         markSessionDirty()
         if let id, let document = documents[id] {
             io.checkDisk([(id: id, document: document.saved)])
@@ -2727,6 +2794,96 @@ final class WorkspaceWindow {
                                message: lines.joined(separator: "\n"), actions: [.init(title: "Dismiss") {}])
         }
         refreshGit()
+    }
+
+    // MARK: - Line editing, Go to Line and Recent Files
+
+    /// Applies a line command to the caret's line or the lines of the selection,
+    /// as one undoable edit, then selects the affected lines (or keeps the caret).
+    private func applyLineEdit(_ make: ([String], ClosedRange<Int>) -> LineEditing.Edit?) {
+        guard let id = displayedID, let editor = documents[id]?.editor, editor.isEditable else { return }
+        let lines = editor.lines
+        let selection = editor.selectionRange
+        var range = editor.cursorLine...editor.cursorLine
+        if let selection {
+            // A selection ending at column 0 does not include that line.
+            let end = selection.end.column == 0 && selection.end.line > selection.start.line
+                ? selection.end.line - 1 : selection.end.line
+            range = selection.start.line...end
+        }
+        let caretColumn = editor.cursorColumn
+        guard let edit = make(lines, range) else { return }
+        let start = editor.characterIndex(for: CodePosition(line: edit.range.lowerBound, column: 0))
+        let last = edit.range.upperBound
+        let end = editor.characterIndex(for: CodePosition(line: last, column: lines[last].count))
+        editor.replaceCharacters(in: start..<end, with: edit.replacement.joined(separator: "\n"), recordUndo: true)
+        let newLines = editor.lines
+        let target = edit.selection
+        guard newLines.indices.contains(target.lowerBound), newLines.indices.contains(target.upperBound) else { return }
+        if selection != nil {
+            editor.select(from: CodePosition(line: target.lowerBound, column: 0),
+                          to: CodePosition(line: target.upperBound, column: newLines[target.upperBound].count))
+        } else {
+            let column = min(max(0, caretColumn + edit.caretShift), newLines[target.lowerBound].count)
+            editor.moveCursorTo(editor.characterIndex(for: CodePosition(line: target.lowerBound, column: column)),
+                                extendSelection: false)
+        }
+    }
+
+    private func toggleLineComment() {
+        guard let id = displayedID, let document = documents[id] else { return }
+        guard let prefix = LineEditing.commentPrefix(fileName: document.saved.url.lastPathComponent) else {
+            status.setMessage("This file type has no line comments")
+            return
+        }
+        applyLineEdit { LineEditing.toggleComment($0, range: $1, prefix: prefix) }
+    }
+
+    private func promptGoToLine() {
+        guard let id = displayedID, let editor = documents[id]?.editor else { return }
+        let current = "\(editor.cursorLine + 1):\(editor.cursorColumn + 1)"
+        let overlay = TextPromptOverlay(
+            renderer: renderer, title: "Go to Line", placeholder: "line[:column]",
+            hint: "\(editor.lines.count) lines · now at \(current) · Enter to go",
+            onSubmit: { [weak self] text in
+                guard let self else { return }
+                guard let location = LineEditing.parseLocation(text) else {
+                    self.status.setMessage("Type a line number, optionally with :column")
+                    return
+                }
+                self.dismissPrompt()
+                guard let document = self.documents[id] else { return }
+                let lines = document.editor.lines
+                let line = min(location.line, max(0, lines.count - 1))
+                let column = lines.indices.contains(line) ? min(location.column, lines[line].count) : 0
+                self.reveal(document.saved.url, line: line, column: column, length: 0)
+            },
+            onDismiss: { [weak self] in self?.dismissPrompt() })
+        overlay.field.text = current
+        promptOverlay = overlay
+        root.addChild(overlay)
+        root.setNeedsLayout()
+        input.becomeFirstResponder(overlay.field)
+        overlay.field.selectAll()
+    }
+
+    private func showRecentFiles(filter: String) {
+        guard let overlay = searchOverlay, overlay.mode == .recent else { return }
+        // The current file is last so Enter switches to the previous one.
+        var ids = recentDocumentIDs.filter { documents[$0] != nil }
+        if let first = ids.first, first == displayedID { ids.append(ids.removeFirst()) }
+        let urls = ids.compactMap { documents[$0]?.saved.url }
+        shownRecent = filter.isEmpty ? urls : urls.filter { $0.lastPathComponent.localizedCaseInsensitiveContains(filter) }
+        overlay.setItems(shownRecent.map { url in
+            let badge = ChillPalette.fileBadge(for: url.lastPathComponent)
+            // Folder inside the project ("" at its root), or the full folder for outside files.
+            let path = folder.flatMap { WorkspacePaths.relative(url, to: $0) }
+                .map { ($0 as NSString).deletingLastPathComponent }
+                ?? url.deletingLastPathComponent().path
+            let dirty = documents.values.first { $0.saved.url == url }?.isDirty == true
+            return .init(title: [TextSpan(url.lastPathComponent + (dirty ? " •" : ""))], detail: path,
+                         badge: (badge.badge, badge.icon, badge.color))
+        }, status: shownRecent.isEmpty ? "No open files" : "\(shownRecent.count) recent files")
     }
 
     // MARK: - Parameter info and workspace symbols
