@@ -1422,6 +1422,15 @@ final class WorkspaceWindow {
         tabs.openTab(EditorTabItem(id: id, title: "Diff: " + name, icon: .gitBranch, iconTexture: iconTex))
     }
 
+    /// Ends every child process the IDE started.
+    func shutdown() {
+        if sessionDirtySince != nil { saveSession() }
+        debugController.stop()
+        runPane.terminal.stop()
+        terminalPane.terminal.stop()
+        languageServices.stopAll()
+    }
+
     // MARK: - Debug
 
     private func editorBreakpoints(for url: URL) -> [Int: EditorBreakpoint] {

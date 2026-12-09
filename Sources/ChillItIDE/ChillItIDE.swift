@@ -56,6 +56,8 @@ struct ChillItIDE {
                 }
             }
         )
+        // Close shells, running programs, language servers and the debugger with the window.
+        window?.shutdown()
         if result != 0 { exit(result) }
     }
 
