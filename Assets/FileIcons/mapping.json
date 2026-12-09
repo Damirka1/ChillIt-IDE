@@ -1,0 +1,280 @@
+{
+  "swift": {
+    "kind": "file",
+    "extensions": [
+      ".swift"
+    ],
+    "fileNames": []
+  },
+  "kotlin": {
+    "kind": "file",
+    "extensions": [
+      ".kt",
+      ".kts"
+    ],
+    "fileNames": []
+  },
+  "java": {
+    "kind": "file",
+    "extensions": [
+      ".java"
+    ],
+    "fileNames": []
+  },
+  "csharp": {
+    "kind": "file",
+    "extensions": [
+      ".cs",
+      ".csx"
+    ],
+    "fileNames": []
+  },
+  "cpp": {
+    "kind": "file",
+    "extensions": [
+      ".cpp",
+      ".cc",
+      ".cxx",
+      ".hpp"
+    ],
+    "fileNames": []
+  },
+  "c": {
+    "kind": "file",
+    "extensions": [
+      ".c"
+    ],
+    "fileNames": []
+  },
+  "header": {
+    "kind": "file",
+    "extensions": [
+      ".h",
+      ".hh"
+    ],
+    "fileNames": []
+  },
+  "python": {
+    "kind": "file",
+    "extensions": [
+      ".py",
+      ".pyi"
+    ],
+    "fileNames": []
+  },
+  "json": {
+    "kind": "file",
+    "extensions": [
+      ".json"
+    ],
+    "fileNames": []
+  },
+  "markdown": {
+    "kind": "file",
+    "extensions": [
+      ".md"
+    ],
+    "fileNames": []
+  },
+  "yaml": {
+    "kind": "file",
+    "extensions": [
+      ".yml",
+      ".yaml"
+    ],
+    "fileNames": []
+  },
+  "xml": {
+    "kind": "file",
+    "extensions": [
+      ".xml",
+      ".plist"
+    ],
+    "fileNames": []
+  },
+  "html": {
+    "kind": "file",
+    "extensions": [
+      ".html",
+      ".htm"
+    ],
+    "fileNames": []
+  },
+  "css": {
+    "kind": "file",
+    "extensions": [
+      ".css"
+    ],
+    "fileNames": []
+  },
+  "javascript": {
+    "kind": "file",
+    "extensions": [
+      ".js",
+      ".mjs"
+    ],
+    "fileNames": []
+  },
+  "typescript": {
+    "kind": "file",
+    "extensions": [
+      ".ts"
+    ],
+    "fileNames": []
+  },
+  "shell": {
+    "kind": "file",
+    "extensions": [
+      ".sh",
+      ".bash",
+      ".zsh"
+    ],
+    "fileNames": []
+  },
+  "powershell": {
+    "kind": "file",
+    "extensions": [
+      ".ps1",
+      ".psm1"
+    ],
+    "fileNames": []
+  },
+  "gradle": {
+    "kind": "file",
+    "extensions": [
+      ".gradle",
+      ".gradle.kts"
+    ],
+    "fileNames": []
+  },
+  "cmake": {
+    "kind": "file",
+    "extensions": [
+      ".cmake"
+    ],
+    "fileNames": [
+      "CMakeLists.txt"
+    ]
+  },
+  "sln": {
+    "kind": "file",
+    "extensions": [
+      ".sln",
+      ".slnx",
+      ".csproj"
+    ],
+    "fileNames": []
+  },
+  "package-swift": {
+    "kind": "file",
+    "extensions": [],
+    "fileNames": [
+      "Package.swift"
+    ]
+  },
+  "config": {
+    "kind": "file",
+    "extensions": [
+      ".toml",
+      ".ini",
+      ".editorconfig",
+      ".env"
+    ],
+    "fileNames": [
+      ".editorconfig",
+      ".env"
+    ]
+  },
+  "git": {
+    "kind": "file",
+    "extensions": [],
+    "fileNames": [
+      ".gitignore",
+      ".gitattributes"
+    ]
+  },
+  "image": {
+    "kind": "file",
+    "extensions": [
+      ".png",
+      ".jpg",
+      ".gif",
+      ".svg",
+      ".ico"
+    ],
+    "fileNames": []
+  },
+  "text": {
+    "kind": "file",
+    "extensions": [
+      ".txt",
+      ".log"
+    ],
+    "fileNames": [],
+    "fallback": true
+  },
+  "binary": {
+    "kind": "file",
+    "extensions": [
+      ".exe",
+      ".dll",
+      ".bin"
+    ],
+    "fileNames": []
+  },
+  "folder": {
+    "kind": "folder",
+    "folderNames": [],
+    "fallback": true
+  },
+  "folder-open": {
+    "kind": "folder",
+    "folderNames": [],
+    "state": "expanded"
+  },
+  "folder-source": {
+    "kind": "folder",
+    "folderNames": [
+      "Sources",
+      "src",
+      "source"
+    ]
+  },
+  "folder-test": {
+    "kind": "folder",
+    "folderNames": [
+      "Tests",
+      "test",
+      "spec",
+      "specs"
+    ]
+  },
+  "folder-resources": {
+    "kind": "folder",
+    "folderNames": [
+      "Resources",
+      "assets",
+      "res"
+    ]
+  },
+  "folder-build": {
+    "kind": "folder",
+    "folderNames": [
+      ".build",
+      "build",
+      "out",
+      "DerivedData"
+    ]
+  },
+  "folder-git": {
+    "kind": "folder",
+    "folderNames": [
+      ".git"
+    ]
+  },
+  "folder-module": {
+    "kind": "folder",
+    "folderNames": [],
+    "role": "module"
+  }
+}

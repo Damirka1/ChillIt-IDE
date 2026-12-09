@@ -1,0 +1,2409 @@
+{
+  "schemaVersion": 1,
+  "scales": {
+    "1x": 1,
+    "1.5x": 1.5,
+    "2x": 2
+  },
+  "preview": "preview.png",
+  "app": {
+    "name": "chillit",
+    "type": "original",
+    "baseSize": 1024,
+    "svg": {
+      "standard": "AppIcon/AppIcon.svg",
+      "small": "AppIcon/AppIcon-small.svg",
+      "macos": "AppIcon/AppIcon-macos.svg"
+    },
+    "png": {
+      "16": "AppIcon/png/16.png",
+      "20": "AppIcon/png/20.png",
+      "24": "AppIcon/png/24.png",
+      "32": "AppIcon/png/32.png",
+      "40": "AppIcon/png/40.png",
+      "48": "AppIcon/png/48.png",
+      "64": "AppIcon/png/64.png",
+      "128": "AppIcon/png/128.png",
+      "256": "AppIcon/png/256.png",
+      "512": "AppIcon/png/512.png",
+      "1024": "AppIcon/png/1024.png"
+    },
+    "windows": {
+      "ico": "AppIcon/windows/ChillIt.ico",
+      "sizes": [
+        16,
+        20,
+        24,
+        32,
+        40,
+        48,
+        64,
+        256
+      ]
+    },
+    "macos": {
+      "iconset": {
+        "icon_16x16": "AppIcon/macos/AppIcon.iconset/icon_16x16.png",
+        "icon_16x16@2x": "AppIcon/macos/AppIcon.iconset/icon_16x16@2x.png",
+        "icon_32x32": "AppIcon/macos/AppIcon.iconset/icon_32x32.png",
+        "icon_32x32@2x": "AppIcon/macos/AppIcon.iconset/icon_32x32@2x.png",
+        "icon_128x128": "AppIcon/macos/AppIcon.iconset/icon_128x128.png",
+        "icon_128x128@2x": "AppIcon/macos/AppIcon.iconset/icon_128x128@2x.png",
+        "icon_256x256": "AppIcon/macos/AppIcon.iconset/icon_256x256.png",
+        "icon_256x256@2x": "AppIcon/macos/AppIcon.iconset/icon_256x256@2x.png",
+        "icon_512x512": "AppIcon/macos/AppIcon.iconset/icon_512x512.png",
+        "icon_512x512@2x": "AppIcon/macos/AppIcon.iconset/icon_512x512@2x.png"
+      }
+    },
+    "concepts": {
+      "01-orbit": {
+        "svg": "AppIcon/concepts/01-orbit.svg",
+        "png": "AppIcon/concepts/01-orbit.png"
+      },
+      "02-braces-and-wave": {
+        "svg": "AppIcon/concepts/02-braces-and-wave.svg",
+        "png": "AppIcon/concepts/02-braces-and-wave.png"
+      },
+      "03-ice-terminal": {
+        "svg": "AppIcon/concepts/03-ice-terminal.svg",
+        "png": "AppIcon/concepts/03-ice-terminal.png"
+      }
+    }
+  },
+  "interface": [
+    {
+      "name": "arrow-down",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/arrow-down.svg",
+      "png": {
+        "1x": "Icons/png/arrow-down.png",
+        "1.5x": "Icons/png/arrow-down@1.5x.png",
+        "2x": "Icons/png/arrow-down@2x.png"
+      }
+    },
+    {
+      "name": "arrow-left",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/arrow-left.svg",
+      "png": {
+        "1x": "Icons/png/arrow-left.png",
+        "1.5x": "Icons/png/arrow-left@1.5x.png",
+        "2x": "Icons/png/arrow-left@2x.png"
+      }
+    },
+    {
+      "name": "arrow-right",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/arrow-right.svg",
+      "png": {
+        "1x": "Icons/png/arrow-right.png",
+        "1.5x": "Icons/png/arrow-right@1.5x.png",
+        "2x": "Icons/png/arrow-right@2x.png"
+      }
+    },
+    {
+      "name": "arrow-up-folder",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/arrow-up-folder.svg",
+      "png": {
+        "1x": "Icons/png/arrow-up-folder.png",
+        "1.5x": "Icons/png/arrow-up-folder@1.5x.png",
+        "2x": "Icons/png/arrow-up-folder@2x.png"
+      }
+    },
+    {
+      "name": "arrow-up",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/arrow-up.svg",
+      "png": {
+        "1x": "Icons/png/arrow-up.png",
+        "1.5x": "Icons/png/arrow-up@1.5x.png",
+        "2x": "Icons/png/arrow-up@2x.png"
+      }
+    },
+    {
+      "name": "branch-new",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/branch-new.svg",
+      "png": {
+        "1x": "Icons/png/branch-new.png",
+        "1.5x": "Icons/png/branch-new@1.5x.png",
+        "2x": "Icons/png/branch-new@2x.png"
+      }
+    },
+    {
+      "name": "branch",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/branch.svg",
+      "png": {
+        "1x": "Icons/png/branch.png",
+        "1.5x": "Icons/png/branch@1.5x.png",
+        "2x": "Icons/png/branch@2x.png"
+      }
+    },
+    {
+      "name": "breakpoint-conditional",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/breakpoint-conditional.svg",
+      "png": {
+        "1x": "Icons/png/breakpoint-conditional.png",
+        "1.5x": "Icons/png/breakpoint-conditional@1.5x.png",
+        "2x": "Icons/png/breakpoint-conditional@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/breakpoint-conditional.svg",
+          "png": {
+            "1x": "Icons/status/light/breakpoint-conditional.png",
+            "1.5x": "Icons/status/light/breakpoint-conditional@1.5x.png",
+            "2x": "Icons/status/light/breakpoint-conditional@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/breakpoint-conditional.svg",
+          "png": {
+            "1x": "Icons/status/dark/breakpoint-conditional.png",
+            "1.5x": "Icons/status/dark/breakpoint-conditional@1.5x.png",
+            "2x": "Icons/status/dark/breakpoint-conditional@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "breakpoint-disabled",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/breakpoint-disabled.svg",
+      "png": {
+        "1x": "Icons/png/breakpoint-disabled.png",
+        "1.5x": "Icons/png/breakpoint-disabled@1.5x.png",
+        "2x": "Icons/png/breakpoint-disabled@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/breakpoint-disabled.svg",
+          "png": {
+            "1x": "Icons/status/light/breakpoint-disabled.png",
+            "1.5x": "Icons/status/light/breakpoint-disabled@1.5x.png",
+            "2x": "Icons/status/light/breakpoint-disabled@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/breakpoint-disabled.svg",
+          "png": {
+            "1x": "Icons/status/dark/breakpoint-disabled.png",
+            "1.5x": "Icons/status/dark/breakpoint-disabled@1.5x.png",
+            "2x": "Icons/status/dark/breakpoint-disabled@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "breakpoint",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/breakpoint.svg",
+      "png": {
+        "1x": "Icons/png/breakpoint.png",
+        "1.5x": "Icons/png/breakpoint@1.5x.png",
+        "2x": "Icons/png/breakpoint@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/breakpoint.svg",
+          "png": {
+            "1x": "Icons/status/light/breakpoint.png",
+            "1.5x": "Icons/status/light/breakpoint@1.5x.png",
+            "2x": "Icons/status/light/breakpoint@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/breakpoint.svg",
+          "png": {
+            "1x": "Icons/status/dark/breakpoint.png",
+            "1.5x": "Icons/status/dark/breakpoint@1.5x.png",
+            "2x": "Icons/status/dark/breakpoint@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "bulb",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/bulb.svg",
+      "png": {
+        "1x": "Icons/png/bulb.png",
+        "1.5x": "Icons/png/bulb@1.5x.png",
+        "2x": "Icons/png/bulb@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/bulb.svg",
+          "png": {
+            "1x": "Icons/status/light/bulb.png",
+            "1.5x": "Icons/status/light/bulb@1.5x.png",
+            "2x": "Icons/status/light/bulb@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/bulb.svg",
+          "png": {
+            "1x": "Icons/status/dark/bulb.png",
+            "1.5x": "Icons/status/dark/bulb@1.5x.png",
+            "2x": "Icons/status/dark/bulb@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "check",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/check.svg",
+      "png": {
+        "1x": "Icons/png/check.png",
+        "1.5x": "Icons/png/check@1.5x.png",
+        "2x": "Icons/png/check@2x.png"
+      }
+    },
+    {
+      "name": "chevron-down",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/chevron-down.svg",
+      "png": {
+        "1x": "Icons/png/chevron-down.png",
+        "1.5x": "Icons/png/chevron-down@1.5x.png",
+        "2x": "Icons/png/chevron-down@2x.png"
+      }
+    },
+    {
+      "name": "chevron-left",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/chevron-left.svg",
+      "png": {
+        "1x": "Icons/png/chevron-left.png",
+        "1.5x": "Icons/png/chevron-left@1.5x.png",
+        "2x": "Icons/png/chevron-left@2x.png"
+      }
+    },
+    {
+      "name": "chevron-right",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/chevron-right.svg",
+      "png": {
+        "1x": "Icons/png/chevron-right.png",
+        "1.5x": "Icons/png/chevron-right@1.5x.png",
+        "2x": "Icons/png/chevron-right@2x.png"
+      }
+    },
+    {
+      "name": "chevron-up",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/chevron-up.svg",
+      "png": {
+        "1x": "Icons/png/chevron-up.png",
+        "1.5x": "Icons/png/chevron-up@1.5x.png",
+        "2x": "Icons/png/chevron-up@2x.png"
+      }
+    },
+    {
+      "name": "close",
+      "type": "template",
+      "baseSize": 12,
+      "svg": "Icons/svg/close.svg",
+      "png": {
+        "1x": "Icons/png/close.png",
+        "1.5x": "Icons/png/close@1.5x.png",
+        "2x": "Icons/png/close@2x.png"
+      }
+    },
+    {
+      "name": "collapse-all",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/collapse-all.svg",
+      "png": {
+        "1x": "Icons/png/collapse-all.png",
+        "1.5x": "Icons/png/collapse-all@1.5x.png",
+        "2x": "Icons/png/collapse-all@2x.png"
+      }
+    },
+    {
+      "name": "commit",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/commit.svg",
+      "png": {
+        "1x": "Icons/png/commit.png",
+        "1.5x": "Icons/png/commit@1.5x.png",
+        "2x": "Icons/png/commit@2x.png"
+      }
+    },
+    {
+      "name": "copy",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/copy.svg",
+      "png": {
+        "1x": "Icons/png/copy.png",
+        "1.5x": "Icons/png/copy@1.5x.png",
+        "2x": "Icons/png/copy@2x.png"
+      }
+    },
+    {
+      "name": "debug",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/debug.svg",
+      "png": {
+        "1x": "Icons/png/debug.png",
+        "1.5x": "Icons/png/debug@1.5x.png",
+        "2x": "Icons/png/debug@2x.png"
+      }
+    },
+    {
+      "name": "diff",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/diff.svg",
+      "png": {
+        "1x": "Icons/png/diff.png",
+        "1.5x": "Icons/png/diff@1.5x.png",
+        "2x": "Icons/png/diff@2x.png"
+      }
+    },
+    {
+      "name": "edit",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/edit.svg",
+      "png": {
+        "1x": "Icons/png/edit.png",
+        "1.5x": "Icons/png/edit@1.5x.png",
+        "2x": "Icons/png/edit@2x.png"
+      }
+    },
+    {
+      "name": "error",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/error.svg",
+      "png": {
+        "1x": "Icons/png/error.png",
+        "1.5x": "Icons/png/error@1.5x.png",
+        "2x": "Icons/png/error@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/error.svg",
+          "png": {
+            "1x": "Icons/status/light/error.png",
+            "1.5x": "Icons/status/light/error@1.5x.png",
+            "2x": "Icons/status/light/error@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/error.svg",
+          "png": {
+            "1x": "Icons/status/dark/error.png",
+            "1.5x": "Icons/status/dark/error@1.5x.png",
+            "2x": "Icons/status/dark/error@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "expand-all",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/expand-all.svg",
+      "png": {
+        "1x": "Icons/png/expand-all.png",
+        "1.5x": "Icons/png/expand-all@1.5x.png",
+        "2x": "Icons/png/expand-all@2x.png"
+      }
+    },
+    {
+      "name": "fetch",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/fetch.svg",
+      "png": {
+        "1x": "Icons/png/fetch.png",
+        "1.5x": "Icons/png/fetch@1.5x.png",
+        "2x": "Icons/png/fetch@2x.png"
+      }
+    },
+    {
+      "name": "filter",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/filter.svg",
+      "png": {
+        "1x": "Icons/png/filter.png",
+        "1.5x": "Icons/png/filter@1.5x.png",
+        "2x": "Icons/png/filter@2x.png"
+      }
+    },
+    {
+      "name": "fold-collapsed",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/fold-collapsed.svg",
+      "png": {
+        "1x": "Icons/png/fold-collapsed.png",
+        "1.5x": "Icons/png/fold-collapsed@1.5x.png",
+        "2x": "Icons/png/fold-collapsed@2x.png"
+      }
+    },
+    {
+      "name": "fold-expanded",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/fold-expanded.svg",
+      "png": {
+        "1x": "Icons/png/fold-expanded.png",
+        "1.5x": "Icons/png/fold-expanded@1.5x.png",
+        "2x": "Icons/png/fold-expanded@2x.png"
+      }
+    },
+    {
+      "name": "history",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/history.svg",
+      "png": {
+        "1x": "Icons/png/history.png",
+        "1.5x": "Icons/png/history@1.5x.png",
+        "2x": "Icons/png/history@2x.png"
+      }
+    },
+    {
+      "name": "info",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/info.svg",
+      "png": {
+        "1x": "Icons/png/info.png",
+        "1.5x": "Icons/png/info@1.5x.png",
+        "2x": "Icons/png/info@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/info.svg",
+          "png": {
+            "1x": "Icons/status/light/info.png",
+            "1.5x": "Icons/status/light/info@1.5x.png",
+            "2x": "Icons/status/light/info@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/info.svg",
+          "png": {
+            "1x": "Icons/status/dark/info.png",
+            "1.5x": "Icons/status/dark/info@1.5x.png",
+            "2x": "Icons/status/dark/info@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "inspection-ok",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/inspection-ok.svg",
+      "png": {
+        "1x": "Icons/png/inspection-ok.png",
+        "1.5x": "Icons/png/inspection-ok@1.5x.png",
+        "2x": "Icons/png/inspection-ok@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/inspection-ok.svg",
+          "png": {
+            "1x": "Icons/status/light/inspection-ok.png",
+            "1.5x": "Icons/status/light/inspection-ok@1.5x.png",
+            "2x": "Icons/status/light/inspection-ok@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/inspection-ok.svg",
+          "png": {
+            "1x": "Icons/status/dark/inspection-ok.png",
+            "1.5x": "Icons/status/dark/inspection-ok@1.5x.png",
+            "2x": "Icons/status/dark/inspection-ok@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "locate",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/locate.svg",
+      "png": {
+        "1x": "Icons/png/locate.png",
+        "1.5x": "Icons/png/locate@1.5x.png",
+        "2x": "Icons/png/locate@2x.png"
+      }
+    },
+    {
+      "name": "match-case",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/match-case.svg",
+      "png": {
+        "1x": "Icons/png/match-case.png",
+        "1.5x": "Icons/png/match-case@1.5x.png",
+        "2x": "Icons/png/match-case@2x.png"
+      }
+    },
+    {
+      "name": "menu",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/menu.svg",
+      "png": {
+        "1x": "Icons/png/menu.png",
+        "1.5x": "Icons/png/menu@1.5x.png",
+        "2x": "Icons/png/menu@2x.png"
+      }
+    },
+    {
+      "name": "merge",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/merge.svg",
+      "png": {
+        "1x": "Icons/png/merge.png",
+        "1.5x": "Icons/png/merge@1.5x.png",
+        "2x": "Icons/png/merge@2x.png"
+      }
+    },
+    {
+      "name": "minus",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/minus.svg",
+      "png": {
+        "1x": "Icons/png/minus.png",
+        "1.5x": "Icons/png/minus@1.5x.png",
+        "2x": "Icons/png/minus@2x.png"
+      }
+    },
+    {
+      "name": "moon",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/moon.svg",
+      "png": {
+        "1x": "Icons/png/moon.png",
+        "1.5x": "Icons/png/moon@1.5x.png",
+        "2x": "Icons/png/moon@2x.png"
+      }
+    },
+    {
+      "name": "more-vertical",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/more-vertical.svg",
+      "png": {
+        "1x": "Icons/png/more-vertical.png",
+        "1.5x": "Icons/png/more-vertical@1.5x.png",
+        "2x": "Icons/png/more-vertical@2x.png"
+      }
+    },
+    {
+      "name": "new-file",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/new-file.svg",
+      "png": {
+        "1x": "Icons/png/new-file.png",
+        "1.5x": "Icons/png/new-file@1.5x.png",
+        "2x": "Icons/png/new-file@2x.png"
+      }
+    },
+    {
+      "name": "new-folder",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/new-folder.svg",
+      "png": {
+        "1x": "Icons/png/new-folder.png",
+        "1.5x": "Icons/png/new-folder@1.5x.png",
+        "2x": "Icons/png/new-folder@2x.png"
+      }
+    },
+    {
+      "name": "pause",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/pause.svg",
+      "png": {
+        "1x": "Icons/png/pause.png",
+        "1.5x": "Icons/png/pause@1.5x.png",
+        "2x": "Icons/png/pause@2x.png"
+      }
+    },
+    {
+      "name": "pin",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/pin.svg",
+      "png": {
+        "1x": "Icons/png/pin.png",
+        "1.5x": "Icons/png/pin@1.5x.png",
+        "2x": "Icons/png/pin@2x.png"
+      }
+    },
+    {
+      "name": "plus",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/plus.svg",
+      "png": {
+        "1x": "Icons/png/plus.png",
+        "1.5x": "Icons/png/plus@1.5x.png",
+        "2x": "Icons/png/plus@2x.png"
+      }
+    },
+    {
+      "name": "pull",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/pull.svg",
+      "png": {
+        "1x": "Icons/png/pull.png",
+        "1.5x": "Icons/png/pull@1.5x.png",
+        "2x": "Icons/png/pull@2x.png"
+      }
+    },
+    {
+      "name": "push",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/push.svg",
+      "png": {
+        "1x": "Icons/png/push.png",
+        "1.5x": "Icons/png/push@1.5x.png",
+        "2x": "Icons/png/push@2x.png"
+      }
+    },
+    {
+      "name": "refresh",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/refresh.svg",
+      "png": {
+        "1x": "Icons/png/refresh.png",
+        "1.5x": "Icons/png/refresh@1.5x.png",
+        "2x": "Icons/png/refresh@2x.png"
+      }
+    },
+    {
+      "name": "regex",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/regex.svg",
+      "png": {
+        "1x": "Icons/png/regex.png",
+        "1.5x": "Icons/png/regex@1.5x.png",
+        "2x": "Icons/png/regex@2x.png"
+      }
+    },
+    {
+      "name": "replace-all",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/replace-all.svg",
+      "png": {
+        "1x": "Icons/png/replace-all.png",
+        "1.5x": "Icons/png/replace-all@1.5x.png",
+        "2x": "Icons/png/replace-all@2x.png"
+      }
+    },
+    {
+      "name": "replace",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/replace.svg",
+      "png": {
+        "1x": "Icons/png/replace.png",
+        "1.5x": "Icons/png/replace@1.5x.png",
+        "2x": "Icons/png/replace@2x.png"
+      }
+    },
+    {
+      "name": "restart",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/restart.svg",
+      "png": {
+        "1x": "Icons/png/restart.png",
+        "1.5x": "Icons/png/restart@1.5x.png",
+        "2x": "Icons/png/restart@2x.png"
+      }
+    },
+    {
+      "name": "resume",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/resume.svg",
+      "png": {
+        "1x": "Icons/png/resume.png",
+        "1.5x": "Icons/png/resume@1.5x.png",
+        "2x": "Icons/png/resume@2x.png"
+      }
+    },
+    {
+      "name": "rollback",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/rollback.svg",
+      "png": {
+        "1x": "Icons/png/rollback.png",
+        "1.5x": "Icons/png/rollback@1.5x.png",
+        "2x": "Icons/png/rollback@2x.png"
+      }
+    },
+    {
+      "name": "run",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/run.svg",
+      "png": {
+        "1x": "Icons/png/run.png",
+        "1.5x": "Icons/png/run@1.5x.png",
+        "2x": "Icons/png/run@2x.png"
+      }
+    },
+    {
+      "name": "search",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/search.svg",
+      "png": {
+        "1x": "Icons/png/search.png",
+        "1.5x": "Icons/png/search@1.5x.png",
+        "2x": "Icons/png/search@2x.png"
+      }
+    },
+    {
+      "name": "settings",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/settings.svg",
+      "png": {
+        "1x": "Icons/png/settings.png",
+        "1.5x": "Icons/png/settings@1.5x.png",
+        "2x": "Icons/png/settings@2x.png"
+      }
+    },
+    {
+      "name": "sidebar",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/sidebar.svg",
+      "png": {
+        "1x": "Icons/png/sidebar.png",
+        "1.5x": "Icons/png/sidebar@1.5x.png",
+        "2x": "Icons/png/sidebar@2x.png"
+      }
+    },
+    {
+      "name": "spinner-1",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/spinner-1.svg",
+      "png": {
+        "1x": "Icons/png/spinner-1.png",
+        "1.5x": "Icons/png/spinner-1@1.5x.png",
+        "2x": "Icons/png/spinner-1@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/spinner-1.svg",
+          "png": {
+            "1x": "Icons/status/light/spinner-1.png",
+            "1.5x": "Icons/status/light/spinner-1@1.5x.png",
+            "2x": "Icons/status/light/spinner-1@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/spinner-1.svg",
+          "png": {
+            "1x": "Icons/status/dark/spinner-1.png",
+            "1.5x": "Icons/status/dark/spinner-1@1.5x.png",
+            "2x": "Icons/status/dark/spinner-1@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "spinner-2",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/spinner-2.svg",
+      "png": {
+        "1x": "Icons/png/spinner-2.png",
+        "1.5x": "Icons/png/spinner-2@1.5x.png",
+        "2x": "Icons/png/spinner-2@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/spinner-2.svg",
+          "png": {
+            "1x": "Icons/status/light/spinner-2.png",
+            "1.5x": "Icons/status/light/spinner-2@1.5x.png",
+            "2x": "Icons/status/light/spinner-2@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/spinner-2.svg",
+          "png": {
+            "1x": "Icons/status/dark/spinner-2.png",
+            "1.5x": "Icons/status/dark/spinner-2@1.5x.png",
+            "2x": "Icons/status/dark/spinner-2@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "spinner-3",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/spinner-3.svg",
+      "png": {
+        "1x": "Icons/png/spinner-3.png",
+        "1.5x": "Icons/png/spinner-3@1.5x.png",
+        "2x": "Icons/png/spinner-3@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/spinner-3.svg",
+          "png": {
+            "1x": "Icons/status/light/spinner-3.png",
+            "1.5x": "Icons/status/light/spinner-3@1.5x.png",
+            "2x": "Icons/status/light/spinner-3@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/spinner-3.svg",
+          "png": {
+            "1x": "Icons/status/dark/spinner-3.png",
+            "1.5x": "Icons/status/dark/spinner-3@1.5x.png",
+            "2x": "Icons/status/dark/spinner-3@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "spinner-4",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/spinner-4.svg",
+      "png": {
+        "1x": "Icons/png/spinner-4.png",
+        "1.5x": "Icons/png/spinner-4@1.5x.png",
+        "2x": "Icons/png/spinner-4@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/spinner-4.svg",
+          "png": {
+            "1x": "Icons/status/light/spinner-4.png",
+            "1.5x": "Icons/status/light/spinner-4@1.5x.png",
+            "2x": "Icons/status/light/spinner-4@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/spinner-4.svg",
+          "png": {
+            "1x": "Icons/status/dark/spinner-4.png",
+            "1.5x": "Icons/status/dark/spinner-4@1.5x.png",
+            "2x": "Icons/status/dark/spinner-4@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "spinner-5",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/spinner-5.svg",
+      "png": {
+        "1x": "Icons/png/spinner-5.png",
+        "1.5x": "Icons/png/spinner-5@1.5x.png",
+        "2x": "Icons/png/spinner-5@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/spinner-5.svg",
+          "png": {
+            "1x": "Icons/status/light/spinner-5.png",
+            "1.5x": "Icons/status/light/spinner-5@1.5x.png",
+            "2x": "Icons/status/light/spinner-5@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/spinner-5.svg",
+          "png": {
+            "1x": "Icons/status/dark/spinner-5.png",
+            "1.5x": "Icons/status/dark/spinner-5@1.5x.png",
+            "2x": "Icons/status/dark/spinner-5@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "spinner-6",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/spinner-6.svg",
+      "png": {
+        "1x": "Icons/png/spinner-6.png",
+        "1.5x": "Icons/png/spinner-6@1.5x.png",
+        "2x": "Icons/png/spinner-6@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/spinner-6.svg",
+          "png": {
+            "1x": "Icons/status/light/spinner-6.png",
+            "1.5x": "Icons/status/light/spinner-6@1.5x.png",
+            "2x": "Icons/status/light/spinner-6@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/spinner-6.svg",
+          "png": {
+            "1x": "Icons/status/dark/spinner-6.png",
+            "1.5x": "Icons/status/dark/spinner-6@1.5x.png",
+            "2x": "Icons/status/dark/spinner-6@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "spinner-7",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/spinner-7.svg",
+      "png": {
+        "1x": "Icons/png/spinner-7.png",
+        "1.5x": "Icons/png/spinner-7@1.5x.png",
+        "2x": "Icons/png/spinner-7@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/spinner-7.svg",
+          "png": {
+            "1x": "Icons/status/light/spinner-7.png",
+            "1.5x": "Icons/status/light/spinner-7@1.5x.png",
+            "2x": "Icons/status/light/spinner-7@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/spinner-7.svg",
+          "png": {
+            "1x": "Icons/status/dark/spinner-7.png",
+            "1.5x": "Icons/status/dark/spinner-7@1.5x.png",
+            "2x": "Icons/status/dark/spinner-7@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "spinner-8",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/spinner-8.svg",
+      "png": {
+        "1x": "Icons/png/spinner-8.png",
+        "1.5x": "Icons/png/spinner-8@1.5x.png",
+        "2x": "Icons/png/spinner-8@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/spinner-8.svg",
+          "png": {
+            "1x": "Icons/status/light/spinner-8.png",
+            "1.5x": "Icons/status/light/spinner-8@1.5x.png",
+            "2x": "Icons/status/light/spinner-8@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/spinner-8.svg",
+          "png": {
+            "1x": "Icons/status/dark/spinner-8.png",
+            "1.5x": "Icons/status/dark/spinner-8@1.5x.png",
+            "2x": "Icons/status/dark/spinner-8@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "split-horizontal",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/split-horizontal.svg",
+      "png": {
+        "1x": "Icons/png/split-horizontal.png",
+        "1.5x": "Icons/png/split-horizontal@1.5x.png",
+        "2x": "Icons/png/split-horizontal@2x.png"
+      }
+    },
+    {
+      "name": "split-vertical",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/split-vertical.svg",
+      "png": {
+        "1x": "Icons/png/split-vertical.png",
+        "1.5x": "Icons/png/split-vertical@1.5x.png",
+        "2x": "Icons/png/split-vertical@2x.png"
+      }
+    },
+    {
+      "name": "step-into",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/step-into.svg",
+      "png": {
+        "1x": "Icons/png/step-into.png",
+        "1.5x": "Icons/png/step-into@1.5x.png",
+        "2x": "Icons/png/step-into@2x.png"
+      }
+    },
+    {
+      "name": "step-out",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/step-out.svg",
+      "png": {
+        "1x": "Icons/png/step-out.png",
+        "1.5x": "Icons/png/step-out@1.5x.png",
+        "2x": "Icons/png/step-out@2x.png"
+      }
+    },
+    {
+      "name": "step-over",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/step-over.svg",
+      "png": {
+        "1x": "Icons/png/step-over.png",
+        "1.5x": "Icons/png/step-over@1.5x.png",
+        "2x": "Icons/png/step-over@2x.png"
+      }
+    },
+    {
+      "name": "stop",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/stop.svg",
+      "png": {
+        "1x": "Icons/png/stop.png",
+        "1.5x": "Icons/png/stop@1.5x.png",
+        "2x": "Icons/png/stop@2x.png"
+      }
+    },
+    {
+      "name": "success",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/success.svg",
+      "png": {
+        "1x": "Icons/png/success.png",
+        "1.5x": "Icons/png/success@1.5x.png",
+        "2x": "Icons/png/success@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/success.svg",
+          "png": {
+            "1x": "Icons/status/light/success.png",
+            "1.5x": "Icons/status/light/success@1.5x.png",
+            "2x": "Icons/status/light/success@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/success.svg",
+          "png": {
+            "1x": "Icons/status/dark/success.png",
+            "1.5x": "Icons/status/dark/success@1.5x.png",
+            "2x": "Icons/status/dark/success@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "sun",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/sun.svg",
+      "png": {
+        "1x": "Icons/png/sun.png",
+        "1.5x": "Icons/png/sun@1.5x.png",
+        "2x": "Icons/png/sun@2x.png"
+      }
+    },
+    {
+      "name": "tool-commit",
+      "type": "template",
+      "baseSize": 20,
+      "svg": "Icons/svg/tool-commit.svg",
+      "png": {
+        "1x": "Icons/png/tool-commit.png",
+        "1.5x": "Icons/png/tool-commit@1.5x.png",
+        "2x": "Icons/png/tool-commit@2x.png"
+      }
+    },
+    {
+      "name": "tool-debug",
+      "type": "template",
+      "baseSize": 20,
+      "svg": "Icons/svg/tool-debug.svg",
+      "png": {
+        "1x": "Icons/png/tool-debug.png",
+        "1.5x": "Icons/png/tool-debug@1.5x.png",
+        "2x": "Icons/png/tool-debug@2x.png"
+      }
+    },
+    {
+      "name": "tool-git-log",
+      "type": "template",
+      "baseSize": 20,
+      "svg": "Icons/svg/tool-git-log.svg",
+      "png": {
+        "1x": "Icons/png/tool-git-log.png",
+        "1.5x": "Icons/png/tool-git-log@1.5x.png",
+        "2x": "Icons/png/tool-git-log@2x.png"
+      }
+    },
+    {
+      "name": "tool-notifications",
+      "type": "template",
+      "baseSize": 20,
+      "svg": "Icons/svg/tool-notifications.svg",
+      "png": {
+        "1x": "Icons/png/tool-notifications.png",
+        "1.5x": "Icons/png/tool-notifications@1.5x.png",
+        "2x": "Icons/png/tool-notifications@2x.png"
+      }
+    },
+    {
+      "name": "tool-problems",
+      "type": "template",
+      "baseSize": 20,
+      "svg": "Icons/svg/tool-problems.svg",
+      "png": {
+        "1x": "Icons/png/tool-problems.png",
+        "1.5x": "Icons/png/tool-problems@1.5x.png",
+        "2x": "Icons/png/tool-problems@2x.png"
+      }
+    },
+    {
+      "name": "tool-project",
+      "type": "template",
+      "baseSize": 20,
+      "svg": "Icons/svg/tool-project.svg",
+      "png": {
+        "1x": "Icons/png/tool-project.png",
+        "1.5x": "Icons/png/tool-project@1.5x.png",
+        "2x": "Icons/png/tool-project@2x.png"
+      }
+    },
+    {
+      "name": "tool-run",
+      "type": "template",
+      "baseSize": 20,
+      "svg": "Icons/svg/tool-run.svg",
+      "png": {
+        "1x": "Icons/png/tool-run.png",
+        "1.5x": "Icons/png/tool-run@1.5x.png",
+        "2x": "Icons/png/tool-run@2x.png"
+      }
+    },
+    {
+      "name": "tool-structure",
+      "type": "template",
+      "baseSize": 20,
+      "svg": "Icons/svg/tool-structure.svg",
+      "png": {
+        "1x": "Icons/png/tool-structure.png",
+        "1.5x": "Icons/png/tool-structure@1.5x.png",
+        "2x": "Icons/png/tool-structure@2x.png"
+      }
+    },
+    {
+      "name": "tool-terminal",
+      "type": "template",
+      "baseSize": 20,
+      "svg": "Icons/svg/tool-terminal.svg",
+      "png": {
+        "1x": "Icons/png/tool-terminal.png",
+        "1.5x": "Icons/png/tool-terminal@1.5x.png",
+        "2x": "Icons/png/tool-terminal@2x.png"
+      }
+    },
+    {
+      "name": "trash",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/trash.svg",
+      "png": {
+        "1x": "Icons/png/trash.png",
+        "1.5x": "Icons/png/trash@1.5x.png",
+        "2x": "Icons/png/trash@2x.png"
+      }
+    },
+    {
+      "name": "warning",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/warning.svg",
+      "png": {
+        "1x": "Icons/png/warning.png",
+        "1.5x": "Icons/png/warning@1.5x.png",
+        "2x": "Icons/png/warning@2x.png"
+      },
+      "variants": {
+        "light": {
+          "type": "original",
+          "svg": "Icons/status-svg/light/warning.svg",
+          "png": {
+            "1x": "Icons/status/light/warning.png",
+            "1.5x": "Icons/status/light/warning@1.5x.png",
+            "2x": "Icons/status/light/warning@2x.png"
+          }
+        },
+        "dark": {
+          "type": "original",
+          "svg": "Icons/status-svg/dark/warning.svg",
+          "png": {
+            "1x": "Icons/status/dark/warning.png",
+            "1.5x": "Icons/status/dark/warning@1.5x.png",
+            "2x": "Icons/status/dark/warning@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "whole-word",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/whole-word.svg",
+      "png": {
+        "1x": "Icons/png/whole-word.png",
+        "1.5x": "Icons/png/whole-word@1.5x.png",
+        "2x": "Icons/png/whole-word@2x.png"
+      }
+    },
+    {
+      "name": "window-close",
+      "type": "template",
+      "baseSize": 10,
+      "svg": "Icons/svg/window-close.svg",
+      "png": {
+        "1x": "Icons/png/window-close.png",
+        "1.5x": "Icons/png/window-close@1.5x.png",
+        "2x": "Icons/png/window-close@2x.png"
+      }
+    },
+    {
+      "name": "window-maximize",
+      "type": "template",
+      "baseSize": 10,
+      "svg": "Icons/svg/window-maximize.svg",
+      "png": {
+        "1x": "Icons/png/window-maximize.png",
+        "1.5x": "Icons/png/window-maximize@1.5x.png",
+        "2x": "Icons/png/window-maximize@2x.png"
+      }
+    },
+    {
+      "name": "window-minimize",
+      "type": "template",
+      "baseSize": 10,
+      "svg": "Icons/svg/window-minimize.svg",
+      "png": {
+        "1x": "Icons/png/window-minimize.png",
+        "1.5x": "Icons/png/window-minimize@1.5x.png",
+        "2x": "Icons/png/window-minimize@2x.png"
+      }
+    },
+    {
+      "name": "window-restore",
+      "type": "template",
+      "baseSize": 10,
+      "svg": "Icons/svg/window-restore.svg",
+      "png": {
+        "1x": "Icons/png/window-restore.png",
+        "1.5x": "Icons/png/window-restore@1.5x.png",
+        "2x": "Icons/png/window-restore@2x.png"
+      }
+    }
+  ],
+  "fileIcons": [
+    {
+      "name": "swift",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".swift"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/swift.svg",
+          "png": {
+            "1x": "FileIcons/png/light/swift.png",
+            "1.5x": "FileIcons/png/light/swift@1.5x.png",
+            "2x": "FileIcons/png/light/swift@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/swift.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/swift.png",
+            "1.5x": "FileIcons/png/dark/swift@1.5x.png",
+            "2x": "FileIcons/png/dark/swift@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "kotlin",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".kt",
+        ".kts"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/kotlin.svg",
+          "png": {
+            "1x": "FileIcons/png/light/kotlin.png",
+            "1.5x": "FileIcons/png/light/kotlin@1.5x.png",
+            "2x": "FileIcons/png/light/kotlin@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/kotlin.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/kotlin.png",
+            "1.5x": "FileIcons/png/dark/kotlin@1.5x.png",
+            "2x": "FileIcons/png/dark/kotlin@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "java",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".java"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/java.svg",
+          "png": {
+            "1x": "FileIcons/png/light/java.png",
+            "1.5x": "FileIcons/png/light/java@1.5x.png",
+            "2x": "FileIcons/png/light/java@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/java.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/java.png",
+            "1.5x": "FileIcons/png/dark/java@1.5x.png",
+            "2x": "FileIcons/png/dark/java@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "csharp",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".cs",
+        ".csx"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/csharp.svg",
+          "png": {
+            "1x": "FileIcons/png/light/csharp.png",
+            "1.5x": "FileIcons/png/light/csharp@1.5x.png",
+            "2x": "FileIcons/png/light/csharp@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/csharp.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/csharp.png",
+            "1.5x": "FileIcons/png/dark/csharp@1.5x.png",
+            "2x": "FileIcons/png/dark/csharp@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "cpp",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".cpp",
+        ".cc",
+        ".cxx",
+        ".hpp"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/cpp.svg",
+          "png": {
+            "1x": "FileIcons/png/light/cpp.png",
+            "1.5x": "FileIcons/png/light/cpp@1.5x.png",
+            "2x": "FileIcons/png/light/cpp@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/cpp.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/cpp.png",
+            "1.5x": "FileIcons/png/dark/cpp@1.5x.png",
+            "2x": "FileIcons/png/dark/cpp@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "c",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".c"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/c.svg",
+          "png": {
+            "1x": "FileIcons/png/light/c.png",
+            "1.5x": "FileIcons/png/light/c@1.5x.png",
+            "2x": "FileIcons/png/light/c@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/c.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/c.png",
+            "1.5x": "FileIcons/png/dark/c@1.5x.png",
+            "2x": "FileIcons/png/dark/c@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "header",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".h",
+        ".hh"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/header.svg",
+          "png": {
+            "1x": "FileIcons/png/light/header.png",
+            "1.5x": "FileIcons/png/light/header@1.5x.png",
+            "2x": "FileIcons/png/light/header@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/header.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/header.png",
+            "1.5x": "FileIcons/png/dark/header@1.5x.png",
+            "2x": "FileIcons/png/dark/header@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "python",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".py",
+        ".pyi"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/python.svg",
+          "png": {
+            "1x": "FileIcons/png/light/python.png",
+            "1.5x": "FileIcons/png/light/python@1.5x.png",
+            "2x": "FileIcons/png/light/python@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/python.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/python.png",
+            "1.5x": "FileIcons/png/dark/python@1.5x.png",
+            "2x": "FileIcons/png/dark/python@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "json",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".json"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/json.svg",
+          "png": {
+            "1x": "FileIcons/png/light/json.png",
+            "1.5x": "FileIcons/png/light/json@1.5x.png",
+            "2x": "FileIcons/png/light/json@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/json.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/json.png",
+            "1.5x": "FileIcons/png/dark/json@1.5x.png",
+            "2x": "FileIcons/png/dark/json@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "markdown",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".md"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/markdown.svg",
+          "png": {
+            "1x": "FileIcons/png/light/markdown.png",
+            "1.5x": "FileIcons/png/light/markdown@1.5x.png",
+            "2x": "FileIcons/png/light/markdown@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/markdown.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/markdown.png",
+            "1.5x": "FileIcons/png/dark/markdown@1.5x.png",
+            "2x": "FileIcons/png/dark/markdown@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "yaml",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".yml",
+        ".yaml"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/yaml.svg",
+          "png": {
+            "1x": "FileIcons/png/light/yaml.png",
+            "1.5x": "FileIcons/png/light/yaml@1.5x.png",
+            "2x": "FileIcons/png/light/yaml@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/yaml.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/yaml.png",
+            "1.5x": "FileIcons/png/dark/yaml@1.5x.png",
+            "2x": "FileIcons/png/dark/yaml@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "xml",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".xml",
+        ".plist"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/xml.svg",
+          "png": {
+            "1x": "FileIcons/png/light/xml.png",
+            "1.5x": "FileIcons/png/light/xml@1.5x.png",
+            "2x": "FileIcons/png/light/xml@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/xml.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/xml.png",
+            "1.5x": "FileIcons/png/dark/xml@1.5x.png",
+            "2x": "FileIcons/png/dark/xml@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "html",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".html",
+        ".htm"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/html.svg",
+          "png": {
+            "1x": "FileIcons/png/light/html.png",
+            "1.5x": "FileIcons/png/light/html@1.5x.png",
+            "2x": "FileIcons/png/light/html@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/html.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/html.png",
+            "1.5x": "FileIcons/png/dark/html@1.5x.png",
+            "2x": "FileIcons/png/dark/html@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "css",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".css"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/css.svg",
+          "png": {
+            "1x": "FileIcons/png/light/css.png",
+            "1.5x": "FileIcons/png/light/css@1.5x.png",
+            "2x": "FileIcons/png/light/css@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/css.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/css.png",
+            "1.5x": "FileIcons/png/dark/css@1.5x.png",
+            "2x": "FileIcons/png/dark/css@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "javascript",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".js",
+        ".mjs"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/javascript.svg",
+          "png": {
+            "1x": "FileIcons/png/light/javascript.png",
+            "1.5x": "FileIcons/png/light/javascript@1.5x.png",
+            "2x": "FileIcons/png/light/javascript@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/javascript.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/javascript.png",
+            "1.5x": "FileIcons/png/dark/javascript@1.5x.png",
+            "2x": "FileIcons/png/dark/javascript@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "typescript",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".ts"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/typescript.svg",
+          "png": {
+            "1x": "FileIcons/png/light/typescript.png",
+            "1.5x": "FileIcons/png/light/typescript@1.5x.png",
+            "2x": "FileIcons/png/light/typescript@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/typescript.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/typescript.png",
+            "1.5x": "FileIcons/png/dark/typescript@1.5x.png",
+            "2x": "FileIcons/png/dark/typescript@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "shell",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".sh",
+        ".bash",
+        ".zsh"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/shell.svg",
+          "png": {
+            "1x": "FileIcons/png/light/shell.png",
+            "1.5x": "FileIcons/png/light/shell@1.5x.png",
+            "2x": "FileIcons/png/light/shell@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/shell.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/shell.png",
+            "1.5x": "FileIcons/png/dark/shell@1.5x.png",
+            "2x": "FileIcons/png/dark/shell@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "powershell",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".ps1",
+        ".psm1"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/powershell.svg",
+          "png": {
+            "1x": "FileIcons/png/light/powershell.png",
+            "1.5x": "FileIcons/png/light/powershell@1.5x.png",
+            "2x": "FileIcons/png/light/powershell@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/powershell.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/powershell.png",
+            "1.5x": "FileIcons/png/dark/powershell@1.5x.png",
+            "2x": "FileIcons/png/dark/powershell@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "gradle",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".gradle",
+        ".gradle.kts"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/gradle.svg",
+          "png": {
+            "1x": "FileIcons/png/light/gradle.png",
+            "1.5x": "FileIcons/png/light/gradle@1.5x.png",
+            "2x": "FileIcons/png/light/gradle@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/gradle.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/gradle.png",
+            "1.5x": "FileIcons/png/dark/gradle@1.5x.png",
+            "2x": "FileIcons/png/dark/gradle@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "cmake",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".cmake"
+      ],
+      "fileNames": [
+        "CMakeLists.txt"
+      ],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/cmake.svg",
+          "png": {
+            "1x": "FileIcons/png/light/cmake.png",
+            "1.5x": "FileIcons/png/light/cmake@1.5x.png",
+            "2x": "FileIcons/png/light/cmake@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/cmake.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/cmake.png",
+            "1.5x": "FileIcons/png/dark/cmake@1.5x.png",
+            "2x": "FileIcons/png/dark/cmake@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "sln",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".sln",
+        ".slnx",
+        ".csproj"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/sln.svg",
+          "png": {
+            "1x": "FileIcons/png/light/sln.png",
+            "1.5x": "FileIcons/png/light/sln@1.5x.png",
+            "2x": "FileIcons/png/light/sln@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/sln.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/sln.png",
+            "1.5x": "FileIcons/png/dark/sln@1.5x.png",
+            "2x": "FileIcons/png/dark/sln@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "package-swift",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [],
+      "fileNames": [
+        "Package.swift"
+      ],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/package-swift.svg",
+          "png": {
+            "1x": "FileIcons/png/light/package-swift.png",
+            "1.5x": "FileIcons/png/light/package-swift@1.5x.png",
+            "2x": "FileIcons/png/light/package-swift@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/package-swift.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/package-swift.png",
+            "1.5x": "FileIcons/png/dark/package-swift@1.5x.png",
+            "2x": "FileIcons/png/dark/package-swift@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "config",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".toml",
+        ".ini",
+        ".editorconfig",
+        ".env"
+      ],
+      "fileNames": [
+        ".editorconfig",
+        ".env"
+      ],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/config.svg",
+          "png": {
+            "1x": "FileIcons/png/light/config.png",
+            "1.5x": "FileIcons/png/light/config@1.5x.png",
+            "2x": "FileIcons/png/light/config@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/config.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/config.png",
+            "1.5x": "FileIcons/png/dark/config@1.5x.png",
+            "2x": "FileIcons/png/dark/config@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "git",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [],
+      "fileNames": [
+        ".gitignore",
+        ".gitattributes"
+      ],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/git.svg",
+          "png": {
+            "1x": "FileIcons/png/light/git.png",
+            "1.5x": "FileIcons/png/light/git@1.5x.png",
+            "2x": "FileIcons/png/light/git@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/git.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/git.png",
+            "1.5x": "FileIcons/png/dark/git@1.5x.png",
+            "2x": "FileIcons/png/dark/git@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "image",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".png",
+        ".jpg",
+        ".gif",
+        ".svg",
+        ".ico"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/image.svg",
+          "png": {
+            "1x": "FileIcons/png/light/image.png",
+            "1.5x": "FileIcons/png/light/image@1.5x.png",
+            "2x": "FileIcons/png/light/image@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/image.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/image.png",
+            "1.5x": "FileIcons/png/dark/image@1.5x.png",
+            "2x": "FileIcons/png/dark/image@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "text",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".txt",
+        ".log"
+      ],
+      "fileNames": [],
+      "fallback": true,
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/text.svg",
+          "png": {
+            "1x": "FileIcons/png/light/text.png",
+            "1.5x": "FileIcons/png/light/text@1.5x.png",
+            "2x": "FileIcons/png/light/text@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/text.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/text.png",
+            "1.5x": "FileIcons/png/dark/text@1.5x.png",
+            "2x": "FileIcons/png/dark/text@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "binary",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "file",
+      "extensions": [
+        ".exe",
+        ".dll",
+        ".bin"
+      ],
+      "fileNames": [],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/binary.svg",
+          "png": {
+            "1x": "FileIcons/png/light/binary.png",
+            "1.5x": "FileIcons/png/light/binary@1.5x.png",
+            "2x": "FileIcons/png/light/binary@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/binary.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/binary.png",
+            "1.5x": "FileIcons/png/dark/binary@1.5x.png",
+            "2x": "FileIcons/png/dark/binary@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "folder",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "folder",
+      "folderNames": [],
+      "fallback": true,
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/folder.svg",
+          "png": {
+            "1x": "FileIcons/png/light/folder.png",
+            "1.5x": "FileIcons/png/light/folder@1.5x.png",
+            "2x": "FileIcons/png/light/folder@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/folder.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/folder.png",
+            "1.5x": "FileIcons/png/dark/folder@1.5x.png",
+            "2x": "FileIcons/png/dark/folder@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "folder-open",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "folder",
+      "folderNames": [],
+      "state": "expanded",
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/folder-open.svg",
+          "png": {
+            "1x": "FileIcons/png/light/folder-open.png",
+            "1.5x": "FileIcons/png/light/folder-open@1.5x.png",
+            "2x": "FileIcons/png/light/folder-open@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/folder-open.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/folder-open.png",
+            "1.5x": "FileIcons/png/dark/folder-open@1.5x.png",
+            "2x": "FileIcons/png/dark/folder-open@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "folder-source",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "folder",
+      "folderNames": [
+        "Sources",
+        "src",
+        "source"
+      ],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/folder-source.svg",
+          "png": {
+            "1x": "FileIcons/png/light/folder-source.png",
+            "1.5x": "FileIcons/png/light/folder-source@1.5x.png",
+            "2x": "FileIcons/png/light/folder-source@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/folder-source.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/folder-source.png",
+            "1.5x": "FileIcons/png/dark/folder-source@1.5x.png",
+            "2x": "FileIcons/png/dark/folder-source@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "folder-test",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "folder",
+      "folderNames": [
+        "Tests",
+        "test",
+        "spec",
+        "specs"
+      ],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/folder-test.svg",
+          "png": {
+            "1x": "FileIcons/png/light/folder-test.png",
+            "1.5x": "FileIcons/png/light/folder-test@1.5x.png",
+            "2x": "FileIcons/png/light/folder-test@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/folder-test.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/folder-test.png",
+            "1.5x": "FileIcons/png/dark/folder-test@1.5x.png",
+            "2x": "FileIcons/png/dark/folder-test@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "folder-resources",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "folder",
+      "folderNames": [
+        "Resources",
+        "assets",
+        "res"
+      ],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/folder-resources.svg",
+          "png": {
+            "1x": "FileIcons/png/light/folder-resources.png",
+            "1.5x": "FileIcons/png/light/folder-resources@1.5x.png",
+            "2x": "FileIcons/png/light/folder-resources@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/folder-resources.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/folder-resources.png",
+            "1.5x": "FileIcons/png/dark/folder-resources@1.5x.png",
+            "2x": "FileIcons/png/dark/folder-resources@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "folder-build",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "folder",
+      "folderNames": [
+        ".build",
+        "build",
+        "out",
+        "DerivedData"
+      ],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/folder-build.svg",
+          "png": {
+            "1x": "FileIcons/png/light/folder-build.png",
+            "1.5x": "FileIcons/png/light/folder-build@1.5x.png",
+            "2x": "FileIcons/png/light/folder-build@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/folder-build.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/folder-build.png",
+            "1.5x": "FileIcons/png/dark/folder-build@1.5x.png",
+            "2x": "FileIcons/png/dark/folder-build@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "folder-git",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "folder",
+      "folderNames": [
+        ".git"
+      ],
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/folder-git.svg",
+          "png": {
+            "1x": "FileIcons/png/light/folder-git.png",
+            "1.5x": "FileIcons/png/light/folder-git@1.5x.png",
+            "2x": "FileIcons/png/light/folder-git@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/folder-git.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/folder-git.png",
+            "1.5x": "FileIcons/png/dark/folder-git@1.5x.png",
+            "2x": "FileIcons/png/dark/folder-git@2x.png"
+          }
+        }
+      }
+    },
+    {
+      "name": "folder-module",
+      "type": "original",
+      "baseSize": 16,
+      "kind": "folder",
+      "folderNames": [],
+      "role": "module",
+      "variants": {
+        "light": {
+          "svg": "FileIcons/svg/light/folder-module.svg",
+          "png": {
+            "1x": "FileIcons/png/light/folder-module.png",
+            "1.5x": "FileIcons/png/light/folder-module@1.5x.png",
+            "2x": "FileIcons/png/light/folder-module@2x.png"
+          }
+        },
+        "dark": {
+          "svg": "FileIcons/svg/dark/folder-module.svg",
+          "png": {
+            "1x": "FileIcons/png/dark/folder-module.png",
+            "1.5x": "FileIcons/png/dark/folder-module@1.5x.png",
+            "2x": "FileIcons/png/dark/folder-module@2x.png"
+          }
+        }
+      }
+    }
+  ]
+}
