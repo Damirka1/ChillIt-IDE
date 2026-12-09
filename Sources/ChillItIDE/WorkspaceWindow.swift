@@ -139,6 +139,7 @@ final class WorkspaceWindow {
 
         tabs.style = .pill
         tabs.barHeight = 38
+        tabs.closeIconTexture = ChillIcons.shared.uiGlyph("close")
         browser.indentPerLevel = 20
         browser.fontSize = 13
 
