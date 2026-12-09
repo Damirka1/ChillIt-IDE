@@ -6,7 +6,8 @@ import Foundation
 /// and Text (find in files, Ctrl+Shift+F). The owner supplies results; the
 /// overlay handles layout, selection and keyboard navigation.
 final class QuickSearchOverlay: Widget {
-    enum Mode: Int { case files, text }
+    /// `usages` lists the results of Find Usages; the field filters them.
+    enum Mode: Int { case files, text, usages }
 
     struct Item {
         var title: [TextSpan]
@@ -44,7 +45,7 @@ final class QuickSearchOverlay: Widget {
         self.mode = mode
         field = TextField(textRenderer: renderer, placeholder: "")
         statusLabel = Label(renderer, "", size: 12, role: .muted)
-        modeControl = ChoiceControl(renderer, options: ["Files", "Text"], selectedIndex: mode.rawValue) { _ in }
+        modeControl = ChoiceControl(renderer, options: ["Files", "Text"], selectedIndex: min(mode.rawValue, 1)) { _ in }
         super.init()
         opacity = 0
         requestAnimationTick()
@@ -86,14 +87,19 @@ final class QuickSearchOverlay: Widget {
     func setMode(_ mode: Mode) {
         guard mode != self.mode else { return }
         self.mode = mode
-        modeControl.select(mode.rawValue)
+        if mode != .usages { modeControl.select(mode.rawValue) }
+        setNeedsLayout()
         updatePlaceholder()
         setItems([], status: "")
         onQueryChange(mode, field.text)
     }
 
     private func updatePlaceholder() {
-        field.placeholder = mode == .files ? "Go to file by name, or type a path…" : "Find text in project files…"
+        field.placeholder = switch mode {
+        case .files: "Go to file by name, or type a path…"
+        case .text: "Find text in project files…"
+        case .usages: "Filter usages…"
+        }
     }
 
     func setItems(_ items: [Item], status: String) {
@@ -160,7 +166,7 @@ final class QuickSearchOverlay: Widget {
         searchIcon.color = palette.textSecondary
         searchIcon.frame = CGRect(x: card.minX + 16, y: card.minY + 18, width: 16, height: 16)
         searchIcon.layout()
-        let modeSize = modeControl.sizeThatFits(.zero)
+        let modeSize = mode == .usages ? .zero : modeControl.sizeThatFits(.zero)
         modeControl.frame = CGRect(x: card.maxX - 14 - modeSize.width, y: card.minY + 12,
                                    width: modeSize.width, height: modeSize.height)
         modeControl.layout()

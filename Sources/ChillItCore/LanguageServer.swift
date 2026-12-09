@@ -54,6 +54,18 @@ public enum LSPText {
         line.prefix(max(0, column)).utf16.count
     }
 
+    /// The identifier (letters, digits, `_`) touching `column`, with its start column.
+    public static func identifier(in line: String, at column: Int) -> (column: Int, name: String)? {
+        let characters = Array(line)
+        func isPart(_ character: Character) -> Bool { character.isLetter || character.isNumber || character == "_" }
+        var start = min(max(0, column), characters.count)
+        var end = start
+        while start > 0, isPart(characters[start - 1]) { start -= 1 }
+        while end < characters.count, isPart(characters[end]) { end += 1 }
+        guard start < end, !characters[start].isNumber else { return nil }
+        return (start, String(characters[start..<end]))
+    }
+
     /// Character column for an LSP `character` (UTF-16 code units) in `line`.
     public static func column(ofUTF16Offset offset: Int, in line: String) -> Int {
         var units = 0
@@ -149,6 +161,10 @@ public struct LSPCompletionItem: Sendable, Equatable {
     }
 }
 
+public struct LSPRequestError: Error, Sendable, Equatable {
+    public let message: String
+}
+
 public struct LSPLocation: Sendable, Equatable {
     public let url: URL
     public let line: Int
@@ -161,6 +177,103 @@ public struct LSPLocation: Sendable, Equatable {
         guard let uri, let url = LSPText.url(forURI: uri), let start = range?["start"],
               let line = start["line"]?.intValue else { return nil }
         return LSPLocation(url: url, line: line, character: start["character"]?.intValue ?? 0)
+    }
+}
+
+/// An LSP range in UTF-16 code units.
+public struct LSPRange: Sendable, Equatable {
+    public let startLine: Int
+    public let startCharacter: Int
+    public let endLine: Int
+    public let endCharacter: Int
+
+    public init(startLine: Int, startCharacter: Int, endLine: Int, endCharacter: Int) {
+        self.startLine = startLine
+        self.startCharacter = startCharacter
+        self.endLine = endLine
+        self.endCharacter = endCharacter
+    }
+
+    static func parse(_ value: JSONValue?) -> LSPRange? {
+        guard let start = value?["start"], let end = value?["end"],
+              let startLine = start["line"]?.intValue, let endLine = end["line"]?.intValue else { return nil }
+        return LSPRange(startLine: startLine, startCharacter: start["character"]?.intValue ?? 0,
+                        endLine: endLine, endCharacter: end["character"]?.intValue ?? 0)
+    }
+}
+
+public struct LSPTextEdit: Sendable, Equatable {
+    public let range: LSPRange
+    public let newText: String
+
+    public init(range: LSPRange, newText: String) {
+        self.range = range
+        self.newText = newText
+    }
+
+    static func parse(_ value: JSONValue) -> LSPTextEdit? {
+        guard let range = LSPRange.parse(value["range"]), let text = value["newText"]?.stringValue else { return nil }
+        return LSPTextEdit(range: range, newText: text)
+    }
+
+    /// Applies edits to `text` (LF line endings). Positions past a line's end clamp to it,
+    /// like LSP requires. Edits are applied from the end so earlier ones keep their positions.
+    public static func apply(_ edits: [LSPTextEdit], to text: String) -> String {
+        guard !edits.isEmpty else { return text }
+        var units = Array(text.utf16)
+        var lineStarts = [0]
+        for (index, unit) in units.enumerated() where unit == 0x0A { lineStarts.append(index + 1) }
+        func offset(_ line: Int, _ character: Int) -> Int {
+            guard line < lineStarts.count else { return units.count }
+            let start = lineStarts[max(0, line)]
+            let end = line + 1 < lineStarts.count ? lineStarts[line + 1] - 1 : units.count
+            return min(start + max(0, character), end)
+        }
+        let resolved = edits.enumerated().map { index, edit in
+            (index: index, lower: offset(edit.range.startLine, edit.range.startCharacter),
+             upper: offset(edit.range.endLine, edit.range.endCharacter), text: edit.newText)
+        }
+        // Same start: later edits in the list go after earlier ones, as the spec orders inserts.
+        for edit in resolved.sorted(by: { ($0.lower, $0.index) > ($1.lower, $1.index) }) {
+            let upper = max(edit.lower, edit.upper)
+            units.replaceSubrange(edit.lower..<upper, with: Array(edit.text.utf16))
+        }
+        return String(decoding: units, as: UTF16.self)
+    }
+}
+
+/// Edits across files, from `changes` or `documentChanges` (file create/rename/delete
+/// operations are not supported and are reported in `unsupportedOperations`).
+public struct LSPWorkspaceEdit: Sendable, Equatable {
+    public var changes: [URL: [LSPTextEdit]]
+    public var unsupportedOperations: Int
+
+    public init(changes: [URL: [LSPTextEdit]] = [:], unsupportedOperations: Int = 0) {
+        self.changes = changes
+        self.unsupportedOperations = unsupportedOperations
+    }
+
+    public var editCount: Int { changes.values.reduce(0) { $0 + $1.count } }
+
+    static func parse(_ value: JSONValue?) -> LSPWorkspaceEdit? {
+        guard let value, value != .null else { return nil }
+        var result = LSPWorkspaceEdit()
+        if let documentChanges = value["documentChanges"]?.arrayValue {
+            for change in documentChanges {
+                guard let uri = change["textDocument"]?["uri"]?.stringValue, let url = LSPText.url(forURI: uri),
+                      let edits = change["edits"]?.arrayValue else {
+                    result.unsupportedOperations += 1
+                    continue
+                }
+                result.changes[url, default: []] += edits.compactMap(LSPTextEdit.parse)
+            }
+        } else if case .object(let changes)? = value["changes"] {
+            for (uri, edits) in changes {
+                guard let url = LSPText.url(forURI: uri) else { continue }
+                result.changes[url, default: []] += (edits.arrayValue ?? []).compactMap(LSPTextEdit.parse)
+            }
+        }
+        return result
     }
 }
 
@@ -185,7 +298,7 @@ public final class LanguageServerClient: @unchecked Sendable {
 
     private struct State {
         var nextID = 1
-        var pending: [Int: @Sendable (JSONValue?) -> Void] = [:]
+        var pending: [Int: @Sendable (JSONValue?, String?) -> Void] = [:]
         var initialized = false
         var queued: [Data] = []
         var versions: [String: Int] = [:]
@@ -233,9 +346,13 @@ public final class LanguageServerClient: @unchecked Sendable {
                     "publishDiagnostics": ["relatedInformation": false],
                     "completion": ["completionItem": ["snippetSupport": false]],
                     "definition": ["linkSupport": true],
+                    "references": [:],
+                    "formatting": [:],
+                    "rename": ["prepareSupport": false],
                     "hover": ["contentFormat": ["plaintext"]]
                 ],
-                "workspace": ["configuration": true, "workspaceFolders": true]
+                "workspace": ["configuration": true, "workspaceFolders": true,
+                              "workspaceEdit": ["documentChanges": true]]
             ]
         ]
         sendRequest("initialize", params, beforeInitialized: true) { [weak self] _ in
@@ -299,9 +416,13 @@ public final class LanguageServerClient: @unchecked Sendable {
 
     // MARK: Requests
 
-    private func position(_ url: URL, _ line: Int, _ character: Int) -> JSONValue {
-        ["textDocument": ["uri": .string(LSPText.uri(for: url))],
-         "position": ["line": .number(Double(line)), "character": .number(Double(character))]]
+    private func position(_ url: URL, _ line: Int, _ character: Int, adding extra: [String: JSONValue] = [:]) -> JSONValue {
+        var params: [String: JSONValue] = [
+            "textDocument": ["uri": .string(LSPText.uri(for: url))],
+            "position": ["line": .number(Double(line)), "character": .number(Double(character))]
+        ]
+        params.merge(extra) { _, new in new }
+        return .object(params)
     }
 
     public func completion(_ url: URL, line: Int, character: Int,
@@ -333,6 +454,39 @@ public final class LanguageServerClient: @unchecked Sendable {
         }
     }
 
+    /// Every reference to the symbol at the position, including its declaration.
+    public func references(_ url: URL, line: Int, character: Int,
+                           completion: @escaping @Sendable ([LSPLocation]) -> Void) {
+        let params = position(url, line, character, adding: ["context": ["includeDeclaration": true]])
+        sendRequest("textDocument/references", params) { result in
+            completion(result?.arrayValue?.compactMap(LSPLocation.parse) ?? [])
+        }
+    }
+
+    /// Edits that format the whole document; nil when the server cannot format it.
+    public func formatting(_ url: URL, tabSize: Int, insertSpaces: Bool,
+                           completion: @escaping @Sendable ([LSPTextEdit]?) -> Void) {
+        sendRequest("textDocument/formatting", [
+            "textDocument": ["uri": .string(LSPText.uri(for: url))],
+            "options": ["tabSize": .number(Double(tabSize)), "insertSpaces": .bool(insertSpaces)]
+        ]) { result in
+            completion(result.map { $0.arrayValue?.compactMap(LSPTextEdit.parse) ?? [] })
+        }
+    }
+
+    /// Renames the symbol at the position; the error text comes from the server.
+    public func rename(_ url: URL, line: Int, character: Int, newName: String,
+                       completion: @escaping @Sendable (Result<LSPWorkspaceEdit, LSPRequestError>) -> Void) {
+        let params = position(url, line, character, adding: ["newName": .string(newName)])
+        sendRequestWithError("textDocument/rename", params) { result, error in
+            if let error { return completion(.failure(LSPRequestError(message: error))) }
+            guard let edit = LSPWorkspaceEdit.parse(result), edit.editCount > 0 else {
+                return completion(.failure(LSPRequestError(message: "Nothing to rename here.")))
+            }
+            completion(.success(edit))
+        }
+    }
+
     func executeCommand(_ command: String, completion: @escaping @Sendable (JSONValue?) -> Void) {
         sendRequest("workspace/executeCommand", ["command": .string(command), "arguments": []], reply: completion)
     }
@@ -341,6 +495,12 @@ public final class LanguageServerClient: @unchecked Sendable {
 
     private func sendRequest(_ method: String, _ params: JSONValue?, beforeInitialized: Bool = false,
                              reply: @escaping @Sendable (JSONValue?) -> Void) {
+        sendRequestWithError(method, params, beforeInitialized: beforeInitialized) { result, _ in reply(result) }
+    }
+
+    /// Like `sendRequest`, but also passes the error message of a failed request.
+    private func sendRequestWithError(_ method: String, _ params: JSONValue?, beforeInitialized: Bool = false,
+                                      reply: @escaping @Sendable (JSONValue?, String?) -> Void) {
         let id = state.withLock { state -> Int in
             defer { state.nextID += 1 }
             state.pending[state.nextID] = reply
@@ -408,7 +568,11 @@ public final class LanguageServerClient: @unchecked Sendable {
         }
         guard let id = message["id"]?.intValue else { return }
         let reply = state.withLock { $0.pending.removeValue(forKey: id) }
-        reply?(message["error"] == nil ? message["result"] : nil)
+        if let error = message["error"] {
+            reply?(nil, error["message"]?.stringValue ?? "The language server reported an error.")
+        } else {
+            reply?(message["result"], nil)
+        }
     }
 }
 

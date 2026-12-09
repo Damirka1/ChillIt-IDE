@@ -11,6 +11,10 @@ final class LanguageServices {
         case diagnostics(URL, [LSPDiagnostic])
         case completion(request: Int, [LSPCompletionItem])
         case definition(request: Int, [LSPLocation])
+        case references(request: Int, [LSPLocation])
+        /// nil when the server cannot format the document.
+        case formatting(request: Int, [LSPTextEdit]?)
+        case rename(request: Int, Result<LSPWorkspaceEdit, LSPRequestError>)
         case serverStopped(String)
     }
 
@@ -23,6 +27,9 @@ final class LanguageServices {
         case diagnostics(URL, [LSPDiagnostic])
         case completion(Int, [LSPCompletionItem])
         case definition(Int, [LSPLocation])
+        case references(Int, [LSPLocation])
+        case formatting(Int, [LSPTextEdit]?)
+        case rename(Int, Result<LSPWorkspaceEdit, LSPRequestError>)
         case stopped(String)
     }
 
@@ -124,6 +131,46 @@ final class LanguageServices {
         return request
     }
 
+    func references(id: String, line: Int, column: Int, lineText: String) -> Int? {
+        request(id) { document, request, inbox, wake in
+            document.client.references(document.url, line: line, character: LSPText.utf16Offset(ofColumn: column, in: lineText)) {
+                locations in
+                inbox.events.withLock { $0.append(.references(request, locations)) }
+                wake()
+            }
+        }
+    }
+
+    func formatting(id: String, tabSize: Int) -> Int? {
+        request(id) { document, request, inbox, wake in
+            document.client.formatting(document.url, tabSize: tabSize, insertSpaces: true) { edits in
+                inbox.events.withLock { $0.append(.formatting(request, edits)) }
+                wake()
+            }
+        }
+    }
+
+    func rename(id: String, line: Int, column: Int, lineText: String, newName: String) -> Int? {
+        request(id) { document, request, inbox, wake in
+            document.client.rename(document.url, line: line, character: LSPText.utf16Offset(ofColumn: column, in: lineText),
+                                   newName: newName) { result in
+                inbox.events.withLock { $0.append(.rename(request, result)) }
+                wake()
+            }
+        }
+    }
+
+    /// Sends pending edits first so the server answers for the text on screen.
+    private func request(_ id: String,
+                         _ send: (Document, Int, Inbox, @escaping @Sendable () -> Void) -> Void) -> Int? {
+        guard documents[id] != nil else { return nil }
+        flush(id)
+        guard let document = documents[id] else { return nil }
+        nextRequest += 1
+        send(document, nextRequest, inbox, wake)
+        return nextRequest
+    }
+
     /// Sends debounced edits and returns events that arrived since the last call.
     func drain() -> [Event] {
         let now = Date()
@@ -139,6 +186,9 @@ final class LanguageServices {
             case .diagnostics(let url, let items): .diagnostics(url, items)
             case .completion(let request, let items): .completion(request: request, items)
             case .definition(let request, let locations): .definition(request: request, locations)
+            case .references(let request, let locations): .references(request: request, locations)
+            case .formatting(let request, let edits): .formatting(request: request, edits)
+            case .rename(let request, let result): .rename(request: request, result)
             case .stopped(let message): .serverStopped(message)
             }
         }

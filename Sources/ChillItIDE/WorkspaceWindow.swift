@@ -108,6 +108,20 @@ final class WorkspaceWindow {
     /// Last Settings category, so reopening returns to it.
     private var settingsCategory = 0
     private var keymap: [SettingsOverlay.Shortcut] = []
+    private struct Usage {
+        let url: URL
+        let relativePath: String
+        let line: Int
+        let column: Int
+        let preview: String
+    }
+    /// Find Usages results, and the ones the overlay's filter shows.
+    private var usages: [Usage] = []
+    private var shownUsages: [Usage] = []
+    private var usageSymbol = ""
+    private var referencesRequest: Int?
+    private var formattingRequest: (request: Int, id: String, text: String)?
+    private var renameRequest: (request: Int, oldName: String, newName: String)?
     private var languageServersNeedRestart = false
     private var settings = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey))
     /// Documents edited since their last save, with the time of the last edit (auto save after delay).
@@ -432,6 +446,22 @@ final class WorkspaceWindow {
         }
         shortcuts.register(id: "definitionF12", title: "Go to Declaration", shortcut: KeyChord(.f12)) {
             [weak self] in self?.goToDefinition()
+        }
+        shortcuts.register(id: "findUsages", title: "Find Usages", shortcut: KeyChord(.f7, modifiers: .alt)) {
+            [weak self] in self?.findUsages()
+        }
+        shortcuts.register(id: "findUsagesF12", title: "Find Usages", shortcut: KeyChord(.f12, modifiers: .shift)) {
+            [weak self] in self?.findUsages()
+        }
+        shortcuts.register(id: "rename", title: "Rename Symbol", shortcut: KeyChord(.f6, modifiers: .shift)) {
+            [weak self] in self?.promptRenameSymbol()
+        }
+        shortcuts.register(id: "renameF2", title: "Rename Symbol", shortcut: KeyChord(.f2)) {
+            [weak self] in self?.promptRenameSymbol()
+        }
+        shortcuts.register(id: "reformat", title: "Reformat File",
+                           shortcut: KeyChord(.character("l"), modifiers: [.primary, .alt])) {
+            [weak self] in self?.reformatFile()
         }
         shortcuts.register(id: "find", title: "Find", shortcut: KeyChord(.character("f"), modifiers: .primary)) {
             [weak self] in self?.openFind(replace: false)
@@ -799,6 +829,7 @@ final class WorkspaceWindow {
             return
         }
         let hasDirty = displayedID.flatMap { documents[$0]?.isDirty } ?? false
+        let hasLanguageServer = displayedID.map { analyzedDocuments.contains($0) } ?? false
         let items: [DropdownMenuOverlay.Item] = [
             .action(icon: .folder, title: "Open Folder…") { [weak self] in self?.openFolderDialog() },
             .action(icon: .file, title: "Open File…") { [weak self] in self?.openFileDialog() },
@@ -813,6 +844,16 @@ final class WorkspaceWindow {
             },
             .action(icon: .pencil, title: "Replace…", shortcut: ShortcutLabel.text("Ctrl+H"), enabled: displayedID != nil) { [weak self] in
                 self?.openFind(replace: true)
+            },
+            .separator,
+            .action(icon: .search, title: "Find Usages", shortcut: ShortcutLabel.text("Alt+F7"), enabled: hasLanguageServer) {
+                [weak self] in self?.findUsages()
+            },
+            .action(icon: .pencil, title: "Rename Symbol…", shortcut: ShortcutLabel.text("Shift+F6"), enabled: hasLanguageServer) {
+                [weak self] in self?.promptRenameSymbol()
+            },
+            .action(icon: .code, title: "Reformat File", shortcut: ShortcutLabel.text("Ctrl+Alt+L"), enabled: hasLanguageServer) {
+                [weak self] in self?.reformatFile()
             },
             .separator,
             .action(icon: .sidebar, title: sidebarVisible ? "Hide Project Panel" : "Show Project Panel", shortcut: ShortcutLabel.text("Ctrl+B")) { [weak self] in
@@ -917,6 +958,8 @@ final class WorkspaceWindow {
             }, status: results.isEmpty
                 ? (trimmed.isEmpty ? "" : "No matching files · Enter opens it as a path")
                 : "\(index.entries.count) files\(index.isTruncated ? " (first \(index.entries.count) indexed)" : "")")
+        case .usages:
+            showUsages(filter: trimmed)
         case .text:
             guard trimmed.count >= 2 else {
                 overlay.setItems([], status: "Type at least 2 characters")
@@ -968,6 +1011,11 @@ final class WorkspaceWindow {
             let hit = textResults[index]
             dismissSearchEverywhere()
             reveal(hit.url, line: hit.line, column: hit.column, length: hit.length)
+        case .usages:
+            guard let index, shownUsages.indices.contains(index) else { return }
+            let usage = shownUsages[index]
+            dismissSearchEverywhere()
+            reveal(usage.url, line: usage.line, column: usage.column, length: usageSymbol.count)
         }
     }
 
@@ -2235,6 +2283,17 @@ final class WorkspaceWindow {
                 column = LSPText.column(ofUTF16Offset: location.character, in: document.editor.lines[location.line])
             }
             reveal(location.url, line: location.line, column: column, length: 0)
+        case .references(let request, let locations):
+            guard request == referencesRequest else { return }
+            referencesRequest = nil
+            showReferences(locations)
+        case .formatting(let request, let edits):
+            guard request == formattingRequest?.request else { return }
+            applyFormatting(edits)
+        case .rename(let request, let result):
+            guard let pending = renameRequest, pending.request == request else { return }
+            renameRequest = nil
+            applyRename(result, oldName: pending.oldName, newName: pending.newName)
         case .serverStopped(let message):
             bottomPanel.recordLog(message)
         }
@@ -2379,6 +2438,173 @@ final class WorkspaceWindow {
         default: return false
         }
         return true
+    }
+
+    // MARK: - Code actions
+
+    private func symbolAtCaret() -> (id: String, editor: CodeEditorWidget, line: Int, column: Int, name: String)? {
+        guard let id = displayedID, let editor = documents[id]?.editor, editor.lines.indices.contains(editor.cursorLine),
+              let symbol = LSPText.identifier(in: editor.lines[editor.cursorLine], at: editor.cursorColumn) else {
+            status.setMessage("Place the caret on a symbol")
+            return nil
+        }
+        return (id, editor, editor.cursorLine, symbol.column, symbol.name)
+    }
+
+    private func findUsages() {
+        guard let symbol = symbolAtCaret() else { return }
+        usageSymbol = symbol.name
+        referencesRequest = languageServices.references(id: symbol.id, line: symbol.line, column: symbol.column,
+                                                        lineText: symbol.editor.lines[symbol.line])
+        status.setMessage(referencesRequest == nil ? "No language server for this file" : "Finding usages of \(symbol.name)…")
+        root.requestAnimationTick()
+    }
+
+    private func showReferences(_ locations: [LSPLocation]) {
+        var fileLines: [URL: [String]] = [:]
+        func lines(of url: URL) -> [String] {
+            if let cached = fileLines[url] { return cached }
+            let key = WorkspacePaths.display(url).lowercased()
+            let lines = documents.values.first { WorkspacePaths.display($0.saved.url).lowercased() == key }?.editor.lines
+                ?? (try? FileIOGate.read(url)).flatMap { String(data: $0, encoding: .utf8) }?
+                    .replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") ?? []
+            fileLines[url] = lines
+            return lines
+        }
+        usages = locations.map { location in
+            let fileLines = lines(of: location.url)
+            let text = fileLines.indices.contains(location.line) ? fileLines[location.line] : ""
+            let relative = folder.flatMap { WorkspacePaths.relative(location.url, to: $0) } ?? location.url.lastPathComponent
+            return Usage(url: location.url, relativePath: relative, line: location.line,
+                         column: LSPText.column(ofUTF16Offset: location.character, in: text),
+                         preview: text.trimmingCharacters(in: .whitespaces))
+        }.sorted { ($0.relativePath, $0.line, $0.column) < ($1.relativePath, $1.line, $1.column) }
+        guard !usages.isEmpty else {
+            status.setMessage("No usages of \(usageSymbol) found")
+            return
+        }
+        status.setMessage("\(usages.count) usage\(usages.count == 1 ? "" : "s") of \(usageSymbol)")
+        presentSearchEverywhere(.usages)
+        searchOverlay?.field.text = ""
+        showUsages(filter: "")
+    }
+
+    private func showUsages(filter: String) {
+        guard let overlay = searchOverlay, overlay.mode == .usages else { return }
+        shownUsages = filter.isEmpty ? usages : usages.filter {
+            $0.preview.localizedCaseInsensitiveContains(filter) || $0.relativePath.localizedCaseInsensitiveContains(filter)
+        }
+        let palette = ChillPalette.of(appearance)
+        overlay.setItems(shownUsages.map { usage in
+            var spans = [TextSpan(usage.preview)]
+            if let range = usage.preview.range(of: usageSymbol) {
+                spans = [TextSpan(String(usage.preview[..<range.lowerBound])),
+                         TextSpan(String(usage.preview[range]), color: palette.accent),
+                         TextSpan(String(usage.preview[range.upperBound...]))]
+            }
+            let badge = ChillPalette.fileBadge(for: usage.url.lastPathComponent)
+            return .init(title: spans, detail: "\(usage.relativePath):\(usage.line + 1)", badge: (badge.badge, badge.icon, badge.color))
+        }, status: "\(shownUsages.count) of \(usages.count) usages of \(usageSymbol)")
+    }
+
+    private func reformatFile() {
+        guard let id = displayedID, let document = documents[id] else { return }
+        guard let request = languageServices.formatting(id: id, tabSize: settings.tabWidth) else {
+            status.setMessage("No language server for this file")
+            return
+        }
+        formattingRequest = (request, id, document.text)
+        status.setMessage("Reformatting…")
+        root.requestAnimationTick()
+    }
+
+    private func applyFormatting(_ edits: [LSPTextEdit]?) {
+        guard let pending = formattingRequest else { return }
+        formattingRequest = nil
+        guard let document = documents[pending.id] else { return }
+        guard document.text == pending.text else {
+            status.setMessage("The file changed while it was being formatted; try again")
+            return
+        }
+        guard let edits else {
+            status.setMessage("The language server cannot format this file")
+            return
+        }
+        let formatted = LSPTextEdit.apply(edits, to: pending.text)
+        guard formatted != pending.text else {
+            status.setMessage("The file is already formatted")
+            return
+        }
+        document.editor.replaceText(formatted)
+        status.setMessage("Reformatted \(document.saved.url.lastPathComponent)")
+    }
+
+    private func promptRenameSymbol() {
+        guard let symbol = symbolAtCaret() else { return }
+        let overlay = TextPromptOverlay(
+            renderer: renderer, title: "Rename \(symbol.name)", placeholder: "New name",
+            hint: "Renames every usage the language server finds · Enter to rename",
+            onSubmit: { [weak self] newName in
+                guard let self else { return }
+                self.dismissPrompt()
+                guard newName != symbol.name else { return }
+                guard let request = self.languageServices.rename(id: symbol.id, line: symbol.line, column: symbol.column,
+                                                                 lineText: symbol.editor.lines[symbol.line], newName: newName) else {
+                    self.status.setMessage("No language server for this file")
+                    return
+                }
+                self.renameRequest = (request, symbol.name, newName)
+                self.status.setMessage("Renaming \(symbol.name)…")
+                self.root.requestAnimationTick()
+            },
+            onDismiss: { [weak self] in self?.dismissPrompt() })
+        overlay.field.text = symbol.name
+        promptOverlay = overlay
+        root.addChild(overlay)
+        root.setNeedsLayout()
+        input.becomeFirstResponder(overlay.field)
+        overlay.field.selectAll()
+    }
+
+    /// Applies a rename: open files change in their editors (undoable, unsaved); other
+    /// files are rewritten on disk, keeping their encoding and line endings.
+    private func applyRename(_ result: Result<LSPWorkspaceEdit, LSPRequestError>, oldName: String, newName: String) {
+        let edit: LSPWorkspaceEdit
+        switch result {
+        case .failure(let error):
+            notifications.post(kind: .error, title: "Cannot rename \(oldName)", message: error.message,
+                               actions: [.init(title: "Dismiss") {}])
+            status.setMessage("Rename failed")
+            return
+        case .success(let value):
+            edit = value
+        }
+        var failures: [String] = []
+        for (url, edits) in edit.changes {
+            let key = WorkspacePaths.display(url).lowercased()
+            if let document = documents.values.first(where: { WorkspacePaths.display($0.saved.url).lowercased() == key }) {
+                document.editor.replaceText(LSPTextEdit.apply(edits, to: document.text))
+                continue
+            }
+            do {
+                guard case .document(let document) = try WorkspaceFiles.open(url) else { continue }
+                _ = try document.save(LSPTextEdit.apply(edits, to: document.text))
+            } catch {
+                failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        let files = edit.changes.count
+        status.setMessage("Renamed \(oldName) to \(newName) in \(files) file\(files == 1 ? "" : "s")")
+        bottomPanel.recordLog("Renamed \(oldName) to \(newName): \(edit.editCount) edits in \(files) files")
+        if !failures.isEmpty || edit.unsupportedOperations > 0 {
+            var lines = failures
+            if edit.unsupportedOperations > 0 {
+                lines.append("\(edit.unsupportedOperations) file operations (create, rename or delete) were skipped.")
+            }
+            notifications.post(kind: .warning, title: "Rename was not applied everywhere",
+                               message: lines.joined(separator: "\n"), actions: [.init(title: "Dismiss") {}])
+        }
+        refreshGit()
     }
 
     private func goToDefinition() {
