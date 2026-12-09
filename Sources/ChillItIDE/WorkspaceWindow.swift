@@ -28,6 +28,9 @@ final class WorkspaceWindow {
     private let branchWidget: BranchWidget
     private let projectStripeButton: ToolStripeButton
     private let problemsStripeButton: ToolStripeButton
+    private let terminalStripeButton: ToolStripeButton
+    private let terminalPane: TerminalPane
+    private var bottomHost: BottomHost!
     private let sidebarTitle: Label
     private let browser: TreeViewWidget
     private let tabs: EditorTabBar
@@ -94,6 +97,8 @@ final class WorkspaceWindow {
         branchWidget = BranchWidget(renderer)
         projectStripeButton = ToolStripeButton(.folder, accessibility: "Toggle Project Panel", isActive: true) {}
         problemsStripeButton = ToolStripeButton(.warning, accessibility: "Toggle Problems Panel", isActive: false) {}
+        terminalStripeButton = ToolStripeButton(.terminal, accessibility: "Terminal (Alt+F12)", isActive: false) {}
+        terminalPane = TerminalPane(renderer: renderer)
         commitStripeButton = ToolStripeButton(.gitBranch, accessibility: "Commit", isActive: false) {}
         commitPane = CommitPane(renderer: renderer)
         sidebarTitle = Label(renderer, "Project", size: 13, role: .primary)
@@ -153,19 +158,16 @@ final class WorkspaceWindow {
         split.dividerLineThickness = 0
         split.dividerColor = .zero
 
-        let openProblems = UserDefaults.standard.string(forKey: "workspace.problems") == "open"
-        self.bottomVisible = openProblems
-        problemsStripeButton.isActive = openProblems
-        let bottomIsland = Island(bottomPanel, cornerRadius: 10)
-        verticalSplit = SplitViewWidget(axis: .vertical, fraction: openProblems ? bottomFraction : 1.0,
-                                        first: split, second: bottomIsland)
+        let bottom = BottomHost(problems: bottomPanel, terminal: terminalPane)
+        let bottomIsland = Island(bottom, cornerRadius: 10)
+        verticalSplit = SplitViewWidget(axis: .vertical, fraction: 1.0, first: split, second: bottomIsland)
         verticalSplit.minFirst = 220
-        verticalSplit.minSecond = openProblems ? 120 : 0
-        verticalSplit.dividerThickness = openProblems ? 6 : 0
+        verticalSplit.minSecond = 0
+        verticalSplit.dividerThickness = 0
         verticalSplit.dividerLineThickness = 0
         verticalSplit.dividerColor = .zero
 
-        let stripe = ToolStripe(top: [projectStripeButton, commitStripeButton], bottom: [problemsStripeButton])
+        let stripe = ToolStripe(top: [projectStripeButton, commitStripeButton], bottom: [terminalStripeButton, problemsStripeButton])
         let body = WorkspaceBody(stripe: stripe, content: verticalSplit)
 
         root.addChild(Surface(.panel))
@@ -190,7 +192,17 @@ final class WorkspaceWindow {
         commitPane.onRefresh = { [weak self] in self?.refreshGit() }
         commitPane.onOpenDiff = { [weak self] in self?.openDiff($0) }
         commitPane.onCommit = { [weak self] message, paths in self?.commit(message: message, paths: paths) }
-        problemsStripeButton.onPress = { [weak self] in self?.toggleBottomPanel() }
+        bottomHost = bottom
+        problemsStripeButton.onPress = { [weak self] in self?.showBottomTool(.problems) }
+        terminalStripeButton.onPress = { [weak self] in self?.showBottomTool(.terminal) }
+        terminalPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        terminalPane.onRestart = { [weak self] in
+            guard let self else { return }
+            self.terminalPane.terminal.stop()
+            self.terminalPane.terminal.startIfNeeded(in: self.folder)
+            self.input.becomeFirstResponder(self.terminalPane.terminal)
+        }
+        terminalPane.terminal.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
         bottomPanel.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         searchButton.onPress = { [weak self] in self?.presentSearchEverywhere() }
         up.onPress = { [weak self] in self?.openParent() }
@@ -232,6 +244,9 @@ final class WorkspaceWindow {
         shortcuts.register(id: "findInFiles", title: "Find in Files",
                            shortcut: KeyChord(.character("f"), modifiers: [.primary, .shift])) {
             [weak self] in self?.presentSearchEverywhere(.text)
+        }
+        shortcuts.register(id: "terminal", title: "Terminal", shortcut: KeyChord(.f12, modifiers: .alt)) {
+            [weak self] in self?.showBottomTool(.terminal)
         }
         shortcuts.register(id: "find", title: "Find", shortcut: KeyChord(.character("f"), modifiers: .primary)) {
             [weak self] in self?.openFind(replace: false)
@@ -321,6 +336,7 @@ final class WorkspaceWindow {
     }
 
     func update() {
+        terminalPane.terminal.drain()
         for completion in io.drain() {
             switch completion {
             case .opened(let request, let result):
@@ -989,8 +1005,29 @@ final class WorkspaceWindow {
             verticalSplit.dividerThickness = 0
             verticalSplit.fraction = 1.0
         }
-        problemsStripeButton.isActive = visible
+        updateBottomStripe()
         markSessionDirty()
+    }
+
+    private func updateBottomStripe() {
+        problemsStripeButton.isActive = bottomVisible && bottomHost.tool == .problems
+        terminalStripeButton.isActive = bottomVisible && bottomHost.tool == .terminal
+    }
+
+    /// Shows a bottom tool; clicking the active one hides the panel.
+    private func showBottomTool(_ tool: BottomHost.Tool) {
+        if bottomVisible && bottomHost.tool == tool {
+            setBottomPanel(visible: false)
+            if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
+            return
+        }
+        bottomHost.tool = tool
+        setBottomPanel(visible: true)
+        updateBottomStripe()
+        if tool == .terminal {
+            terminalPane.terminal.startIfNeeded(in: folder)
+            input.becomeFirstResponder(terminalPane.terminal)
+        }
     }
 
     private func toggleSidebar() {
