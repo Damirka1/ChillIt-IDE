@@ -558,6 +558,20 @@ final class WorkspaceWindow {
         open(URL(fileURLWithPath: (path as NSString).expandingTildeInPath))
     }
 
+    // MARK: - Benchmark hooks
+
+    var isOpening: Bool { opening }
+    var openFolder: URL? { folder }
+    var isIndexing: Bool { folder != nil && fileIndex == nil }
+    var displayedDocumentURL: URL? { displayedID.flatMap { documents[$0]?.saved.url } }
+
+    /// Types `text` at the caret of the shown editor, as a key press would.
+    func benchmarkType(_ text: String) {
+        guard let id = displayedID, let editor = documents[id]?.editor else { return }
+        let caret = editor.caretIndex
+        editor.replaceCharacters(in: caret..<caret, with: text, recordUndo: true)
+    }
+
     func update() {
         terminalPane.terminal.drain()
         runPane.terminal.drain()
@@ -2538,8 +2552,11 @@ final class WorkspaceWindow {
         tabs.setTabs(items, selectedID: tabs.selectedID)
     }
 
+    /// Recent folders that still exist; moved or deleted ones drop out of the list.
     private var recentWorkspaces: [String] {
-        UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []
+        (UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []).filter {
+            FileManager.default.fileExists(atPath: ($0 as NSString).expandingTildeInPath)
+        }
     }
 
     private func addRecent(_ path: String) {

@@ -97,12 +97,21 @@ ChillIt renders with Metal on macOS. It needs an AlloyUI `dev` checkout that inc
 ## Roadmap
 
 - Android projects (Gradle with the Android Gradle Plugin) with launch and debugging on an emulator or a device, after 1.0.
-- Creating new Xcode projects from the wizard.
-- Performance benchmarks against the targets below.
+- Benchmark results on Windows and on reference machines other than the one below.
 
 ## Performance targets
 
-These are proposed p95 targets for release builds on reference machines with SSDs. Benchmark results are pending.
+These are p95 targets for release builds on machines with SSDs. To measure them, run:
+
+```bash
+swift build -c release
+```
+
+```bash
+swift Scripts/benchmark.swift --runs 10
+```
+
+The script creates a project with 30,000 files, then starts the app several times with `-bench.*` options. Each run opens the project, opens a 100 KiB or a 5 MiB Swift file and types while the project is still being indexed. The app writes its timings and quits; it does not change preferences, recent projects or the session. The script prints p50 and p95 for each scenario and exits with status 1 if a target is missed.
 
 | Scenario | Target |
 | --- | ---: |
@@ -110,6 +119,17 @@ These are proposed p95 targets for release builds on reference machines with SSD
 | Open a local 100 KiB UTF-8 file | ≤ 100 ms |
 | Open a local 5 MiB UTF-8 file | ≤ 300 ms |
 | Input event to visible text change during indexing | ≤ 32 ms |
+
+Results from 10 runs on an Apple M4 Mac with 16 GB of memory, release build, December 2026:
+
+| Scenario | p50 | p95 |
+| --- | ---: | ---: |
+| Launch to a window ready for input | 140 ms | 159 ms |
+| Open a local 100 KiB UTF-8 file | 28 ms | 95 ms |
+| Open a local 5 MiB UTF-8 file | 160 ms | 162 ms |
+| Input event to visible text change during indexing | 16 ms | 16 ms |
+
+Launch is measured from process start, with the system file cache warm; the first launch after a fresh build took about 1 s. Typing is timed from the edit to the next frame, so it includes the wait for the display refresh (16.7 ms at 60 Hz).
 
 ## Source layout
 

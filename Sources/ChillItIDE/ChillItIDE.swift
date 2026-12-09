@@ -15,6 +15,7 @@ struct ChillItIDE {
         let captureScale = UserDefaults.standard.double(forKey: "capture.scale")
         var idleFrames = 0
         var captured = false
+        let benchmark = BenchmarkRunner.Options.fromDefaults().map(BenchmarkRunner.init)
         let fontSource: WidgetFontSource = loadFontData(named: "IBMPlexSans-Regular")
             .map(WidgetFontSource.ttf) ?? .bundled
         let result = AlloyApplication.run(
@@ -28,7 +29,7 @@ struct ChillItIDE {
                 iconPath: ChillIcons.shared.windowsIconPath,
                 fontSource: fontSource,
                 clearColor: palette.clearColor,
-                redrawPolicy: capturePath == nil ? .onDemand : .automatic
+                redrawPolicy: capturePath == nil && benchmark == nil ? .onDemand : .automatic
             ),
             buildRoot: { context in
                 guard let renderer = context.textRenderer else { return Widget() }
@@ -37,7 +38,9 @@ struct ChillItIDE {
                 let workspace = WorkspaceWindow(context: context, renderer: renderer, appearance: appearance)
                 window = workspace
                 // `-key value` pairs are UserDefaults overrides, not paths.
-                if let path = CommandLine.arguments.dropFirst().first, !path.hasPrefix("-") {
+                if benchmark != nil {
+                    // The benchmark opens its own folder and file.
+                } else if let path = CommandLine.arguments.dropFirst().first, !path.hasPrefix("-") {
                     workspace.open(path: path)
                 } else {
                     workspace.restoreSession()
@@ -46,6 +49,9 @@ struct ChillItIDE {
             },
             onFrame: { ctx, _ in
                 window?.update()
+                if let benchmark, let window, benchmark.frame(window) {
+                    ctx.requestQuit()
+                }
                 if let capturePath, !captured, let window, !window.isBusy {
                     idleFrames += 1
                     if idleFrames >= 8 {
