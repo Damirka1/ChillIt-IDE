@@ -1,0 +1,304 @@
+import AlloyApp
+import Foundation
+
+/// A small text button that stays highlighted while on (e.g. "Aa" for match case).
+final class TextToggle: Widget {
+    var isOn: Bool { didSet { if isOn != oldValue { setNeedsLayout(); onChange(isOn) } } }
+    var onChange: (Bool) -> Void
+    private let label: Label
+    private let background = RectangleWidget()
+    private var hovered = false { didSet { setNeedsLayout() } }
+
+    init(_ renderer: TextRenderer, _ text: String, accessibility: String, isOn: Bool = false,
+         onChange: @escaping (Bool) -> Void) {
+        self.isOn = isOn
+        self.onChange = onChange
+        label = Label(renderer, text, size: 12, role: .secondary)
+        super.init()
+        cursor = .pointingHand
+        accessibilityLabel = accessibility
+        background.isHitTestVisible = false
+        label.isHitTestVisible = false
+        addChild(background)
+        addChild(label)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: 26, height: 24) }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        background.frame = bounds
+        background.cornerRadius = 5
+        background.color = isOn ? palette.tabSelected : (hovered ? palette.hover : .zero)
+        label.role = isOn ? .accent : .secondary
+        let size = label.layoutSize(bounds.size)
+        label.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: 0, width: size.width, height: bounds.height)
+        label.layout()
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { true }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if bounds.contains(localPoint) { isOn.toggle() }
+        return true
+    }
+}
+
+/// A text link-style button ("Replace", "Replace All").
+final class TextButton: Widget {
+    var onPress: () -> Void
+    private let label: Label
+    private let background = RectangleWidget()
+    private var hovered = false { didSet { setNeedsLayout() } }
+
+    init(_ renderer: TextRenderer, _ title: String, onPress: @escaping () -> Void) {
+        self.onPress = onPress
+        label = Label(renderer, title, size: 12, role: .primary)
+        super.init()
+        cursor = .pointingHand
+        accessibilityLabel = title
+        background.isHitTestVisible = false
+        label.isHitTestVisible = false
+        addChild(background)
+        addChild(label)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        CGSize(width: label.layoutSize(CGSize(width: 200, height: 24)).width + 16, height: 24)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        background.frame = bounds
+        background.cornerRadius = 5
+        background.color = hovered ? palette.pressed : palette.hover
+        label.frame = CGRect(x: 8, y: 0, width: bounds.width - 16, height: bounds.height)
+        label.layout()
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { true }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if bounds.contains(localPoint) { onPress() }
+        return true
+    }
+}
+
+/// Find (Ctrl+F) and Replace (Ctrl+H) bar shown above the editor.
+final class FindReplaceBar: Widget {
+    let findField: TextField
+    let replaceField: TextField
+    var onClose: () -> Void = {}
+    private(set) var showsReplace = false
+    private(set) var isOpen = false
+
+    private weak var editor: CodeEditorWidget?
+    private let background = RectangleWidget()
+    private let divider = Surface(.divider)
+    private let searchIcon = IconWidget(.search, size: 14)
+    private let matchCase: TextToggle
+    private let countLabel: Label
+    private let previous: IconButton
+    private let next: IconButton
+    private let close: IconButton
+    private let replaceOne: TextButton
+    private let replaceAll: TextButton
+    private var matchCount = 0
+    private var currentIndex = 0
+
+    init(renderer: TextRenderer) {
+        findField = TextField(textRenderer: renderer, placeholder: "Find")
+        replaceField = TextField(textRenderer: renderer, placeholder: "Replace")
+        countLabel = Label(renderer, "", size: 12, role: .muted)
+        matchCase = TextToggle(renderer, "Aa", accessibility: "Match case") { _ in }
+        previous = IconButton(.arrowUp, side: 24, iconSize: 13, accessibility: "Previous occurrence (Shift+F3)") {}
+        next = IconButton(.arrowDown, side: 24, iconSize: 13, accessibility: "Next occurrence (F3)") {}
+        close = IconButton(.close, side: 24, iconSize: 11, accessibility: "Close search (Esc)") {}
+        replaceOne = TextButton(renderer, "Replace") {}
+        replaceAll = TextButton(renderer, "Replace All") {}
+        super.init()
+        findField.fontSize = 13
+        replaceField.fontSize = 13
+        background.isHitTestVisible = false
+        searchIcon.isHitTestVisible = false
+        countLabel.isHitTestVisible = false
+        for child in [background, divider, searchIcon, findField, matchCase, countLabel, previous, next, close,
+                      replaceField, replaceOne, replaceAll] as [Widget] {
+            addChild(child)
+        }
+        findField.onChange = { [weak self] _ in self?.refresh(selectNearest: true) }
+        findField.onSubmit = { [weak self] _ in self?.findNext() }
+        replaceField.onSubmit = { [weak self] _ in self?.replaceCurrent() }
+        matchCase.onChange = { [weak self] _ in self?.refresh(selectNearest: true) }
+        previous.onPress = { [weak self] in self?.findPrevious() }
+        next.onPress = { [weak self] in self?.findNext() }
+        close.onPress = { [weak self] in self?.onClose() }
+        replaceOne.onPress = { [weak self] in self?.replaceCurrent() }
+        replaceAll.onPress = { [weak self] in self?.replaceEverything() }
+    }
+
+    var preferredHeight: CGFloat { isOpen ? (showsReplace ? 72 : 38) : 0 }
+
+    func attach(_ editor: CodeEditorWidget?) {
+        self.editor = editor
+        if isOpen { refresh(selectNearest: false) }
+    }
+
+    /// Opens the bar; a single-line selection in the editor becomes the query.
+    func open(replace: Bool) {
+        isOpen = true
+        showsReplace = replace
+        if let selected = editor?.selectedText, !selected.isEmpty, !selected.contains("\n") {
+            findField.text = selected
+        }
+        refresh(selectNearest: false)
+        setNeedsLayout()
+    }
+
+    func dismiss() {
+        isOpen = false
+        showsReplace = false
+        setNeedsLayout()
+    }
+
+    private var query: String { findField.text }
+
+    func refresh(selectNearest: Bool) {
+        guard let editor, !query.isEmpty else {
+            matchCount = 0
+            updateCount()
+            return
+        }
+        let matches = editor.findMatches(query: query, caseSensitive: matchCase.isOn)
+        matchCount = matches.count
+        if selectNearest, !matches.isEmpty {
+            let caret = CodePosition(line: editor.cursorLine, column: max(0, editor.cursorColumn - query.count))
+            currentIndex = matches.firstIndex { $0.start >= caret } ?? 0
+            select(matches[currentIndex])
+        } else {
+            currentIndex = min(currentIndex, max(0, matches.count - 1))
+        }
+        updateCount()
+    }
+
+    func findNext() { step(1) }
+    func findPrevious() { step(-1) }
+
+    private func step(_ delta: Int) {
+        guard let editor, !query.isEmpty else { return }
+        let matches = editor.findMatches(query: query, caseSensitive: matchCase.isOn)
+        matchCount = matches.count
+        guard !matches.isEmpty else { updateCount(); return }
+        currentIndex = (currentIndex + delta + matches.count) % matches.count
+        select(matches[currentIndex])
+        updateCount()
+    }
+
+    private func select(_ match: (start: CodePosition, end: CodePosition)) {
+        editor?.select(from: match.start, to: match.end)
+    }
+
+    private func replaceCurrent() {
+        guard let editor, !query.isEmpty else { return }
+        if editor.replaceCurrentMatch(query: query, with: replaceField.text, caseSensitive: matchCase.isOn) {
+            refresh(selectNearest: true)
+        }
+    }
+
+    private func replaceEverything() {
+        guard let editor, !query.isEmpty else { return }
+        let count = editor.replaceAll(query: query, with: replaceField.text, caseSensitive: matchCase.isOn)
+        refresh(selectNearest: false)
+        countLabel.string = count == 1 ? "1 replaced" : "\(count) replaced"
+        countLabel.role = .muted
+        setNeedsLayout()
+    }
+
+    private func updateCount() {
+        if query.isEmpty {
+            countLabel.string = ""
+        } else if matchCount == 0 {
+            countLabel.string = "No results"
+        } else {
+            countLabel.string = "\(currentIndex + 1)/\(matchCount)"
+        }
+        countLabel.role = !query.isEmpty && matchCount == 0 ? .accent : .muted
+        replaceOne.isEnabled = matchCount > 0
+        replaceAll.isEnabled = matchCount > 0
+        setNeedsLayout()
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        CGSize(width: proposed.width.isFinite ? proposed.width : 600, height: preferredHeight)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let all: [Widget] = [background, divider, searchIcon, findField, matchCase, countLabel, previous, next, close,
+                             replaceField, replaceOne, replaceAll]
+        guard isOpen, bounds.height > 0 else {
+            for child in all { child.frame = .zero }
+            return
+        }
+        let palette = ChillPalette.of(theme)
+        background.frame = bounds
+        background.color = palette.island
+        divider.frame = CGRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
+        divider.layout()
+        searchIcon.color = palette.textSecondary
+
+        let rowH: CGFloat = 26
+        let fieldW = min(360, max(160, bounds.width * 0.42))
+        var y: CGFloat = 6
+        searchIcon.frame = CGRect(x: 12, y: y + 6, width: 14, height: 14)
+        searchIcon.layout()
+        findField.frame = CGRect(x: 32, y: y, width: fieldW, height: rowH)
+        findField.layout()
+        var x = 32 + fieldW + 6
+        matchCase.frame = CGRect(x: x, y: y + 1, width: 26, height: 24)
+        matchCase.layout()
+        x += 32
+        let countSize = countLabel.layoutSize(CGSize(width: 120, height: rowH))
+        countLabel.frame = CGRect(x: x, y: y, width: max(64, countSize.width), height: rowH)
+        countLabel.layout()
+        x += max(64, countSize.width) + 6
+        previous.frame = CGRect(x: x, y: y + 1, width: 24, height: 24)
+        previous.layout()
+        next.frame = CGRect(x: x + 26, y: y + 1, width: 24, height: 24)
+        next.layout()
+        close.frame = CGRect(x: bounds.width - 32, y: y + 1, width: 24, height: 24)
+        close.layout()
+
+        if showsReplace {
+            y += 34
+            replaceField.frame = CGRect(x: 32, y: y, width: fieldW, height: rowH)
+            replaceField.layout()
+            let oneSize = replaceOne.sizeThatFits(.zero)
+            replaceOne.frame = CGRect(x: 32 + fieldW + 6, y: y + 1, width: oneSize.width, height: 24)
+            replaceOne.layout()
+            let allSize = replaceAll.sizeThatFits(.zero)
+            replaceAll.frame = CGRect(x: replaceOne.frame.maxX + 6, y: y + 1, width: allSize.width, height: 24)
+            replaceAll.layout()
+        } else {
+            for child in [replaceField, replaceOne, replaceAll] as [Widget] { child.frame = .zero }
+        }
+    }
+}

@@ -35,6 +35,7 @@ final class WorkspaceWindow {
     private let verticalSplit: SplitViewWidget
     private let bottomPanel: BottomToolPanel
     private let editorPane: EditorPane
+    private let findBar: FindReplaceBar
     private let searchButton: IconButton
     private let captionButtons: WindowCaptionButtons?
     private let notifications: NotificationStack
@@ -115,7 +116,8 @@ final class WorkspaceWindow {
         let sidebarContent = Pane(header: sidebarHeader.padding(horizontal: 12, vertical: 0),
                                   headerHeight: 38, content: browser)
         let sidebarIsland = Island(sidebarContent, cornerRadius: 10)
-        editorPane = EditorPane(tabs: tabs, content: editorArea)
+        findBar = FindReplaceBar(renderer: renderer)
+        editorPane = EditorPane(tabs: tabs, findBar: findBar, content: editorArea)
         let editorIsland = Island(editorPane, cornerRadius: 10)
         split = SplitViewWidget(axis: .horizontal, fraction: sidebarFraction, first: sidebarIsland, second: editorIsland)
         split.minFirst = 180
@@ -191,6 +193,18 @@ final class WorkspaceWindow {
                            shortcut: KeyChord(.character("s"), modifiers: [.primary, .alt])) {
             [weak self] in self?.presentSettings()
         }
+        shortcuts.register(id: "find", title: "Find", shortcut: KeyChord(.character("f"), modifiers: .primary)) {
+            [weak self] in self?.openFind(replace: false)
+        }
+        shortcuts.register(id: "replace", title: "Replace", shortcut: KeyChord(.character("h"), modifiers: .primary)) {
+            [weak self] in self?.openFind(replace: true)
+        }
+        shortcuts.register(id: "findNext", title: "Find Next", shortcut: KeyChord(.f3)) {
+            [weak self] in self?.findBar.findNext()
+        }
+        shortcuts.register(id: "findPrevious", title: "Find Previous", shortcut: KeyChord(.f3, modifiers: .shift)) {
+            [weak self] in self?.findBar.findPrevious()
+        }
         shortcuts.register(id: "sidebar", title: "Toggle Sidebar", shortcut: KeyChord(.character("b"), modifiers: .primary)) {
             [weak self] in self?.toggleSidebar()
         }
@@ -206,6 +220,10 @@ final class WorkspaceWindow {
                 }
                 if self?.searchOverlay != nil {
                     self?.dismissSearchEverywhere()
+                    return true
+                }
+                if self?.findBar.isOpen == true {
+                    self?.closeFind()
                     return true
                 }
             }
@@ -226,6 +244,7 @@ final class WorkspaceWindow {
             guard topBar.absoluteFrame.contains(point) else { return .client }
             return topBar.isInteractive(at: point) ? .client : .caption
         }
+        findBar.onClose = { [weak self] in self?.closeFind() }
         welcome.setRecent(recentWorkspaces)
         display(nil)
         if UserDefaults.standard.bool(forKey: "workspace.demoNotification") {
@@ -368,6 +387,13 @@ final class WorkspaceWindow {
             .action(icon: .file, title: "Open File…") { [weak self] in self?.openFileDialog() },
             .action(icon: .search, title: "Quick Open Path…", shortcut: "Ctrl+O") { [weak self] in self?.presentSearchEverywhere() },
             .action(icon: .check, title: "Save", shortcut: "Ctrl+S", enabled: hasDirty) { [weak self] in self?.saveSelected() },
+            .separator,
+            .action(icon: .search, title: "Find…", shortcut: "Ctrl+F", enabled: displayedID != nil) { [weak self] in
+                self?.openFind(replace: false)
+            },
+            .action(icon: .pencil, title: "Replace…", shortcut: "Ctrl+H", enabled: displayedID != nil) { [weak self] in
+                self?.openFind(replace: true)
+            },
             .separator,
             .action(icon: .sidebar, title: sidebarVisible ? "Hide Project Panel" : "Show Project Panel", shortcut: "Ctrl+B") { [weak self] in
                 self?.toggleSidebar()
@@ -565,6 +591,7 @@ final class WorkspaceWindow {
         editorArea.removeAllChildren()
         if let id, let document = documents[id] {
             editorArea.addChild(document.editor.frame(maxWidth: .infinity, maxHeight: .infinity))
+            findBar.attach(document.editor)
             editorPane.showInspectionCheck = true
             browser.isPanelFocused = false
             input.becomeFirstResponder(document.editor)
@@ -573,6 +600,8 @@ final class WorkspaceWindow {
         } else {
             welcome.setRecent(recentWorkspaces)
             editorArea.addChild(welcome.frame(maxWidth: .infinity, maxHeight: .infinity))
+            findBar.attach(nil)
+            findBar.dismiss()
             editorPane.showInspectionCheck = false
             input.resignFirstResponder()
             status.setBreadcrumbs(folder.map { [$0.lastPathComponent] } ?? ["Ready"])
@@ -650,6 +679,22 @@ final class WorkspaceWindow {
             guard !saving.contains(id) else { continue }
             save(id)
         }
+    }
+
+    // MARK: - Find
+
+    private func openFind(replace: Bool) {
+        guard let id = displayedID, documents[id] != nil else { return }
+        findBar.open(replace: replace)
+        editorPane.setNeedsLayout()
+        input.becomeFirstResponder(replace && !findBar.findField.text.isEmpty ? findBar.replaceField : findBar.findField)
+        findBar.findField.selectAll()
+    }
+
+    private func closeFind() {
+        findBar.dismiss()
+        editorPane.setNeedsLayout()
+        if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
     }
 
     // MARK: - Settings
@@ -947,17 +992,20 @@ private final class Pane: Widget {
 private final class EditorPane: Widget {
     var showInspectionCheck = false { didSet { if showInspectionCheck != oldValue { setNeedsLayout() } } }
     private let tabs: EditorTabBar
+    private let findBar: FindReplaceBar
     private let content: Widget
     private let inspectionCheck = IconWidget(.check, size: 14)
 
-    init(tabs: EditorTabBar, content: Widget) {
+    init(tabs: EditorTabBar, findBar: FindReplaceBar, content: Widget) {
         self.tabs = tabs
+        self.findBar = findBar
         self.content = content
         super.init()
         clipsToBounds = true
         inspectionCheck.isHitTestVisible = false
         addChild(tabs)
         addChild(content)
+        addChild(findBar)
         addChild(inspectionCheck)
     }
 
@@ -973,11 +1021,15 @@ private final class EditorPane: Widget {
         let tabHeight = tabs.tabs.isEmpty ? 0 : tabs.barHeight
         tabs.frame = CGRect(x: 0, y: 0, width: bounds.width, height: tabHeight)
         tabs.layout()
-        content.frame = CGRect(x: 0, y: tabHeight, width: bounds.width, height: max(0, bounds.height - tabHeight - 4))
+        let findHeight = findBar.preferredHeight
+        findBar.frame = CGRect(x: 0, y: tabHeight, width: bounds.width, height: findHeight)
+        findBar.layout()
+        let top = tabHeight + findHeight
+        content.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top - 4))
         content.layout()
         if showInspectionCheck && bounds.width > 40 {
             inspectionCheck.color = palette.success
-            inspectionCheck.frame = CGRect(x: bounds.width - 24, y: tabHeight + 6, width: 14, height: 14)
+            inspectionCheck.frame = CGRect(x: bounds.width - 24, y: top + 6, width: 14, height: 14)
             inspectionCheck.layout()
         } else {
             inspectionCheck.frame = .zero
