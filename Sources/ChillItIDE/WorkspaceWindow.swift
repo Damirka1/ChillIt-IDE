@@ -24,11 +24,14 @@ final class WorkspaceWindow {
     private let projectWidget: ProjectWidget
     private let branchWidget: BranchWidget
     private let projectStripeButton: ToolStripeButton
+    private let problemsStripeButton: ToolStripeButton
     private let sidebarTitle: Label
     private let browser: TreeViewWidget
     private let tabs: EditorTabBar
-    private let status: IDEStatusBar
+    private let status: ChillStatusBar
     private let split: SplitViewWidget
+    private let verticalSplit: SplitViewWidget
+    private let bottomPanel: BottomToolPanel
     private let editorPane: EditorPane
     private let searchButton: IconButton
     private let themeButton: IconButton
@@ -46,6 +49,8 @@ final class WorkspaceWindow {
     private var appearance: Appearance
     private var sidebarFraction: CGFloat = 0.24
     private var sidebarVisible = true
+    private var bottomFraction: CGFloat = 0.72
+    private var bottomVisible = false
 
     init(context: AlloyAppContext, renderer: TextRenderer, appearance: Appearance) {
         self.context = context
@@ -55,11 +60,12 @@ final class WorkspaceWindow {
         projectWidget = ProjectWidget(renderer, projectName: "ChillIt") {}
         branchWidget = BranchWidget(renderer)
         projectStripeButton = ToolStripeButton(.folder, accessibility: "Toggle Project Panel", isActive: true) {}
+        problemsStripeButton = ToolStripeButton(.warning, accessibility: "Toggle Problems Panel", isActive: false) {}
         sidebarTitle = Label(renderer, "Project", size: 13, role: .primary)
         browser = TreeViewWidget(textRenderer: renderer, rowHeight: 24)
         tabs = EditorTabBar(textRenderer: renderer)
-        status = IDEStatusBar(textRenderer: renderer)
-        status.branch = ""
+        status = ChillStatusBar(renderer: renderer)
+        bottomPanel = BottomToolPanel(renderer: renderer) {}
         searchButton = IconButton(.search, side: 28, iconSize: 16, accessibility: "Open File or Folder (Ctrl+O)") {}
         themeButton = IconButton(.moon, side: 28, iconSize: 16, accessibility: "Toggle theme") {}
 
@@ -110,8 +116,20 @@ final class WorkspaceWindow {
         split.dividerLineThickness = 0
         split.dividerColor = .zero
 
-        let stripe = ToolStripe(top: [projectStripeButton])
-        let body = WorkspaceBody(stripe: stripe, content: split)
+        let openProblems = UserDefaults.standard.string(forKey: "workspace.problems") == "open"
+        self.bottomVisible = openProblems
+        problemsStripeButton.isActive = openProblems
+        let bottomIsland = Island(bottomPanel, cornerRadius: 10)
+        verticalSplit = SplitViewWidget(axis: .vertical, fraction: openProblems ? bottomFraction : 1.0,
+                                        first: split, second: bottomIsland)
+        verticalSplit.minFirst = 220
+        verticalSplit.minSecond = openProblems ? 120 : 0
+        verticalSplit.dividerThickness = openProblems ? 6 : 0
+        verticalSplit.dividerLineThickness = 0
+        verticalSplit.dividerColor = .zero
+
+        let stripe = ToolStripe(top: [projectStripeButton], bottom: [problemsStripeButton])
+        let body = WorkspaceBody(stripe: stripe, content: verticalSplit)
 
         root.addChild(Surface(.panel))
         root.addChild(VStackWidget {
@@ -127,6 +145,8 @@ final class WorkspaceWindow {
         )
         projectWidget.onPress = { [weak self] in self?.presentSearchEverywhere() }
         projectStripeButton.onPress = { [weak self] in self?.toggleSidebar() }
+        problemsStripeButton.onPress = { [weak self] in self?.toggleBottomPanel() }
+        bottomPanel.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         searchButton.onPress = { [weak self] in self?.presentSearchEverywhere() }
         themeButton.onPress = { [weak self] in self?.toggleTheme() }
         up.onPress = { [weak self] in self?.openParent() }
@@ -201,11 +221,14 @@ final class WorkspaceWindow {
                 opening = false
                 switch result {
                 case .success(.directory(let url, let entries)):
+                    bottomPanel.recordLog("Opened folder \(url.lastPathComponent) (\(entries.count) items)")
                     showFolder(url, entries: entries)
                 case .success(.document(let document)):
+                    bottomPanel.recordLog("Opened \(document.url.lastPathComponent)")
                     showDocument(document)
                 case .failure(let error):
-                    status.statusText = error.localizedDescription
+                    bottomPanel.recordProblem(error.localizedDescription)
+                    status.setMessage(error.localizedDescription)
                 }
             case .listed(let url, let result, let asRoot):
                 switch result {
@@ -217,7 +240,8 @@ final class WorkspaceWindow {
                         rebuildTree()
                     }
                 case .failure(let error):
-                    status.statusText = error.localizedDescription
+                    bottomPanel.recordProblem(error.localizedDescription)
+                    status.setMessage(error.localizedDescription)
                 }
             case .saved(let id, let result):
                 saving.remove(id)
@@ -225,9 +249,11 @@ final class WorkspaceWindow {
                 case .success(let document):
                     documents[id]?.saved = document
                     updateTab(id)
-                    status.statusText = "Saved \(document.url.lastPathComponent)"
+                    bottomPanel.recordLog("Saved \(document.url.lastPathComponent)")
+                    showStatus(for: document)
                 case .failure(let error):
-                    status.statusText = error.localizedDescription
+                    bottomPanel.recordProblem("Save failed: \(error.localizedDescription)")
+                    status.setMessage(error.localizedDescription)
                 }
             }
         }
@@ -239,7 +265,7 @@ final class WorkspaceWindow {
     private func open(_ url: URL) {
         nextOpenRequest += 1
         opening = true
-        status.statusText = "Opening \(url.lastPathComponent)…"
+        status.setMessage("Opening \(url.lastPathComponent)…")
         io.open(url, request: nextOpenRequest)
     }
 
@@ -297,11 +323,10 @@ final class WorkspaceWindow {
         sidebarTitle.string = name
         let branch = WorkspaceGit.branch(containing: url) ?? ""
         branchWidget.branch = branch
-        status.branch = branch
         if let id = displayedID, let document = documents[id] {
             showStatus(for: document.saved)
         } else {
-            status.statusText = "\(entries.count) items"
+            status.setBreadcrumbs([name])
         }
         addRecent(WorkspacePaths.display(url))
         updateTitle()
@@ -406,24 +431,37 @@ final class WorkspaceWindow {
             editorArea.addChild(welcome.frame(maxWidth: .infinity, maxHeight: .infinity))
             editorPane.showInspectionCheck = false
             input.resignFirstResponder()
-            status.statusText = folder == nil ? "Ready" : "No open file"
-            status.language = ""
-            status.encoding = ""
-            status.cursorLine = 0
+            status.setBreadcrumbs(folder.map { [$0.lastPathComponent] } ?? ["Ready"])
+            status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "")
+            status.setPosition(line: 0, column: 0)
         }
         updateTitle()
     }
 
     private func showStatus(for document: WorkspaceDocument) {
         let url = document.url
-        status.statusText = folder.flatMap { WorkspacePaths.relative(url, to: $0) } ?? WorkspacePaths.display(url)
-        status.language = SourceLanguage(fileName: url.lastPathComponent).displayName
-        status.encoding = "\(document.encodingName)  ·  \(document.lineEndingName)"
+        let fileName = url.lastPathComponent
+        let language = SourceLanguage(fileName: fileName)
+        let badge = ChillPalette.fileBadge(for: fileName)
+        var crumbs: [String] = []
+        if let folder, let rel = WorkspacePaths.relative(url, to: folder) {
+            crumbs.append(folder.lastPathComponent)
+            crumbs.append(contentsOf: rel.split(separator: "/").map(String.init))
+        } else {
+            crumbs = [fileName]
+        }
+        status.setBreadcrumbs(crumbs, fileBadge: (badge.badge, badge.color))
+        let indent = language == .json ? "2 spaces" : "4 spaces"
+        status.setDocumentMeta(
+            lineEnding: document.lineEndingName,
+            encoding: document.encodingName,
+            indent: indent,
+            language: language.displayName
+        )
     }
 
     private func updatePosition(line: Int, column: Int) {
-        status.cursorLine = line + 1
-        status.cursorColumn = column + 1
+        status.setPosition(line: line + 1, column: column + 1)
     }
 
     private func updateTitle() {
@@ -449,10 +487,30 @@ final class WorkspaceWindow {
         guard let id = displayedID, let document = documents[id], document.isDirty,
               saving.insert(id).inserted else { return }
         io.save(document.saved, id: id, text: document.text)
-        status.statusText = "Saving \(document.saved.url.lastPathComponent)…"
+        status.setMessage("Saving \(document.saved.url.lastPathComponent)…")
     }
 
     // MARK: - Chrome
+
+    private func toggleBottomPanel() {
+        setBottomPanel(visible: !bottomVisible)
+    }
+
+    private func setBottomPanel(visible: Bool) {
+        guard bottomVisible != visible else { return }
+        bottomVisible = visible
+        if visible {
+            verticalSplit.minSecond = 120
+            verticalSplit.dividerThickness = 6
+            verticalSplit.fraction = bottomFraction
+        } else {
+            bottomFraction = verticalSplit.fraction
+            verticalSplit.minSecond = 0
+            verticalSplit.dividerThickness = 0
+            verticalSplit.fraction = 1.0
+        }
+        problemsStripeButton.isActive = visible
+    }
 
     private func toggleSidebar() {
         if sidebarVisible {
@@ -590,11 +648,13 @@ private final class TopBar: Widget {
 /// 40 px left tool window stripe resting directly on the window frame.
 private final class ToolStripe: Widget {
     private let topButtons: [Widget]
+    private let bottomButtons: [Widget]
 
-    init(top: [Widget]) {
+    init(top: [Widget], bottom: [Widget] = []) {
         self.topButtons = top
+        self.bottomButtons = bottom
         super.init()
-        for button in top { addChild(button) }
+        for button in top + bottom { addChild(button) }
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
@@ -608,6 +668,14 @@ private final class ToolStripe: Widget {
             button.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: y, width: size.width, height: size.height)
             button.layout()
             y += size.height + 6
+        }
+        var bottomY = bounds.height - 8
+        for button in bottomButtons.reversed() {
+            let size = button.sizeThatFits(CGSize(width: 30, height: 30))
+            bottomY -= size.height
+            button.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: bottomY, width: size.width, height: size.height)
+            button.layout()
+            bottomY -= 6
         }
     }
 }

@@ -374,6 +374,384 @@ final class SearchEverywhereOverlay: Widget {
     }
 }
 
+/// Hoverable pill segment in the status bar (2.8).
+final class StatusSegment: Widget {
+    var text: String {
+        didSet {
+            guard text != oldValue else { return }
+            label.string = text
+            setNeedsLayout()
+        }
+    }
+    var onPress: (() -> Void)?
+
+    private let bg = RectangleWidget()
+    private let label: Label
+    private var hovered = false { didSet { setNeedsLayout() } }
+
+    init(_ renderer: TextRenderer, _ text: String = "", onPress: (() -> Void)? = nil) {
+        self.text = text
+        self.onPress = onPress
+        self.label = Label(renderer, text, size: 12, role: .secondary)
+        super.init()
+        bg.isHitTestVisible = false
+        label.isHitTestVisible = false
+        addChild(bg)
+        addChild(label)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        guard !text.isEmpty else { return .zero }
+        let s = label.layoutSize(CGSize(width: 240, height: 22))
+        return CGSize(width: s.width + 12, height: 22)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        bg.frame = bounds
+        bg.cornerRadius = 4
+        bg.color = hovered ? palette.hover : .zero
+        label.frame = CGRect(x: 6, y: 0, width: max(0, bounds.width - 12), height: bounds.height)
+        label.layout()
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { onPress != nil }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if bounds.contains(localPoint) { onPress?() }
+        return onPress != nil
+    }
+}
+
+/// JetBrains New UI status bar (26 px, rests on the window frame without a top divider):
+/// breadcrumbs on the left (`Project › Folder › {} file`), hoverable segments on the right.
+final class ChillStatusBar: Widget {
+    private let renderer: TextRenderer
+    private let breadcrumbRow = HStackWidget()
+    private let positionSeg: StatusSegment
+    private let lineEndingSeg: StatusSegment
+    private let encodingSeg: StatusSegment
+    private let indentSeg: StatusSegment
+    private let languageSeg: StatusSegment
+    private let rightSegments: [StatusSegment]
+
+    init(renderer: TextRenderer) {
+        self.renderer = renderer
+        positionSeg = StatusSegment(renderer)
+        lineEndingSeg = StatusSegment(renderer)
+        encodingSeg = StatusSegment(renderer)
+        indentSeg = StatusSegment(renderer)
+        languageSeg = StatusSegment(renderer)
+        rightSegments = [positionSeg, lineEndingSeg, encodingSeg, indentSeg, languageSeg]
+        super.init()
+        breadcrumbRow.alignment = .center
+        breadcrumbRow.spacing = 6
+        addChild(breadcrumbRow)
+        for seg in rightSegments { addChild(seg) }
+    }
+
+    func setBreadcrumbs(_ parts: [String], fileBadge: (badge: String?, color: SIMD4<Float>?)? = nil) {
+        breadcrumbRow.removeAllChildren()
+        for (idx, part) in parts.enumerated() {
+            if idx > 0 {
+                breadcrumbRow.addChild(Label(renderer, "›", size: 12, role: .muted))
+            }
+            let isLast = idx == parts.count - 1
+            if isLast, let badge = fileBadge?.badge, !badge.isEmpty {
+                let b = TextWidget(textRenderer: FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer)
+                b.string = badge
+                b.fontSize = 10
+                b.color = fileBadge?.color ?? theme.textSecondary
+                breadcrumbRow.addChild(b)
+            }
+            breadcrumbRow.addChild(Label(renderer, part, size: 12, role: .secondary))
+        }
+        setNeedsLayout()
+    }
+
+    func setMessage(_ text: String) {
+        setBreadcrumbs(text.isEmpty ? [] : [text])
+    }
+
+    func setPosition(line: Int, column: Int) {
+        positionSeg.text = line > 0 ? "\(line):\(column)" : ""
+        setNeedsLayout()
+    }
+
+    func setDocumentMeta(lineEnding: String, encoding: String, indent: String, language: String) {
+        lineEndingSeg.text = lineEnding
+        encodingSeg.text = encoding
+        indentSeg.text = indent
+        languageSeg.text = language
+        setNeedsLayout()
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        CGSize(width: proposed.width.isFinite ? proposed.width : 800, height: 26)
+    }
+
+    override func layoutSubviews() {
+        var right = bounds.width - 10
+        for seg in rightSegments.reversed() {
+            let size = seg.sizeThatFits(bounds.size)
+            if size.width <= 0 {
+                seg.frame = .zero
+                continue
+            }
+            right -= size.width
+            seg.frame = CGRect(x: right, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+            seg.layout()
+            right -= 4
+        }
+        let leftW = max(0, right - 14)
+        breadcrumbRow.frame = CGRect(x: 12, y: 0, width: leftW, height: bounds.height)
+        breadcrumbRow.setNeedsLayout()
+        breadcrumbRow.layout()
+    }
+}
+
+/// Pill-style sub-tab button inside the bottom tool window header (2.7).
+private final class ToolPillTab: Widget {
+    var isSelected: Bool { didSet { if isSelected != oldValue { setNeedsLayout() } } }
+    var onPress: () -> Void
+
+    private let bg = RectangleWidget()
+    private let label: Label
+    private var hovered = false { didSet { setNeedsLayout() } }
+
+    init(_ renderer: TextRenderer, title: String, isSelected: Bool, onPress: @escaping () -> Void) {
+        self.isSelected = isSelected
+        self.onPress = onPress
+        self.label = Label(renderer, title, size: 12, role: .primary)
+        super.init()
+        bg.isHitTestVisible = false
+        label.isHitTestVisible = false
+        addChild(bg)
+        addChild(label)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        let s = label.layoutSize(CGSize(width: 160, height: 24))
+        return CGSize(width: s.width + 18, height: 24)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        bg.frame = bounds
+        bg.cornerRadius = 6
+        if isSelected {
+            bg.color = palette.hover
+            label.role = .primary
+        } else if hovered {
+            bg.color = palette.islandAlt
+            label.role = .primary
+        } else {
+            bg.color = .zero
+            label.role = .secondary
+        }
+        label.frame = CGRect(x: 9, y: 0, width: max(0, bounds.width - 18), height: bounds.height)
+        label.layout()
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { true }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if bounds.contains(localPoint) { onPress() }
+        return true
+    }
+}
+
+/// Bottom tool window island (2.7): "Problems" with Errors & Activity Log pill tabs,
+/// left vertical mini-action column (clear, collapse), and virtualized entry list.
+final class BottomToolPanel: Widget {
+    enum Tab { case problems, log }
+
+    struct Entry {
+        enum Severity { case info, warning, error }
+        var severity: Severity
+        var message: String
+        var timestamp: String
+    }
+
+    var onCollapse: (() -> Void)?
+
+    private let renderer: TextRenderer
+    private let titleLabel: Label
+    private let problemsTab: ToolPillTab
+    private let logTab: ToolPillTab
+    private let clearButton: IconButton
+    private let collapseButton: IconButton
+    private let actionDivider = Surface(.divider)
+    private let list: VirtualListWidget
+    private let emptyLabel: Label
+
+    private var activeTab: Tab = .problems { didSet { refreshList() } }
+    private var problems: [Entry] = []
+    private var logs: [Entry] = []
+
+    init(renderer: TextRenderer, onCollapse: @escaping () -> Void) {
+        self.renderer = renderer
+        self.onCollapse = onCollapse
+        self.titleLabel = Label(renderer, "Problems", size: 13, role: .primary)
+        self.problemsTab = ToolPillTab(renderer, title: "File Errors", isSelected: true) {}
+        self.logTab = ToolPillTab(renderer, title: "Log", isSelected: false) {}
+        self.clearButton = IconButton(.trash, side: 24, iconSize: 14, accessibility: "Clear entries") {}
+        self.collapseButton = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide bottom panel") {}
+        self.emptyLabel = Label(renderer, "No problems detected.", size: 12, role: .muted)
+        self.list = VirtualListWidget(itemCount: 0, rowHeight: 24, rowSpacing: 0) { _ in Widget() }
+        super.init()
+        clipsToBounds = true
+
+        problemsTab.onPress = { [weak self] in self?.select(.problems) }
+        logTab.onPress = { [weak self] in self?.select(.log) }
+        clearButton.onPress = { [weak self] in self?.clearActive() }
+        collapseButton.onPress = { [weak self] in self?.onCollapse?() }
+
+        addChild(titleLabel)
+        addChild(problemsTab)
+        addChild(logTab)
+        addChild(clearButton)
+        addChild(collapseButton)
+        addChild(actionDivider)
+        addChild(list)
+        addChild(emptyLabel)
+        refreshList()
+    }
+
+    func recordProblem(_ message: String, severity: Entry.Severity = .error) {
+        problems.insert(Entry(severity: severity, message: message, timestamp: Self.nowString()), at: 0)
+        if activeTab == .problems { refreshList() }
+    }
+
+    func recordLog(_ message: String) {
+        logs.insert(Entry(severity: .info, message: message, timestamp: Self.nowString()), at: 0)
+        if logs.count > 200 { logs.removeLast() }
+        if activeTab == .log { refreshList() }
+    }
+
+    private func select(_ tab: Tab) {
+        activeTab = tab
+        problemsTab.isSelected = tab == .problems
+        logTab.isSelected = tab == .log
+    }
+
+    private func clearActive() {
+        if activeTab == .problems { problems.removeAll() } else { logs.removeAll() }
+        refreshList()
+    }
+
+    private func refreshList() {
+        let items = activeTab == .problems ? problems : logs
+        emptyLabel.string = activeTab == .problems ? "No problems detected." : "No background activity yet."
+        emptyLabel.opacity = items.isEmpty ? 1 : 0
+        list.reloadData(itemCount: items.count) { [weak self] idx in
+            guard let self, idx >= 0, idx < items.count else { return Widget() }
+            return BottomToolEntryRow(renderer: self.renderer, entry: items[idx])
+        }
+        setNeedsLayout()
+    }
+
+    private static func nowString() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f.string(from: Date())
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func layoutSubviews() {
+        let headerH: CGFloat = 36
+        let titleSize = titleLabel.layoutSize(CGSize(width: 140, height: headerH))
+        titleLabel.frame = CGRect(x: 12, y: 0, width: titleSize.width, height: headerH)
+        titleLabel.layout()
+
+        var tabX = 12 + titleSize.width + 14
+        let pSize = problemsTab.sizeThatFits(bounds.size)
+        problemsTab.frame = CGRect(x: tabX, y: ((headerH - pSize.height) / 2).rounded(), width: pSize.width, height: pSize.height)
+        problemsTab.layout()
+        tabX += pSize.width + 6
+
+        let lSize = logTab.sizeThatFits(bounds.size)
+        logTab.frame = CGRect(x: tabX, y: ((headerH - lSize.height) / 2).rounded(), width: lSize.width, height: lSize.height)
+        logTab.layout()
+
+        collapseButton.frame = CGRect(x: bounds.width - 32, y: ((headerH - 24) / 2).rounded(), width: 24, height: 24)
+        collapseButton.layout()
+
+        // Left mini-action column (32 px)
+        let actionColW: CGFloat = 32
+        clearButton.frame = CGRect(x: 4, y: headerH + 6, width: 24, height: 24)
+        clearButton.layout()
+        actionDivider.frame = CGRect(x: actionColW, y: headerH, width: 1, height: max(0, bounds.height - headerH))
+        actionDivider.layout()
+
+        let contentRect = CGRect(
+            x: actionColW + 6,
+            y: headerH + 2,
+            width: max(0, bounds.width - actionColW - 12),
+            height: max(0, bounds.height - headerH - 6)
+        )
+        list.frame = contentRect
+        list.layout()
+        emptyLabel.frame = CGRect(x: contentRect.minX + 6, y: contentRect.minY + 6, width: contentRect.width, height: 20)
+        emptyLabel.layout()
+    }
+}
+
+private final class BottomToolEntryRow: Widget {
+    private let icon: IconWidget
+    private let timeLabel: Label
+    private let msgLabel: Label
+    private let severity: BottomToolPanel.Entry.Severity
+
+    init(renderer: TextRenderer, entry: BottomToolPanel.Entry) {
+        self.severity = entry.severity
+        let sym: IconSymbol = switch entry.severity {
+        case .error: .error
+        case .warning: .warning
+        case .info: .info
+        }
+        self.icon = IconWidget(sym, size: 13)
+        self.timeLabel = Label(renderer, entry.timestamp, size: 11, role: .muted)
+        self.msgLabel = Label(renderer, entry.message, size: 12, role: .primary)
+        super.init()
+        addChild(icon)
+        addChild(timeLabel)
+        addChild(msgLabel)
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        switch severity {
+        case .error: icon.color = palette.danger
+        case .warning: icon.color = palette.warning
+        case .info: icon.color = palette.info
+        }
+        icon.frame = CGRect(x: 4, y: ((bounds.height - 13) / 2).rounded(), width: 13, height: 13)
+        icon.layout()
+        let timeW = timeLabel.layoutSize(CGSize(width: 80, height: bounds.height)).width
+        timeLabel.frame = CGRect(x: 24, y: 0, width: timeW, height: bounds.height)
+        timeLabel.layout()
+        let msgX = 24 + timeW + 10
+        msgLabel.frame = CGRect(x: msgX, y: 0, width: max(0, bounds.width - msgX - 6), height: bounds.height)
+        msgLabel.layout()
+    }
+}
+
 /// Text colored by role from the current theme.
 final class Label: TextWidget {
     enum Role { case primary, secondary, muted, accent }
