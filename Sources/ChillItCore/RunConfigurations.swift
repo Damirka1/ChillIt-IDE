@@ -3,7 +3,7 @@ import Foundation
 /// Something the Run button can start: a command line in a folder.
 public struct RunConfiguration: Sendable, Equatable, Hashable {
     public enum Kind: String, Sendable {
-        case swiftPackage, dotnet, gradle, cmake, python, swiftScript, xcodeBuild, xcodeRun
+        case swiftPackage, dotnet, gradle, cmake, python, swiftScript, xcodeBuild, xcodeRun, custom
     }
 
     public let name: String
@@ -13,13 +13,20 @@ public struct RunConfiguration: Sendable, Equatable, Hashable {
     public let directory: URL
     /// The script to run, or the active Gradle source used for debugger selection.
     public let file: URL?
+    /// Optional environment variable overrides for this run configuration.
+    public let environment: [String: String]
+    /// Identifier of the backing `CustomRunConfiguration`, when `kind == .custom`.
+    public let customID: UUID?
 
-    public init(name: String, kind: Kind, command: [String], directory: URL, file: URL? = nil) {
+    public init(name: String, kind: Kind, command: [String], directory: URL, file: URL? = nil,
+                environment: [String: String] = [:], customID: UUID? = nil) {
         self.name = name
         self.kind = kind
         self.command = command
         self.directory = directory
         self.file = file
+        self.environment = environment
+        self.customID = customID
     }
 
     /// The command as one Windows command line, quoting arguments with spaces.
@@ -29,10 +36,173 @@ public struct RunConfiguration: Sendable, Equatable, Hashable {
 
     public var terminalCommandLine: String {
         #if os(Windows)
-        commandLine
+        if environment.isEmpty { return commandLine }
+        let sets = environment.keys.sorted().map { key -> String in
+            let val = environment[key] ?? ""
+            return "set \"\(key)=\(val)\""
+        }.joined(separator: " && ")
+        return "cmd.exe /c \"\(sets) && \(commandLine)\""
         #else
-        "exec " + command.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+        let quotedCmd = command.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+        if environment.isEmpty { return "exec " + quotedCmd }
+        let envPairs = environment.keys.sorted().map { key -> String in
+            let val = (environment[key] ?? "").replacingOccurrences(of: "'", with: "'\\''")
+            return "'\(key)=\(val)'"
+        }.joined(separator: " ")
+        return "exec env \(envPairs) \(quotedCmd)"
         #endif
+    }
+}
+
+/// User-defined run configuration stored alongside the project in `.chillit/run-configurations.json`.
+public struct CustomRunConfiguration: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public var id: UUID
+    public var name: String
+    public var command: String
+    public var arguments: [String]
+    /// Relative to the project root (empty means the project root), or an absolute path.
+    public var workingDirectory: String
+    public var environment: [String: String]
+
+    public init(id: UUID = UUID(), name: String, command: String, arguments: [String] = [],
+                workingDirectory: String = "", environment: [String: String] = [:]) {
+        self.id = id
+        self.name = name
+        self.command = command
+        self.arguments = arguments
+        self.workingDirectory = workingDirectory
+        self.environment = environment
+    }
+
+    public func toRunConfiguration(in projectRoot: URL) -> RunConfiguration {
+        let trimmedDir = workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dir: URL
+        if trimmedDir.isEmpty {
+            dir = projectRoot
+        } else if trimmedDir.hasPrefix("/") || trimmedDir.contains(":\\") || trimmedDir.contains(":/") {
+            dir = URL(fileURLWithPath: trimmedDir)
+        } else {
+            dir = projectRoot.appendingPathComponent(trimmedDir)
+        }
+        let fullCommand = [command.trimmingCharacters(in: .whitespacesAndNewlines)] + arguments
+        return RunConfiguration(
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            kind: .custom,
+            command: fullCommand,
+            directory: dir,
+            file: nil,
+            environment: environment,
+            customID: id
+        )
+    }
+
+    /// Splits a shell-like argument string supporting single and double quotes.
+    public static func parseArguments(_ raw: String) -> [String] {
+        var result: [String] = []
+        var current = ""
+        var inSingle = false
+        var inDouble = false
+        var escaped = false
+        var hasToken = false
+
+        for ch in raw {
+            if escaped {
+                current.append(ch)
+                escaped = false
+                hasToken = true
+                continue
+            }
+            if ch == "\\" && !inSingle {
+                escaped = true
+                continue
+            }
+            if ch == "'" && !inDouble {
+                inSingle.toggle()
+                hasToken = true
+                continue
+            }
+            if ch == "\"" && !inSingle {
+                inDouble.toggle()
+                hasToken = true
+                continue
+            }
+            if ch.isWhitespace && !inSingle && !inDouble {
+                if hasToken {
+                    result.append(current)
+                    current = ""
+                    hasToken = false
+                }
+                continue
+            }
+            current.append(ch)
+            hasToken = true
+        }
+        if hasToken { result.append(current) }
+        return result
+    }
+
+    public static func formatArguments(_ arguments: [String]) -> String {
+        arguments.map { arg in
+            if arg.isEmpty || arg.contains(where: { $0.isWhitespace || $0 == "\"" }) {
+                return "\"" + arg.replacingOccurrences(of: "\"", with: "\\\"") + "\""
+            }
+            return arg
+        }.joined(separator: " ")
+    }
+
+    /// Parses `KEY=VALUE` entries separated by newlines or `;`.
+    public static func parseEnvironment(_ raw: String) -> [String: String] {
+        var env: [String: String] = [:]
+        let pieces = raw.components(separatedBy: CharacterSet(charactersIn: "\n;"))
+        for piece in pieces {
+            let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, let eq = trimmed.firstIndex(of: "=") else { continue }
+            let key = String(trimmed[..<eq]).trimmingCharacters(in: .whitespaces)
+            let value = String(trimmed[trimmed.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+            if !key.isEmpty { env[key] = value }
+        }
+        return env
+    }
+
+    public static func formatEnvironment(_ env: [String: String]) -> String {
+        env.keys.sorted().map { "\($0)=\(env[$0] ?? "")" }.joined(separator: "; ")
+    }
+}
+
+public enum CustomRunConfigurations {
+    public static func storeURL(in projectRoot: URL) -> URL {
+        projectRoot.appendingPathComponent(".chillit/run-configurations.json")
+    }
+
+    public static func load(in projectRoot: URL) -> [CustomRunConfiguration] {
+        let url = storeURL(in: projectRoot)
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([CustomRunConfiguration].self, from: data) else {
+            return []
+        }
+        return decoded.filter {
+            !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !$0.command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    public static func save(_ configurations: [CustomRunConfiguration], in projectRoot: URL) throws {
+        let url = storeURL(in: projectRoot)
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(configurations)
+        try FileIOGate.write(data, to: url)
+    }
+
+    /// Merges user configurations with auto-detected ones. Custom configurations appear first
+    /// and override any auto-detected configuration with the same name.
+    public static func merge(custom: [CustomRunConfiguration], detected: [RunConfiguration],
+                             in projectRoot: URL) -> [RunConfiguration] {
+        let converted = custom.map { $0.toRunConfiguration(in: projectRoot) }
+        let customNames = Set(converted.map(\.name))
+        return converted + detected.filter { !customNames.contains($0.name) }
     }
 }
 

@@ -43,6 +43,8 @@ final class WorkspaceWindow {
     private let terminalPane: TerminalPane
     private let runPane: RunPane
     private var runConfigurations: [RunConfiguration] = []
+    private var customRunConfigurations: [CustomRunConfiguration] = []
+    private var runConfigOverlay: RunConfigurationOverlay?
     private var selectedRunName: String?
     private var swiftProducts: [String]?
     private var xcodeConfigurations: [RunConfiguration] = []
@@ -581,6 +583,10 @@ final class WorkspaceWindow {
                     self?.dismissPrompt()
                     return true
                 }
+                if self?.runConfigOverlay != nil {
+                    self?.dismissRunConfigurationEditor()
+                    return true
+                }
                 if self?.newProjectOverlay != nil {
                     self?.dismissNewProject()
                     return true
@@ -705,6 +711,7 @@ final class WorkspaceWindow {
             refocusEditor = false
             if !(input.focusedWidget is TextField), !(input.focusedWidget is CodeEditorWidget), !(input.focusedWidget is TerminalView),
                promptOverlay == nil, searchOverlay == nil, settingsOverlay == nil, newProjectOverlay == nil,
+               runConfigOverlay == nil,
                let id = displayedID, let editor = documents[id]?.editor {
                 input.becomeFirstResponder(editor)
             }
@@ -2405,14 +2412,17 @@ final class WorkspaceWindow {
 
     private func refreshRunConfigurations() {
         guard let folder else {
+            customRunConfigurations = []
             runConfigurations = []
             runToolbarGroup.targetName = "Run"
             return
         }
         let active = displayedID.flatMap { documents[$0]?.saved.url }
         let dotnetProjects = fileIndex?.entries.filter { $0.name.hasSuffix(".csproj") }.map(\.relativePath)
-        runConfigurations = RunConfigurations.detect(in: folder, activeFile: active, swiftExecutables: swiftProducts,
-                                                     dotnetProjects: dotnetProjects) + xcodeConfigurations
+        customRunConfigurations = CustomRunConfigurations.load(in: folder)
+        let detected = RunConfigurations.detect(in: folder, activeFile: active, swiftExecutables: swiftProducts,
+                                                dotnetProjects: dotnetProjects) + xcodeConfigurations
+        runConfigurations = CustomRunConfigurations.merge(custom: customRunConfigurations, detected: detected, in: folder)
         if selectedRunName == nil || !runConfigurations.contains(where: { $0.name == selectedRunName }) {
             selectedRunName = runConfigurations.first?.name
         }
@@ -2438,8 +2448,85 @@ final class WorkspaceWindow {
         if items.isEmpty {
             items.append(.action(icon: .info, title: "No run configurations for this folder", enabled: false) {})
         }
+        if folder != nil {
+            items.append(.separator)
+            items.append(.action(icon: .plus, title: "Add Configuration…") { [weak self] in
+                self?.presentRunConfigurationEditor(editing: nil)
+            })
+            if let selected = selectedRunConfiguration, let customID = selected.customID,
+               let custom = customRunConfigurations.first(where: { $0.id == customID }) {
+                items.append(.action(icon: .pencil, title: "Edit \"\(custom.name)\"…") { [weak self] in
+                    self?.presentRunConfigurationEditor(editing: custom)
+                })
+                items.append(.action(icon: .trash, title: "Delete \"\(custom.name)\"") { [weak self] in
+                    self?.deleteCustomRunConfiguration(id: custom.id)
+                })
+            }
+        }
         let anchor = CGPoint(x: runToolbarGroup.absoluteFrame.minX, y: topBar.absoluteFrame.maxY + 2)
         presentDropdown(anchor: anchor, width: 280, items: items)
+    }
+
+    private func presentRunConfigurationEditor(editing: CustomRunConfiguration?) {
+        dismissDropdown()
+        guard runConfigOverlay == nil, folder != nil else { return }
+        let overlay = RunConfigurationOverlay(renderer: renderer, editing: editing)
+        overlay.onSave = { [weak self] config in
+            self?.dismissRunConfigurationEditor()
+            self?.saveCustomRunConfiguration(config)
+        }
+        overlay.onDelete = { [weak self] id in
+            self?.dismissRunConfigurationEditor()
+            self?.deleteCustomRunConfiguration(id: id)
+        }
+        overlay.onDismiss = { [weak self] in self?.dismissRunConfigurationEditor() }
+        runConfigOverlay = overlay
+        root.addChild(overlay)
+        root.setNeedsLayout()
+        input.becomeFirstResponder(overlay.nameField)
+        overlay.nameField.selectAll()
+    }
+
+    private func dismissRunConfigurationEditor() {
+        runConfigOverlay?.removeFromParent()
+        runConfigOverlay = nil
+        root.setNeedsLayout()
+        if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
+    }
+
+    private func saveCustomRunConfiguration(_ config: CustomRunConfiguration) {
+        guard let folder else { return }
+        var updated = CustomRunConfigurations.load(in: folder)
+        if let index = updated.firstIndex(where: { $0.id == config.id }) {
+            updated[index] = config
+        } else {
+            updated.append(config)
+        }
+        do {
+            try CustomRunConfigurations.save(updated, in: folder)
+            selectedRunName = config.name
+            refreshRunConfigurations()
+            bottomPanel.recordLog("Saved run configuration \(config.name)")
+        } catch {
+            notifications.post(kind: .error, title: "Could not save run configuration",
+                               message: error.localizedDescription, actions: [.init(title: "Dismiss") {}])
+        }
+    }
+
+    private func deleteCustomRunConfiguration(id: UUID) {
+        guard let folder else { return }
+        var updated = CustomRunConfigurations.load(in: folder)
+        let removedName = updated.first { $0.id == id }?.name
+        updated.removeAll { $0.id == id }
+        do {
+            try CustomRunConfigurations.save(updated, in: folder)
+            if selectedRunName == removedName { selectedRunName = nil }
+            refreshRunConfigurations()
+            if let removedName { bottomPanel.recordLog("Deleted run configuration \(removedName)") }
+        } catch {
+            notifications.post(kind: .error, title: "Could not delete run configuration",
+                               message: error.localizedDescription, actions: [.init(title: "Dismiss") {}])
+        }
     }
 
     /// Saves edited files, then runs the selected configuration.

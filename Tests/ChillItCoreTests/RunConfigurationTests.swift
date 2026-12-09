@@ -47,4 +47,44 @@ struct RunConfigurationTests {
         let packageRoot = try ProjectTemplate.swiftPackage.create(name: "SampleApp", in: parent)
         #expect(RunConfigurations.swiftExecutables(in: packageRoot).contains("SampleApp"))
     }
+
+    @Test
+    func savesLoadsAndMergesCustomRunConfigurations() throws {
+        let root = try folder(["Package.swift"])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let args = CustomRunConfiguration.parseArguments(#"--port 8080 --label "hello world" 'a b'"#)
+        #expect(args == ["--port", "8080", "--label", "hello world", "a b"])
+        let env = CustomRunConfiguration.parseEnvironment("API_URL=http://localhost; DEBUG=1")
+        #expect(env == ["API_URL": "http://localhost", "DEBUG": "1"])
+
+        let custom = [
+            CustomRunConfiguration(
+                name: "Dev Server",
+                command: "swift",
+                arguments: ["run", "Server"],
+                workingDirectory: "sub",
+                environment: env
+            ),
+            CustomRunConfiguration(
+                name: "swift build",
+                command: "swift",
+                arguments: ["build", "-c", "release"]
+            )
+        ]
+        try CustomRunConfigurations.save(custom, in: root)
+        let loaded = CustomRunConfigurations.load(in: root)
+        #expect(loaded == custom)
+
+        let detected = RunConfigurations.detect(in: root, swiftExecutables: ["App"])
+        let merged = CustomRunConfigurations.merge(custom: loaded, detected: detected, in: root)
+        #expect(merged.first?.name == "Dev Server")
+        #expect(merged.first?.kind == .custom)
+        #expect(merged.first?.directory.lastPathComponent == "sub")
+        #expect(merged.first?.terminalCommandLine.contains("DEBUG=1") == true)
+        // Custom "swift build" overrides the auto-detected one instead of duplicating it.
+        #expect(merged.filter { $0.name == "swift build" }.count == 1)
+        #expect(merged.first { $0.name == "swift build" }?.kind == .custom)
+        #expect(merged.contains { $0.name == "App" && $0.kind == .swiftPackage })
+    }
 }
