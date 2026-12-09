@@ -215,6 +215,19 @@ final class BranchWidget: Widget {
             label.string = branch
             opacity = branch.isEmpty ? 0 : 1
             setNeedsLayout()
+            parent?.setNeedsLayout()
+        }
+    }
+    var ahead: Int = 0 {
+        didSet {
+            guard ahead != oldValue else { return }
+            updateTrackingText()
+        }
+    }
+    var behind: Int = 0 {
+        didSet {
+            guard behind != oldValue else { return }
+            updateTrackingText()
         }
     }
 
@@ -222,11 +235,13 @@ final class BranchWidget: Widget {
     private let background = RectangleWidget()
     private let icon = AssetIcon(.glyph("branch"), size: 16, fallbackSymbol: .gitBranch)
     private let label: Label
+    private let trackingLabel: Label
     private let chevron = AssetIcon(.glyph("chevron-down"), size: 16, fallbackSymbol: .chevronDown)
     private var hovered = false { didSet { setNeedsLayout() } }
 
     init(_ renderer: TextRenderer) {
         self.label = Label(renderer, "", size: 13, role: .primary)
+        self.trackingLabel = Label(renderer, "", size: 11, role: .secondary)
         super.init()
         opacity = 0
         cursor = .pointingHand
@@ -235,16 +250,28 @@ final class BranchWidget: Widget {
         addChild(background)
         icon.isHitTestVisible = false
         label.isHitTestVisible = false
+        trackingLabel.isHitTestVisible = false
         chevron.isHitTestVisible = false
         addChild(icon)
         addChild(label)
+        addChild(trackingLabel)
         addChild(chevron)
+    }
+
+    private func updateTrackingText() {
+        var parts: [String] = []
+        if ahead > 0 { parts.append("↑\(ahead)") }
+        if behind > 0 { parts.append("↓\(behind)") }
+        trackingLabel.string = parts.joined(separator: " ")
+        setNeedsLayout()
+        parent?.setNeedsLayout()
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
         guard !branch.isEmpty else { return .zero }
-        let labelW = label.layoutSize(CGSize(width: 180, height: 28)).width
-        return CGSize(width: 6 + 16 + 5 + labelW + 2 + 16 + 4, height: 28)
+        let labelW = ceil(label.layoutSize(CGSize(width: 180, height: 28)).width)
+        let trackW: CGFloat = trackingLabel.string.isEmpty ? 0 : (6 + ceil(trackingLabel.layoutSize(CGSize(width: 80, height: 28)).width))
+        return CGSize(width: 6 + 16 + 5 + labelW + trackW + 2 + 16 + 4, height: 28)
     }
 
     override func environmentDidChange() {
@@ -262,12 +289,22 @@ final class BranchWidget: Widget {
         icon.frame = CGRect(x: 6, y: ((bounds.height - 16) / 2).rounded(), width: 16, height: 16)
         icon.layout()
 
-        let labelSize = label.layoutSize(CGSize(width: 180, height: bounds.height))
-        label.frame = CGRect(x: 27, y: 0, width: labelSize.width, height: bounds.height)
+        let labelW = ceil(label.layoutSize(CGSize(width: 180, height: bounds.height)).width) + 2
+        label.frame = CGRect(x: 27, y: 0, width: labelW, height: bounds.height)
         label.layout()
 
+        var nextX = 27 + labelW
+        if !trackingLabel.string.isEmpty {
+            let trackW = ceil(trackingLabel.layoutSize(CGSize(width: 80, height: bounds.height)).width) + 2
+            trackingLabel.frame = CGRect(x: nextX + 4, y: 0, width: trackW, height: bounds.height)
+            trackingLabel.layout()
+            nextX += 4 + trackW
+        } else {
+            trackingLabel.frame = .zero
+        }
+
         chevron.color = iconTint
-        chevron.frame = CGRect(x: 27 + labelSize.width + 2, y: ((bounds.height - 16) / 2).rounded(), width: 16, height: 16)
+        chevron.frame = CGRect(x: nextX + 2, y: ((bounds.height - 16) / 2).rounded(), width: 16, height: 16)
         chevron.layout()
     }
 

@@ -332,7 +332,8 @@ final class WorkspaceWindow {
         branchWidget.onPress = { [weak self] in self?.toggleBranchMenu() }
         commitPane.onRefresh = { [weak self] in self?.refreshGit() }
         commitPane.onOpenDiff = { [weak self] in self?.openDiff($0) }
-        commitPane.onCommit = { [weak self] message, paths in self?.commit(message: message, paths: paths) }
+        commitPane.onCommit = { [weak self] message, paths in self?.commit(message: message, paths: paths, pushAfter: false) }
+        commitPane.onCommitAndPush = { [weak self] message, paths in self?.commit(message: message, paths: paths, pushAfter: true) }
         bottomHost = bottom
         problemsStripeButton.onPress = { [weak self] in self?.showBottomTool(.problems) }
         terminalStripeButton.onPress = { [weak self] in self?.showBottomTool(.terminal) }
@@ -831,6 +832,7 @@ final class WorkspaceWindow {
                 switch result {
                 case .success:
                     bottomPanel.recordLog(action)
+                    status.setMessage(action)
                     if action.hasPrefix("Committed") { commitPane.clearMessage() }
                     if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
                 case .failure(let error):
@@ -840,6 +842,31 @@ final class WorkspaceWindow {
                 }
                 refreshGit()
                 // Checkout and commit can rewrite files that are open in tabs.
+                checkOpenDocuments()
+            case .gitPull(let root, let result):
+                switch result {
+                case .success(.updated):
+                    bottomPanel.recordLog("Pulled latest changes")
+                    status.setMessage("Pulled latest changes")
+                    if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
+                case .success(.diverged(let details)):
+                    bottomPanel.recordProblem("Pull diverged: \(details)")
+                    notifications.post(
+                        kind: .warning,
+                        title: "Branch has diverged",
+                        message: "Fast-forward pull is not possible. Choose Merge or Rebase to reconcile with upstream.",
+                        actions: [
+                            .init(title: "Merge") { [weak self] in self?.gitPull(root: root, strategy: .merge) },
+                            .init(title: "Rebase") { [weak self] in self?.gitPull(root: root, strategy: .rebase) },
+                            .init(title: "Cancel") {}
+                        ]
+                    )
+                case .failure(let error):
+                    bottomPanel.recordProblem("Pull failed: \(error.localizedDescription)")
+                    notifications.post(kind: .error, title: "Pull failed", message: error.localizedDescription,
+                                       actions: [.init(title: "Dismiss") {}])
+                }
+                refreshGit()
                 checkOpenDocuments()
             case .saved(let id, let result):
                 saving.remove(id)
@@ -1789,6 +1816,8 @@ final class WorkspaceWindow {
             var statuses: [String: GitFileStatus.Kind] = [:]
             if let snapshot {
                 branchWidget.branch = snapshot.branch
+                branchWidget.ahead = snapshot.tracking.ahead
+                branchWidget.behind = snapshot.tracking.behind
                 let rootPath = WorkspacePaths.display(snapshot.root).lowercased()
                 for change in snapshot.changes {
                     let full = rootPath + "/" + change.path.lowercased()
@@ -1800,6 +1829,10 @@ final class WorkspaceWindow {
                         parent = (parent as NSString).deletingLastPathComponent
                     }
                 }
+            } else {
+                branchWidget.branch = ""
+                branchWidget.ahead = 0
+                branchWidget.behind = 0
             }
             gitStatusByPath = statuses
             commitPane.update(snapshot?.changes)
@@ -1832,7 +1865,20 @@ final class WorkspaceWindow {
             return
         }
         guard let snapshot = gitSnapshot else { return }
+        let pullTitle = snapshot.tracking.behind > 0 ? "Pull (↓\(snapshot.tracking.behind))" : "Pull"
+        let pushTitle: String
+        if snapshot.tracking.upstream == nil {
+            pushTitle = "Push (set upstream)"
+        } else if snapshot.tracking.ahead > 0 {
+            pushTitle = "Push (↑\(snapshot.tracking.ahead))"
+        } else {
+            pushTitle = "Push"
+        }
         var items: [DropdownMenuOverlay.Item] = [
+            .action(icon: .refresh, title: "Fetch") { [weak self] in self?.gitFetch(root: snapshot.root) },
+            .action(icon: .arrowDown, title: pullTitle) { [weak self] in self?.gitPull(root: snapshot.root, strategy: .fastForwardOnly) },
+            .action(icon: .arrowUp, title: pushTitle) { [weak self] in self?.gitPush(root: snapshot.root) },
+            .separator,
             .action(icon: .plus, title: "New Branch…") { [weak self] in self?.promptNewBranch() },
             .separator
         ]
@@ -1869,7 +1915,31 @@ final class WorkspaceWindow {
         if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
     }
 
-    private func commit(message: String, paths: [String]) {
+    private func gitFetch(root: URL) {
+        status.setMessage("Fetching…")
+        io.gitRemote(root, action: "Fetched from remote", wake: { [weak context] in context?.wakeFromBackground() }) {
+            try $0.fetch()
+        }
+    }
+
+    private func gitPull(root: URL, strategy: GitPullStrategy) {
+        let label = switch strategy {
+        case .fastForwardOnly: "Pulling…"
+        case .merge: "Pulling (merge)…"
+        case .rebase: "Pulling (rebase)…"
+        }
+        status.setMessage(label)
+        io.gitPull(root, strategy: strategy, wake: { [weak context] in context?.wakeFromBackground() })
+    }
+
+    private func gitPush(root: URL) {
+        status.setMessage("Pushing…")
+        io.gitRemote(root, action: "Pushed to remote", wake: { [weak context] in context?.wakeFromBackground() }) {
+            try $0.push()
+        }
+    }
+
+    private func commit(message: String, paths: [String], pushAfter: Bool) {
         guard let snapshot = gitSnapshot else { return }
         // Commit what is on disk: save open edits to the selected files first.
         let unsaved = documents.values.filter { document in
@@ -1882,8 +1952,16 @@ final class WorkspaceWindow {
             return
         }
         let count = paths.count
-        io.git(snapshot.root, action: "Committed \(count) file\(count == 1 ? "" : "s")") {
-            try $0.commit(message: message, paths: paths)
+        if pushAfter {
+            status.setMessage("Committing and pushing…")
+            let action = "Committed & pushed \(count) file\(count == 1 ? "" : "s")"
+            io.gitRemote(snapshot.root, action: action, wake: { [weak context] in context?.wakeFromBackground() }) {
+                try $0.commitAndPush(message: message, paths: paths)
+            }
+        } else {
+            io.git(snapshot.root, action: "Committed \(count) file\(count == 1 ? "" : "s")") {
+                try $0.commit(message: message, paths: paths)
+            }
         }
     }
 

@@ -47,6 +47,29 @@ public struct GitCommitFile: Sendable, Equatable {
     public let oldPath: String?
 }
 
+public struct GitAheadBehind: Sendable, Equatable {
+    public let ahead: Int
+    public let behind: Int
+    public let upstream: String?
+
+    public init(ahead: Int = 0, behind: Int = 0, upstream: String? = nil) {
+        self.ahead = ahead
+        self.behind = behind
+        self.upstream = upstream
+    }
+}
+
+public enum GitPullStrategy: Sendable, Equatable {
+    case fastForwardOnly
+    case merge
+    case rebase
+}
+
+public enum GitPullOutcome: Sendable, Equatable {
+    case updated
+    case diverged(String)
+}
+
 /// Git operations through the `git` command line, rooted at a repository.
 /// All calls block; run them off the main thread.
 public struct GitClient: Sendable {
@@ -224,6 +247,87 @@ public struct GitClient: Sendable {
         try git(["add", "-A", "--"] + paths)
         try git(["commit", "-m", trimmed, "--only", "--"] + paths)
     }
+
+    public func remotes() -> [String] {
+        (try? git(["remote"]))?
+            .split(whereSeparator: \.isNewline)
+            .map(String.init)
+            .filter { !$0.isEmpty } ?? []
+    }
+
+    /// Ahead/behind counts relative to the current branch's upstream, if configured.
+    public func aheadBehind() -> GitAheadBehind {
+        guard let upstream = try? git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+            .trimmingCharacters(in: .whitespacesAndNewlines), !upstream.isEmpty else {
+            return GitAheadBehind()
+        }
+        guard let raw = try? git(["rev-list", "--left-right", "--count", "HEAD...@{u}"])
+            .trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return GitAheadBehind(ahead: 0, behind: 0, upstream: upstream)
+        }
+        let parts = raw.split(whereSeparator: \.isWhitespace)
+        let ahead = parts.first.flatMap { Int($0) } ?? 0
+        let behind = parts.dropFirst().first.flatMap { Int($0) } ?? 0
+        return GitAheadBehind(ahead: ahead, behind: behind, upstream: upstream)
+    }
+
+    public func fetch() throws {
+        guard !remotes().isEmpty else {
+            throw GitError(message: "No Git remote is configured.")
+        }
+        try git(["fetch", "--prune"])
+    }
+
+    @discardableResult
+    public func pull(strategy: GitPullStrategy = .fastForwardOnly) throws -> GitPullOutcome {
+        guard !remotes().isEmpty else {
+            throw GitError(message: "No Git remote is configured.")
+        }
+        switch strategy {
+        case .fastForwardOnly:
+            do {
+                try git(["pull", "--ff-only"])
+                return .updated
+            } catch let error as GitError {
+                let lower = error.message.lowercased()
+                if lower.contains("not possible to fast-forward")
+                    || lower.contains("divergent branches")
+                    || lower.contains("cannot fast-forward") {
+                    return .diverged(error.message)
+                }
+                throw error
+            }
+        case .merge:
+            try git(["pull", "--no-rebase"])
+            return .updated
+        case .rebase:
+            try git(["pull", "--rebase"])
+            return .updated
+        }
+    }
+
+    public func push() throws {
+        let configuredRemotes = remotes()
+        guard !configuredRemotes.isEmpty else {
+            throw GitError(message: "No Git remote is configured.")
+        }
+        if aheadBehind().upstream != nil {
+            try git(["push"])
+            return
+        }
+        let branch = try git(["symbolic-ref", "--short", "HEAD"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !branch.isEmpty else {
+            throw GitError(message: "Cannot push from a detached HEAD.")
+        }
+        let remote = configuredRemotes.contains("origin") ? "origin" : configuredRemotes[0]
+        try git(["push", "-u", remote, branch])
+    }
+
+    public func commitAndPush(message: String, paths: [String]) throws {
+        try commit(message: message, paths: paths)
+        try push()
+    }
 }
 
 /// Everything the UI shows about a repository, read in one background pass.
@@ -232,11 +336,21 @@ public struct GitSnapshot: Sendable {
     public let branch: String
     public let branches: [String]
     public let changes: [GitFileStatus]
+    public let tracking: GitAheadBehind
+
+    public init(root: URL, branch: String, branches: [String],
+                changes: [GitFileStatus], tracking: GitAheadBehind = GitAheadBehind()) {
+        self.root = root
+        self.branch = branch
+        self.branches = branches
+        self.changes = changes
+        self.tracking = tracking
+    }
 }
 
 extension GitClient {
     public func snapshot() throws -> GitSnapshot {
         GitSnapshot(root: root, branch: try currentBranch(), branches: (try? localBranches()) ?? [],
-                    changes: try status())
+                    changes: try status(), tracking: aheadBehind())
     }
 }

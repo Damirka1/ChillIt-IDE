@@ -29,6 +29,8 @@ final class WorkspaceIO: Sendable {
         case gitCommitDiff(UUID, Result<String, any Error>)
         /// A git command finished; `action` names it for messages.
         case gitDone(action: String, Result<Void, any Error>)
+        /// A git pull finished (may report `.diverged` when `--ff-only` cannot fast-forward).
+        case gitPull(root: URL, Result<GitPullOutcome, any Error>)
         /// Find-in-files results for the query of request `generation`.
         case textSearched(generation: Int, query: String, hits: [TextSearchHit], isTruncated: Bool)
     }
@@ -70,6 +72,7 @@ final class WorkspaceIO: Sendable {
     #endif
     private let historyQueue = DispatchQueue(label: "ChillItIDE.gitHistory")
     private let commitQueue = DispatchQueue(label: "ChillItIDE.gitCommit")
+    private let gitRemoteQueue = DispatchQueue(label: "ChillItIDE.gitRemote")
     private let latestHistory = Mutex<UUID?>(nil)
     private let latestCommit = Mutex<UUID?>(nil)
     private let completions = Mutex<[Completion]>([])
@@ -275,6 +278,23 @@ final class WorkspaceIO: Sendable {
         queue.async {
             let result = Result { try body(GitClient(root: root)) }
             self.completions.withLock { $0.append(.gitDone(action: action, result)) }
+        }
+    }
+
+    func gitRemote(_ root: URL, action: String, wake: @escaping @Sendable () -> Void,
+                   _ body: @escaping @Sendable (GitClient) throws -> Void) {
+        gitRemoteQueue.async {
+            let result = Result { try body(GitClient(root: root)) }
+            self.completions.withLock { $0.append(.gitDone(action: action, result)) }
+            wake()
+        }
+    }
+
+    func gitPull(_ root: URL, strategy: GitPullStrategy, wake: @escaping @Sendable () -> Void) {
+        gitRemoteQueue.async {
+            let result = Result { try GitClient(root: root).pull(strategy: strategy) }
+            self.completions.withLock { $0.append(.gitPull(root: root, result)) }
+            wake()
         }
     }
 

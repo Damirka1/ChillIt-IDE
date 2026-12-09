@@ -307,6 +307,7 @@ private final class CommitGroupHeader: Widget {
 final class CommitPane: Widget {
     var onOpenDiff: (String) -> Void = { _ in }
     var onCommit: (String, [String]) -> Void = { _, _ in }
+    var onCommitAndPush: (String, [String]) -> Void = { _, _ in }
     var onRefresh: () -> Void = {}
 
     let messageField: TextField
@@ -321,6 +322,7 @@ final class CommitPane: Widget {
     private let messageBorder = RectangleWidget()
     private let messageBg = RectangleWidget()
     private let commitButton: PrimaryButton
+    private let commitAndPushButton: TextButton
     private let hintLabel: Label
     private var changes: [GitFileStatus] = []
     private var excluded: Set<String> = []
@@ -336,6 +338,7 @@ final class CommitPane: Widget {
         emptyLabel = Label(renderer, "", size: 12, role: .muted)
         messageField = TextField(textRenderer: renderer, placeholder: "Commit message…")
         commitButton = PrimaryButton(renderer, title: "Commit") {}
+        commitAndPushButton = TextButton(renderer, "Commit & Push") {}
         hintLabel = Label(renderer, "Click file for diff", size: 11, role: .muted)
         super.init()
         clipsToBounds = true
@@ -353,7 +356,7 @@ final class CommitPane: Widget {
         messageBg.isHitTestVisible = false
         hintLabel.isHitTestVisible = false
         for w in [title, refresh, groupHeader, list, emptyIcon, emptyLabel, divider,
-                  messageBorder, messageBg, messageField, commitButton, hintLabel] as [Widget] {
+                  messageBorder, messageBg, messageField, commitButton, commitAndPushButton, hintLabel] as [Widget] {
             addChild(w)
         }
         refresh.onPress = { [weak self] in self?.onRefresh() }
@@ -361,6 +364,10 @@ final class CommitPane: Widget {
         commitButton.onPress = { [weak self] in
             guard let self else { return }
             self.onCommit(self.messageField.text, self.selectedPaths)
+        }
+        commitAndPushButton.onPress = { [weak self] in
+            guard let self else { return }
+            self.onCommitAndPush(self.messageField.text, self.selectedPaths)
         }
         update(nil)
     }
@@ -412,6 +419,8 @@ final class CommitPane: Widget {
         let count = selectedPaths.count
         commitButton.title = count == 0 ? "Commit" : "Commit \(count) file\(count == 1 ? "" : "s")"
         commitButton.isEnabled = isRepository && count > 0
+        commitAndPushButton.isEnabled = isRepository && count > 0
+        commitAndPushButton.opacity = commitAndPushButton.isEnabled ? 1.0 : 0.42
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
@@ -476,9 +485,19 @@ final class CommitPane: Widget {
         commitButton.frame = CGRect(x: 10, y: buttonY, width: buttonSize.width, height: 30)
         commitButton.layout()
 
+        let pushSize = commitAndPushButton.sizeThatFits(.zero)
+        let pushX = commitButton.frame.maxX + 8
+        if pushX + pushSize.width <= bounds.width - 10 {
+            commitAndPushButton.frame = CGRect(x: pushX, y: buttonY + 3, width: pushSize.width, height: 24)
+            commitAndPushButton.layout()
+        } else {
+            commitAndPushButton.frame = .zero
+        }
+
+        let afterButtons = commitAndPushButton.frame.isEmpty ? commitButton.frame.maxX : commitAndPushButton.frame.maxX
         let hintW = hintLabel.layoutSize(CGSize(width: 140, height: 20)).width
-        let hintX = max(commitButton.frame.maxX + 10, bounds.width - 12 - hintW)
-        if hintX + hintW <= bounds.width - 8 && bounds.width - commitButton.frame.maxX > hintW + 18 {
+        let hintX = max(afterButtons + 10, bounds.width - 12 - hintW)
+        if hintX + hintW <= bounds.width - 8 && bounds.width - afterButtons > hintW + 18 {
             hintLabel.frame = CGRect(x: hintX, y: buttonY + 5, width: hintW, height: 20)
             hintLabel.layout()
         } else {

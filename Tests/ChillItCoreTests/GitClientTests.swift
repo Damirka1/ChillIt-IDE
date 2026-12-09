@@ -155,4 +155,68 @@ struct GitClientTests {
         #expect(patch.contains("+feature"))
         #expect(!patch.contains("main.txt"))
     }
+
+    @Test(.enabled(if: ProcessRunner.locate("git") != nil))
+    func fetchesPullsPushesAndTracksAheadBehind() throws {
+        let base = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("git-remote-" + UUID().uuidString)
+        let bare = base.appendingPathComponent("origin.git")
+        let localA = base.appendingPathComponent("repoA")
+        let localB = base.appendingPathComponent("repoB")
+        let fm = FileManager.default
+        try fm.createDirectory(at: bare, withIntermediateDirectories: true)
+        try fm.createDirectory(at: localA, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        #expect(try ProcessRunner.run("git", ["init", "--bare", "-b", "main"], in: bare).succeeded)
+        #expect(try ProcessRunner.run("git", ["init", "-b", "main"], in: localA).succeeded)
+        let clientA = GitClient(root: localA)
+        try clientA.git(["config", "user.name", "ChillIt Test"])
+        try clientA.git(["config", "user.email", "test@chillit.dev"])
+        try clientA.git(["remote", "add", "origin", bare.path])
+
+        // Initial commit and first push automatically sets upstream (-u origin main).
+        try FileIOGate.write(Data("v1\n".utf8), to: localA.appendingPathComponent("a.txt"))
+        try clientA.commitAndPush(message: "Initial", paths: ["a.txt"])
+        let trackingAfterFirstPush = clientA.aheadBehind()
+        #expect(trackingAfterFirstPush.upstream == "origin/main")
+        #expect(trackingAfterFirstPush.ahead == 0)
+        #expect(trackingAfterFirstPush.behind == 0)
+
+        // Clone into repoB and push a new commit.
+        #expect(try ProcessRunner.run("git", ["clone", bare.path, localB.path], in: base).succeeded)
+        let clientB = GitClient(root: localB)
+        try clientB.git(["config", "user.name", "ChillIt Test"])
+        try clientB.git(["config", "user.email", "test@chillit.dev"])
+        try FileIOGate.write(Data("from B\n".utf8), to: localB.appendingPathComponent("b.txt"))
+        try clientB.commitAndPush(message: "From B", paths: ["b.txt"])
+
+        // Fetch in repoA shows behind == 1, then ff-only pull updates cleanly.
+        try clientA.fetch()
+        #expect(clientA.aheadBehind().behind == 1)
+        #expect(clientA.aheadBehind().ahead == 0)
+        #expect(try clientA.pull(strategy: .fastForwardOnly) == .updated)
+        #expect(clientA.aheadBehind().behind == 0)
+        #expect(fm.fileExists(atPath: localA.appendingPathComponent("b.txt").path))
+
+        // Diverge repoA and repoB: ff-only reports .diverged, rebase resolves it cleanly.
+        try FileIOGate.write(Data("from A\n".utf8), to: localA.appendingPathComponent("onlyA.txt"))
+        try clientA.commit(message: "Only A", paths: ["onlyA.txt"])
+        #expect(clientA.aheadBehind().ahead == 1)
+
+        try FileIOGate.write(Data("from B2\n".utf8), to: localB.appendingPathComponent("onlyB.txt"))
+        try clientB.commitAndPush(message: "Only B", paths: ["onlyB.txt"])
+
+        let outcome = try clientA.pull(strategy: .fastForwardOnly)
+        if case .diverged = outcome {
+            // Expected when histories diverge.
+        } else {
+            Issue.record("Expected .diverged from ff-only pull, got \(outcome)")
+        }
+
+        #expect(try clientA.pull(strategy: .rebase) == .updated)
+        #expect(clientA.aheadBehind().ahead == 1)
+        #expect(clientA.aheadBehind().behind == 0)
+        try clientA.push()
+        #expect(clientA.aheadBehind().ahead == 0)
+    }
 }
