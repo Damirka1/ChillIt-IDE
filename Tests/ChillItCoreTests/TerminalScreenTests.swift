@@ -1,0 +1,90 @@
+import ChillItCore
+import Foundation
+import Testing
+
+struct TerminalScreenTests {
+    @Test
+    func printsWrapsAndScrollsIntoScrollback() {
+        let screen = TerminalScreen(columns: 5, rows: 2)
+        screen.feed("abcdefg\r\nxy")
+        #expect(screen.scrollback.map(TerminalScreen.text(of:)) == ["abcde"])
+        #expect(screen.text(ofLine: 0) == "fg")
+        #expect(screen.text(ofLine: 1) == "xy")
+        #expect(screen.cursorRow == 1)
+        #expect(screen.cursorColumn == 2)
+    }
+
+    @Test
+    func cursorMovementAndErase() {
+        let screen = TerminalScreen(columns: 10, rows: 3)
+        screen.feed("hello\r\nworld")
+        screen.feed("\u{1B}[1;3H")        // row 1, column 3
+        screen.feed("\u{1B}[K")           // erase to end of line
+        #expect(screen.text(ofLine: 0) == "he")
+        screen.feed("\u{1B}[2J\u{1B}[H")   // clear screen, home
+        #expect((0..<3).allSatisfy { screen.text(ofLine: $0).isEmpty })
+        #expect(screen.cursorRow == 0 && screen.cursorColumn == 0)
+        screen.feed("abc\u{08}\u{08}X")
+        #expect(screen.text(ofLine: 0) == "aXc")
+    }
+
+    @Test
+    func colorsFromSGR() {
+        let screen = TerminalScreen(columns: 20, rows: 1)
+        screen.feed("\u{1B}[1;31mE\u{1B}[0m \u{1B}[38;5;208mO\u{1B}[38;2;1;2;3mR\u{1B}[92mG\u{1B}[39mN")
+        let cells = screen.lines[0]
+        #expect(cells[0].style.foreground == .indexed(1) && cells[0].style.bold)
+        #expect(cells[1].style == TerminalStyle())
+        #expect(cells[2].style.foreground == .indexed(208))
+        #expect(cells[3].style.foreground == .rgb(1, 2, 3))
+        #expect(cells[4].style.foreground == .indexed(10))
+        #expect(cells[5].style.foreground == .default)
+    }
+
+    @Test
+    func insertDeleteCharactersAndLines() {
+        let screen = TerminalScreen(columns: 6, rows: 3)
+        screen.feed("abcdef\r\n123\r\nxyz")
+        screen.feed("\u{1B}[1;2H\u{1B}[2P")          // delete "bc"
+        #expect(screen.text(ofLine: 0) == "adef")
+        screen.feed("\u{1B}[1@")                      // insert one blank at column 2
+        #expect(screen.text(ofLine: 0) == "a def")
+        screen.feed("\u{1B}[2;1H\u{1B}[1M")           // delete line 2
+        #expect(screen.text(ofLine: 1) == "xyz")
+        screen.feed("\u{1B}[1L")                      // insert a line at row 2
+        #expect(screen.text(ofLine: 1).isEmpty && screen.text(ofLine: 2) == "xyz")
+    }
+
+    @Test
+    func alternateScreenRestoresMainScreen() {
+        let screen = TerminalScreen(columns: 8, rows: 2)
+        screen.feed("prompt>")
+        screen.feed("\u{1B}[?1049h\u{1B}[Hvim")
+        #expect(screen.text(ofLine: 0) == "vim")
+        screen.feed("\u{1B}[?1049l")
+        #expect(screen.text(ofLine: 0) == "prompt>")
+        screen.feed("\u{1B}[?25l")
+        #expect(!screen.cursorVisible)
+    }
+
+    @Test
+    func titleAndSplitUTF8() {
+        let screen = TerminalScreen(columns: 10, rows: 1)
+        screen.feed("\u{1B}]0;Windows PowerShell\u{07}")
+        #expect(screen.title == "Windows PowerShell")
+        let bytes = Array("привет".utf8)
+        screen.feed(Data(bytes[0..<3]))
+        screen.feed(Data(bytes[3...]))
+        #expect(screen.text(ofLine: 0) == "привет")
+    }
+
+    @Test
+    func resizeKeepsCursorLineVisible() {
+        let screen = TerminalScreen(columns: 4, rows: 4)
+        screen.feed("1\r\n2\r\n3\r\n4")
+        screen.resize(columns: 6, rows: 2)
+        #expect(screen.text(ofLine: 0) == "3" && screen.text(ofLine: 1) == "4")
+        #expect(screen.scrollback.map(TerminalScreen.text(of:)) == ["1", "2"])
+        #expect(screen.lines[0].count == 6)
+    }
+}
