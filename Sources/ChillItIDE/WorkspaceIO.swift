@@ -14,6 +14,11 @@ final class WorkspaceIO: Sendable {
         case restored(URL, Result<WorkspaceItem, any Error>)
         /// Open documents compared with their files on disk.
         case diskChecked([(id: String, change: WorkspaceDocument.DiskChange)])
+        /// Repository state for `folder`; nil when the folder is not in a repository.
+        case gitState(folder: URL, Result<GitSnapshot?, any Error>)
+        case gitDiff(path: String, Result<String, any Error>)
+        /// A git command finished; `action` names it for messages.
+        case gitDone(action: String, Result<Void, any Error>)
         /// Find-in-files results for the query of request `generation`.
         case textSearched(generation: Int, query: String, hits: [TextSearchHit], isTruncated: Bool)
     }
@@ -72,6 +77,32 @@ final class WorkspaceIO: Sendable {
         queue.async {
             let changes = documents.map { (id: $0.id, change: $0.document.diskChange()) }
             self.completions.withLock { $0.append(.diskChecked(changes)) }
+        }
+    }
+
+    // Git runs on the file queue so its processes never start while a file is open.
+
+    func gitRefresh(_ folder: URL) {
+        queue.async {
+            let result = Result { () throws -> GitSnapshot? in
+                guard let client = GitClient.repository(containing: folder) else { return nil }
+                return try client.snapshot()
+            }
+            self.completions.withLock { $0.append(.gitState(folder: folder, result)) }
+        }
+    }
+
+    func gitDiff(_ root: URL, path: String) {
+        queue.async {
+            let result = Result { try GitClient(root: root).diff(path) }
+            self.completions.withLock { $0.append(.gitDiff(path: path, result)) }
+        }
+    }
+
+    func git(_ root: URL, action: String, _ body: @escaping @Sendable (GitClient) throws -> Void) {
+        queue.async {
+            let result = Result { try body(GitClient(root: root)) }
+            self.completions.withLock { $0.append(.gitDone(action: action, result)) }
         }
     }
 

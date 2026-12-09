@@ -218,14 +218,21 @@ final class BranchWidget: Widget {
         }
     }
 
+    var onPress: () -> Void = {}
+    private let background = RectangleWidget()
     private let icon = IconWidget(.gitBranch, size: 14)
     private let label: Label
     private let chevron = IconWidget(.chevronDown, size: 12)
+    private var hovered = false { didSet { setNeedsLayout() } }
 
     init(_ renderer: TextRenderer) {
         self.label = Label(renderer, "", size: 13, role: .primary)
         super.init()
         opacity = 0
+        cursor = .pointingHand
+        accessibilityLabel = "Git branch"
+        background.isHitTestVisible = false
+        addChild(background)
         icon.isHitTestVisible = false
         label.isHitTestVisible = false
         chevron.isHitTestVisible = false
@@ -247,6 +254,9 @@ final class BranchWidget: Widget {
 
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
+        background.frame = bounds
+        background.cornerRadius = 6
+        background.color = hovered ? palette.hover : .zero
         icon.color = palette.textSecondary
         icon.frame = CGRect(x: 6, y: ((bounds.height - 14) / 2).rounded(), width: 14, height: 14)
         icon.layout()
@@ -258,6 +268,15 @@ final class BranchWidget: Widget {
         chevron.color = palette.textSecondary
         chevron.frame = CGRect(x: 26 + labelSize.width + 4, y: ((bounds.height - 12) / 2).rounded(), width: 12, height: 12)
         chevron.layout()
+    }
+
+    override var wantsHover: Bool { !branch.isEmpty }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { true }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if bounds.contains(localPoint) { onPress() }
+        return true
     }
 }
 

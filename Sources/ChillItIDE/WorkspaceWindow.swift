@@ -74,6 +74,15 @@ final class WorkspaceWindow {
     private var sidebarVisible = true
     private var bottomFraction: CGFloat = 0.72
     private var bottomVisible = false
+    private let commitStripeButton: ToolStripeButton
+    private let commitPane: CommitPane
+    private var sidebarHost: SidebarHost!
+    private var gitSnapshot: GitSnapshot?
+    /// Status per lowercased display path, for files and the folders that contain them.
+    private var gitStatusByPath: [String: GitFileStatus.Kind] = [:]
+    /// Read-only diff editors shown as tabs, keyed by tab id ("diff:<path>").
+    private var diffViews: [String: (editor: CodeEditorWidget, path: String)] = [:]
+    private var promptOverlay: TextPromptOverlay?
 
     init(context: AlloyAppContext, renderer: TextRenderer, appearance: Appearance) {
         self.context = context
@@ -85,6 +94,8 @@ final class WorkspaceWindow {
         branchWidget = BranchWidget(renderer)
         projectStripeButton = ToolStripeButton(.folder, accessibility: "Toggle Project Panel", isActive: true) {}
         problemsStripeButton = ToolStripeButton(.warning, accessibility: "Toggle Problems Panel", isActive: false) {}
+        commitStripeButton = ToolStripeButton(.gitBranch, accessibility: "Commit", isActive: false) {}
+        commitPane = CommitPane(renderer: renderer)
         sidebarTitle = Label(renderer, "Project", size: 13, role: .primary)
         browser = TreeViewWidget(textRenderer: renderer, rowHeight: 24)
         tabs = EditorTabBar(textRenderer: renderer)
@@ -130,7 +141,8 @@ final class WorkspaceWindow {
         }
         let sidebarContent = Pane(header: sidebarHeader.padding(horizontal: 12, vertical: 0),
                                   headerHeight: 38, content: browser)
-        let sidebarIsland = Island(sidebarContent, cornerRadius: 10)
+        let host = SidebarHost(project: sidebarContent, commit: commitPane)
+        let sidebarIsland = Island(host, cornerRadius: 10)
         findBar = FindReplaceBar(renderer: renderer)
         editorPane = EditorPane(tabs: tabs, findBar: findBar, content: editorArea)
         let editorIsland = Island(editorPane, cornerRadius: 10)
@@ -153,7 +165,7 @@ final class WorkspaceWindow {
         verticalSplit.dividerLineThickness = 0
         verticalSplit.dividerColor = .zero
 
-        let stripe = ToolStripe(top: [projectStripeButton], bottom: [problemsStripeButton])
+        let stripe = ToolStripe(top: [projectStripeButton, commitStripeButton], bottom: [problemsStripeButton])
         let body = WorkspaceBody(stripe: stripe, content: verticalSplit)
 
         root.addChild(Surface(.panel))
@@ -171,7 +183,13 @@ final class WorkspaceWindow {
         )
         menuButton.onPress = { [weak self] in self?.toggleMainMenu() }
         projectWidget.onPress = { [weak self] in self?.toggleProjectMenu() }
-        projectStripeButton.onPress = { [weak self] in self?.toggleSidebar() }
+        sidebarHost = host
+        projectStripeButton.onPress = { [weak self] in self?.showSidebarTool(.project) }
+        commitStripeButton.onPress = { [weak self] in self?.showSidebarTool(.commit) }
+        branchWidget.onPress = { [weak self] in self?.toggleBranchMenu() }
+        commitPane.onRefresh = { [weak self] in self?.refreshGit() }
+        commitPane.onOpenDiff = { [weak self] in self?.openDiff($0) }
+        commitPane.onCommit = { [weak self] message, paths in self?.commit(message: message, paths: paths) }
         problemsStripeButton.onPress = { [weak self] in self?.toggleBottomPanel() }
         bottomPanel.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         searchButton.onPress = { [weak self] in self?.presentSearchEverywhere() }
@@ -195,6 +213,7 @@ final class WorkspaceWindow {
             guard let self else { return }
             self.documents.removeValue(forKey: id)
             self.announcedDiskChange[id] = nil
+            self.diffViews[id] = nil
             self.markSessionDirty()
             if self.displayedID == id || self.tabs.tabs.isEmpty { self.display(self.tabs.selectedID) }
         }
@@ -231,6 +250,10 @@ final class WorkspaceWindow {
         }
         input.globalKeyInterceptor = { [weak self] event in
             if event.phase == .down, event.key == .escape {
+                if self?.promptOverlay != nil {
+                    self?.dismissPrompt()
+                    return true
+                }
                 if self?.settingsOverlay != nil {
                     self?.dismissSettings()
                     return true
@@ -256,7 +279,10 @@ final class WorkspaceWindow {
         }
 
         applyTheme()
-        context.onWindowActivated = { [weak self] in self?.checkOpenDocuments() }
+        context.onWindowActivated = { [weak self] in
+            self?.checkOpenDocuments()
+            self?.refreshGit()
+        }
         split.onDragEnded = { [weak self] _ in self?.markSessionDirty() }
         verticalSplit.onDragEnded = { [weak self] _ in self?.markSessionDirty() }
         context.onWindowMaximizedChange = { [weak self] maximized in
@@ -361,10 +387,34 @@ final class WorkspaceWindow {
             case .textSearched(let generation, let query, let hits, let isTruncated):
                 guard generation == textSearchGeneration else { continue }
                 showTextResults(hits, query: query, isTruncated: isTruncated)
+            case .gitState(let gitFolder, let result):
+                guard gitFolder == folder else { continue }
+                applyGit(result)
+            case .gitDiff(let path, let result):
+                switch result {
+                case .success(let diff): showDiff(diff, for: path)
+                case .failure(let error):
+                    notifications.post(kind: .error, title: "Unable to show diff", message: error.localizedDescription,
+                                       actions: [.init(title: "Dismiss") {}])
+                }
+            case .gitDone(let action, let result):
+                switch result {
+                case .success:
+                    bottomPanel.recordLog(action)
+                    if action.hasPrefix("Committed") { commitPane.clearMessage() }
+                case .failure(let error):
+                    bottomPanel.recordProblem("\(action) failed: \(error.localizedDescription)")
+                    notifications.post(kind: .error, title: "\(action) failed", message: error.localizedDescription,
+                                       actions: [.init(title: "Dismiss") {}])
+                }
+                refreshGit()
+                // Checkout and commit can rewrite files that are open in tabs.
+                checkOpenDocuments()
             case .saved(let id, let result):
                 saving.remove(id)
                 switch result {
                 case .success(let document):
+                    refreshGit()
                     documents[id]?.saved = document
                     updateTab(id)
                     bottomPanel.recordLog("Saved \(document.url.lastPathComponent)")
@@ -644,6 +694,9 @@ final class WorkspaceWindow {
         sidebarTitle.string = name
         let branch = WorkspaceGit.branch(containing: url) ?? ""
         branchWidget.branch = branch
+        gitSnapshot = nil
+        gitStatusByPath = [:]
+        io.gitRefresh(url)
         if let id = displayedID, let document = documents[id] {
             showStatus(for: document.saved)
         } else {
@@ -674,10 +727,12 @@ final class WorkspaceWindow {
             guard entry.isDirectory else {
                 let badge = ChillPalette.fileBadge(for: name)
                 return .init(id: entry.url, title: name, icon: badge.icon,
-                             iconColor: badge.color, badgeText: badge.badge)
+                             iconColor: badge.color, badgeText: badge.badge,
+                             titleColor: gitTitleColor(entry.url))
             }
             return .init(
                 id: entry.url, title: name, icon: .folder, expandedIcon: .folderOpen,
+                titleColor: gitTitleColor(entry.url),
                 isExpandable: true, isExpandedByDefault: false,
                 children: folderEntries[entry.url].map(nodes(for:)) ?? []
             )
@@ -757,7 +812,14 @@ final class WorkspaceWindow {
         }
         editorPane.setNeedsLayout()
         editorArea.removeAllChildren()
-        if let id, let document = documents[id] {
+        if let id, let diff = diffViews[id] {
+            editorArea.addChild(diff.editor.frame(maxWidth: .infinity, maxHeight: .infinity))
+            findBar.attach(diff.editor)
+            editorPane.showInspectionCheck = false
+            input.becomeFirstResponder(diff.editor)
+            status.setBreadcrumbs(["Diff", diff.path])
+            status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "Diff")
+        } else if let id, let document = documents[id] {
             editorArea.addChild(document.editor.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(document.editor)
             editorPane.showInspectionCheck = true
@@ -944,8 +1006,156 @@ final class WorkspaceWindow {
             split.dividerThickness = 6
             split.fraction = sidebarFraction
         }
-        projectStripeButton.isActive = sidebarVisible
+        projectStripeButton.isActive = sidebarVisible && sidebarHost.tool == .project
+        commitStripeButton.isActive = sidebarVisible && sidebarHost.tool == .commit
         markSessionDirty()
+    }
+
+    // MARK: - Git
+
+    private func refreshGit() {
+        guard let folder else { return }
+        io.gitRefresh(folder)
+        root.requestAnimationTick()
+    }
+
+    private func applyGit(_ result: Result<GitSnapshot?, any Error>) {
+        switch result {
+        case .success(let snapshot):
+            gitSnapshot = snapshot
+            var statuses: [String: GitFileStatus.Kind] = [:]
+            if let snapshot {
+                branchWidget.branch = snapshot.branch
+                let rootPath = WorkspacePaths.display(snapshot.root).lowercased()
+                for change in snapshot.changes {
+                    let full = rootPath + "/" + change.path.lowercased()
+                    statuses[full] = change.kind
+                    // Folders holding changes take the modified color, like JetBrains.
+                    var parent = (full as NSString).deletingLastPathComponent
+                    while parent.count > rootPath.count, statuses[parent] == nil {
+                        statuses[parent] = .modified
+                        parent = (parent as NSString).deletingLastPathComponent
+                    }
+                }
+            }
+            gitStatusByPath = statuses
+            commitPane.update(snapshot?.changes)
+            rebuildTree()
+        case .failure(let error):
+            bottomPanel.recordProblem("Git: \(error.localizedDescription)")
+        }
+    }
+
+    private func gitTitleColor(_ url: URL) -> SIMD4<Float>? {
+        guard let kind = gitStatusByPath[WorkspacePaths.display(url).lowercased()] else { return nil }
+        return ChillPalette.of(appearance).gitColor(kind)
+    }
+
+    private func showSidebarTool(_ tool: SidebarHost.Tool) {
+        if sidebarVisible && sidebarHost.tool == tool {
+            toggleSidebar()
+        } else {
+            sidebarHost.tool = tool
+            if !sidebarVisible { toggleSidebar() }
+            if tool == .commit { refreshGit() }
+        }
+        projectStripeButton.isActive = sidebarVisible && sidebarHost.tool == .project
+        commitStripeButton.isActive = sidebarVisible && sidebarHost.tool == .commit
+    }
+
+    private func toggleBranchMenu() {
+        if dropdownOverlay != nil {
+            dismissDropdown()
+            return
+        }
+        guard let snapshot = gitSnapshot else { return }
+        var items: [DropdownMenuOverlay.Item] = [
+            .action(icon: .plus, title: "New Branch…") { [weak self] in self?.promptNewBranch() },
+            .separator
+        ]
+        for branch in snapshot.branches {
+            let isCurrent = branch == snapshot.branch
+            items.append(.action(icon: isCurrent ? .check : .gitBranch, title: branch, enabled: !isCurrent) { [weak self] in
+                self?.io.git(snapshot.root, action: "Checked out \(branch)") { try $0.checkout(branch) }
+            })
+        }
+        let anchor = CGPoint(x: branchWidget.absoluteFrame.minX, y: topBar.absoluteFrame.maxY + 2)
+        presentDropdown(anchor: anchor, width: 260, items: items)
+    }
+
+    private func promptNewBranch() {
+        guard let snapshot = gitSnapshot else { return }
+        let overlay = TextPromptOverlay(
+            renderer: renderer, title: "New Branch", placeholder: "feature/name",
+            hint: "Created from \(snapshot.branch) and checked out · Enter to create",
+            onSubmit: { [weak self] name in
+                self?.dismissPrompt()
+                self?.io.git(snapshot.root, action: "Created branch \(name)") { try $0.createBranch(name) }
+            },
+            onDismiss: { [weak self] in self?.dismissPrompt() })
+        promptOverlay = overlay
+        root.addChild(overlay)
+        root.setNeedsLayout()
+        input.becomeFirstResponder(overlay.field)
+    }
+
+    private func dismissPrompt() {
+        promptOverlay?.removeFromParent()
+        promptOverlay = nil
+        root.setNeedsLayout()
+        if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
+    }
+
+    private func commit(message: String, paths: [String]) {
+        guard let snapshot = gitSnapshot else { return }
+        // Commit what is on disk: save open edits to the selected files first.
+        let unsaved = documents.values.filter { document in
+            document.isDirty && paths.contains { WorkspacePaths.relative(document.saved.url, to: snapshot.root) == $0 }
+        }
+        if !unsaved.isEmpty {
+            notifications.post(kind: .warning, title: "Save files before committing",
+                               message: "\(unsaved.count) selected file\(unsaved.count == 1 ? " has" : "s have") unsaved changes.",
+                               actions: [.init(title: "Dismiss") {}])
+            return
+        }
+        let count = paths.count
+        io.git(snapshot.root, action: "Committed \(count) file\(count == 1 ? "" : "s")") {
+            try $0.commit(message: message, paths: paths)
+        }
+    }
+
+    private func openDiff(_ path: String) {
+        guard let snapshot = gitSnapshot else { return }
+        let id = "diff:" + path
+        if diffViews[id] != nil {
+            tabs.selectTab(id: id)
+        }
+        io.gitDiff(snapshot.root, path: path)
+    }
+
+    private func showDiff(_ diff: String, for path: String) {
+        let id = "diff:" + path
+        let text = diff.isEmpty ? "No differences." : diff.replacingOccurrences(of: "\r\n", with: "\n")
+        if let existing = diffViews[id] {
+            existing.editor.text = text
+            tabs.selectTab(id: id)
+            return
+        }
+        let editor = CodeEditorWidget(textRenderer: renderer, text: text)
+        editor.isEditable = false
+        editor.separatesGutter = false
+        editor.showGutterDivider = true
+        editor.backgroundCornerRadius = 0
+        editor.gutterWidth = 64
+        editor.lineNumberRightPadding = 20
+        apply(settings, to: editor)
+        editor.showIndentGuides = false
+        editor.rightMarginColumn = nil
+        editor.lineNumberColor = ChillPalette.of(appearance).lineNumber
+        editor.highlighter = DiffHighlighter.make()
+        diffViews[id] = (editor, path)
+        let name = path.split(separator: "/").last.map(String.init) ?? path
+        tabs.openTab(EditorTabItem(id: id, title: "Diff: " + name, icon: .gitBranch))
     }
 
     // MARK: - Session
@@ -1098,6 +1308,36 @@ final class WorkspaceWindow {
         var recent = recentWorkspaces.filter { $0.caseInsensitiveCompare(path) != .orderedSame }
         recent.insert(path, at: 0)
         Preferences.set(Array(recent.prefix(6)), forKey: Self.recentKey)
+    }
+}
+
+/// The left island: the Project tree or the Commit tool, one at a time.
+private final class SidebarHost: Widget {
+    enum Tool { case project, commit }
+
+    var tool: Tool = .project { didSet { if tool != oldValue { setNeedsLayout() } } }
+    private let project: Widget
+    private let commit: Widget
+
+    init(project: Widget, commit: Widget) {
+        self.project = project
+        self.commit = commit
+        super.init()
+        clipsToBounds = true
+        addChild(project)
+        addChild(commit)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func layoutSubviews() {
+        let shown = tool == .project ? project : commit
+        let hidden = tool == .project ? commit : project
+        hidden.frame = .zero
+        hidden.isHitTestVisible = false
+        shown.isHitTestVisible = true
+        shown.frame = bounds
+        shown.layout()
     }
 }
 

@@ -124,3 +124,18 @@ public struct GitClient: Sendable {
         try git(["commit", "-m", trimmed, "--only", "--"] + paths)
     }
 }
+
+/// Everything the UI shows about a repository, read in one background pass.
+public struct GitSnapshot: Sendable {
+    public let root: URL
+    public let branch: String
+    public let branches: [String]
+    public let changes: [GitFileStatus]
+}
+
+extension GitClient {
+    public func snapshot() throws -> GitSnapshot {
+        GitSnapshot(root: root, branch: try currentBranch(), branches: (try? localBranches()) ?? [],
+                    changes: try status())
+    }
+}
