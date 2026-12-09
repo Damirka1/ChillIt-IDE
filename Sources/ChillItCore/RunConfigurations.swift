@@ -31,7 +31,7 @@ public struct RunConfiguration: Sendable, Equatable, Hashable {
         #if os(Windows)
         commandLine
         #else
-        command.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+        "exec " + command.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
         #endif
     }
 }

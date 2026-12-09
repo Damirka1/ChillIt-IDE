@@ -23,6 +23,22 @@ public final class PseudoTerminal: @unchecked Sendable {
     public var onOutput: (@Sendable (Data) -> Void)?
     public var onExit: (@Sendable (UInt32) -> Void)?
 
+    public var processID: UInt32? {
+        #if os(Windows)
+        lock.lock()
+        defer { lock.unlock() }
+        guard !closed, let processHandle else { return nil }
+        let pid = GetProcessId(processHandle)
+        return pid == 0 ? nil : pid
+        #elseif canImport(Darwin)
+        lock.lock()
+        defer { lock.unlock() }
+        return !closed && !exitedReported && childPID > 0 ? UInt32(childPID) : nil
+        #else
+        return nil
+        #endif
+    }
+
     /// The default shell: PowerShell 7, Windows PowerShell, then cmd.
     public static func defaultShell() -> String {
         #if os(Windows)

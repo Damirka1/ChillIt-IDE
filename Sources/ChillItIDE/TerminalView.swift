@@ -30,6 +30,7 @@ final class TerminalView: Widget, KeyInputReceiver {
     private var generation = 0
 
     var isRunning: Bool { terminal != nil && !hasExited }
+    var processID: UInt32? { isRunning ? terminal?.processID : nil }
     var screenForOutput: TerminalScreen { screen }
 
     func refreshAfterOutput() {

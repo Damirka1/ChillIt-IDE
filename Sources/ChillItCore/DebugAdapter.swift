@@ -32,6 +32,7 @@ public struct DebugVariable: Sendable, Equatable {
 /// What a debug adapter reports while a session runs.
 public enum DebugEvent: Sendable {
     case initialized
+    case process(id: UInt32)
     case stopped(threadID: Int, reason: String, description: String?)
     case continued
     case output(category: String, text: String)
@@ -342,6 +343,10 @@ public final class DebugSession: @unchecked Sendable {
         case "event":
             let body = message["body"]
             switch message["event"]?.stringValue {
+            case "process":
+                if let id = body?["systemProcessId"]?.intValue.flatMap(UInt32.init(exactly:)), id > 0 {
+                    onEvent?(.process(id: id))
+                }
             case "initialized":
                 // Send every known breakpoint, then let the program run.
                 let all = state.withLock { Array($0.breakpoints.values) }

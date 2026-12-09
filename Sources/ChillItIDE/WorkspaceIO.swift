@@ -12,6 +12,7 @@ final class WorkspaceIO: Sendable {
         case indexed(WorkspaceFileIndex, testTargets: [TestTarget])
         case tests(UUID, Result<TestRunReport, any Error>)
         case runExecutable(UUID, Result<URL, any Error>)
+        case metrics(UUID, ProcessMetrics?)
         /// Executable products of the Swift package in `folder` (empty when none).
         case swiftProducts(folder: URL, [String])
         /// A file reopened from the saved session.
@@ -43,6 +44,8 @@ final class WorkspaceIO: Sendable {
     private let searchQueue = DispatchQueue(label: "ChillItIDE.search")
     private let testQueue = DispatchQueue(label: "ChillItIDE.tests")
     private let runPreparation = DispatchQueue(label: "ChillItIDE.runPreparation")
+    private let metricsQueue = DispatchQueue(label: "ChillItIDE.metrics")
+    private let metricsTimer = Mutex<DispatchSourceTimer?>(nil)
     private let historyQueue = DispatchQueue(label: "ChillItIDE.gitHistory")
     private let commitQueue = DispatchQueue(label: "ChillItIDE.gitCommit")
     private let latestHistory = Mutex<UUID?>(nil)
@@ -86,6 +89,25 @@ final class WorkspaceIO: Sendable {
             let result = Result { try DebugPreparation.prepare(config).program }
             self.completions.withLock { $0.append(.runExecutable(id, result)) }
             wake()
+        }
+    }
+
+    func monitor(_ pid: UInt32?, id: UUID, wake: @escaping @Sendable () -> Void) {
+        metricsTimer.withLock { timer in
+            timer?.cancel()
+            timer = nil
+            guard let pid else { return }
+            let sampler = Mutex(ProcessSampler(pid: pid))
+            let source = DispatchSource.makeTimerSource(queue: metricsQueue)
+            source.schedule(deadline: .now(), repeating: .seconds(1), leeway: .milliseconds(160))
+            source.setEventHandler { [weak self] in
+                guard let self else { return }
+                let sample = sampler.withLock { $0.sample() }
+                self.completions.withLock { $0.append(.metrics(id, sample)) }
+                wake()
+            }
+            timer = source
+            source.resume()
         }
     }
 

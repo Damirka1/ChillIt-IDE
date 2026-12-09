@@ -22,6 +22,7 @@ final class DebugController {
 
     private enum SendableEvent: Sendable {
         case started, continued
+        case process(UInt32)
         case stopped(Int, String)
         case output(String)
         case ended(String)
@@ -37,6 +38,7 @@ final class DebugController {
     private var session: DebugSession? { sessionBox.state.withLock { $0.session } }
     private(set) var stoppedThread: Int?
     private(set) var isActive = false
+    private(set) var processID: UInt32?
 
     private final class SessionBox: Sendable {
         let state = Mutex((id: UUID(), session: Optional<DebugSession>.none))
@@ -62,6 +64,7 @@ final class DebugController {
                 session.onEvent = { event in
                     let mapped: SendableEvent? = switch event {
                     case .initialized: .started
+                    case .process(let id): .process(id)
                     case .stopped(let thread, let reason, let description): .stopped(thread, description ?? reason)
                     case .continued: .continued
                     case .output(_, let text): .output(text)
@@ -97,6 +100,7 @@ final class DebugController {
         }
         session?.stop()
         stoppedThread = nil
+        processID = nil
         isActive = false
     }
 
@@ -143,6 +147,9 @@ final class DebugController {
             guard sessionBox.state.withLock({ $0.id == id }) else { return nil }
             switch event {
             case .started: return .started
+            case .process(let pid):
+                processID = pid
+                return nil
             case .continued:
                 stoppedThread = nil
                 return .continued

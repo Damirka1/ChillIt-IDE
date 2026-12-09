@@ -54,6 +54,12 @@ final class WorkspaceWindow {
     private let gitLogPane: GitLogPane
     private let testsPane: TestRunnerPane
     private let rightPanel: RightToolPanel
+    private struct MonitorTarget: Equatable {
+        let pid: UInt32
+        let label: String
+    }
+    private var monitorTarget: MonitorTarget?
+    private var monitorRequest = UUID()
     private var bottomHost: BottomHost!
     private let sidebarTitle: Label
     private let browser: TreeViewWidget
@@ -608,6 +614,9 @@ final class WorkspaceWindow {
                 if let overlay = searchOverlay { runQuickSearch(overlay.mode, overlay.field.text) }
             case .tests(let id, let result):
                 testsPane.finish(id, result)
+            case .metrics(let id, let metrics):
+                guard id == monitorRequest else { continue }
+                rightPanel.updateMetrics(metrics)
             case .runExecutable(let id, let result):
                 guard let pending = preparingRun, pending.id == id else { continue }
                 preparingRun = nil
@@ -678,6 +687,7 @@ final class WorkspaceWindow {
                 }
             }
         }
+        updateMonitoring()
         flushDelayedAutoSaves()
         if let since = sessionDirtySince, Date().timeIntervalSince(since) >= 1 {
             saveSession()
@@ -1303,6 +1313,7 @@ final class WorkspaceWindow {
             rightSplit.fraction = 1.0
         }
         updateRightStripe()
+        updateMonitoring()
     }
 
     private func updateRightStripe() {
@@ -1320,6 +1331,25 @@ final class WorkspaceWindow {
         rightPanel.tool = tool
         setRightPanel(visible: true)
         updateRightStripe()
+        updateMonitoring()
+    }
+
+    private func updateMonitoring() {
+        let target: MonitorTarget?
+        if !rightVisible || rightPanel.tool != .monitoring {
+            target = nil
+        } else if let pid = debugController.processID {
+            target = MonitorTarget(pid: pid, label: debugPane.title)
+        } else if let pid = runPane.terminal.processID {
+            target = MonitorTarget(pid: pid, label: runPane.title)
+        } else {
+            target = MonitorTarget(pid: UInt32(bitPattern: ProcessInfo.processInfo.processIdentifier), label: "ChillIt IDE")
+        }
+        guard target != monitorTarget else { return }
+        monitorTarget = target
+        monitorRequest = UUID()
+        if let target { rightPanel.monitorProcess(target.label, pid: target.pid) }
+        io.monitor(target?.pid, id: monitorRequest, wake: { [weak context] in context?.wakeFromBackground() })
     }
 
     /// Shows a bottom tool; clicking the active one hides the panel.
@@ -1785,6 +1815,7 @@ final class WorkspaceWindow {
 
     /// Ends every child process the IDE started.
     func shutdown() {
+        io.monitor(nil, id: UUID(), wake: {})
         if sessionDirtySince != nil { saveSession() }
         debugController.stop()
         runPane.terminal.stop()
