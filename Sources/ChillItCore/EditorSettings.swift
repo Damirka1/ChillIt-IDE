@@ -258,12 +258,13 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         var result = text
         if trimTrailingWhitespace {
             // Work on scalars: "\r\n" is a single Character, so Character-based splitting misses it.
-            result = result.components(separatedBy: "\n").map { line -> String in
-                var scalars = Substring(line).unicodeScalars
+            // `components(separatedBy: "\n")` does not split "\r\n" with Foundation on Windows.
+            result = result.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+                var scalars = line
                 let carriageReturn = scalars.last == "\r"
                 if carriageReturn { scalars = scalars.dropLast() }
                 while let last = scalars.last, last == " " || last == "\t" { scalars = scalars.dropLast() }
-                return String(scalars) + (carriageReturn ? "\r" : "")
+                return String(String.UnicodeScalarView(scalars)) + (carriageReturn ? "\r" : "")
             }.joined(separator: "\n")
         }
         if ensureFinalNewline && !result.isEmpty && result.unicodeScalars.last != "\n" {
