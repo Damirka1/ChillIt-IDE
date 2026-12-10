@@ -92,6 +92,37 @@ Get-ChildItem -Path $BinPath -Filter "*.dll" -ErrorAction SilentlyContinue | For
 Get-ChildItem -Path $BinPath -Directory -Filter "*.resources" -ErrorAction SilentlyContinue | ForEach-Object {
     Copy-Item $_.FullName -Destination (Join-Path $Stage $_.Name) -Recurse
 }
+
+# Bundle the Swift runtime (swiftCore, swift_Concurrency, Foundation, ICU, MSVC CRT) next to the exe.
+# Without it ChillItIDE.exe binds to whatever Swift runtime is on the user's PATH; a different
+# Swift version there fails at startup with "entry point $sScM6sharedScMvau not found".
+Step "Bundling Swift runtime"
+$RuntimeBin = $null
+foreach ($Dir in ($env:PATH -split ';' | Where-Object { $_ })) {
+    if (Test-Path (Join-Path $Dir "swiftCore.dll")) { $RuntimeBin = $Dir; break }
+}
+if (-not $RuntimeBin) {
+    $RuntimeRoots = @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Swift\Runtimes"),
+        (Join-Path $env:ProgramFiles "Swift\Runtimes")
+    )
+    $RuntimeBin = $RuntimeRoots |
+        Where-Object { Test-Path $_ } |
+        ForEach-Object { Get-ChildItem -Path $_ -Directory } |
+        Sort-Object Name -Descending |
+        ForEach-Object { Join-Path $_.FullName "usr\bin" } |
+        Where-Object { Test-Path (Join-Path $_ "swiftCore.dll") } |
+        Select-Object -First 1
+}
+if (-not $RuntimeBin) { throw "Swift runtime (swiftCore.dll) not found on PATH or in Swift\Runtimes" }
+Write-Host "    $RuntimeBin"
+Get-ChildItem -Path $RuntimeBin -Filter "*.dll" | ForEach-Object {
+    Copy-Item $_.FullName -Destination $Stage -Force
+}
+foreach ($Required in @("swiftCore.dll", "swift_Concurrency.dll", "Foundation.dll")) {
+    if (-not (Test-Path (Join-Path $Stage $Required))) { throw "Swift runtime bundle is missing $Required" }
+}
+
 Copy-Item (Join-Path $Root "Assets") -Destination (Join-Path $Stage "Assets") -Recurse
 
 if (-not $SkipTools) {
