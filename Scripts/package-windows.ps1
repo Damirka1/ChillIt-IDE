@@ -16,6 +16,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+if ($Version -notmatch '^\d+(\.\d+)*') { throw "Invalid -Version '$Version' (expected e.g. 0.1.1)" }
+
 function Step($Message) {
     Write-Host ""
     Write-Host "==> $Message" -ForegroundColor Cyan
@@ -47,7 +49,8 @@ if (-not $RcExe) {
 
 if ($RcExe -and (Test-Path $RcFile)) {
     Step "Compiling Windows icon & version resource ($Version)"
-    $Parts = ($Version -split '[^0-9]+' | Where-Object { $_ -ne "" })
+    # @() keeps this an array: a lone/empty result would make += concatenate strings forever.
+    $Parts = @($Version -split '[^0-9]+' | Where-Object { $_ -ne "" })
     while ($Parts.Count -lt 4) { $Parts += "0" }
     $VersionCsv = ($Parts[0..3] -join ",")
     Write-Host "    rc.exe: $RcExe"

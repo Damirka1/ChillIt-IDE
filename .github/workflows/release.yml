@@ -123,7 +123,8 @@ jobs:
           if ("${{ github.event_name }}" -eq "workflow_dispatch") {
             "version=${{ inputs.version }}" >> $env:GITHUB_OUTPUT
           } else {
-            "version=${{ github.ref_name }}".TrimStart("v") >> $env:GITHUB_OUTPUT
+            # Trim only the tag (v0.1.1 -> 0.1.1); trimming the whole line ate the "v" of "version=".
+            "version=$('${{ github.ref_name }}'.TrimStart('v'))" >> $env:GITHUB_OUTPUT
           }
 
       - name: Package Windows ZIP and Installer
