@@ -272,11 +272,18 @@ final class RightToolPanel: Widget {
     private let collapseButton: IconButton
     private let headerDivider = Surface(.divider)
 
-    // Monitoring view
+    // Monitoring view: the IDE, then the launched program with its child processes.
     private let monitoringMessage: Label
     private let monitoringSub: Label
     private let metricCards: [MetricCard]
     private var monitoredPID: UInt32?
+    private let appDivider = Surface(.divider)
+    private let appTitle: Label
+    private let appSub: Label
+    private let appHint: Label
+    private let appCards: [MetricCard]
+    private var appPID: UInt32?
+    private var appName = ""
 
     // Notifications / Structure empty view
     private let emptyIcon = AssetIcon(.glyph("tool-notifications"), size: 22, fallbackSymbol: .info)
@@ -288,9 +295,18 @@ final class RightToolPanel: Widget {
         titleLabel = TextWidget(textRenderer: boldRenderer)
         titleLabel.fontSize = 13
         collapseButton = IconButton(.minus, glyph: "minus", side: 24, iconSize: 14, accessibility: "Hide right panel") {}
-        monitoringMessage = Label(renderer, "", size: 13, role: .primary)
+        monitoringMessage = Label(boldRenderer, "", size: 13, role: .primary)
         monitoringSub = Label(renderer, "", size: 12, role: .muted)
         metricCards = [
+            MetricCard(renderer: renderer, title: "CPU"),
+            MetricCard(renderer: renderer, title: "Memory"),
+            MetricCard(renderer: renderer, title: "Threads"),
+        ]
+        appTitle = Label(boldRenderer, "", size: 13, role: .primary)
+        appSub = Label(renderer, "", size: 12, role: .muted)
+        appHint = Label(renderer, "Run or debug a configuration to see its CPU and memory here.", size: 12, role: .muted)
+        appHint.wrapsContent = true
+        appCards = [
             MetricCard(renderer: renderer, title: "CPU"),
             MetricCard(renderer: renderer, title: "Memory"),
             MetricCard(renderer: renderer, title: "Threads"),
@@ -308,6 +324,11 @@ final class RightToolPanel: Widget {
         addChild(monitoringMessage)
         addChild(monitoringSub)
         for card in metricCards { addChild(card) }
+        for w in [appDivider, appTitle, appSub, appHint] as [Widget] {
+            w.isHitTestVisible = false
+            addChild(w)
+        }
+        for card in appCards { addChild(card) }
         addChild(emptyIcon)
         addChild(emptyTitle)
         addChild(emptyDetail)
@@ -315,24 +336,47 @@ final class RightToolPanel: Widget {
         syncTool()
     }
 
-    func monitorProcess(_ name: String, pid: UInt32) {
+    /// Starts showing the IDE and, when given, the launched program (root PID and its name).
+    func monitor(ide pid: UInt32, app: (pid: UInt32, name: String)?) {
         monitoredPID = pid
-        monitoringMessage.string = name
+        monitoringMessage.string = "ChillIt IDE"
         monitoringSub.string = "PID \(pid)"
         for card in metricCards { card.value = "Measuring…" }
+        appPID = app?.pid
+        appName = app?.name ?? ""
+        appSub.string = app.map { "PID \($0.pid)" } ?? ""
+        for card in appCards { card.value = "Measuring…" }
         setNeedsLayout()
     }
 
-    func updateMetrics(_ metrics: ProcessMetrics?) {
-        guard let monitoredPID else { return }
-        monitoringSub.string = metrics == nil ? "PID \(monitoredPID) · unavailable" : "PID \(monitoredPID)"
-        metricCards[0].value = metrics?.cpuPercent.map { String(format: "%.1f%%", $0) }
-            ?? (metrics == nil ? "Unavailable" : "Measuring…")
-        metricCards[1].value = metrics?.residentBytes.map {
-            String(format: "%.1f MiB", Double($0) / 1_048_576)
-        } ?? "Unavailable"
-        metricCards[2].value = metrics?.threadCount.map(String.init) ?? "Unavailable"
+    func updateMetrics(ide metrics: ProcessMetrics?, app: ProcessTreeMetrics?) {
+        if let monitoredPID {
+            monitoringSub.string = metrics == nil ? "PID \(monitoredPID) · unavailable" : "PID \(monitoredPID)"
+            metricCards[0].value = metrics?.cpuPercent.map { String(format: "%.1f%%", $0) }
+                ?? (metrics == nil ? "Unavailable" : "Measuring…")
+            metricCards[1].value = metrics?.residentBytes.map(Self.memory) ?? "Unavailable"
+            metricCards[2].value = metrics?.threadCount.map(String.init) ?? "Unavailable"
+        }
+        if let appPID {
+            if let app {
+                var parts = ["PID \(appPID)"]
+                parts.append(app.processCount == 1 ? "1 process" : "\(app.processCount) processes")
+                if let main = app.mainProcess, !main.isEmpty { parts.append(main) }
+                appSub.string = parts.joined(separator: " · ")
+                appCards[0].value = app.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "Measuring…"
+                appCards[1].value = Self.memory(app.residentBytes)
+                appCards[2].value = String(app.threadCount)
+            } else {
+                appSub.string = "PID \(appPID) · exited"
+                for card in appCards { card.value = "—" }
+            }
+        }
         setNeedsLayout()
+    }
+
+    private static func memory(_ bytes: UInt64) -> String {
+        let mib = Double(bytes) / 1_048_576
+        return mib >= 1024 ? String(format: "%.2f GiB", mib / 1024) : String(format: "%.1f MiB", mib)
     }
 
     private func syncTool() {
@@ -385,16 +429,41 @@ final class RightToolPanel: Widget {
             monitoringSub.frame = CGRect(x: 12, y: contentTop + 32, width: width, height: 18)
             monitoringMessage.layout()
             monitoringSub.layout()
-            var cardY = contentTop + 61
+            var cardY = contentTop + 58
             for card in metricCards {
-                card.frame = CGRect(x: 12, y: cardY, width: width, height: 46)
+                card.frame = CGRect(x: 12, y: cardY, width: width, height: 40)
                 card.layout()
-                cardY += 54
+                cardY += 46
             }
+            appDivider.frame = CGRect(x: 12, y: cardY + 6, width: width, height: 1)
+            appDivider.layout()
+            let appTop = cardY + 18
+            if appPID != nil {
+                appHint.frame = .zero
+                appTitle.setString(appName, truncatingTo: width)
+                appTitle.frame = CGRect(x: 12, y: appTop, width: width, height: 21)
+                appSub.setString(appSub.string, truncatingTo: width)
+                appSub.frame = CGRect(x: 12, y: appTop + 21, width: width, height: 18)
+                var y = appTop + 47
+                for card in appCards {
+                    card.frame = CGRect(x: 12, y: y, width: width, height: 40)
+                    card.layout()
+                    y += 46
+                }
+            } else {
+                appTitle.frame = .zero
+                appSub.frame = .zero
+                for card in appCards { card.frame = .zero }
+                appHint.frame = CGRect(x: 12, y: appTop, width: width, height: appHint.layoutSize(CGSize(width: width, height: 60)).height)
+            }
+            appTitle.layout()
+            appSub.layout()
+            appHint.layout()
         } else {
             monitoringMessage.frame = .zero
             monitoringSub.frame = .zero
-            for card in metricCards { card.frame = .zero }
+            for card in metricCards + appCards { card.frame = .zero }
+            for w in [appDivider, appTitle, appSub, appHint] as [Widget] { w.frame = .zero }
 
             let centerY = contentTop + max(36, (contentH - 70) * 0.42)
             emptyIcon.color = palette.textMuted

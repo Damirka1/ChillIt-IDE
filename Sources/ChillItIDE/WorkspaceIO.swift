@@ -12,7 +12,8 @@ final class WorkspaceIO: Sendable {
         case indexed(WorkspaceFileIndex, testTargets: [TestTarget])
         case tests(UUID, Result<TestRunReport, any Error>)
         case runExecutable(UUID, Result<URL, any Error>)
-        case metrics(UUID, ProcessMetrics?)
+        /// The IDE process, and the launched program with all of its child processes.
+        case metrics(UUID, ProcessMetrics?, ProcessTreeMetrics?)
         case nuget(UUID, Result<NuGetResult, any Error>)
         case xcodeProjects(URL, configs: [RunConfiguration], errors: [String])
         /// Executable products of the Swift package in `folder` (empty when none).
@@ -117,18 +118,22 @@ final class WorkspaceIO: Sendable {
         }
     }
 
-    func monitor(_ pid: UInt32?, id: UUID, wake: @escaping @Sendable () -> Void) {
+    /// Samples the IDE and, when something runs, the launched program's process tree once a second.
+    /// Pass nil for `ide` to stop.
+    func monitor(ide: UInt32?, app: UInt32?, id: UUID, wake: @escaping @Sendable () -> Void) {
         metricsTimer.withLock { timer in
             timer?.cancel()
             timer = nil
-            guard let pid else { return }
-            let sampler = Mutex(ProcessSampler(pid: pid))
+            guard let ide else { return }
+            let samplers = Mutex((ide: ProcessSampler(pid: ide), app: app.map(ProcessTreeSampler.init(root:))))
             let source = DispatchSource.makeTimerSource(queue: metricsQueue)
             source.schedule(deadline: .now(), repeating: .seconds(1), leeway: .milliseconds(160))
             source.setEventHandler { [weak self] in
                 guard let self else { return }
-                let sample = sampler.withLock { $0.sample() }
-                self.completions.withLock { $0.append(.metrics(id, sample)) }
+                let (ideSample, appSample) = samplers.withLock { value in
+                    (value.ide.sample(), value.app?.sample())
+                }
+                self.completions.withLock { $0.append(.metrics(id, ideSample, appSample)) }
                 wake()
             }
             timer = source
