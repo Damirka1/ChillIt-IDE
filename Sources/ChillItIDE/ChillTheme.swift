@@ -32,6 +32,8 @@ struct ChillPalette {
     var pressed: SIMD4<Float>
     var selectionInactive: SIMD4<Float>
     var selectionActive: SIMD4<Float>
+    /// Highlight behind selected text in text fields (stronger than row selection).
+    var textSelection: SIMD4<Float>
     var tabSelected: SIMD4<Float>
     var tabSelectedBorder: SIMD4<Float>
 
@@ -70,7 +72,8 @@ struct ChillPalette {
         hover: hex(0xDFE1E5),
         pressed: hex(0xD3D5DB),
         selectionInactive: hex(0xDFE1E5),
-        selectionActive: hex(0xD4E2FF),
+        selectionActive: hex(0xDCE6FD),
+        textSelection: hex(0xB9D3FF),
         tabSelected: hex(0xEDF3FF),
         tabSelectedBorder: hex(0xC2D6FC),
         text: hex(0x000000),
@@ -123,6 +126,7 @@ struct ChillPalette {
         pressed: hex(0x43454A),
         selectionInactive: hex(0x393B40),
         selectionActive: hex(0x2E436E),
+        textSelection: hex(0x214283),
         tabSelected: hex(0x25324D),
         tabSelectedBorder: hex(0x35538F),
         text: hex(0xDFE1E5),
@@ -187,6 +191,7 @@ struct ChillPalette {
         theme.panelBackground = frame
         theme.cardBackground = island
         theme.selectedBackground = selectionActive
+        theme.textSelection = textSelection
         theme.dividerColor = border
         theme.controlFill = activeLine
         theme.controlFillHover = hover

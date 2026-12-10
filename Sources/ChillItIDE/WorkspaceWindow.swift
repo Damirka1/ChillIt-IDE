@@ -227,6 +227,7 @@ final class WorkspaceWindow {
         tabs.closeIconTexture = ChillIcons.shared.uiGlyph("close")
         browser.indentPerLevel = 20
         browser.fontSize = 13
+        ChillIcons.shared.style(browser)
 
         let up = IconButton(.arrowUp, side: 24, iconSize: 14, accessibility: "Open parent folder") {}
         #if os(Windows)

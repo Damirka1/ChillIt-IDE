@@ -45,6 +45,14 @@ final class ChillIcons {
         return tex
     }
 
+    /// Tree look shared by the panes: the app's thin chevrons and 18 pt icons.
+    func style(_ tree: TreeViewWidget) {
+        tree.iconSize = 18
+        if let collapsed = uiGlyph("chevron-right"), let expanded = uiGlyph("chevron-down") {
+            tree.disclosureTextures = (collapsed, expanded)
+        }
+    }
+
     func appIcon(pixelSize: Int = 64) -> (any GfxTexture)? {
         texture(relativePath: "AppIcon/png/\(pixelSize).png")
     }

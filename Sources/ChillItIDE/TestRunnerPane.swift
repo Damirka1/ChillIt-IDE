@@ -34,6 +34,7 @@ final class TestRunnerPane: Widget {
     private let collapse = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide Test Runner") {}
     private let headerDivider = Surface(.divider)
     private let detailsDivider = Surface(.divider)
+    private let detailsPlaceholder: Label
     private var picker: Picker?
     private var targets: [TestTarget] = []
     private var target: TestTarget?
@@ -50,17 +51,20 @@ final class TestRunnerPane: Widget {
         singleTarget = Label(renderer, "", size: 12, role: .secondary)
         status = Label(renderer, "Open a project to find tests", size: 12, role: .muted)
         tree = TreeViewWidget(textRenderer: renderer, rowHeight: 24)
+        ChillIcons.shared.style(tree)
         details = CodeEditorWidget(textRenderer: renderer, text: "")
-        discover = PrimaryButton(renderer, title: "Discover") {}
+        detailsPlaceholder = Label(renderer, "Select a test to see its result and output", size: 12, role: .muted)
+        discover = PrimaryButton(renderer, title: "Discover", style: .secondary) {}
         runAll = PrimaryButton(renderer, title: "Run All") {}
-        rerunFailed = PrimaryButton(renderer, title: "Rerun Failed") {}
-        runOutput = PrimaryButton(renderer, title: "Run Output") {}
-        openSource = PrimaryButton(renderer, title: "Go to Source") {}
+        rerunFailed = PrimaryButton(renderer, title: "Rerun Failed", style: .secondary) {}
+        runOutput = PrimaryButton(renderer, title: "Run Output", style: .secondary) {}
+        openSource = PrimaryButton(renderer, title: "Go to Source", style: .secondary) {}
         super.init()
         clipsToBounds = true
         tree.fontSize = 12
         tree.isPanelFocused = true
         details.isEditable = false
+        details.showsLineNumbers = false
         details.showIndentGuides = false
         details.rightMarginColumn = nil
         details.wrapsLines = true
@@ -69,7 +73,7 @@ final class TestRunnerPane: Widget {
         details.backgroundCornerRadius = 0
         details.highlighter = { line, theme in [TextSpan(line, color: ChillPalette.of(theme).text)] }
         for item in [title, summary, singleTarget, status, tree, details, discover, runAll, rerunFailed, runOutput, openSource,
-                     collapse, headerDivider, detailsDivider] as [Widget] {
+                     collapse, headerDivider, detailsDivider, detailsPlaceholder] as [Widget] {
             addChild(item)
         }
         collapse.onPress = { [weak self] in self?.onCollapse() }
@@ -303,7 +307,12 @@ final class TestRunnerPane: Widget {
         let bodyHeight = max(0, bounds.height - bodyY)
         tree.frame = CGRect(x: 0, y: bodyY, width: column, height: bodyHeight)
         detailsDivider.frame = CGRect(x: column, y: bodyY, width: 1, height: bodyHeight)
-        details.frame = CGRect(x: column + 1, y: bodyY, width: max(0, width - column - 1), height: bodyHeight)
+        let detailsFrame = CGRect(x: column + 1, y: bodyY, width: max(0, width - column - 1), height: bodyHeight)
+        // An empty read-only editor showed a lone line number "1"; a hint reads better.
+        let isEmpty = details.text.isEmpty
+        details.frame = isEmpty ? .zero : detailsFrame
+        detailsPlaceholder.frame = isEmpty ? CGRect(x: detailsFrame.minX + 14, y: detailsFrame.minY + 10,
+                                                    width: max(0, detailsFrame.width - 28), height: 20) : .zero
         for child in children { child.layout() }
     }
 }

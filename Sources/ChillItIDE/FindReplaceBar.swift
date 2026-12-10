@@ -53,11 +53,14 @@ final class TextToggle: Widget {
 }
 
 /// A text link-style button ("Replace", "Replace All").
+/// Secondary button: island fill with a 1 px border, next to `PrimaryButton` or on its own.
 final class TextButton: Widget {
     var onPress: () -> Void
     private let label: Label
+    private let border = RectangleWidget()
     private let background = RectangleWidget()
     private var hovered = false { didSet { setNeedsLayout() } }
+    private var pressed = false { didSet { setNeedsLayout() } }
 
     init(_ renderer: TextRenderer, _ title: String, onPress: @escaping () -> Void) {
         self.onPress = onPress
@@ -66,15 +69,17 @@ final class TextButton: Widget {
         clipsToBounds = true
         cursor = .pointingHand
         accessibilityLabel = title
+        border.isHitTestVisible = false
         background.isHitTestVisible = false
         label.isHitTestVisible = false
+        addChild(border)
         addChild(background)
         addChild(label)
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
         let textW = ceil(label.layoutSize(CGSize(width: 240, height: 24)).width)
-        return CGSize(width: textW + 22, height: 24)
+        return CGSize(width: textW + 24, height: 28)
     }
 
     override func environmentDidChange() {
@@ -83,22 +88,33 @@ final class TextButton: Widget {
     }
 
     override func layoutSubviews() {
+        cursor = isEnabled ? .pointingHand : .arrow
+        opacity = isEnabled ? 1.0 : 0.42
         let palette = ChillPalette.of(theme)
-        background.frame = bounds
+        border.frame = bounds
+        border.cornerRadius = 6
+        border.color = palette.pressed
+        background.frame = bounds.insetBy(dx: 1, dy: 1)
         background.cornerRadius = 5
-        background.color = hovered ? palette.pressed : palette.hover
+        background.color = pressed ? palette.pressed : (hovered ? palette.hover : palette.island)
         let textW = min(max(0, bounds.width - 12), ceil(label.layoutSize(CGSize(width: 240, height: bounds.height)).width) + 2)
         label.frame = CGRect(x: ((bounds.width - textW) / 2).rounded(), y: 0, width: textW, height: bounds.height)
         label.layout()
     }
 
-    override var wantsHover: Bool { true }
+    override var wantsHover: Bool { isEnabled }
     override func hoverBegan() { hovered = true }
     override func hoverEnded() { hovered = false }
-    override func touchBegan(at localPoint: CGPoint) -> Bool { true }
-    override func touchEnded(at localPoint: CGPoint) -> Bool {
-        if bounds.contains(localPoint) { onPress() }
+    override func touchBegan(at localPoint: CGPoint) -> Bool {
+        guard isEnabled else { return false }
+        pressed = true
         return true
+    }
+    override func touchCancelled() { pressed = false }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        pressed = false
+        if isEnabled && bounds.contains(localPoint) { onPress() }
+        return isEnabled
     }
 }
 

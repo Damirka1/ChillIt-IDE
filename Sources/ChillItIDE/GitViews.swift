@@ -53,29 +53,40 @@ enum DiffHighlighter {
 
 /// Filled accent button for the primary action of a panel, with smooth hover and disabled state.
 final class PrimaryButton: Widget {
+    /// `.primary`: accent fill with semibold white text, one per group.
+    /// `.secondary`: island fill with a 1 px border, for the other actions next to it.
+    enum Style { case primary, secondary }
+
     var title: String { didSet { label.string = title; setNeedsLayout() } }
     var onPress: () -> Void
+    let style: Style
+    private let border = RectangleWidget()
     private let background = RectangleWidget()
     private let label: Label
     private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var pressed = false { didSet { setNeedsLayout() } }
     private var hoverAmount: Float = 0
 
-    init(_ renderer: TextRenderer, title: String, onPress: @escaping () -> Void) {
+    init(_ renderer: TextRenderer, title: String, style: Style = .primary, onPress: @escaping () -> Void) {
         self.title = title
         self.onPress = onPress
-        label = Label(renderer, title, size: 13, role: .primary)
+        self.style = style
+        // Semibold white on the accent reads as a button, not as a highlighted label.
+        let font = style == .primary ? FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer : renderer
+        label = Label(font, title, size: 13, role: .primary)
         super.init()
         cursor = .pointingHand
         accessibilityLabel = title
+        border.isHitTestVisible = false
         background.isHitTestVisible = false
         label.isHitTestVisible = false
+        addChild(border)
         addChild(background)
         addChild(label)
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        CGSize(width: max(92, label.layoutSize(CGSize(width: 300, height: 30)).width + 28), height: 30)
+        CGSize(width: max(84, label.layoutSize(CGSize(width: 300, height: 28)).width + 28), height: 28)
     }
 
     override func environmentDidChange() {
@@ -101,13 +112,24 @@ final class PrimaryButton: Widget {
         cursor = isEnabled ? .pointingHand : .arrow
         opacity = isEnabled ? 1.0 : 0.42
         let palette = ChillPalette.of(theme)
-        background.frame = bounds
-        background.cornerRadius = 6
-        var fill = palette.accent
         let darken: Float = pressed ? 0.18 : (0.10 * hoverAmount)
-        fill = SIMD4(fill.x * (1 - darken), fill.y * (1 - darken), fill.z * (1 - darken), fill.w)
-        background.color = fill
-        label.spans = [TextSpan(title, color: palette.onAccent)]
+        switch style {
+        case .primary:
+            border.frame = .zero
+            background.frame = bounds
+            background.cornerRadius = 6
+            let fill = palette.accent
+            background.color = SIMD4(fill.x * (1 - darken), fill.y * (1 - darken), fill.z * (1 - darken), fill.w)
+            label.spans = [TextSpan(title, color: palette.onAccent)]
+        case .secondary:
+            border.frame = bounds
+            border.cornerRadius = 6
+            border.color = palette.pressed
+            background.frame = bounds.insetBy(dx: 1, dy: 1)
+            background.cornerRadius = 5
+            background.color = pressed ? palette.pressed : (hoverAmount > 0.5 ? palette.hover : palette.island)
+            label.spans = [TextSpan(title, color: palette.text)]
+        }
         let size = label.layoutSize(bounds.size)
         label.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: 0, width: size.width, height: bounds.height)
         label.layout()
@@ -495,13 +517,13 @@ final class CommitPane: Widget {
 
         let buttonY = footerTop + 104
         let buttonSize = commitButton.sizeThatFits(.zero)
-        commitButton.frame = CGRect(x: 10, y: buttonY, width: buttonSize.width, height: 30)
+        commitButton.frame = CGRect(x: 10, y: buttonY, width: buttonSize.width, height: 28)
         commitButton.layout()
 
         let pushSize = commitAndPushButton.sizeThatFits(.zero)
         let pushX = commitButton.frame.maxX + 8
         if pushX + pushSize.width <= bounds.width - 10 {
-            commitAndPushButton.frame = CGRect(x: pushX, y: buttonY + 3, width: pushSize.width, height: 24)
+            commitAndPushButton.frame = CGRect(x: pushX, y: buttonY, width: pushSize.width, height: 28)
             commitAndPushButton.layout()
         } else {
             commitAndPushButton.frame = .zero
@@ -511,7 +533,7 @@ final class CommitPane: Widget {
         let hintW = hintLabel.layoutSize(CGSize(width: 140, height: 20)).width
         let hintX = max(afterButtons + 10, bounds.width - 12 - hintW)
         if hintX + hintW <= bounds.width - 8 && bounds.width - afterButtons > hintW + 18 {
-            hintLabel.frame = CGRect(x: hintX, y: buttonY + 5, width: hintW, height: 20)
+            hintLabel.frame = CGRect(x: hintX, y: buttonY + 4, width: hintW, height: 20)
             hintLabel.layout()
         } else {
             hintLabel.frame = .zero
