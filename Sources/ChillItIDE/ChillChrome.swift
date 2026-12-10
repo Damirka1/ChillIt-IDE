@@ -529,6 +529,20 @@ final class DropdownMenuOverlay: Widget {
         for r in rows { addChild(r) }
     }
 
+    /// Width that shows every title whole, clamped to `minimum...maximum`.
+    static func fittingWidth(renderer: TextRenderer, items: [Item], minimum: CGFloat, maximum: CGFloat) -> CGFloat {
+        let probe = Label(renderer, "", size: 13, role: .primary)
+        let shortcutProbe = Label(renderer, "", size: 11, role: .muted)
+        var widest: CGFloat = 0
+        for item in items {
+            guard case .action(let icon, let badge, let title, let shortcut, _, _) = item else { continue }
+            let lead: CGFloat = 10 + (badge != nil ? 24 : (icon != nil ? 22 : 0))
+            let trail: CGFloat = shortcut.isEmpty ? 10 : shortcutProbe.width(of: shortcut) + 22
+            widest = max(widest, lead + probe.width(of: title) + 4 + trail + 10)
+        }
+        return min(maximum, max(minimum, ceil(widest)))
+    }
+
     private var menuFrame: CGRect {
         let totalH: CGFloat = rows.reduce(12) { $0 + $1.sizeThatFits(CGSize(width: menuWidth, height: 40)).height }
         let x = min(max(8, anchor.x), max(8, bounds.width - menuWidth - 8))
@@ -610,6 +624,7 @@ private final class DropdownActionRow: Widget {
     private let badgeLetter: TextWidget?
     private let badgeProject: String?
     private let titleLabel: Label
+    private let title: String
     private let shortcutLabel: Label?
     private let enabled: Bool
     private let onPress: () -> Void
@@ -632,6 +647,7 @@ private final class DropdownActionRow: Widget {
             self.badgeLetter = nil
         }
         self.titleLabel = Label(renderer, title, size: 13, role: .primary)
+        self.title = title
         self.shortcutLabel = shortcut.isEmpty ? nil : Label(renderer, shortcut, size: 11, role: .muted)
         self.enabled = enabled
         self.onPress = onPress
@@ -639,6 +655,7 @@ private final class DropdownActionRow: Widget {
         clipsToBounds = true
         cursor = enabled ? .pointingHand : .arrow
         opacity = enabled ? 1.0 : 0.4
+        accessibilityLabel = title
         bg.isHitTestVisible = false
         addChild(bg)
         if let icon = self.icon { icon.isHitTestVisible = false; addChild(icon) }
@@ -689,6 +706,7 @@ private final class DropdownActionRow: Widget {
             shortcutLabel.layout()
             rightX -= 10
         }
+        titleLabel.setString(title, truncatingTo: max(0, rightX - x))
         titleLabel.frame = CGRect(x: x, y: 0, width: max(0, rightX - x), height: bounds.height)
         titleLabel.layout()
     }

@@ -8,7 +8,7 @@ final class RunToolbarGroup: Widget {
     var targetName: String {
         didSet {
             if targetName != oldValue {
-                configLabel.string = targetName
+                configButton.title = targetName
                 setNeedsLayout()
             }
         }
@@ -38,6 +38,7 @@ final class RunToolbarGroup: Widget {
         self.targetName = targetName
         self.configLabel = Label(renderer, targetName, size: 12, role: .primary)
         self.configButton = RunConfigPill(label: configLabel)
+        configButton.title = targetName
         self.runButton = TintedGlyphButton(glyph: "run", fallback: .play, accessibility: "Run (Shift+F10)", tintRole: .success)
         self.debugButton = TintedGlyphButton(glyph: "debug", fallback: .bug, accessibility: "Debug (Shift+F9)", tintRole: .success)
         self.stopButton = TintedGlyphButton(glyph: "stop", fallback: .stop, accessibility: "Stop", tintRole: .danger)
@@ -56,7 +57,7 @@ final class RunToolbarGroup: Widget {
     override var wantsHover: Bool { true }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        let cfg = configButton.sizeThatFits(CGSize(width: 180, height: 28))
+        let cfg = configButton.sizeThatFits(CGSize(width: RunConfigPill.maxTextWidth, height: 28))
         return CGSize(width: cfg.width + 4 + 28 * 3 + 4 + 1 + 6, height: 28)
     }
 
@@ -67,7 +68,7 @@ final class RunToolbarGroup: Widget {
 
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
-        let cfgSize = configButton.sizeThatFits(CGSize(width: 180, height: bounds.height))
+        let cfgSize = configButton.sizeThatFits(CGSize(width: RunConfigPill.maxTextWidth, height: bounds.height))
         var x: CGFloat = 0
         configButton.frame = CGRect(x: x, y: 0, width: cfgSize.width, height: bounds.height)
         configButton.layout()
@@ -85,7 +86,15 @@ final class RunToolbarGroup: Widget {
 }
 
 private final class RunConfigPill: Widget {
+    /// Longest name shown in full; longer ones end with "…" (the menu shows them whole).
+    static let maxTextWidth: CGFloat = 260
     var onPress: () -> Void = {}
+    var title = "" {
+        didSet {
+            accessibilityLabel = "Run Configuration: " + title
+            setNeedsLayout()
+        }
+    }
     private let background = RectangleWidget()
     private let dot = RectangleWidget()
     private let label: Label
@@ -106,7 +115,7 @@ private final class RunConfigPill: Widget {
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        let textW = min(160, ceil(label.layoutSize(CGSize(width: 160, height: 28)).width) + 2)
+        let textW = min(Self.maxTextWidth, ceil(label.width(of: title)) + 2)
         return CGSize(width: 8 + 8 + 6 + textW + 2 + 16 + 6, height: 28)
     }
 
@@ -135,8 +144,8 @@ private final class RunConfigPill: Widget {
         dot.color = palette.accent
 
         let textMaxW = max(0, bounds.width - 44)
-        let textSize = label.layoutSize(CGSize(width: textMaxW, height: bounds.height))
-        let textW = min(textMaxW, textSize.width)
+        label.setString(title, truncatingTo: textMaxW)
+        let textW = min(textMaxW, ceil(label.width(of: label.string)) + 2)
         label.frame = CGRect(x: 22, y: 0, width: textW, height: bounds.height)
         label.layout()
 

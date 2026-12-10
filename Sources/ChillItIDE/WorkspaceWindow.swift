@@ -2496,8 +2496,12 @@ final class WorkspaceWindow {
                 })
             }
         }
-        let anchor = CGPoint(x: runToolbarGroup.absoluteFrame.minX, y: topBar.absoluteFrame.maxY + 2)
-        presentDropdown(anchor: anchor, width: 280, items: items)
+        // Wide enough for the longest configuration name, within the window.
+        let width = DropdownMenuOverlay.fittingWidth(renderer: renderer, items: items, minimum: 280,
+                                                     maximum: max(280, min(640, root.bounds.width - 16)))
+        let anchor = CGPoint(x: min(runToolbarGroup.absoluteFrame.minX, root.bounds.width - width - 8),
+                             y: topBar.absoluteFrame.maxY + 2)
+        presentDropdown(anchor: anchor, width: width, items: items)
     }
 
     private func presentRunConfigurationEditor(editing: CustomRunConfiguration?) {
