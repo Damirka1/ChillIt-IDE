@@ -384,10 +384,12 @@ final class WorkspaceWindow {
         }
         runToolbarGroup.onDebug = { [weak self] in self?.startDebugging() }
         debugController = DebugController(wake: { [weak context] in context?.wakeFromBackground() })
-        debugPane.onResume = { [weak self] in self?.debugController.resume() }
-        debugPane.onStepOver = { [weak self] in self?.debugController.stepOver() }
-        debugPane.onStepInto = { [weak self] in self?.debugController.stepInto() }
-        debugPane.onStepOut = { [weak self] in self?.debugController.stepOut() }
+        // Adapters need not send a `continued` event for these requests (netcoredbg does not),
+        // so the paused stack, variables and status are cleared here.
+        debugPane.onResume = { [weak self] in self?.debugController.resume(); self?.handle(.continued) }
+        debugPane.onStepOver = { [weak self] in self?.debugController.stepOver(); self?.handle(.continued) }
+        debugPane.onStepInto = { [weak self] in self?.debugController.stepInto(); self?.handle(.continued) }
+        debugPane.onStepOut = { [weak self] in self?.debugController.stepOut(); self?.handle(.continued) }
         debugPane.onStop = { [weak self] in self?.stopDebugging() }
         debugPane.onSelectFrame = { [weak self] frame in self?.showFrame(frame) }
         debugPane.onExpandVariable = { [weak self] reference in self?.debugController.loadChildren(of: reference) }
@@ -453,16 +455,16 @@ final class WorkspaceWindow {
             [weak self] in self?.showBottomTool(.terminal)
         }
         shortcuts.register(id: "stepOver", title: "Step Over", shortcut: KeyChord(.f8)) {
-            [weak self] in self?.debugController.stepOver()
+            [weak self] in self?.debugController.stepOver(); self?.handle(.continued)
         }
         shortcuts.register(id: "stepInto", title: "Step Into", shortcut: KeyChord(.f7)) {
-            [weak self] in self?.debugController.stepInto()
+            [weak self] in self?.debugController.stepInto(); self?.handle(.continued)
         }
         shortcuts.register(id: "stepOut", title: "Step Out", shortcut: KeyChord(.f8, modifiers: .shift)) {
-            [weak self] in self?.debugController.stepOut()
+            [weak self] in self?.debugController.stepOut(); self?.handle(.continued)
         }
         shortcuts.register(id: "resume", title: "Resume Program", shortcut: KeyChord(.f9)) {
-            [weak self] in self?.debugController.resume()
+            [weak self] in self?.debugController.resume(); self?.handle(.continued)
         }
         shortcuts.register(id: "complete", title: "Code Completion",
                            shortcut: KeyChord(.character(" "), modifiers: .primary)) {
@@ -2404,8 +2406,11 @@ final class WorkspaceWindow {
         case .variables(let parent, let items):
             debugPane.setVariables(items, parent: parent)
         case .continued:
+            guard debugPane.isPaused else { return }
             debugPane.isPaused = false
+            debugPane.clearState()
             setExecutionLocation(nil)
+            status.setMessage("Running")
         case .output(let text):
             debugPane.console.appendOutput(text)
         case .ended(let message):
