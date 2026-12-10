@@ -31,9 +31,11 @@ struct ProjectTemplateTests {
         let configs = RunConfigurations.detect(in: root, activeFile: active, swiftExecutables: ["demo_app"])
         #expect(FileManager.default.fileExists(atPath: root.path))
         if template == .xcodeMacApp {
+            #if os(macOS)
             // Xcode projects are found from the file index and read with xcodebuild.
             let index = WorkspaceFileIndex.build(root: root)
             #expect(XcodeProject.locations(in: index).map(\.lastPathComponent) == ["demo-app.xcodeproj"])
+            #endif
         } else if template != .csharpConsole, template != .empty {
             // C# keeps the project in a subfolder of the solution; the others run from the root.
             #expect(!configs.isEmpty)
