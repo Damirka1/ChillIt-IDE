@@ -18,10 +18,15 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 
 ![Node.js breakpoint with the call stack and local variables visible](docs/Screenshots/node-debugging.png)
 
+**Editor context menu** with two selected lines
+
+![Editor context menu next to two selected lines](docs/Screenshots/editor-context-menu.png)
+
 ## Features
 
 **Editor and workspace**
 - Project tree with context menu, inline rename, and deletion to the Trash / Recycle Bin.
+- Drag in the editor to select text, or drag across line numbers to select whole lines. The editor context menu includes Cut, Copy, Paste, Select All, Find, and Comment Line.
 - Tabs, Find/Replace (`Ctrl+F` / `Ctrl+H`), Go to File (`Ctrl+O`), and Find in Files (`Ctrl+Shift+F`).
 - Recent Files (`Ctrl+E`), Go to Line (`Ctrl+L`, `line` or `line:column`), and up to 10 Recent Projects in the app menu, Welcome screen, macOS Dock menu, and Windows Taskbar/Start Jump List.
 - Smart typing: brackets and quotes close themselves (and typing the closer steps over it), Enter after `{`, `(`, `[` or Python's `:` indents the next line, Tab/Shift+Tab indent and outdent the selected lines, Backspace removes a whole indent level and Home goes to the first non-blank character. Each can be turned off in Settings → Editor.
@@ -132,7 +137,7 @@ ChillIt renders with Metal on macOS. It needs an AlloyUI `dev` checkout that inc
 On Windows (with Visual Studio 2022 Build Tools, Windows SDK, and Vulkan SDK), the script below builds a release `ChillItIDE.exe` with the embedded `.ico` and version info, bundles `Assets` and `ChillItTools`, creates a portable `.zip`, and builds an Inno Setup installer if `ISCC.exe` is installed:
 
 ```powershell
-.\Scripts\package-windows.ps1 -Version 0.2.0
+.\Scripts\package-windows.ps1 -Version 0.2.1
 ```
 
 ## Roadmap
