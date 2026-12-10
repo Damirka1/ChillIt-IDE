@@ -32,6 +32,17 @@ jobs:
           path: AlloyUI
           token: ${{ secrets.ALLOYUI_TOKEN || github.token }}
 
+      # The runner image's default Xcode changes over time; pin the build to the newest
+      # installed one and log it so SDK mismatches are visible.
+      - name: Select newest Xcode
+        shell: bash
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+          xcrun --show-sdk-version
+          swift --version
+
       - name: Resolve version
         id: ver
         shell: bash
