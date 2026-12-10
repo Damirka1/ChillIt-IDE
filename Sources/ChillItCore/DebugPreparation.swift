@@ -20,7 +20,7 @@ public enum DebugPreparation {
             #else
             false
             #endif
-        case .swiftScript, .xcodeBuild, .custom: false
+        case .swiftScript, .xcodeBuild, .npm, .custom: false
         }
     }
 
@@ -56,7 +56,7 @@ public enum DebugPreparation {
             #else
             throw Failure("Xcode run configurations require macOS.")
             #endif
-        case .swiftScript, .xcodeBuild, .custom:
+        case .swiftScript, .xcodeBuild, .npm, .custom:
             throw Failure("Select a runnable configuration to debug.")
         }
     }

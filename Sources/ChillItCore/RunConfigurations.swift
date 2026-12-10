@@ -3,7 +3,7 @@ import Foundation
 /// Something the Run button can start: a command line in a folder.
 public struct RunConfiguration: Sendable, Equatable, Hashable {
     public enum Kind: String, Sendable {
-        case swiftPackage, dotnet, gradle, cmake, python, swiftScript, xcodeBuild, xcodeRun, custom
+        case swiftPackage, dotnet, gradle, cmake, python, swiftScript, xcodeBuild, xcodeRun, npm, custom
     }
 
     public let name: String
@@ -56,44 +56,159 @@ public struct RunConfiguration: Sendable, Equatable, Hashable {
 
 /// User-defined run configuration stored alongside the project in `.chillit/run-configurations.json`.
 public struct CustomRunConfiguration: Codable, Sendable, Equatable, Hashable, Identifiable {
+    /// The configuration types of the Run/Debug Configurations dialog.
+    public enum Kind: String, Codable, Sendable, CaseIterable {
+        case dotnetLaunchProfile, dotnetProject, npm, python, swift, gradle, shell
+
+        public var title: String {
+            switch self {
+            case .dotnetLaunchProfile: ".NET Launch Settings Profile"
+            case .dotnetProject: ".NET Project"
+            case .npm: "npm"
+            case .python: "Python"
+            case .swift: "Swift Package"
+            case .gradle: "Gradle (Java / Kotlin)"
+            case .shell: "Shell Command"
+            }
+        }
+    }
+
     public var id: UUID
     public var name: String
+    public var kind: Kind
+    /// Shell: the program to start.
     public var command: String
+    /// Arguments passed to the program.
     public var arguments: [String]
     /// Relative to the project root (empty means the project root), or an absolute path.
     public var workingDirectory: String
     public var environment: [String: String]
+    /// .NET: the .csproj; npm: package.json; Python: the script; Swift: the product; Gradle: the task.
+    /// Paths are relative to the project root.
+    public var target: String
+    /// .NET launch profile name, or the npm script.
+    public var profile: String
+    /// .NET target framework (empty: the project's default).
+    public var framework: String
+    /// npm, pnpm, yarn or bun (empty: picked from the lock file).
+    public var packageManager: String
 
-    public init(id: UUID = UUID(), name: String, command: String, arguments: [String] = [],
-                workingDirectory: String = "", environment: [String: String] = [:]) {
+    public init(id: UUID = UUID(), name: String, kind: Kind = .shell, command: String = "", arguments: [String] = [],
+                workingDirectory: String = "", environment: [String: String] = [:], target: String = "",
+                profile: String = "", framework: String = "", packageManager: String = "") {
         self.id = id
         self.name = name
+        self.kind = kind
         self.command = command
         self.arguments = arguments
         self.workingDirectory = workingDirectory
         self.environment = environment
+        self.target = target
+        self.profile = profile
+        self.framework = framework
+        self.packageManager = packageManager
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, kind, command, arguments, workingDirectory, environment, target, profile, framework, packageManager
+    }
+
+    /// Files written before configuration types existed are shell commands.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .shell
+        command = try c.decodeIfPresent(String.self, forKey: .command) ?? ""
+        arguments = try c.decodeIfPresent([String].self, forKey: .arguments) ?? []
+        workingDirectory = try c.decodeIfPresent(String.self, forKey: .workingDirectory) ?? ""
+        environment = try c.decodeIfPresent([String: String].self, forKey: .environment) ?? [:]
+        target = try c.decodeIfPresent(String.self, forKey: .target) ?? ""
+        profile = try c.decodeIfPresent(String.self, forKey: .profile) ?? ""
+        framework = try c.decodeIfPresent(String.self, forKey: .framework) ?? ""
+        packageManager = try c.decodeIfPresent(String.self, forKey: .packageManager) ?? ""
+    }
+
+    /// Why this configuration cannot run, or nil when it can.
+    public var problem: String? {
+        func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if blank(name) { return "Enter a name." }
+        switch kind {
+        case .shell: return blank(command) ? "Enter the command to run." : nil
+        case .dotnetProject: return blank(target) ? "Choose a .NET project." : nil
+        case .dotnetLaunchProfile:
+            if blank(target) { return "Choose a .NET project." }
+            return blank(profile) ? "Choose a launch profile." : nil
+        case .npm:
+            if blank(target) { return "Choose a package.json." }
+            return blank(profile) ? "Choose an npm script." : nil
+        case .python: return blank(target) ? "Choose a Python script." : nil
+        case .swift: return blank(target) ? "Choose a Swift product." : nil
+        case .gradle: return blank(target) ? "Enter a Gradle task, for example run." : nil
+        }
+    }
+
+    private func resolve(_ path: String, in projectRoot: URL) -> URL {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return projectRoot }
+        if trimmed.hasPrefix("/") || trimmed.contains(":\\") || trimmed.contains(":/") {
+            return URL(fileURLWithPath: trimmed)
+        }
+        return projectRoot.appendingPathComponent(trimmed)
+    }
+
+    /// The package manager for an npm configuration: the chosen one, else the one whose lock file
+    /// sits next to package.json, else npm.
+    public static func packageManager(for packageFolder: URL) -> String {
+        let fm = FileManager.default
+        func has(_ name: String) -> Bool { fm.fileExists(atPath: packageFolder.appendingPathComponent(name).path) }
+        if has("pnpm-lock.yaml") { return "pnpm" }
+        if has("yarn.lock") { return "yarn" }
+        if has("bun.lockb") || has("bun.lock") { return "bun" }
+        return "npm"
     }
 
     public func toRunConfiguration(in projectRoot: URL) -> RunConfiguration {
-        let trimmedDir = workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
-        let dir: URL
-        if trimmedDir.isEmpty {
-            dir = projectRoot
-        } else if trimmedDir.hasPrefix("/") || trimmedDir.contains(":\\") || trimmedDir.contains(":/") {
-            dir = URL(fileURLWithPath: trimmedDir)
-        } else {
-            dir = projectRoot.appendingPathComponent(trimmedDir)
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let customDir = workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = self.target.trimmingCharacters(in: .whitespacesAndNewlines)
+        func make(_ kind: RunConfiguration.Kind, _ command: [String], _ directory: URL, file: URL? = nil) -> RunConfiguration {
+            RunConfiguration(name: trimmedName, kind: kind, command: command,
+                             directory: customDir.isEmpty ? directory : resolve(customDir, in: projectRoot),
+                             file: file, environment: environment, customID: id)
         }
-        let fullCommand = [command.trimmingCharacters(in: .whitespacesAndNewlines)] + arguments
-        return RunConfiguration(
-            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            kind: .custom,
-            command: fullCommand,
-            directory: dir,
-            file: nil,
-            environment: environment,
-            customID: id
-        )
+        // With a custom working directory, paths are passed absolute so they still resolve.
+        let targetArgument = customDir.isEmpty ? target : WorkspacePaths.display(resolve(target, in: projectRoot))
+        let frameworkArguments = framework.isEmpty ? [] : ["--framework", framework]
+        let passThrough = arguments.isEmpty ? [] : ["--"] + arguments
+        switch kind {
+        case .shell:
+            return make(.custom, [command.trimmingCharacters(in: .whitespacesAndNewlines)] + arguments, projectRoot)
+        case .dotnetProject:
+            return make(.dotnet, ["dotnet", "run", "--project", targetArgument] + frameworkArguments
+                        + ["--no-launch-profile"] + passThrough, projectRoot)
+        case .dotnetLaunchProfile:
+            return make(.dotnet, ["dotnet", "run", "--project", targetArgument, "--launch-profile", profile]
+                        + frameworkArguments + passThrough, projectRoot)
+        case .npm:
+            let packageFolder = resolve(target, in: projectRoot).deletingLastPathComponent()
+            let manager = packageManager.isEmpty ? Self.packageManager(for: packageFolder) : packageManager
+            return make(.npm, [manager, "run", profile] + passThrough, packageFolder)
+        case .python:
+            let script = resolve(target, in: projectRoot)
+            return make(.python, ["python", targetArgument] + arguments, projectRoot, file: script)
+        case .swift:
+            return make(.swiftPackage, ["swift", "run", target] + arguments, projectRoot)
+        case .gradle:
+            #if os(Windows)
+            let wrapper = "gradlew.bat"
+            #else
+            let wrapper = "./gradlew"
+            #endif
+            let hasWrapper = FileManager.default.fileExists(atPath: projectRoot.appendingPathComponent(
+                wrapper.replacingOccurrences(of: "./", with: "")).path)
+            return make(.gradle, [hasWrapper ? wrapper : "gradle", target] + arguments, projectRoot)
+        }
     }
 
     /// Splits a shell-like argument string supporting single and double quotes.
@@ -180,10 +295,7 @@ public enum CustomRunConfigurations {
               let decoded = try? JSONDecoder().decode([CustomRunConfiguration].self, from: data) else {
             return []
         }
-        return decoded.filter {
-            !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            !$0.command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
+        return decoded.filter { $0.problem == nil }
     }
 
     public static func save(_ configurations: [CustomRunConfiguration], in projectRoot: URL) throws {
