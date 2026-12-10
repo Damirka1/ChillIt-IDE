@@ -1366,6 +1366,10 @@ final class WorkspaceWindow {
             editor.onGutterClick = { [weak self] line, alternate in
                 self?.toggleBreakpoint(url: document.url, line: line, askCondition: alternate)
             }
+            editor.onContextMenu = { [weak self, weak editor] point in
+                guard let self, let editor else { return }
+                self.presentEditorMenu(editor, at: point)
+            }
             editor.breakpoints = editorBreakpoints(for: document.url)
             if let location = executionLocation, location.key == Self.debugSourceKey(document.url) {
                 editor.executionLine = location.line
@@ -2173,6 +2177,26 @@ final class WorkspaceWindow {
             }
         }
         rebuildTree()
+    }
+
+    private func presentEditorMenu(_ editor: CodeEditorWidget, at point: CGPoint) {
+        let hasSelection = editor.selectionRange != nil
+        let editable = editor.isEditable
+        func edit(_ key: Character) {
+            input.becomeFirstResponder(editor)
+            _ = editor.handleKey(KeyEvent(key: .character(key), modifiers: .primary))
+        }
+        presentDropdown(anchor: point, width: 212, items: [
+            .action(icon: .file, title: "Cut", shortcut: ShortcutLabel.text("Ctrl+X"), enabled: hasSelection && editable) { edit("x") },
+            .action(icon: .file, title: "Copy", shortcut: ShortcutLabel.text("Ctrl+C"), enabled: hasSelection) { edit("c") },
+            .action(icon: .file, title: "Paste", shortcut: ShortcutLabel.text("Ctrl+V"), enabled: editable) { edit("v") },
+            .action(icon: .check, title: "Select All", shortcut: ShortcutLabel.text("Ctrl+A"), enabled: !editor.text.isEmpty) { edit("a") },
+            .separator,
+            .action(icon: .search, title: "Find…", shortcut: ShortcutLabel.text("Ctrl+F")) { [weak self] in self?.openFind(replace: false) },
+            .action(icon: .code, title: "Comment Line", shortcut: ShortcutLabel.text("Ctrl+/"), enabled: editable) { [weak self] in
+                self?.toggleLineComment()
+            }
+        ])
     }
 
     private func presentTreeMenu(for id: AnyHashable?, at point: CGPoint) {
