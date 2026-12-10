@@ -59,7 +59,12 @@ public enum Toolchain {
     /// The environment for every process the IDE starts: configured SDK folders first on PATH,
     /// plus JAVA_HOME and DOTNET_ROOT when those SDKs are set.
     public static func environment(base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
-        environment(base: base, sdks: sdks, shellPath: shellPath.withLock { $0 })
+        var env = environment(base: base, sdks: sdks, shellPath: shellPath.withLock { $0 })
+        if let node = bundledNode() {
+            let key = env.keys.first { $0.caseInsensitiveCompare("PATH") == .orderedSame } ?? "PATH"
+            env[key] = mergePath(primary: env[key] ?? "", fallback: WorkspacePaths.display(node.deletingLastPathComponent()))
+        }
+        return env
     }
 
     /// The environment without the configured SDKs: what auto-detection sees.

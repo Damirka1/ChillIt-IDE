@@ -1,6 +1,7 @@
 import AlloyApp
 import ChillItCore
 import Foundation
+import Synchronization
 
 /// New Project wizard: template, name and location; creates the project and hands its folder back.
 final class NewProjectOverlay: Widget {
@@ -24,9 +25,16 @@ final class NewProjectOverlay: Widget {
     private let createButton: PrimaryButton
     private let cancelButton: TextButton
     private var templateRows: [TemplateRow] = []
+    private let result = CreationResult()
+    private final class CreationResult: Sendable {
+        let value = Mutex<Result<URL, any Error>?>(nil)
+    }
+    private let wake: @Sendable () -> Void
+    private var creating = false
     private var selected = ProjectTemplate.swiftPackage
 
-    init(renderer: TextRenderer, defaultLocation: URL) {
+    init(renderer: TextRenderer, defaultLocation: URL, wake: @escaping @Sendable () -> Void) {
+        self.wake = wake
         self.renderer = renderer
         nameField = TextField(textRenderer: renderer, placeholder: "MyApp")
         locationField = TextField(textRenderer: renderer, placeholder: "Folder")
@@ -82,19 +90,35 @@ final class NewProjectOverlay: Widget {
         let name = nameField.text.trimmingCharacters(in: .whitespaces)
         pathPreview.string = name.isEmpty ? "" : "Creates " + WorkspacePaths.display(projectURL)
         errorLabel.string = name.isEmpty || ProjectTemplate.isValidName(name) ? "" : (ProjectTemplate.Failure.invalidName.errorDescription ?? "")
-        createButton.isEnabled = ProjectTemplate.isValidName(name) && !locationField.text.trimmingCharacters(in: .whitespaces).isEmpty
+        createButton.isEnabled = !creating && ProjectTemplate.isValidName(name) && !locationField.text.trimmingCharacters(in: .whitespaces).isEmpty
         setNeedsLayout()
     }
 
     private func create() {
         let name = nameField.text.trimmingCharacters(in: .whitespaces)
         let location = URL(fileURLWithPath: locationField.text.trimmingCharacters(in: .whitespaces))
-        do {
-            try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true)
-            onCreate(try selected.create(name: name, in: location))
-        } catch {
-            errorLabel.string = error.localizedDescription
-            setNeedsLayout()
+        guard !creating else { return }
+        let template = selected
+        creating = true
+        refresh()
+        errorLabel.string = "Creating project..."
+        Thread { [result, wake] in
+            let outcome = Result { try template.create(name: name, in: location) }
+            result.value.withLock { $0 = outcome }
+            wake()
+        }.start()
+    }
+
+    func update() {
+        guard let outcome = result.value.withLock({ value in
+            defer { value = nil }
+            return value
+        }) else { return }
+        creating = false
+        refresh()
+        switch outcome {
+        case .success(let url): onCreate(url)
+        case .failure(let error): errorLabel.string = error.localizedDescription
         }
     }
 
@@ -195,6 +219,8 @@ private final class TemplateRow: Widget {
         case .kotlinGradle: "Main.kt"
         case .javaGradle: "Main.java"
         case .xcodeMacApp: "ContentView.swift"
+        case .react: "App.tsx"
+        case .angular, .vanillaTS: "main.ts"
         case .empty: ""
         }
         if template == .empty {

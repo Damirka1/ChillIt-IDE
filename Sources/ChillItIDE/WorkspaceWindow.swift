@@ -703,6 +703,7 @@ final class WorkspaceWindow {
     }
 
     func update() {
+        newProjectOverlay?.update()
         terminalPane.terminal.drain()
         runPane.terminal.drain()
         for event in debugController.drain() { handle(event) }
@@ -2395,7 +2396,7 @@ final class WorkspaceWindow {
         guard newProjectOverlay == nil else { return }
         let fallback = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Projects")
         let location = folder?.deletingLastPathComponent() ?? fallback
-        let overlay = NewProjectOverlay(renderer: renderer, defaultLocation: location)
+        let overlay = NewProjectOverlay(renderer: renderer, defaultLocation: location, wake: { [weak context] in context?.wakeFromBackground() })
         overlay.onBrowse = { [weak self] in self?.context.pickFolder() }
         overlay.onDismiss = { [weak self] in self?.dismissNewProject() }
         overlay.onCreate = { [weak self] url in

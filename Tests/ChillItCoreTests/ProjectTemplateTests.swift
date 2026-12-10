@@ -19,7 +19,7 @@ struct ProjectTemplateTests {
         #expect(!ProjectTemplate.isValidName(""))
     }
 
-    @Test(arguments: ProjectTemplate.allCases)
+    @Test(arguments: ProjectTemplate.allCases.filter { $0.generator(name: "demo-app") == nil || ProcessInfo.processInfo.environment["CHILLIT_WEB_SCAFFOLD"] != nil })
     func createsFilesAndDetectsARunConfiguration(template: ProjectTemplate) throws {
         let location = try temp()
         defer { try? FileManager.default.removeItem(at: location) }

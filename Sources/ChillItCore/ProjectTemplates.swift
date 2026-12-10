@@ -3,7 +3,7 @@ import Foundation
 /// New Project wizard templates: each writes a minimal project its ecosystem's
 /// own tools open and build (swift build, python, dotnet, cmake, gradle).
 public enum ProjectTemplate: String, CaseIterable, Sendable {
-    case swiftPackage, python, csharpConsole, cppCMake, kotlinGradle, javaGradle, xcodeMacApp, empty
+    case swiftPackage, python, csharpConsole, cppCMake, kotlinGradle, javaGradle, xcodeMacApp, react, angular, vanillaTS, empty
 
     /// Templates offered on this platform: Xcode projects need Xcode, so macOS only.
     public static var available: [ProjectTemplate] {
@@ -23,6 +23,9 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
         case .kotlinGradle: "Kotlin (Gradle)"
         case .javaGradle: "Java (Gradle)"
         case .xcodeMacApp: "macOS App (Xcode)"
+        case .react: "React (Vite)"
+        case .angular: "Angular"
+        case .vanillaTS: "Vanilla TypeScript (Vite)"
         case .empty: "Empty Project"
         }
     }
@@ -36,6 +39,9 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
         case .kotlinGradle: "JVM application with the Kotlin plugin"
         case .javaGradle: "JVM application with the application plugin"
         case .xcodeMacApp: "SwiftUI app in an .xcodeproj"
+        case .react: "Vite app with React and TypeScript"
+        case .angular: "Application generated with Angular CLI"
+        case .vanillaTS: "Vite app with TypeScript"
         case .empty: "Just a folder; add files from the Project tree"
         }
     }
@@ -73,6 +79,16 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
         if fm.fileExists(atPath: root.path), !((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).isEmpty {
             throw Failure.folderNotEmpty(WorkspacePaths.display(root))
         }
+        if let generator = generator(name: name) {
+            try fm.createDirectory(at: location, withIntermediateDirectories: true)
+            let command = try Toolchain.npmCommand(generator.tool)
+            let output = try ProcessRunner.run(command[0], Array(command.dropFirst()) + generator.arguments, in: location,
+                                               input: Data())
+            guard output.succeeded, fm.fileExists(atPath: root.appendingPathComponent("package.json").path) else {
+                throw DebugPreparation.Failure("Project generation failed. " + (output.stderrText + output.stdoutText).suffix(1000))
+            }
+            return root
+        }
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         for (path, text) in files(name: name) {
             let url = root.appendingPathComponent(path)
@@ -82,12 +98,21 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
         return root
     }
 
+    func generator(name: String) -> (tool: String, arguments: [String])? {
+        switch self {
+        case .angular: ("npx", ["--yes", "@angular/cli", "new", name, "--defaults", "--skip-git"])
+        case .react, .vanillaTS: ("npm", ["--yes", "create", "vite@latest", name, "--", "--template",
+                                         self == .react ? "react-ts" : "vanilla-ts", "--no-interactive"])
+        default: nil
+        }
+    }
+
     /// Relative path → contents.
     func files(name: String) -> [(String, String)] {
         let id = Self.identifier(name)
         let lower = id.lowercased()
         switch self {
-        case .empty:
+        case .empty, .angular, .react, .vanillaTS:
             return []
         case .swiftPackage:
             return [

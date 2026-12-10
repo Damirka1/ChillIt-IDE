@@ -85,7 +85,7 @@ let specific: [Tool] = [
     Tool(name: "Node.js (for language servers)", version: "26.15.0",
          url: "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.gz",
          digest: .sha256("6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406"),
-         destination: "node", keep: ["bin/node", "LICENSE", "lib/node_modules/npm"], executables: ["bin/node"]),
+         destination: "node", keep: ["bin/node", "LICENSE", "lib/node_modules/npm", "bin/npm", "bin/npx"], executables: ["bin/node"]),
     // JDT LS 1.64 requires Java 25.
     Tool(name: "Temurin JRE (for JVM tools)", version: "25.0.5+8",
          url: "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jre_aarch64_mac_hotspot_25.0.5_8.tar.gz",
@@ -110,7 +110,7 @@ let specific: [Tool] = [
     Tool(name: "Node.js (for language servers)", version: "26.15.0",
          url: "https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip",
          digest: .sha256("879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53"),
-         destination: "node", keep: ["node.exe", "LICENSE", "node_modules/npm"]),
+         destination: "node", keep: ["node.exe", "LICENSE", "node_modules/npm", "npm.cmd", "npx.cmd"]),
     // JDT LS 1.64 requires Java 25.
     Tool(name: "Temurin JRE (for JVM tools)", version: "25.0.5+8",
          url: "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jre_x64_windows_hotspot_25.0.5_8.zip",
