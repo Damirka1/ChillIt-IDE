@@ -4,6 +4,20 @@
 
 ChillIt IDE — нативная многоязычная IDE для macOS и Windows. Приложение написано на Swift. Окно, элементы управления и редактор построены на [AlloyUI](https://github.com/Damirka1/AlloyUI) (Metal на macOS, Vulkan на Windows). Цель — быстро открывать локальные проекты и сохранять отзывчивость ввода при загрузке, индексации и сборке.
 
+## Скриншоты
+
+**Автодополнение классов Tailwind CSS** в HTML
+
+![Подсказки фоновых классов Tailwind CSS в редакторе HTML](docs/Screenshots/tailwind-completion.png)
+
+**Run/Debug Configurations** для скрипта из package.json
+
+![Форма настройки запуска npm со скриптом, менеджером пакетов, аргументами и окружением](docs/Screenshots/npm-run-configuration.png)
+
+**Отладчик Node.js** на точке останова
+
+![Точка останова, стек вызовов и переменные Node.js](docs/Screenshots/node-debugging.png)
+
 ## Возможности
 
 **Редактор и рабочее пространство**
@@ -14,10 +28,11 @@ ChillIt IDE — нативная многоязычная IDE для macOS и Wi
 - Команды для строки с курсором или всех выделенных строк: закомментировать (`Ctrl+/`, во всех языках со строчными комментариями, а также в shell, YAML, SQL и похожих файлах), дублировать (`Ctrl+D`), удалить (`Ctrl+Backspace`) и переместить вверх/вниз (`Alt+Shift+Up/Down`). Каждая отменяется одним Undo.
 - UTF-8 с BOM и без, сохранение переводов строк LF/CRLF, фоновое чтение и запись, обнаружение конфликтов с внешними изменениями.
 - Окно настроек с категориями: оформление, вид (контекстная видимость панелей NuGet/Git и переключатели кнопок инструментов), редактор, файлы (автосохранение, очистка при сохранении, исключённые папки), терминал, запуск и отладка, языковые серверы по языкам, SDK и сочетания клавиш. Открытая сессия восстанавливается при следующем запуске.
-- Мастер нового проекта с восемью шаблонами: Swift Package, Python, C# Console (.NET), C++ (CMake), Kotlin (Gradle), Java (Gradle), приложение SwiftUI для macOS в проекте Xcode (только на macOS) и пустой проект.
+- В мастере нового проекта доступны React (Vite), Angular, Vanilla TypeScript (Vite), Swift Package, Python, C# Console (.NET), C++ (CMake), Kotlin (Gradle), Java (Gradle), приложение SwiftUI для macOS в проекте Xcode (только на macOS) и пустой проект.
 - После изменения SDK языковые серверы перезапускаются при закрытии настроек; в меню также есть **Restart Language Servers**.
 
 **Языковые возможности (LSP)** через языковой сервер каждого языка:
+- Подсветка JavaScript, TypeScript, HTML, CSS и SCSS. В проектах с Tailwind CSS редактор предлагает классы наряду с подсказками основного сервера.
 - Диагностика, автодополнение и переход к объявлению (`Ctrl+B` / `F12`).
 - Find Usages (`Alt+F7` / `Shift+F12`): список всех использований по проекту с фильтром.
 - Rename Symbol (`Shift+F6` / `F2`): открытые файлы меняются в редакторе, и правку можно отменить; остальные файлы перезаписываются на диске с сохранением кодировки и переводов строк.
@@ -29,8 +44,8 @@ ChillIt IDE — нативная многоязычная IDE для macOS и Wi
 - Parameter Info: после `(` или `,` появляется сигнатура вызываемой функции с выделенным текущим параметром; `Ctrl+P` показывает её по запросу.
 
 **Запуск и отладка**
-- Конфигурации запуска определяются автоматически для Swift-пакетов, Python-скриптов, .NET, CMake, Gradle и Xcode-проектов; также можно добавлять, редактировать и удалять пользовательские конфигурации (команда, аргументы, рабочая папка, переменные окружения), хранящиеся в `.chillit/run-configurations.json`.
-- Отладка работает через DAP с обычными и условными точками останова, стеком вызовов, переменными и консолью отладки.
+- IDE находит конфигурации запуска Swift-пакетов, скриптов Python и Node.js, проектов .NET, CMake, Gradle и Xcode, а также скрипты из `package.json`. В окне **Run/Debug Configurations** можно выбрать npm-скрипт и менеджер пакетов или оставить автоматический выбор по lock-файлу. Пользовательские конфигурации хранятся в `.chillit/run-configurations.json`.
+- Файл JavaScript или скрипт npm можно отладить через встроенный `vscode-js-debug`. Отладка работает через DAP с обычными и условными точками останова, стеком вызовов, переменными и консолью отладки.
 
 **Панели инструментов**
 - Встроенный терминал (POSIX PTY на macOS, ConPTY на Windows).
@@ -38,6 +53,8 @@ ChillIt IDE — нативная многоязычная IDE для macOS и Wi
 - Test Runner для `swift test`, `pytest`, `dotnet test`, Gradle `test` и `ctest`: дерево сьютов и тестов, длительность, вывод ошибки, переход к строке с ошибкой, перезапуск всех или упавших тестов.
 - NuGet (показывается автоматически в проектах C# / F# `.NET`, настраивается в Settings → View): поиск, установка, обновление, удаление и восстановление пакетов, включая централизованное управление версиями через `Directory.Packages.props`.
 - Monitoring: живые метрики CPU, памяти и потоков запущенного или отлаживаемого процесса.
+
+Действия Git для отдельного файла доступны из его контекстного меню в дереве проекта.
 
 ## Поддержка языков
 
@@ -49,6 +66,10 @@ ChillIt IDE — нативная многоязычная IDE для macOS и Wi
 | Java | Gradle (JVM) | Eclipse JDT LS | Java Debug Server через JDT LS |
 | Kotlin | Gradle (JVM) | Kotlin Language Server | `kotlin-debug-adapter` |
 | Python | Скрипты, проекты с `pyproject.toml`, `.venv` | Pyright | `debugpy` |
+| JavaScript / TypeScript | Node.js, npm-проекты | TypeScript Language Server | `vscode-js-debug` для Node.js |
+| HTML | Веб-проекты | VS Code HTML Language Server | — |
+| CSS / SCSS / Less | Веб-проекты | VS Code CSS Language Server | — |
+| Tailwind CSS | Проекты с Tailwind CSS | Tailwind CSS Language Server | — |
 
 Для Xcode-проектов (только macOS) IDE показывает схемы и таргеты, собирает их через `xcodebuild`, а затем запускает или отлаживает исполняемый файл или приложение macOS, которое собирает схема.
 
@@ -56,7 +77,7 @@ ChillIt IDE — нативная многоязычная IDE для macOS и Wi
 
 SDK в поставку не входят. Их выбирают в **Настройки → SDKs**: интерпретатор Python, .NET SDK, JDK, CMake и инструментарий Swift или LLVM. Каждый процесс, который запускает IDE (терминал, сборка, тесты, отладка, NuGet, языковые серверы), получает выбранные SDK первыми в `PATH`, а также `JAVA_HOME` и `DOTNET_ROOT`. Если поле пустое, SDK ищется в `PATH`.
 
-Языковые серверы и отладчики встроены, отдельно ставить ничего не нужно: Pyright (вместе с Node.js), clangd, csharp-ls, Eclipse JDT LS с Java Debug Server, Kotlin Language Server и Kotlin Debug Adapter, debugpy и netcoredbg. JDT LS и инструменты Kotlin работают на встроенных Temurin JRE (25 для JDT LS, 21 для Kotlin), поэтому проект может использовать JDK любой версии. SourceKit-LSP и `lldb-dap` входят в инструментарий Swift или Xcode.
+Языковые серверы и отладчики встроены, отдельно ставить ничего не нужно: Pyright (вместе с Node.js), clangd, csharp-ls, Eclipse JDT LS с Java Debug Server, Kotlin Language Server и Kotlin Debug Adapter, debugpy, netcoredbg, TypeScript Language Server, серверы HTML и CSS из VS Code, Tailwind CSS Language Server и `vscode-js-debug`. В поставку также входят Node.js и npm. Шаблоны веб-проектов сначала ищут npm в `PATH` и при необходимости используют встроенную копию. JDT LS и инструменты Kotlin работают на встроенных Temurin JRE (25 для JDT LS, 21 для Kotlin), поэтому проект может использовать JDK любой версии. SourceKit-LSP и `lldb-dap` входят в инструментарий Swift или Xcode.
 
 Чтобы собрать набор инструментов, запустите скрипт ниже. Он скачивает закреплённые версии, сверяет контрольные суммы и распаковывает всё в `Tools/<платформа>` (`macos-arm64` или `windows-x64`). ChillIt находит эту папку при запуске из исходников, в `ChillItTools` рядом с исполняемым файлом или в `Contents/Resources/ChillItTools` пакета приложения.
 
@@ -111,7 +132,7 @@ Scripts/package-macos.sh --dmg
 На Windows (с Visual Studio 2022 Build Tools, Windows SDK и Vulkan SDK) скрипт ниже собирает релизный `ChillItIDE.exe` со встроенной иконкой `.ico` и ресурсом версии, добавляет `Assets` и `ChillItTools`, упаковывает портативный `.zip` и собирает установщик Inno Setup (если установлен `ISCC.exe`):
 
 ```powershell
-.\Scripts\package-windows.ps1 -Version 0.1.0
+.\Scripts\package-windows.ps1 -Version 0.2.0
 ```
 
 ## Дальнейшие планы

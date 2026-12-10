@@ -4,6 +4,20 @@
 
 ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written in Swift and uses [AlloyUI](https://github.com/Damirka1/AlloyUI) for its window, controls, and editor (Metal on macOS, Vulkan on Windows). The goal is to open local projects quickly and keep typing responsive during loading, indexing, and builds.
 
+## Screenshots
+
+**Tailwind CSS completion** in an HTML file
+
+![ChillIt IDE suggesting Tailwind CSS background classes in an HTML file](docs/Screenshots/tailwind-completion.png)
+
+**Run/Debug Configurations** for a package.json script
+
+![npm configuration with package, script, package manager, arguments, and environment fields](docs/Screenshots/npm-run-configuration.png)
+
+**Node.js debugger** paused at a breakpoint
+
+![Node.js breakpoint with the call stack and local variables visible](docs/Screenshots/node-debugging.png)
+
 ## Features
 
 **Editor and workspace**
@@ -14,10 +28,11 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 - Line commands on the caret's line or every selected line: Comment with Line Comment (`Ctrl+/`, in any language with line comments, also shell, YAML, SQL and similar files), Duplicate (`Ctrl+D`), Delete (`Ctrl+Backspace`) and Move Up/Down (`Alt+Shift+Up/Down`). Each is one undo step.
 - UTF-8 with or without BOM, LF/CRLF preservation, background reads and saves, and external-change conflict detection.
 - Settings window with categories: appearance, view (context-aware visibility for NuGet/Git panels and tool window button switches), editor, files (autosave, clean-ups on save, excluded folders), terminal, run and debug, per-language servers, SDKs and the keymap. The open session is restored on the next launch.
-- New Project wizard with eight templates: Swift Package, Python, C# Console (.NET), C++ (CMake), Kotlin (Gradle), Java (Gradle), a macOS SwiftUI app in an Xcode project (macOS only), and an empty project.
+- New Project templates include React (Vite), Angular, Vanilla TypeScript (Vite), Swift Package, Python, C# Console (.NET), C++ (CMake), Kotlin (Gradle), Java (Gradle), a macOS SwiftUI app in an Xcode project (macOS only), and an empty project.
 - Language servers restart with the new SDKs when Settings closes; the menu also has **Restart Language Servers**.
 
 **Language intelligence (LSP)** through the language server for each language:
+- Web editing includes syntax highlighting for JavaScript, TypeScript, HTML, CSS, and SCSS. Tailwind CSS projects get class completion alongside the main language server.
 - Diagnostics, completion, and Go to Declaration (`Ctrl+B` / `F12`).
 - Find Usages (`Alt+F7` / `Shift+F12`): a filterable list of every reference across the project.
 - Rename Symbol (`Shift+F6` / `F2`): open files change in their editors and can be undone; other files are rewritten on disk with their encoding and line endings kept.
@@ -29,8 +44,8 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 - Parameter Info: the signature of the call being typed appears after `(` or `,` with the current parameter highlighted; `Ctrl+P` shows it on demand.
 
 **Run and debug**
-- Run configurations are detected automatically for Swift packages, Python scripts, .NET, CMake, Gradle, and Xcode projects, and you can add, edit, and delete custom project configurations (command, arguments, working directory, environment variables) stored in `.chillit/run-configurations.json`.
-- Debugging uses DAP with ordinary and conditional breakpoints, a call stack, variables, and a debug console.
+- Run configurations are detected for Swift packages, Python and Node.js scripts, .NET, CMake, Gradle, Xcode projects, and scripts in workspace `package.json` files. The **Run/Debug Configurations** dialog lets you choose the npm script and package manager or use lock-file detection. Custom configurations are stored in `.chillit/run-configurations.json`.
+- Debug a JavaScript file or an npm script with the bundled `vscode-js-debug` adapter. Debugging uses DAP with ordinary and conditional breakpoints, a call stack, variables, and a debug console.
 
 **Tool windows**
 - Integrated terminal (POSIX PTY on macOS, ConPTY on Windows).
@@ -38,6 +53,8 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 - Test Runner for `swift test`, `pytest`, `dotnet test`, Gradle `test`, and `ctest`, with a tree of suites and tests, durations, failure output, jump to the failing line, and rerun of all or failed tests.
 - NuGet (shown automatically in C# / F# `.NET` projects, configurable in Settings → View): search, install, update, remove, and restore packages, including central package management through `Directory.Packages.props`.
 - Monitoring: live CPU, memory, and thread metrics of the running or debugged process.
+
+Right-click a file in the Project tree for file-level Git actions.
 
 ## Language support
 
@@ -49,6 +66,10 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 | Java | Gradle (JVM) | Eclipse JDT LS | Java Debug Server through JDT LS |
 | Kotlin | Gradle (JVM) | Kotlin Language Server | `kotlin-debug-adapter` |
 | Python | Scripts, `pyproject.toml` projects, `.venv` | Pyright | `debugpy` |
+| JavaScript / TypeScript | Node.js, npm projects | TypeScript Language Server | `vscode-js-debug` for Node.js |
+| HTML | Web projects | VS Code HTML Language Server | — |
+| CSS / SCSS / Less | Web projects | VS Code CSS Language Server | — |
+| Tailwind CSS | Projects with Tailwind CSS | Tailwind CSS Language Server | — |
 
 Xcode projects (macOS only) list their schemes and targets, build through `xcodebuild`, and run or debug the macOS executable or app the scheme produces.
 
@@ -56,7 +77,7 @@ Xcode projects (macOS only) list their schemes and targets, build through `xcode
 
 ChillIt does not ship SDKs. Choose them in **Settings → SDKs**: the Python interpreter, the .NET SDK, the JDK, CMake, and a Swift or LLVM toolchain. Every process the IDE starts (terminal, builds, tests, debugging, NuGet, language servers) puts the chosen SDKs first on `PATH` and gets `JAVA_HOME` and `DOTNET_ROOT`. An empty field means the SDK is looked up on `PATH`.
 
-The language servers and debug adapters are bundled, so nothing has to be installed separately: Pyright (with Node.js), clangd, csharp-ls, Eclipse JDT LS with the Java Debug Server, the Kotlin Language Server and Debug Adapter, debugpy, and netcoredbg. JDT LS and the Kotlin tools run on bundled Temurin JREs (25 for JDT LS, 21 for the Kotlin tools), so projects can use any JDK version. SourceKit-LSP and `lldb-dap` come with the Swift toolchain or Xcode.
+The language servers and debug adapters are bundled, so nothing has to be installed separately: Pyright (with Node.js), clangd, csharp-ls, Eclipse JDT LS with the Java Debug Server, the Kotlin Language Server and Debug Adapter, debugpy, netcoredbg, TypeScript Language Server, the VS Code HTML and CSS language servers, Tailwind CSS Language Server, and `vscode-js-debug`. Node.js and npm are also bundled. The web project templates use npm from `PATH` when available and fall back to the bundled copy. JDT LS and the Kotlin tools run on bundled Temurin JREs (25 for JDT LS, 21 for the Kotlin tools), so projects can use any JDK version. SourceKit-LSP and `lldb-dap` come with the Swift toolchain or Xcode.
 
 To create the bundle, run the following script. It downloads pinned versions, checks their checksums, and unpacks them into `Tools/<platform>` (`macos-arm64` or `windows-x64`). ChillIt finds that folder when it runs from the checkout, in `ChillItTools` next to the executable, or in `Contents/Resources/ChillItTools` of an app bundle.
 
@@ -111,7 +132,7 @@ ChillIt renders with Metal on macOS. It needs an AlloyUI `dev` checkout that inc
 On Windows (with Visual Studio 2022 Build Tools, Windows SDK, and Vulkan SDK), the script below builds a release `ChillItIDE.exe` with the embedded `.ico` and version info, bundles `Assets` and `ChillItTools`, creates a portable `.zip`, and builds an Inno Setup installer if `ISCC.exe` is installed:
 
 ```powershell
-.\Scripts\package-windows.ps1 -Version 0.1.0
+.\Scripts\package-windows.ps1 -Version 0.2.0
 ```
 
 ## Roadmap
