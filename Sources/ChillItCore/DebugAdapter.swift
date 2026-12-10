@@ -52,12 +52,16 @@ public struct DebugLaunch: Sendable {
     public let program: URL
     public let arguments: [String]
     public let directory: URL
+    /// Variables added to the debuggee's environment.
+    public let environment: [String: String]
 
-    public init(adapter: Adapter, program: URL, arguments: [String] = [], directory: URL) {
+    public init(adapter: Adapter, program: URL, arguments: [String] = [], directory: URL,
+                environment: [String: String] = [:]) {
         self.adapter = adapter
         self.program = program
         self.arguments = arguments
         self.directory = directory
+        self.environment = environment
     }
 
     /// Adapter command line, or nil when the adapter is not installed.
@@ -96,8 +100,10 @@ public struct DebugLaunch: Sendable {
         case .lldb:
             return ["program": program, "cwd": cwd, "args": args, "stopOnEntry": false]
         case .netcoredbg:
+            var env: [String: JSONValue] = [:]
+            for (key, value) in environment { env[key] = .string(value) }
             return ["type": "coreclr", "request": "launch", "program": program, "cwd": cwd, "args": args,
-                    "console": "internalConsole", "stopAtEntry": false, "justMyCode": true]
+                    "env": .object(env), "console": "internalConsole", "stopAtEntry": false, "justMyCode": true]
         case .java, .kotlin:
             return [:]
         }
@@ -240,6 +246,11 @@ public final class DebugSession: @unchecked Sendable {
             return String(cString: physical)
         }
         #endif
+        #if os(Windows)
+        // netcoredbg matches breakpoints against the PDB's document paths literally: with forward
+        // slashes they stay pending forever and the program runs past them.
+        if launch.adapter == .netcoredbg { return path.replacingOccurrences(of: "/", with: "\\") }
+        #endif
         return path
     }
 
@@ -337,9 +348,8 @@ public final class DebugSession: @unchecked Sendable {
     }
 
     private func readLoop(_ reader: FileHandle) {
-        while true {
-            let chunk = reader.availableData
-            if chunk.isEmpty { break }
+        let pipe = PipeReader(reader) { [process] in process.isRunning }
+        while let chunk = pipe.next() {
             let bodies = state.withLock { $0.decoder.append(chunk) }
             for body in bodies {
                 if let message = JSONValue.decode(body) { handle(message) }

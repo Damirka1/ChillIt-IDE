@@ -30,10 +30,20 @@ public enum FileIOGate {
             let pipes = LaunchedPipes(input: input ? Pipe() : nil, output: Pipe(), error: captureError ? Pipe() : nil)
             process.standardInput = pipes.input ?? FileHandle.nullDevice
             process.standardOutput = pipes.output
-            process.standardError = pipes.error ?? FileHandle.nullDevice
+            // Uncaptured stderr goes to a pipe that is drained and dropped, not to NUL: with
+            // Foundation's NUL handle as stderr, netcoredbg exits (code 1033) as soon as it
+            // launches the program, and the debug session ends without stopping anywhere.
+            let discarded = pipes.error == nil ? Pipe() : nil
+            process.standardError = pipes.error ?? discarded
             // Every tool the IDE starts sees the SDKs chosen in Settings.
             if process.environment == nil { process.environment = Toolchain.environment() }
             try process.run()
+            if let discarded {
+                let reader = PipeReader(discarded.fileHandleForReading) { [process] in process.isRunning }
+                let drain = Thread { while reader.next() != nil {} }
+                drain.name = "ChillIt stderr drain"
+                drain.start()
+            }
             return pipes
         }
     }

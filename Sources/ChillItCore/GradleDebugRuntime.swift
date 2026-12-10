@@ -138,11 +138,9 @@ final class GradleDebugRuntime: Sendable {
         }
         for pipe in [pipes.output, pipes.error].compactMap({ $0 }) {
             let thread = Thread { [weak self] in
-                let handle = pipe.fileHandleForReading
+                let reader = PipeReader(pipe.fileHandleForReading) { process.isRunning }
                 var pending = ""
-                while true {
-                    let bytes = handle.availableData
-                    guard !bytes.isEmpty else { return }
+                while let bytes = reader.next() {
                     let output = String(decoding: bytes, as: UTF8.self)
                     onOutput(output)
                     pending += output

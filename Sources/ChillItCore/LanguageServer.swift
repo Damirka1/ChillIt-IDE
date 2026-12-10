@@ -752,10 +752,8 @@ public final class LanguageServerClient: @unchecked Sendable {
     }
 
     private func readLoop() {
-        let reader = output.fileHandleForReading
-        while true {
-            let chunk = reader.availableData
-            if chunk.isEmpty { break }
+        let reader = PipeReader(output.fileHandleForReading) { [process] in process.isRunning }
+        while let chunk = reader.next() {
             let bodies = state.withLock { $0.decoder.append(chunk) }
             for body in bodies {
                 if let message = JSONValue.decode(body) { handle(message) }

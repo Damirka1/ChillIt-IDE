@@ -45,8 +45,7 @@ public enum DebugPreparation {
         case .cmake:
             return DebugLaunch(adapter: .lldb, program: try cmakeExecutable(in: root), directory: root)
         case .dotnet:
-            return DebugLaunch(adapter: .netcoredbg, program: try dotnetExecutable(config.command[3], in: root),
-                               directory: root)
+            return try dotnetLaunch(config, in: root)
         case .gradle:
             let kotlin = config.file.map { SourceLanguage(fileName: $0.lastPathComponent) == .kotlin }
                 ?? FileManager.default.fileExists(atPath: root.appendingPathComponent("src/main/kotlin").path)
@@ -106,6 +105,27 @@ public enum DebugPreparation {
             ?? executables.min { $0.name < $1.name }
         guard let target else { throw Failure("The CMake project did not build an executable target.") }
         return target.url
+    }
+
+    /// Matches `dotnet run`: the program runs from the project folder with the launch profile's
+    /// environment, URLs and arguments. Without them an ASP.NET app starts as Production with the
+    /// solution folder as content root, misses appsettings.Development.json and often exits at once.
+    static func dotnetLaunch(_ config: RunConfiguration, in root: URL) throws -> DebugLaunch {
+        let projectPath = config.command[3]
+        let project = URL(fileURLWithPath: projectPath, relativeTo: root).standardizedFileURL
+        let profileName = config.command.firstIndex(of: "--launch-profile")
+            .flatMap { config.command.indices.contains($0 + 1) ? config.command[$0 + 1] : nil }
+        let noProfile = config.command.contains("--no-launch-profile")
+        let profiles = noProfile ? [] : DotnetLaunchSettings.profiles(forProject: project)
+        let profile = profileName.flatMap { name in profiles.first { $0.name == name } }
+            ?? profiles.first { $0.runsWithDotnetRun }
+        var environment = profile?.effectiveEnvironment ?? [:]
+        environment.merge(config.environment) { _, override in override }
+        // `dotnet run -- a b` passes everything after `--` to the program.
+        let extra = config.command.firstIndex(of: "--").map { Array(config.command[($0 + 1)...]) } ?? []
+        return DebugLaunch(adapter: .netcoredbg, program: try dotnetExecutable(projectPath, in: root),
+                           arguments: (profile?.arguments ?? []) + extra,
+                           directory: project.deletingLastPathComponent(), environment: environment)
     }
 
     private static func dotnetExecutable(_ project: String, in root: URL) throws -> URL {
