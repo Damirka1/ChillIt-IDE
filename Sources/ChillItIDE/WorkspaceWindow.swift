@@ -2907,7 +2907,10 @@ final class WorkspaceWindow {
     private func completionAfterEdit(in id: String) {
         guard id == displayedID, let editor = documents[id]?.editor else { return }
         let before = editor.lines[editor.cursorLine].prefix(editor.cursorColumn)
-        if before.last == "." {
+        let language = SourceLanguage(fileName: documents[id]?.saved.url.lastPathComponent ?? "")
+        let webTrigger = (language == .html && before.last.map { "<\"' -".contains($0) } == true)
+            || ([.css, .scss].contains(language) && before.last.map { ":;- ".contains($0) } == true)
+        if before.last == "." || webTrigger {
             requestCompletion()
         } else if completionPopup != nil || completionRequest != nil {
             if let last = before.last, last.isLetter || last.isNumber || last == "_" {
@@ -2924,7 +2927,9 @@ final class WorkspaceWindow {
         let line = Array(editor.lines[editor.cursorLine])
         let end = min(editor.cursorColumn, line.count)
         var start = end
-        while start > 0, line[start - 1].isLetter || line[start - 1].isNumber || line[start - 1] == "_" { start -= 1 }
+        let language = documents[id].map { SourceLanguage(fileName: $0.saved.url.lastPathComponent) }
+        let hyphenated = language == .html || language == .css || language == .scss
+        while start > 0, line[start - 1].isLetter || line[start - 1].isNumber || line[start - 1] == "_" || (hyphenated && line[start - 1] == "-") { start -= 1 }
         return (String(line[start..<end]), start)
     }
 

@@ -252,6 +252,11 @@ struct ChillPalette {
         case .kotlin: return ("Kt", .code, hex(0x7F52FF))
         case .java: return ("J", .code, hex(0xD65A5A))
         case .cpp: return ("C+", .code, hex(0x3574F0))
+        case .javascript: return ("JS", .code, hex(0xC9A100))
+        case .typescript: return ("TS", .code, hex(0x3178C6))
+        case .html: return ("<>", .code, hex(0xE4572E))
+        case .css: return ("#", .code, hex(0x2965F1))
+        case .scss: return ("S", .code, hex(0xC6538C))
         case .markdown: return ("M", .file, hex(0x4E7EC7))
         case .plainText: return (nil, .file, nil)
         }

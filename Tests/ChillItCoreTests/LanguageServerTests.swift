@@ -4,6 +4,16 @@ import Synchronization
 import Testing
 
 struct LanguageServerTests {
+    @Test func tailwindCompanions() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(!LanguageServerCatalog.usesTailwind(root))
+        try Data(#"{"devDependencies":{"tailwindcss":"4"}}"#.utf8).write(to: root.appendingPathComponent("package.json"))
+        #expect(LanguageServerCatalog.companions(for: .html, root: root).count == 1)
+        #expect(LanguageServerCatalog.companions(for: .python, root: root).isEmpty)
+    }
+
     @Test
     func framesSurviveArbitraryChunks() {
         let a = LSPFraming.frame(Data(#"{"id":1}"#.utf8))

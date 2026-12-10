@@ -3,6 +3,19 @@ import Testing
 
 struct SourceSyntaxTests {
     @Test
+    func webTokens() {
+        let html = SyntaxTokenizer.tokenize("<main class='title'>", language: .html)
+        #expect(html.contains(SyntaxToken("class", .property)))
+        for language in [SourceLanguage.scss, .css] {
+            let css = SyntaxTokenizer.tokenize(".title { color: red; }", language: language)
+            #expect(css.contains(SyntaxToken("color", .property)))
+        }
+        for language in [SourceLanguage.javascript, .typescript] {
+            #expect(SyntaxTokenizer.tokenize("const x = 1", language: language).contains(SyntaxToken("const", .keyword)))
+        }
+    }
+
+    @Test
     func detectsLanguagesByExtension() {
         #expect(SourceLanguage(fileName: "main.swift") == .swift)
         #expect(SourceLanguage(fileName: "Build.gradle.kts") == .kotlin)

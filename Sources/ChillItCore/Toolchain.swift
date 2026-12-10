@@ -255,6 +255,63 @@ public enum Toolchain {
         return [WorkspacePaths.display(node), WorkspacePaths.display(server), "--stdio"]
     }
 
+    /// The bundled Node.js, which runs Pyright, the web language servers and js-debug.
+    public static func bundledNode(in root: URL? = bundledRoot) -> URL? {
+        #if os(Windows)
+        bundled("node/node.exe", in: root)
+        #else
+        bundled("node/bin/node", in: root)
+        #endif
+    }
+
+    /// `node <script> --stdio` for a server installed in the bundle's `web/node_modules`.
+    static func webServerCommand(_ script: String, in root: URL? = bundledRoot) -> [String]? {
+        guard let node = bundledNode(in: root), let server = bundled("web/node_modules/" + script, in: root) else { return nil }
+        return [WorkspacePaths.display(node), WorkspacePaths.display(server), "--stdio"]
+    }
+
+    public static func typescriptServerCommand(in root: URL? = bundledRoot) -> [String]? {
+        webServerCommand("typescript-language-server/lib/cli.mjs", in: root)
+    }
+
+    public static func htmlServerCommand(in root: URL? = bundledRoot) -> [String]? {
+        webServerCommand("vscode-langservers-extracted/bin/vscode-html-language-server", in: root)
+    }
+
+    public static func cssServerCommand(in root: URL? = bundledRoot) -> [String]? {
+        webServerCommand("vscode-langservers-extracted/bin/vscode-css-language-server", in: root)
+    }
+
+    public static func tailwindServerCommand(in root: URL? = bundledRoot) -> [String]? {
+        webServerCommand("@tailwindcss/language-server/bin/tailwindcss-language-server", in: root)
+    }
+
+    static func npmCommand(_ tool: String) throws -> [String] {
+        let cli = "node_modules/npm/bin/" + tool + "-cli.js"
+        if let installed = ProcessRunner.locate(tool) {
+            #if os(Windows)
+            let script = installed.deletingLastPathComponent().appendingPathComponent(cli)
+            if let node = ProcessRunner.locate("node"), FileManager.default.fileExists(atPath: script.path) {
+                return [WorkspacePaths.display(node), WorkspacePaths.display(script)]
+            }
+            #else
+            return [WorkspacePaths.display(installed)]
+            #endif
+        }
+        #if os(Windows)
+        let path = "node/" + cli
+        #else
+        let path = "node/lib/" + cli
+        #endif
+        guard let node = Toolchain.bundledNode(), let script = Toolchain.bundled(path) else {
+            throw ProcessRunner.Failure.toolNotFound(tool)
+        }
+        return [WorkspacePaths.display(node), WorkspacePaths.display(script)]
+    }
+
+    /// vscode-js-debug's DAP server script (run with Node and a port).
+    public static var jsDebugServer: URL? { bundled("js-debug/src/dapDebugServer.js") }
+
     public static func clangdCommand(in root: URL? = bundledRoot) -> [String]? {
         bundled("clangd/bin/clangd" + exeSuffix, in: root).map { [WorkspacePaths.display($0)] }
     }

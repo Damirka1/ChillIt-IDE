@@ -9,6 +9,9 @@ struct BundledToolsProbe {
     static let enabled = ProcessInfo.processInfo.environment["CHILLIT_TOOLS"] != nil
 
     @Test(.enabled(if: enabled), arguments: [
+        ("main.ts", "const answer: number = 42;"),
+        ("index.html", "<main>Hello</main>"),
+        ("style.css", "main { color: red; }"),
         ("main.py", "print('hi')\n"),
         ("main.cpp", "int main() { return 0; }\n"),
         ("Main.java", "class Main { public static void main(String[] a) {} }\n"),

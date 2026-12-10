@@ -2,7 +2,7 @@ import Foundation
 
 /// A language the editor recognizes by file name, used for highlighting and the status bar.
 public enum SourceLanguage: String, Sendable, CaseIterable {
-    case swift, kotlin, java, csharp, cpp, python, json, markdown, plainText
+    case swift, kotlin, java, csharp, cpp, python, javascript, typescript, html, css, scss, json, markdown, plainText
 
     public init(fileName: String) {
         let ext = (fileName as NSString).pathExtension.lowercased()
@@ -13,6 +13,11 @@ public enum SourceLanguage: String, Sendable, CaseIterable {
         case "cs": self = .csharp
         case "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "m", "mm": self = .cpp
         case "py", "pyi": self = .python
+        case "js", "mjs", "cjs", "jsx": self = .javascript
+        case "ts", "mts", "cts", "tsx": self = .typescript
+        case "html", "htm", "xhtml", "vue", "svelte": self = .html
+        case "css": self = .css
+        case "scss", "sass", "less": self = .scss
         case "json": self = .json
         case "md", "markdown": self = .markdown
         default: self = .plainText
@@ -27,6 +32,11 @@ public enum SourceLanguage: String, Sendable, CaseIterable {
         case .csharp: "C#"
         case .cpp: "C++"
         case .python: "Python"
+        case .javascript: "JavaScript"
+        case .typescript: "TypeScript"
+        case .html: "HTML"
+        case .css: "CSS"
+        case .scss: "SCSS"
         case .json: "JSON"
         case .markdown: "Markdown"
         case .plainText: "Plain Text"
@@ -83,18 +93,33 @@ public enum SourceLanguage: String, Sendable, CaseIterable {
             "is", "lambda", "match", "case", "nonlocal", "not", "or", "pass", "raise", "return", "self", "try",
             "while", "with", "yield"
         ]
+        case .javascript, .typescript:
+            Self.javaScriptKeywords.union(self == .typescript ? Self.typeScriptKeywords : [])
         case .json: ["true", "false", "null"]
-        case .markdown, .plainText: []
+        case .html, .css, .scss, .markdown, .plainText: []
         }
     }
 
     public var lineComment: String? {
         switch self {
         case .python: "#"
-        case .json, .markdown, .plainText: nil
+        case .json, .markdown, .plainText, .html, .css: nil
         default: "//"
         }
     }
+
+    private static let javaScriptKeywords: Set<String> = [
+        "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default",
+        "delete", "do", "else", "export", "extends", "false", "finally", "for", "from", "function", "get",
+        "if", "import", "in", "instanceof", "let", "new", "null", "of", "return", "set", "static", "super",
+        "switch", "this", "throw", "true", "try", "typeof", "undefined", "var", "void", "while", "with", "yield"
+    ]
+
+    private static let typeScriptKeywords: Set<String> = [
+        "abstract", "any", "as", "asserts", "bigint", "boolean", "declare", "enum", "implements", "infer",
+        "interface", "is", "keyof", "module", "namespace", "never", "number", "object", "override", "private",
+        "protected", "public", "readonly", "satisfies", "string", "symbol", "type", "unique", "unknown"
+    ]
 }
 
 /// The role of a run of source text; the theme maps each role to a color.
@@ -122,6 +147,8 @@ public enum SyntaxTokenizer {
         switch language {
         case .plainText: return [SyntaxToken(line, .plain)]
         case .markdown: return markdown(line)
+        case .html: return html(Array(line))
+        case .css, .scss: return stylesheet(Array(line), scss: language == .scss)
         default: return code(Array(line), language: language)
         }
     }
@@ -190,7 +217,8 @@ public enum SyntaxTokenizer {
                 i = end
                 continue
             }
-            if c == "\"" || (c == "'" && language != .swift && language != .json) {
+            if c == "\"" || (c == "'" && language != .swift && language != .json)
+                || (c == "`" && (language == .javascript || language == .typescript)) {
                 var end = i + 1
                 var escaped = false
                 while end < chars.count {
@@ -245,6 +273,161 @@ public enum SyntaxTokenizer {
                 continue
             }
             emit(i..<i + 1, .plain)
+            i += 1
+        }
+        return tokens
+    }
+
+    /// One line of HTML: tags and their names, attribute names and values, comments, text.
+    private static func html(_ chars: [Character]) -> [SyntaxToken] {
+        var tokens: [SyntaxToken] = []
+        func emit(_ text: String, _ role: SyntaxRole) {
+            if let last = tokens.last, last.role == role { tokens[tokens.count - 1].text += text } else { tokens.append(SyntaxToken(text, role)) }
+        }
+        var i = 0
+        var inTag = false
+        while i < chars.count {
+            let c = chars[i]
+            if !inTag, c == "<", i + 3 < chars.count, chars[i + 1] == "!", chars[i + 2] == "-", chars[i + 3] == "-" {
+                var end = i + 4
+                while end + 2 < chars.count, !(chars[end] == "-" && chars[end + 1] == "-" && chars[end + 2] == ">") { end += 1 }
+                end = min(chars.count, end + 3)
+                emit(String(chars[i..<end]), .comment)
+                i = end
+                continue
+            }
+            if !inTag, c == "<", i + 1 < chars.count, chars[i + 1].isLetter || chars[i + 1] == "/" || chars[i + 1] == "!" {
+                var end = i + 1
+                if chars[end] == "/" || chars[end] == "!" { end += 1 }
+                while end < chars.count, chars[end].isLetter || chars[end].isNumber || chars[end] == "-" || chars[end] == ":" || chars[end] == "." { end += 1 }
+                emit(String(chars[i..<end]), .keyword)
+                i = end
+                inTag = true
+                continue
+            }
+            if inTag {
+                if c == ">" || (c == "/" && i + 1 < chars.count && chars[i + 1] == ">") {
+                    let end = c == ">" ? i + 1 : i + 2
+                    emit(String(chars[i..<end]), .keyword)
+                    i = end
+                    inTag = false
+                    continue
+                }
+                if c == "\"" || c == "'" {
+                    var end = i + 1
+                    while end < chars.count, chars[end] != c { end += 1 }
+                    end = min(chars.count, end + 1)
+                    emit(String(chars[i..<end]), .string)
+                    i = end
+                    continue
+                }
+                if c.isLetter || c == "@" || c == ":" || c == "_" || c == "#" || c == "[" || c == "(" || c == "*" {
+                    var end = i + 1
+                    while end < chars.count, !" =>/\t".contains(chars[end]) { end += 1 }
+                    emit(String(chars[i..<end]), .property)
+                    i = end
+                    continue
+                }
+            } else if c == "&" {
+                var end = i + 1
+                while end < chars.count, chars[end].isLetter || chars[end].isNumber || chars[end] == "#" { end += 1 }
+                if end < chars.count, chars[end] == ";" {
+                    emit(String(chars[i...end]), .number)
+                    i = end + 1
+                    continue
+                }
+            }
+            emit(String(c), .plain)
+            i += 1
+        }
+        return tokens
+    }
+
+    /// One line of CSS or SCSS: selectors, properties, values, at-rules, variables, comments.
+    private static func stylesheet(_ chars: [Character], scss: Bool) -> [SyntaxToken] {
+        var tokens: [SyntaxToken] = []
+        func emit(_ text: String, _ role: SyntaxRole) {
+            if let last = tokens.last, last.role == role { tokens[tokens.count - 1].text += text } else { tokens.append(SyntaxToken(text, role)) }
+        }
+        // A line with a colon outside parentheses before any brace is a declaration.
+        var isDeclaration: Bool = {
+            var depth = 0
+            for c in chars {
+                if c == "(" { depth += 1 } else if c == ")" { depth -= 1 }
+                if c == "{" || c == ";" && depth == 0 { return false }
+                if c == ":" && depth == 0 { return true }
+            }
+            return false
+        }() && !chars.contains("{")
+        var i = 0
+        var seenColon = false
+        while i < chars.count {
+            let c = chars[i]
+            if c == "/", i + 1 < chars.count, chars[i + 1] == "*" {
+                var end = i + 2
+                while end + 1 < chars.count, !(chars[end] == "*" && chars[end + 1] == "/") { end += 1 }
+                end = min(chars.count, end + 2)
+                emit(String(chars[i..<end]), .comment)
+                i = end
+                continue
+            }
+            if scss, c == "/", i + 1 < chars.count, chars[i + 1] == "/" {
+                emit(String(chars[i...]), .comment)
+                break
+            }
+            if c == "\"" || c == "'" {
+                var end = i + 1
+                while end < chars.count, chars[end] != c { end += 1 }
+                end = min(chars.count, end + 1)
+                emit(String(chars[i..<end]), .string)
+                i = end
+                continue
+            }
+            if c == "@" || (scss && c == "$") {
+                var end = i + 1
+                while end < chars.count, chars[end].isLetter || chars[end].isNumber || chars[end] == "-" || chars[end] == "_" { end += 1 }
+                emit(String(chars[i..<end]), c == "@" ? .keyword : .attribute)
+                i = end
+                continue
+            }
+            if c == "#", seenColon {
+                var end = i + 1
+                while end < chars.count, chars[end].isHexDigit { end += 1 }
+                emit(String(chars[i..<end]), .number)
+                i = end
+                continue
+            }
+            if c.isNumber || (c == "." && i + 1 < chars.count && chars[i + 1].isNumber && seenColon) {
+                var end = i + 1
+                while end < chars.count, chars[end].isNumber || chars[end] == "." || chars[end].isLetter || chars[end] == "%" { end += 1 }
+                emit(String(chars[i..<end]), .number)
+                i = end
+                continue
+            }
+            if c.isLetter || c == "-" || c == "_" || c == "." || c == "#" || c == "&" || c == ":" && !isDeclaration {
+                var end = i + 1
+                while end < chars.count, chars[end].isLetter || chars[end].isNumber || "-_".contains(chars[end]) { end += 1 }
+                let word = String(chars[i..<end])
+                let role: SyntaxRole
+                if isDeclaration && !seenColon {
+                    role = .property
+                } else if isDeclaration {
+                    role = end < chars.count && chars[end] == "(" ? .function : .plain
+                } else {
+                    role = c == "." || c == "#" || c == ":" || c == "&" ? .attribute : .type
+                }
+                emit(word, role)
+                i = end
+                continue
+            }
+            switch c {
+            case "{": isDeclaration = true; seenColon = false
+            case "}": isDeclaration = false; seenColon = false
+            case ";": seenColon = false
+            case ":": seenColon = true
+            default: break
+            }
+            emit(String(c), .plain)
             i += 1
         }
         return tokens

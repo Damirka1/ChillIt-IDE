@@ -96,14 +96,19 @@
     "kind": "file",
     "extensions": [
       ".html",
-      ".htm"
+      ".htm",
+      ".vue",
+      ".svelte"
     ],
     "fileNames": []
   },
   "css": {
     "kind": "file",
     "extensions": [
-      ".css"
+      ".css",
+      ".scss",
+      ".sass",
+      ".less"
     ],
     "fileNames": []
   },
@@ -111,14 +116,19 @@
     "kind": "file",
     "extensions": [
       ".js",
-      ".mjs"
+      ".mjs",
+      ".cjs",
+      ".jsx"
     ],
     "fileNames": []
   },
   "typescript": {
     "kind": "file",
     "extensions": [
-      ".ts"
+      ".ts",
+      ".mts",
+      ".cts",
+      ".tsx"
     ],
     "fileNames": []
   },

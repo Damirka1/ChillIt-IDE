@@ -766,6 +766,8 @@ public final class LanguageServerClient: @unchecked Sendable {
             if let id = message["id"] {
                 // A request from the server: answer what we can so it does not wait.
                 switch method {
+                case "workspace/workspaceFolders":
+                    respond(id: id, result: [["uri": .string(LSPText.uri(for: root)), "name": .string(root.lastPathComponent)]])
                 case "workspace/configuration":
                     let count = message["params"]?["items"]?.arrayValue?.count ?? 1
                     respond(id: id, result: .array(Array(repeating: .null, count: count)))
@@ -837,9 +839,53 @@ public enum LanguageServerCatalog {
             return Entry(name: "Eclipse JDT LS", languageID: "java",
                          commands: [custom.map { [$0] }, bundled, ["jdtls"]].compactMap { $0 },
                          installHint: "The bundled JDT LS is missing. Run Scripts/fetch-tools.swift.")
+        case .javascript, .typescript:
+            let ext = (fileName as NSString).pathExtension.lowercased()
+            let id = language == .typescript ? (ext == "tsx" ? "typescriptreact" : "typescript")
+                                             : (ext == "jsx" ? "javascriptreact" : "javascript")
+            return Entry(name: "TypeScript Language Server", languageID: id,
+                         commands: [Toolchain.typescriptServerCommand(),
+                                    ["typescript-language-server", "--stdio"]].compactMap { $0 },
+                         installHint: "The bundled TypeScript server is missing. Run Scripts/fetch-tools.swift.")
+        case .html:
+            let ext = (fileName as NSString).pathExtension.lowercased()
+            // Vue and Svelte are highlighted like HTML but need their own servers.
+            guard ext != "vue", ext != "svelte" else { return nil }
+            return Entry(name: "HTML Language Server", languageID: "html",
+                         commands: [Toolchain.htmlServerCommand(),
+                                    ["vscode-html-language-server", "--stdio"]].compactMap { $0 },
+                         installHint: "The bundled HTML server is missing. Run Scripts/fetch-tools.swift.")
+        case .css, .scss:
+            let ext = (fileName as NSString).pathExtension.lowercased()
+            guard ext != "sass" else { return nil }
+            return Entry(name: "CSS Language Server", languageID: ext == "less" ? "less" : (language == .scss ? "scss" : "css"),
+                         commands: [Toolchain.cssServerCommand(),
+                                    ["vscode-css-language-server", "--stdio"]].compactMap { $0 },
+                         installHint: "The bundled CSS server is missing. Run Scripts/fetch-tools.swift.")
         case .json, .markdown, .plainText:
             return nil
         }
+    }
+
+    /// Extra servers that run next to the main one for the same file: Tailwind CSS class
+    /// completion in projects that use Tailwind. Their completions are merged in; their
+    /// diagnostics are not shown.
+    public static func companions(for language: SourceLanguage, fileName: String = "", root: URL) -> [Entry] {
+        guard [.html, .css, .scss, .javascript, .typescript].contains(language), usesTailwind(root) else { return [] }
+        guard let main = entry(for: language, fileName: fileName) else { return [] }
+        return [Entry(name: "Tailwind CSS Language Server", languageID: main.languageID,
+                      commands: [Toolchain.tailwindServerCommand(),
+                                 ["tailwindcss-language-server", "--stdio"]].compactMap { $0 },
+                      installHint: "The bundled Tailwind CSS server is missing. Run Scripts/fetch-tools.swift.")]
+    }
+
+    /// A Tailwind config file, or tailwindcss among the root package.json dependencies.
+    public static func usesTailwind(_ root: URL) -> Bool {
+        let fm = FileManager.default
+        for name in ["tailwind.config.js", "tailwind.config.cjs", "tailwind.config.mjs", "tailwind.config.ts"]
+            where fm.fileExists(atPath: root.appendingPathComponent(name).path) { return true }
+        let package = root.appendingPathComponent("package.json")
+        return NpmPackage.info(at: package)?.dependencies.contains { $0 == "tailwindcss" || $0.hasPrefix("@tailwindcss/") } == true
     }
 
     /// Stands for the per-workspace data folder in a command; the client replaces it at start.

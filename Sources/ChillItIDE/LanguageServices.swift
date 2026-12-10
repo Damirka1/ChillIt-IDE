@@ -54,6 +54,8 @@ final class LanguageServices {
     private struct Document {
         let url: URL
         let client: LanguageServerClient
+        /// Extra servers for the same file (Tailwind CSS); completions only.
+        var companions: [LanguageServerClient] = []
         var text: String
         var changedAt: Date?
     }
@@ -84,7 +86,13 @@ final class LanguageServices {
         guard let entry = LanguageServerCatalog.entry(for: language, fileName: url.lastPathComponent),
               isEnabled(entry.languageID) else { return false }
         guard let client = client(for: entry, root: root) else { return false }
-        documents[id] = Document(url: url, client: client, text: text)
+        var companions: [LanguageServerClient] = []
+        for extra in LanguageServerCatalog.companions(for: language, fileName: url.lastPathComponent, root: root) {
+            guard let companion = self.client(for: extra, root: root, showsDiagnostics: false) else { continue }
+            companion.open(url, languageID: extra.languageID, text: text)
+            companions.append(companion)
+        }
+        documents[id] = Document(url: url, client: client, companions: companions, text: text)
         client.open(url, languageID: entry.languageID, text: text)
         return true
     }
@@ -97,17 +105,18 @@ final class LanguageServices {
 
     func save(id: String) {
         flush(id)
-        documents[id].map { $0.client.save($0.url) }
+        guard let document = documents[id] else { return }
+        for client in [document.client] + document.companions { client.save(document.url) }
     }
 
     func close(id: String) {
         guard let document = documents.removeValue(forKey: id) else { return }
-        document.client.close(document.url)
+        for client in [document.client] + document.companions { client.close(document.url) }
     }
 
     /// Stops servers that no open document uses any more.
     func stopUnused() {
-        let used = Set(documents.values.map { ObjectIdentifier($0.client) })
+        let used = Set(documents.values.flatMap { [$0.client] + $0.companions }.map(ObjectIdentifier.init))
         for (key, client) in clients where !used.contains(ObjectIdentifier(client)) {
             client.stop()
             clients[key] = nil
@@ -128,10 +137,21 @@ final class LanguageServices {
         flush(id)
         nextRequest += 1
         let request = nextRequest
-        document.client.completion(document.url, line: line, character: LSPText.utf16Offset(ofColumn: column, in: lineText)) {
-            [inbox, wake] items in
-            inbox.events.withLock { $0.append(.completion(request, items)) }
-            wake()
+        let character = LSPText.utf16Offset(ofColumn: column, in: lineText)
+        // Each server answers once; the list is shown when all have, main server's items first.
+        let servers = [document.client] + document.companions
+        let collected = Mutex((remaining: servers.count, items: [[LSPCompletionItem]](repeating: [], count: servers.count)))
+        for (index, server) in servers.enumerated() {
+            server.completion(document.url, line: line, character: character) { [inbox, wake] items in
+                let merged = collected.withLock { state -> [LSPCompletionItem]? in
+                    state.items[index] = items
+                    state.remaining -= 1
+                    return state.remaining == 0 ? state.items.flatMap { $0 } : nil
+                }
+                guard let merged else { return }
+                inbox.events.withLock { $0.append(.completion(request, merged)) }
+                wake()
+            }
         }
         return request
     }
@@ -298,10 +318,11 @@ final class LanguageServices {
     private func flush(_ id: String) {
         guard let document = documents[id], document.changedAt != nil else { return }
         documents[id]?.changedAt = nil
-        document.client.change(document.url, text: document.text)
+        for client in [document.client] + document.companions { client.change(document.url, text: document.text) }
     }
 
-    private func client(for entry: LanguageServerCatalog.Entry, root: URL) -> LanguageServerClient? {
+    private func client(for entry: LanguageServerCatalog.Entry, root: URL,
+                        showsDiagnostics: Bool = true) -> LanguageServerClient? {
         let key = entry.name + "|" + WorkspacePaths.display(root).lowercased()
         if let existing = clients[key] { return existing }
         guard let command = LanguageServerCatalog.availableCommand(for: entry) else {
@@ -309,9 +330,12 @@ final class LanguageServices {
             return nil
         }
         let client = LanguageServerClient(name: entry.name, command: command, root: root)
-        client.onDiagnostics = { [inbox, wake] url, items in
-            inbox.events.withLock { $0.append(.diagnostics(url, items)) }
-            wake()
+        // A companion's diagnostics would replace the main server's for the same file.
+        if showsDiagnostics {
+            client.onDiagnostics = { [inbox, wake] url, items in
+                inbox.events.withLock { $0.append(.diagnostics(url, items)) }
+                wake()
+            }
         }
         client.onApplyEdit = { [inbox, wake] edit in
             inbox.events.withLock { $0.append(.applyEdit(edit)) }

@@ -44,6 +44,11 @@ let exe = ""
 #endif
 
 let common: [Tool] = [
+    // Node.js debugging (DAP server started as `node dapDebugServer.js <port>`).
+    Tool(name: "vscode-js-debug", version: "1.140.1",
+         url: "https://github.com/microsoft/vscode-js-debug/releases/download/v1.140.1/js-debug-dap-v1.140.1.tar.gz",
+         digest: .sha256("c72fab31bcbfdce6ad1f42adfd28eff8d4681dd3b03b5e2e6f9e72e6f9927faf"),
+         destination: "js-debug"),
     Tool(name: "Pyright", version: "1.1.414",
          url: "https://registry.npmjs.org/pyright/-/pyright-1.1.414.tgz",
          digest: .sha512Base64("FPZZb51jepDX4eP7TEYDeNFtmE3WgwkkEcJpvH3/QmUSsj0EAy3LXu+xB4T/FWDejtsXlCfFr/rbWFjwuwuXww=="),
@@ -77,10 +82,10 @@ let common: [Tool] = [
 
 #if os(macOS)
 let specific: [Tool] = [
-    Tool(name: "Node.js (for Pyright)", version: "26.15.0",
+    Tool(name: "Node.js (for language servers)", version: "26.15.0",
          url: "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.gz",
          digest: .sha256("6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406"),
-         destination: "node", keep: ["bin/node", "LICENSE"], executables: ["bin/node"]),
+         destination: "node", keep: ["bin/node", "LICENSE", "lib/node_modules/npm"], executables: ["bin/node"]),
     // JDT LS 1.64 requires Java 25.
     Tool(name: "Temurin JRE (for JVM tools)", version: "25.0.5+8",
          url: "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jre_aarch64_mac_hotspot_25.0.5_8.tar.gz",
@@ -102,10 +107,10 @@ let specific: [Tool] = [
 ]
 #else
 let specific: [Tool] = [
-    Tool(name: "Node.js (for Pyright)", version: "26.15.0",
+    Tool(name: "Node.js (for language servers)", version: "26.15.0",
          url: "https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip",
          digest: .sha256("879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53"),
-         destination: "node", keep: ["node.exe", "LICENSE"]),
+         destination: "node", keep: ["node.exe", "LICENSE", "node_modules/npm"]),
     // JDT LS 1.64 requires Java 25.
     Tool(name: "Temurin JRE (for JVM tools)", version: "25.0.5+8",
          url: "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jre_x64_windows_hotspot_25.0.5_8.zip",
@@ -276,6 +281,36 @@ func install(_ tool: Tool, into bundle: URL, downloads: URL) throws {
     #endif
 }
 
+// MARK: - Web language servers
+
+/// npm packages installed into `web/node_modules` with the bundled Node.js and npm.
+/// npm checks each package against the registry's integrity hash.
+let webPackages: [(name: String, version: String)] = [
+    // TypeScript 7 is the native compiler without tsserver; the language server drives 5.x.
+    ("typescript", "5.9.3"),
+    ("typescript-language-server", "6.1.0"),
+    ("vscode-langservers-extracted", "4.10.0"),
+    ("@tailwindcss/language-server", "0.16.0"),
+]
+
+func installWebServers(into bundle: URL) throws {
+    print("• Web language servers (npm)")
+    #if os(Windows)
+    let node = bundle.appendingPathComponent("node/node.exe")
+    let npm = bundle.appendingPathComponent("node/node_modules/npm/bin/npm-cli.js")
+    #else
+    let node = bundle.appendingPathComponent("node/bin/node")
+    let npm = bundle.appendingPathComponent("node/lib/node_modules/npm/bin/npm-cli.js")
+    #endif
+    let web = bundle.appendingPathComponent("web", isDirectory: true)
+    try? fm.removeItem(at: web)
+    try fm.createDirectory(at: web, withIntermediateDirectories: true)
+    // A package.json keeps npm from walking up into a parent folder's project.
+    try Data(#"{ "name": "chillit-web-tools", "private": true }"#.utf8).write(to: web.appendingPathComponent("package.json"))
+    _ = try run(node.path, [npm.path, "install", "--prefix", web.path, "--no-audit", "--no-fund", "--omit=dev",
+                            "--no-package-lock", "--loglevel=error"] + webPackages.map { "\($0.name)@\($0.version)" })
+}
+
 // MARK: - Main
 
 guard platform != "unsupported" else {
@@ -298,7 +333,9 @@ do {
     try? fm.removeItem(at: manifest)
     let tools = common + specific
     for tool in tools { try install(tool, into: bundle, downloads: downloads) }
+    try installWebServers(into: bundle)
     let entries = tools.map { ["name": $0.name, "version": $0.version, "folder": $0.destination] }
+        + webPackages.map { ["name": $0.name, "version": $0.version, "folder": "web"] }
     let data = try JSONSerialization.data(withJSONObject: ["platform": platform, "tools": entries],
                                           options: [.prettyPrinted, .sortedKeys])
     try data.write(to: manifest)
