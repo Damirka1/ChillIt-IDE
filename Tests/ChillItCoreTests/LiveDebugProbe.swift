@@ -41,6 +41,43 @@ struct LiveDebugProbe {
         #expect(snapshot.thread != nil, Comment(rawValue: snapshot.events.joined(separator: "\n")))
     }
 
+    @Test(.enabled(if: BundledToolsProbe.enabled), arguments: [RunConfiguration.Kind.node, .npm])
+    func nodeBreakpoint(kind: RunConfiguration.Kind) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("main.js")
+        try Data("const greeting = 'hello';\nconsole.log(greeting);\n".utf8).write(to: file)
+        try Data(#"{"scripts":{"start":"node main.js"}}"#.utf8).write(to: root.appendingPathComponent("package.json"))
+        let config = try #require(RunConfigurations.detect(in: root, activeFile: file).first { $0.kind == kind })
+        let session = DebugSession(launch: try DebugPreparation.prepare(config))
+        defer { session.stop() }
+        let thread = Mutex<Int?>(nil)
+        let events = Mutex<[String]>([])
+        let ready = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        session.onEvent = { event in
+            events.withLock { $0.append(String(describing: event)) }
+            switch event {
+            case .stopped(let id, _, _): thread.withLock { $0 = id }; ready.signal()
+            case .terminated: ready.signal(); finished.signal()
+            case .failed: ready.signal()
+            default: break
+            }
+        }
+        session.setBreakpoints(file, [SourceBreakpoint(line: 1)], send: false)
+        try session.start()
+        try #require(ready.wait(timeout: .now() + 30) == .success)
+        let id = try #require(thread.withLock { $0 }, Comment(rawValue: events.withLock { $0.joined(separator: "\n") }))
+        let frames = Mutex<[DebugStackFrame]>([])
+        let traced = DispatchSemaphore(value: 0)
+        session.stackTrace(thread: id) { result in frames.withLock { $0 = result }; traced.signal() }
+        try #require(traced.wait(timeout: .now() + 10) == .success)
+        #expect(frames.withLock { $0.first?.line } == 1)
+        session.resume(thread: id)
+        #expect(finished.wait(timeout: .now() + 10) == .success)
+    }
+
     /// The web fixture must run like `dotnet run`: launch profile environment and project folder.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CHILLIT_QA_FIXTURES"] != nil))
     func webAppUsesLaunchProfile() throws {

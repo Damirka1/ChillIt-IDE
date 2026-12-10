@@ -9,7 +9,8 @@ public enum DebugPreparation {
 
     public static func supports(_ config: RunConfiguration) -> Bool {
         switch config.kind {
-        case .python: config.file != nil
+        case .npm: config.command.count >= 3
+        case .node, .python: config.file != nil
         case .swiftPackage: config.command.count > 2 && config.command[1] == "run"
         case .dotnet: config.command.count > 3 && config.command[1] == "run"
         case .cmake: config.command.dropFirst().first == "--build"
@@ -20,7 +21,7 @@ public enum DebugPreparation {
             #else
             false
             #endif
-        case .swiftScript, .xcodeBuild, .npm, .custom: false
+        case .swiftScript, .xcodeBuild, .custom: false
         }
     }
 
@@ -29,6 +30,22 @@ public enum DebugPreparation {
         guard supports(config) else { throw Failure("Select a runnable configuration to debug.") }
         let root = config.directory
         switch config.kind {
+        case .node, .npm:
+            let executable = config.command[0]
+            if let file = config.file {
+                return DebugLaunch(adapter: .node, program: file, directory: root, environment: config.environment)
+            }
+            let command: [String]
+            if executable == "npm" {
+                command = try Toolchain.npmCommand("npm")
+            } else if let runtime = ProcessRunner.locate(executable) {
+                command = [WorkspacePaths.display(runtime)]
+            } else {
+                throw ProcessRunner.Failure.toolNotFound(executable)
+            }
+            return DebugLaunch(adapter: .node, program: URL(fileURLWithPath: command[0]),
+                               arguments: Array(command.dropFirst()) + config.command.dropFirst(),
+                               directory: root, environment: config.environment, runtimeLaunch: true)
         case .python:
             guard let file = config.file else { throw Failure("Select a Python script to debug.") }
             return DebugLaunch(adapter: .debugpy, program: file, directory: root)
@@ -56,7 +73,7 @@ public enum DebugPreparation {
             #else
             throw Failure("Xcode run configurations require macOS.")
             #endif
-        case .swiftScript, .xcodeBuild, .npm, .custom:
+        case .swiftScript, .xcodeBuild, .custom:
             throw Failure("Select a runnable configuration to debug.")
         }
     }

@@ -3,7 +3,7 @@ import Foundation
 /// Something the Run button can start: a command line in a folder.
 public struct RunConfiguration: Sendable, Equatable, Hashable {
     public enum Kind: String, Sendable {
-        case swiftPackage, dotnet, gradle, cmake, python, swiftScript, xcodeBuild, xcodeRun, npm, custom
+        case swiftPackage, dotnet, gradle, cmake, python, swiftScript, xcodeBuild, xcodeRun, npm, node, custom
     }
 
     public let name: String
@@ -412,6 +412,11 @@ public enum RunConfigurations {
                 result.insert(RunConfiguration(name: file.lastPathComponent, kind: .python,
                                                command: [python, "-u", file.path], directory: file.deletingLastPathComponent(),
                                                file: file), at: 0)
+            case .javascript where ["js", "cjs", "mjs"].contains(file.pathExtension.lowercased()):
+                let node = ProcessRunner.locate("node") ?? Toolchain.bundledNode()
+                result.insert(RunConfiguration(name: file.lastPathComponent, kind: .node,
+                                               command: [node.map(WorkspacePaths.display) ?? "node", WorkspacePaths.display(file)],
+                                               directory: file.deletingLastPathComponent(), file: file), at: 0)
             case .swift where !exists("Package.swift"):
                 result.insert(RunConfiguration(name: file.lastPathComponent, kind: .swiftScript,
                                                command: ["swift", file.path], directory: file.deletingLastPathComponent(),

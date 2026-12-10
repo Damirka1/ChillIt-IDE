@@ -2,6 +2,8 @@ import Foundation
 import Synchronization
 #if os(macOS)
 import Darwin
+#elseif os(Windows)
+import WinSDK
 #endif
 
 /// A line breakpoint, optionally conditional.
@@ -47,7 +49,7 @@ public enum DebugEvent: Sendable {
 
 /// How to start a program under a debug adapter.
 public struct DebugLaunch: Sendable {
-    public enum Adapter: String, Sendable { case debugpy, lldb = "lldb-dap", netcoredbg, java, kotlin }
+    public enum Adapter: String, Sendable { case debugpy, lldb = "lldb-dap", netcoredbg, java, kotlin, node }
     public let adapter: Adapter
     public let program: URL
     public let arguments: [String]
@@ -55,8 +57,11 @@ public struct DebugLaunch: Sendable {
     /// Variables added to the debuggee's environment.
     public let environment: [String: String]
 
+    let runtimeLaunch: Bool
+
     public init(adapter: Adapter, program: URL, arguments: [String] = [], directory: URL,
-                environment: [String: String] = [:]) {
+                environment: [String: String] = [:], runtimeLaunch: Bool = false) {
+        self.runtimeLaunch = runtimeLaunch
         self.adapter = adapter
         self.program = program
         self.arguments = arguments
@@ -67,6 +72,9 @@ public struct DebugLaunch: Sendable {
     /// Adapter command line, or nil when the adapter is not installed.
     public var adapterCommand: [String]? {
         switch adapter {
+        case .node:
+            guard let node = Toolchain.bundledNode() ?? ProcessRunner.locate("node"), let server = Toolchain.jsDebugServer else { return nil }
+            return [WorkspacePaths.display(node), WorkspacePaths.display(server), "0", "127.0.0.1"]
         case .debugpy:
             let python = Toolchain.python()
             guard ProcessRunner.locate(python) != nil || FileManager.default.isExecutableFile(atPath: python) else { return nil }
@@ -94,6 +102,20 @@ public struct DebugLaunch: Sendable {
         let cwd = JSONValue.string(WorkspacePaths.display(directory))
         let args = JSONValue.array(arguments.map { .string($0) })
         switch adapter {
+        case .node:
+            var config: [String: JSONValue] = ["type": "pwa-node", "request": "launch", "cwd": .string(nodeDebugPath(directory)),
+                "console": "internalConsole", "env": .object(environment.mapValues(JSONValue.string))]
+            if runtimeLaunch {
+                config["runtimeExecutable"] = program
+                config["runtimeArgs"] = args
+            } else {
+                config["program"] = .string(nodeDebugPath(self.program))
+                config["args"] = args
+                if let node = ProcessRunner.locate("node") ?? Toolchain.bundledNode() {
+                    config["runtimeExecutable"] = .string(WorkspacePaths.display(node))
+                }
+            }
+            return .object(config)
         case .debugpy:
             return ["type": "python", "request": "launch", "program": program, "cwd": cwd, "args": args,
                     "console": "internalConsole", "justMyCode": true, "redirectOutput": true]
@@ -122,6 +144,27 @@ public struct DebugLaunch: Sendable {
     }
 }
 
+private func nodeDebugPath(_ url: URL) -> String {
+    let path = WorkspacePaths.display(url.resolvingSymlinksInPath())
+    #if os(Windows)
+    let native = Array(path.replacingOccurrences(of: "/", with: "\\").utf16) + [0]
+    let size = GetLongPathNameW(native, nil, 0)
+    if size > 0 {
+        var buffer = [WCHAR](repeating: 0, count: Int(size))
+        let length = GetLongPathNameW(native, &buffer, size)
+        if length > 0, length < size {
+            return String(decoding: buffer.prefix(Int(length)), as: UTF16.self).replacingOccurrences(of: "\\", with: "/")
+        }
+    }
+    #elseif os(macOS)
+    if let physical = realpath(path, nil) {
+        defer { free(physical) }
+        return String(cString: physical)
+    }
+    #endif
+    return path
+}
+
 /// A Debug Adapter Protocol session over stdio. Events and replies arrive on
 /// a background thread.
 public final class DebugSession: @unchecked Sendable {
@@ -129,6 +172,12 @@ public final class DebugSession: @unchecked Sendable {
 
     private let launch: DebugLaunch
     private let process = Process()
+    private let server = Process()
+    private var port: Int?
+    private var target: JSONValue?
+    private var targetRequest = "attach"
+    private let children = Mutex([DebugSession]())
+    private let focused = Mutex<DebugSession?>(nil)
     private let jvm: GradleDebugRuntime?
     /// Created with the process inside FileIOGate.
     private var input: Pipe?
@@ -152,6 +201,10 @@ public final class DebugSession: @unchecked Sendable {
     /// Starts the adapter and the program; breakpoints set before this are sent
     /// when the adapter reports `initialized`.
     public func start() throws {
+        var started = false
+        defer {
+            if !started && server.isRunning { server.terminate() }
+        }
         let command: [String]
         let arguments: JSONValue
         let launchCommand: String
@@ -164,9 +217,34 @@ public final class DebugSession: @unchecked Sendable {
             guard let adapterCommand = launch.adapterCommand else {
                 throw ProcessRunner.Failure.toolNotFound(launch.adapter == .debugpy ? "Python with debugpy" : launch.adapter.rawValue)
             }
-            command = adapterCommand
-            arguments = launch.launchArguments
-            launchCommand = "launch"
+            if launch.adapter == .node {
+                if port == nil {
+                    server.executableURL = URL(fileURLWithPath: adapterCommand[0])
+                    server.arguments = Array(adapterCommand.dropFirst())
+                    let pipes = try FileIOGate.launch(server, input: false, captureError: false)
+                    var line = Data()
+                    while line.count < 256 {
+                        guard let byte = try pipes.output.fileHandleForReading.read(upToCount: 1), !byte.isEmpty else { break }
+                        if byte.first == 10 { break }
+                        line.append(byte)
+                    }
+                    port = Int(String(decoding: line, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                        .split(separator: ":").last ?? "")
+                }
+                guard let port else { throw DebugPreparation.Failure("Node debug server did not announce a port.") }
+                // A byte-transparent TCP connection using the bundled Node runtime on both platforms.
+                let relay = """
+                const socket = require('net').connect(Number(process.argv[1]), '127.0.0.1');
+                process.stdin.pipe(socket).pipe(process.stdout);
+                socket.on('close', () => process.exit());
+                socket.on('error', () => process.exit(1));
+                """
+                command = [adapterCommand[0], "-e", relay, String(port)]
+            } else {
+                command = adapterCommand
+            }
+            arguments = target ?? launch.launchArguments
+            launchCommand = target == nil ? "launch" : targetRequest
         }
         let executable = command[0]
         let tool = executable.contains("/") || executable.contains("\\")
@@ -188,11 +266,12 @@ public final class DebugSession: @unchecked Sendable {
         let reader = Thread { [weak self] in self?.readLoop(reading) }
         reader.name = "ChillIt DAP reader"
         reader.start()
+        started = true
 
         request("initialize", [
             "clientID": "chillit", "clientName": "ChillIt IDE", "adapterID": .string(launch.adapter.rawValue),
             "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path",
-            "supportsVariableType": true, "supportsRunInTerminalRequest": false
+            "supportsStartDebuggingRequest": true, "supportsVariableType": true, "supportsRunInTerminalRequest": false
         ]) { [weak self] ok, _ in
             guard let self else { return }
             guard ok else {
@@ -213,6 +292,7 @@ public final class DebugSession: @unchecked Sendable {
     public func setBreakpoints(_ url: URL, _ breakpoints: [SourceBreakpoint], send: Bool = true) {
         let key = WorkspacePaths.display(url).lowercased()
         state.withLock { $0.breakpoints[key] = (url, breakpoints) }
+        for child in children.withLock({ $0 }) { child.setBreakpoints(url, breakpoints, send: send) }
         if send { sendBreakpoints(url, breakpoints) }
     }
 
@@ -251,7 +331,7 @@ public final class DebugSession: @unchecked Sendable {
         // slashes they stay pending forever and the program runs past them.
         if launch.adapter == .netcoredbg { return path.replacingOccurrences(of: "/", with: "\\") }
         #endif
-        return path
+        return launch.adapter == .node ? nodeDebugPath(url) : path
     }
 
     // MARK: Inspection
@@ -311,19 +391,29 @@ public final class DebugSession: @unchecked Sendable {
             defer { state.ended = true }
             return state.ended
         }
-        guard !alreadyEnded else { return }
-        guard process.isRunning else { jvm?.stop(); return }
+        for child in children.withLock({ $0 }) { child.stop() }
+        guard !alreadyEnded else {
+            if server.isRunning { server.terminate() }
+            return
+        }
+        guard process.isRunning else {
+            jvm?.stop()
+            if server.isRunning { server.terminate() }
+            return
+        }
         disconnect()
     }
 
     private func disconnect() {
-        request("disconnect", ["terminateDebuggee": true]) { [process, jvm] _, _ in
+        request("disconnect", ["terminateDebuggee": true]) { [process, jvm, server] _, _ in
             jvm?.stop()
             if process.isRunning { process.terminate() }
+            if server.isRunning { server.terminate() }
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [process, jvm] in
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [process, jvm, server] in
             jvm?.stop()
             if process.isRunning { process.terminate() }
+            if server.isRunning { server.terminate() }
         }
     }
 
@@ -331,6 +421,11 @@ public final class DebugSession: @unchecked Sendable {
 
     private func request(_ command: String, _ arguments: JSONValue? = nil,
                          reply: (@Sendable (Bool, JSONValue?) -> Void)? = nil) {
+        if ["stackTrace", "scopes", "variables", "evaluate", "continue", "next", "stepIn", "stepOut", "pause"].contains(command),
+           let child = focused.withLock({ $0 }) {
+            child.request(command, arguments, reply: reply)
+            return
+        }
         let seq = state.withLock { state -> Int in
             defer { state.seq += 1 }
             if let reply { state.pending[state.seq] = reply }
@@ -356,6 +451,7 @@ public final class DebugSession: @unchecked Sendable {
             }
         }
         jvm?.stop()
+        if server.isRunning { server.terminate() }
         let wasEnded = state.withLock { state in
             defer { state.ended = true }
             return state.ended
@@ -406,6 +502,36 @@ public final class DebugSession: @unchecked Sendable {
                 break
             }
         case "request":
+            if message["command"]?.stringValue == "startDebugging", let port,
+               let config = message["arguments"]?["configuration"], let seq = message["seq"] {
+                let child = DebugSession(launch: launch)
+                child.port = port
+                child.target = config
+                child.targetRequest = message["arguments"]?["request"]?.stringValue ?? "attach"
+                child.onEvent = { [weak self, weak child] event in
+                    switch event {
+                    case .exited, .terminated: break
+                    case .stopped:
+                        self?.focused.withLock { $0 = child }
+                        self?.onEvent?(event)
+                    default: self?.onEvent?(event)
+                    }
+                }
+                children.withLock { $0.append(child) }
+                for entry in state.withLock({ Array($0.breakpoints.values) }) {
+                    child.setBreakpoints(entry.url, entry.items, send: false)
+                }
+                do {
+                    try child.start()
+                    write(JSONValue.object(["type": "response", "seq": 0, "request_seq": seq,
+                                            "command": "startDebugging", "success": true]).encoded())
+                } catch {
+                    onEvent?(.failed(error.localizedDescription))
+                    write(JSONValue.object(["type": "response", "seq": 0, "request_seq": seq,
+                                            "command": "startDebugging", "success": false]).encoded())
+                }
+                return
+            }
             // Reverse requests (runInTerminal…) are not supported; answer so the adapter does not wait.
             if let seq = message["seq"]?.intValue {
                 write(JSONValue.object(["seq": 0, "type": "response", "request_seq": .number(Double(seq)),
