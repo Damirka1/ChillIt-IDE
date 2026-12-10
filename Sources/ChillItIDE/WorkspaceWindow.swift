@@ -2564,7 +2564,8 @@ final class WorkspaceWindow {
         let dotnetProjects = fileIndex?.entries.filter { $0.name.hasSuffix(".csproj") }.map(\.relativePath)
         customRunConfigurations = CustomRunConfigurations.load(in: folder)
         let detected = RunConfigurations.detect(in: folder, activeFile: active, swiftExecutables: swiftProducts,
-                                                dotnetProjects: dotnetProjects) + xcodeConfigurations
+                                                dotnetProjects: dotnetProjects,
+                                                packageManifests: fileIndex?.entries.filter { $0.name == "package.json" }.map(\.relativePath)) + xcodeConfigurations
         runConfigurations = CustomRunConfigurations.merge(custom: customRunConfigurations, detected: detected, in: folder)
         if selectedRunName == nil || !runConfigurations.contains(where: { $0.name == selectedRunName }) {
             selectedRunName = runConfigurations.first?.name

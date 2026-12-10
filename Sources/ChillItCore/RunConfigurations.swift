@@ -31,11 +31,27 @@ public struct RunConfiguration: Sendable, Equatable, Hashable {
 
     /// The command as one Windows command line, quoting arguments with spaces.
     public var commandLine: String {
-        command.map { $0.contains(" ") || $0.isEmpty ? "\"\($0)\"" : $0 }.joined(separator: " ")
+        Self.windowsCommandLine(command)
+    }
+
+    private static func windowsCommandLine(_ arguments: [String]) -> String {
+        arguments.map { $0.contains(" ") || $0.isEmpty ? "\"\($0)\"" : $0 }.joined(separator: " ")
+    }
+
+    private var terminalCommand: [String] {
+        guard kind == .npm, command.first == "npm", let npm = try? Toolchain.npmCommand("npm") else { return command }
+        return npm + command.dropFirst()
     }
 
     public var terminalCommandLine: String {
         #if os(Windows)
+        let command = terminalCommand
+        let commandLine = Self.windowsCommandLine(command)
+        if kind == .npm, let manager = command.first.flatMap({ ProcessRunner.locate($0) }),
+           ["cmd", "bat"].contains(manager.pathExtension.lowercased()) {
+            let batch = Self.windowsCommandLine([WorkspacePaths.display(manager)] + command.dropFirst())
+            if environment.isEmpty { return "cmd.exe /d /s /c \"\(batch)\"" }
+        }
         if environment.isEmpty { return commandLine }
         let sets = environment.keys.sorted().map { key -> String in
             let val = environment[key] ?? ""
@@ -43,7 +59,7 @@ public struct RunConfiguration: Sendable, Equatable, Hashable {
         }.joined(separator: " && ")
         return "cmd.exe /c \"\(sets) && \(commandLine)\""
         #else
-        let quotedCmd = command.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+        let quotedCmd = terminalCommand.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
         if environment.isEmpty { return "exec " + quotedCmd }
         let envPairs = environment.keys.sorted().map { key -> String in
             let val = (environment[key] ?? "").replacingOccurrences(of: "'", with: "'\\''")
@@ -322,10 +338,24 @@ public enum RunConfigurations {
     /// Configurations for a project folder, plus one for `activeFile` when it is a script.
     /// `swiftExecutables` lets callers pass products already read from `swift package describe`.
     public static func detect(in folder: URL, activeFile: URL? = nil,
-                              swiftExecutables: [String]? = nil, dotnetProjects: [String]? = nil) -> [RunConfiguration] {
+                              swiftExecutables: [String]? = nil, dotnetProjects: [String]? = nil,
+                              packageManifests: [String]? = nil) -> [RunConfiguration] {
         let fm = FileManager.default
         func exists(_ name: String) -> Bool { fm.fileExists(atPath: folder.appendingPathComponent(name).path) }
         var result: [RunConfiguration] = []
+
+        let manifests = (packageManifests ?? ["package.json"]).sorted()
+        for path in manifests {
+            let manifest = folder.appendingPathComponent(path)
+            guard !manifest.pathComponents.contains("node_modules"), let info = NpmPackage.info(at: manifest) else { continue }
+            let directory = manifest.deletingLastPathComponent()
+            let manager = CustomRunConfiguration.packageManager(for: directory)
+            for script in info.scripts {
+                let label = path == "package.json" ? "" : " (\(path))"
+                result.append(RunConfiguration(name: "npm run \(script)" + label, kind: .npm,
+                                               command: [manager, "run", script], directory: directory))
+            }
+        }
 
         if exists("Package.swift") {
             let products = swiftExecutables ?? []
