@@ -16,6 +16,7 @@ struct ChillItIDE {
         let palette = ChillPalette.of(appearance)
         let capturePath = UserDefaults.standard.string(forKey: "capture.path")
         let captureScale = UserDefaults.standard.double(forKey: "capture.scale")
+        let qaDir = ProcessInfo.processInfo.environment["CHILLIT_QA_DIR"]
         var idleFrames = 0
         var captured = false
         let benchmark = BenchmarkRunner.Options.fromDefaults().map(BenchmarkRunner.init)
@@ -32,7 +33,7 @@ struct ChillItIDE {
                 iconPath: ChillIcons.shared.windowsIconPath,
                 fontSource: fontSource,
                 clearColor: palette.clearColor,
-                redrawPolicy: capturePath == nil && benchmark == nil ? .onDemand : .automatic
+                redrawPolicy: capturePath == nil && benchmark == nil && qaDir == nil ? .onDemand : .automatic
             ),
             buildRoot: { context in
                 guard let renderer = context.textRenderer else { return Widget() }
@@ -54,6 +55,19 @@ struct ChillItIDE {
                 window?.update()
                 if let benchmark, let window, benchmark.frame(window) {
                     ctx.requestQuit()
+                }
+                // QA hook: with CHILLIT_QA_DIR set, a `request` file there asks for a screenshot of
+                // the next frame, written to the path the file names. Unset in normal use.
+                if let qaDir {
+                    let request = qaDir + "/request"
+                    if FileManager.default.fileExists(atPath: request),
+                       let target = try? String(contentsOfFile: request, encoding: .utf8) {
+                        try? FileManager.default.removeItem(atPath: request)
+                        if let shot = Self.visualCapture(ctx, scaleOverride: nil) {
+                            writeBMP(width: shot.width, height: shot.height, bgra: shot.bytes,
+                                     to: target.trimmingCharacters(in: .whitespacesAndNewlines))
+                        }
+                    }
                 }
                 if let capturePath, !captured, let window, !window.isBusy {
                     idleFrames += 1
