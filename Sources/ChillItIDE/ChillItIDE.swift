@@ -8,6 +8,9 @@ import Metal
 struct ChillItIDE {
     @MainActor
     static func main() {
+        #if os(Windows)
+        WindowsConsole.attachHiddenIfNeeded()
+        #endif
         var window: WorkspaceWindow?
         let appearance = Appearance.saved
         let palette = ChillPalette.of(appearance)

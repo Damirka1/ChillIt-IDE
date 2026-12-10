@@ -74,6 +74,10 @@ if ($RcExe -and (Test-Path $RcFile)) {
     Write-Warning "rc.exe not found; ChillItIDE.exe will be built without embedded .rc icon resource."
 }
 
+# GUI app: no console window on launch. Child processes get a hidden console from
+# WindowsConsole.attachHiddenIfNeeded() at startup.
+$LinkerFlags += @("-Xlinker", "/SUBSYSTEM:WINDOWS", "-Xlinker", "/ENTRY:mainCRTStartup")
+
 Step "Building ChillItIDE (release, windows-x64)"
 Push-Location $Root
 try {
@@ -92,8 +96,17 @@ Copy-Item (Join-Path $BinPath "ChillItIDE.exe") -Destination $Stage
 Get-ChildItem -Path $BinPath -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
     Copy-Item $_.FullName -Destination $Stage
 }
-Get-ChildItem -Path $BinPath -Directory -Filter "*.resources" -ErrorAction SilentlyContinue | ForEach-Object {
-    Copy-Item $_.FullName -Destination (Join-Path $Stage $_.Name) -Recurse
+# SwiftPM resource bundles: the native build system emits Module_Target.resources, Swift Build
+# (default since Swift 6.4) emits Module_Target.bundle. Bundle.module looks for them next to the exe.
+Get-ChildItem -Path $BinPath -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like "*.resources" -or $_.Name -like "*.bundle" } |
+    ForEach-Object {
+        Copy-Item $_.FullName -Destination (Join-Path $Stage $_.Name) -Recurse
+    }
+foreach ($Module in @("ChillItIDE_ChillItIDE", "AlloyUI_AlloyUI")) {
+    if (-not (Get-ChildItem -Path $Stage -Directory -Filter "$Module.*")) {
+        throw "Resource bundle $Module (.resources or .bundle) not found in $BinPath"
+    }
 }
 
 # Bundle the Swift runtime (swiftCore, swift_Concurrency, Foundation, ICU, MSVC CRT) next to the exe.
