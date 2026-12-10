@@ -230,7 +230,7 @@ final class WorkspaceIO: Sendable {
         }
     }
 
-    func gitHistory(_ folder: URL, id: UUID, branch: String?, search: String, offset: Int,
+    func gitHistory(_ folder: URL, id: UUID, branch: String?, search: String, path: String? = nil, offset: Int,
                     wake: @escaping @Sendable () -> Void) {
         latestHistory.withLock { $0 = id }
         historyQueue.async {
@@ -240,7 +240,7 @@ final class WorkspaceIO: Sendable {
                 let branches = try client.historyBranches()
                 let selected = branch.flatMap { branches.contains($0) ? $0 : nil }
                 let pageOffset = selected == branch ? offset : 0
-                let page = try client.history(branch: selected, search: search, offset: pageOffset)
+                let page = try client.history(branch: selected, search: search, path: path, offset: pageOffset)
                 return GitHistory(root: client.root, branches: branches, branch: selected, offset: pageOffset, page: page)
             }
             guard self.latestHistory.withLock({ $0 == id }) else { return }

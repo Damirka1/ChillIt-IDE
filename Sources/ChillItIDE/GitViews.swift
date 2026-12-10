@@ -328,6 +328,8 @@ private final class CommitGroupHeader: Widget {
 /// status badges, framed commit message editor, and primary Commit action.
 final class CommitPane: Widget {
     var onOpenDiff: (String) -> Void = { _ in }
+    /// Right click on a changed file (window coordinates).
+    var onFileMenu: (GitFileStatus, CGPoint) -> Void = { _, _ in }
     var onCommit: (String, [String]) -> Void = { _, _ in }
     var onCommitAndPush: (String, [String]) -> Void = { _, _ in }
     var onInitRepository: () -> Void = {}
@@ -418,9 +420,11 @@ final class CommitPane: Widget {
         list.reloadData(itemCount: self.changes.count) { [weak self] index in
             guard let self, self.changes.indices.contains(index) else { return Widget() }
             let change = self.changes[index]
-            return CommitFileRow(renderer: self.renderer, change: change, isIncluded: !self.excluded.contains(change.path),
-                                 onToggle: { [weak self] in self?.toggle(change.path) },
-                                 onOpen: { [weak self] in self?.onOpenDiff(change.path) })
+            let row = CommitFileRow(renderer: self.renderer, change: change, isIncluded: !self.excluded.contains(change.path),
+                                    onToggle: { [weak self] in self?.toggle(change.path) },
+                                    onOpen: { [weak self] in self?.onOpenDiff(change.path) })
+            row.onContextMenu = { [weak self] point in self?.onFileMenu(change, point) }
+            return row
         }
         setNeedsLayout()
     }
@@ -547,6 +551,8 @@ private final class CommitFileRow: Widget {
     private let isIncluded: Bool
     private let onToggle: () -> Void
     private let onOpen: () -> Void
+    /// Right click, with the point in window coordinates.
+    var onContextMenu: (CGPoint) -> Void = { _ in }
     private let background = RectangleWidget()
     private let box = RectangleWidget()
     private let boxFill = RectangleWidget()
@@ -634,6 +640,15 @@ private final class CommitFileRow: Widget {
     override var wantsHover: Bool { true }
     override func hoverBegan() { hovered = true }
     override func hoverEnded() { hovered = false }
+    override func pointerDown(_ event: PointerEvent) -> Bool {
+        if event.button == .secondary {
+            let origin = absoluteFrame.origin
+            onContextMenu(CGPoint(x: origin.x + event.position.x, y: origin.y + event.position.y))
+            return true
+        }
+        return super.pointerDown(event)
+    }
+
     override func touchBegan(at localPoint: CGPoint) -> Bool { true }
     override func touchEnded(at localPoint: CGPoint) -> Bool {
         guard bounds.contains(localPoint) else { return true }
@@ -644,7 +659,8 @@ private final class CommitFileRow: Widget {
 
 final class GitLogPane: Widget {
     var onCollapse: () -> Void = {}
-    var onHistory: (UUID, String?, String, Int) -> Void = { _, _, _, _ in }
+    /// Request id, branch ref, message search, file path filter, page offset.
+    var onHistory: (UUID, String?, String, String?, Int) -> Void = { _, _, _, _, _ in }
     var onFiles: (URL, UUID, GitCommit) -> Void = { _, _, _ in }
     var onDiff: (URL, UUID, GitCommit, GitCommitFile?) -> Void = { _, _, _, _ in }
 
@@ -664,6 +680,10 @@ final class GitLogPane: Widget {
     private var branches: [String] = []
     private var branch: String?
     private var query = ""
+    /// Shows only commits that touched this repository-relative path.
+    private var pathFilter: String?
+    private let pathChip: Label
+    private let clearPath = IconButton(.close, side: 24, iconSize: 12, accessibility: "Show history of all files") {}
     private var root: URL?
     private var hasWorkspace = false
     private var commits: [GitCommit] = []
@@ -682,6 +702,7 @@ final class GitLogPane: Widget {
         title = Label(renderer, "Git Log", size: 13)
         status = Label(renderer, "Open a folder to view Git history", size: 12, role: .muted)
         search = TextField(textRenderer: renderer, placeholder: "Search messages · Enter")
+        pathChip = Label(renderer, "", size: 12, role: .accent)
         preview = CodeEditorWidget(textRenderer: renderer, text: "")
         super.init()
         clipsToBounds = true
@@ -697,9 +718,13 @@ final class GitLogPane: Widget {
         preview.fontSize = 12
         preview.lineHeight = 18
         preview.wrapsLines = true
-        for widget in [title, status, search, refresh, collapse, commitsList, filesList, preview,
+        for widget in [title, status, search, pathChip, clearPath, refresh, collapse, commitsList, filesList, preview,
                        headerDivider, filesDivider, previewDivider] as [Widget] {
             addChild(widget)
+        }
+        clearPath.onPress = { [weak self] in
+            self?.pathFilter = nil
+            self?.reload()
         }
         refresh.onPress = { [weak self] in self?.reload() }
         collapse.onPress = { [weak self] in self?.onCollapse() }
@@ -709,6 +734,7 @@ final class GitLogPane: Widget {
 
     func setWorkspaceAvailable(_ available: Bool) {
         hasWorkspace = available
+        pathFilter = nil
         search.text = ""
         search.isEnabled = false
         refresh.isEnabled = available
@@ -738,7 +764,16 @@ final class GitLogPane: Widget {
         historyRequest = id
         status.string = "Loading history…"
         updateCommits()
-        onHistory(id, branch, query, offset)
+        onHistory(id, branch, query, pathFilter, offset)
+    }
+
+    /// History of one file or folder (repository-relative path).
+    func showHistory(of path: String) {
+        guard hasWorkspace else { return }
+        pathFilter = path
+        search.text = ""
+        reload()
+        setNeedsLayout()
     }
 
     func applyHistory(_ id: UUID, _ result: Result<WorkspaceIO.GitHistory?, any Error>) {
@@ -931,6 +966,17 @@ final class GitLogPane: Widget {
         title.frame = CGRect(x: 10, y: 0, width: 60, height: header)
         branchPicker?.frame = CGRect(x: 70, y: 4, width: pickerWidth, height: 28)
         search.frame = CGRect(x: searchX, y: 4, width: min(300, max(0, width - searchX - 64)), height: 28)
+        if pathFilter != nil {
+            let chipX = search.frame.maxX + 10
+            let room = max(0, width - 70 - chipX - 26)
+            pathChip.setString("File: " + (pathFilter ?? ""), truncatingTo: room)
+            let chipW = min(room, ceil(pathChip.width(of: pathChip.string)) + 2)
+            pathChip.frame = CGRect(x: chipX, y: 4, width: chipW, height: 28)
+            clearPath.frame = CGRect(x: chipX + chipW + 2, y: 6, width: 24, height: 24)
+        } else {
+            pathChip.frame = .zero
+            clearPath.frame = .zero
+        }
         refresh.frame = CGRect(x: width - 60, y: 6, width: 24, height: 24)
         collapse.frame = CGRect(x: width - 32, y: 6, width: 24, height: 24)
         headerDivider.frame = CGRect(x: 0, y: header - 1, width: width, height: 1)

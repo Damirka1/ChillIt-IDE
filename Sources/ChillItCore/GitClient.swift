@@ -11,11 +11,14 @@ public struct GitFileStatus: Sendable, Equatable {
     public let kind: Kind
     /// True when the change is already in the index.
     public let isStaged: Bool
+    /// The path before a rename or copy.
+    public let originalPath: String?
 
-    public init(path: String, kind: Kind, isStaged: Bool) {
+    public init(path: String, kind: Kind, isStaged: Bool, originalPath: String? = nil) {
         self.path = path
         self.kind = kind
         self.isStaged = isStaged
+        self.originalPath = originalPath
     }
 }
 
@@ -128,7 +131,7 @@ public struct GitClient: Sendable {
             let y = field[field.index(after: field.startIndex)]
             let path = String(field.dropFirst(3))
             // Renames and copies are followed by the original path.
-            if x == "R" || x == "C" { _ = fields.next() }
+            let original = (x == "R" || x == "C") ? fields.next().map(String.init) : nil
             let kind: GitFileStatus.Kind
             switch (x, y) {
             case ("?", "?"): kind = .untracked
@@ -139,7 +142,7 @@ public struct GitClient: Sendable {
             default: kind = .modified
             }
             let staged = x != " " && x != "?" && kind != .conflicted
-            result.append(GitFileStatus(path: path, kind: kind, isStaged: staged))
+            result.append(GitFileStatus(path: path, kind: kind, isStaged: staged, originalPath: original))
         }
         return result.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
@@ -168,7 +171,8 @@ public struct GitClient: Sendable {
 
     /// Reads commits reachable from a full branch ref, or all refs and HEAD.
     /// The search matches a literal substring of the commit message, including its body.
-    public func history(branch: String? = nil, search: String = "", offset: Int = 0,
+    /// With `path`, only commits that touched that file or folder.
+    public func history(branch: String? = nil, search: String = "", path: String? = nil, offset: Int = 0,
                         limit: Int = 100) throws -> GitHistoryPage {
         guard offset >= 0, limit > 0, limit < Int.max else {
             throw GitError(message: "Invalid Git history page.")
@@ -189,7 +193,7 @@ public struct GitClient: Sendable {
         } else {
             args.append("--all")
         }
-        let raw = try git(args + ["--"])
+        let raw = try git(args + ["--"] + (path.map { [$0] } ?? []))
         guard !raw.isEmpty else { return GitHistoryPage(commits: [], hasMore: false) }
         let fields = raw.dropLast().split(separator: "\0", omittingEmptySubsequences: false)
         guard raw.hasSuffix("\0"), fields.count.isMultiple(of: 7) else {
@@ -263,6 +267,47 @@ public struct GitClient: Sendable {
         guard !paths.isEmpty else { throw GitError(message: "Select files to commit.") }
         try git(["add", "-A", "--"] + paths)
         try git(["commit", "-m", trimmed, "--only", "--"] + paths)
+    }
+
+    private var hasHead: Bool { (try? git(["rev-parse", "--verify", "--quiet", "HEAD"])) != nil }
+
+    /// Adds `paths` (new, changed or deleted) to the index.
+    public func stage(_ paths: [String]) throws {
+        guard !paths.isEmpty else { return }
+        try git(["add", "-A", "--"] + paths)
+    }
+
+    /// Takes `paths` out of the index and keeps the working tree as it is.
+    public func unstage(_ paths: [String]) throws {
+        guard !paths.isEmpty else { return }
+        if hasHead {
+            try git(["restore", "--staged", "--"] + paths)
+        } else {
+            try git(["rm", "--cached", "-r", "-q", "--"] + paths)
+        }
+    }
+
+    /// Puts tracked `paths` back to HEAD in both the index and the working tree.
+    public func rollback(_ paths: [String]) throws {
+        guard !paths.isEmpty else { return }
+        try git(["restore", "--source=HEAD", "--staged", "--worktree", "--"] + paths)
+    }
+
+    /// Appends `pattern` to the repository's top-level .gitignore unless it is already there.
+    /// Returns false when it was already listed.
+    @discardableResult
+    public func addToGitignore(_ pattern: String) throws -> Bool {
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw GitError(message: "Nothing to ignore.") }
+        let url = root.appendingPathComponent(".gitignore")
+        var text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        if lines.contains(trimmed) { return false }
+        let newline = text.unicodeScalars.contains("\r") ? "\r\n" : "\n"
+        if !text.isEmpty && text.unicodeScalars.last != "\n" { text += newline }
+        text += trimmed + newline
+        try FileIOGate.write(Data(text.utf8), to: url, options: .atomic)
+        return true
     }
 
     public func remotes() -> [String] {

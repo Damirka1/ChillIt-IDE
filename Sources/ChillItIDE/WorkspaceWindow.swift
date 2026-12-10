@@ -335,6 +335,7 @@ final class WorkspaceWindow {
         branchWidget.onPress = { [weak self] in self?.toggleBranchMenu() }
         commitPane.onRefresh = { [weak self] in self?.refreshGit() }
         commitPane.onOpenDiff = { [weak self] in self?.openDiff($0) }
+        commitPane.onFileMenu = { [weak self] change, point in self?.presentCommitFileMenu(change, at: point) }
         commitPane.onCommit = { [weak self] message, paths in self?.commit(message: message, paths: paths, pushAfter: false) }
         commitPane.onCommitAndPush = { [weak self] message, paths in self?.commit(message: message, paths: paths, pushAfter: true) }
         commitPane.onInitRepository = { [weak self] in self?.initializeGitRepository() }
@@ -359,9 +360,9 @@ final class WorkspaceWindow {
         packagesPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         packagesPane.onAction = { [weak self] project, action in self?.runNuGet(action, project: project) }
         let wakeGit: @Sendable () -> Void = { [weak context] in context?.wakeFromBackground() }
-        gitLogPane.onHistory = { [weak self] id, branch, search, offset in
+        gitLogPane.onHistory = { [weak self] id, branch, search, path, offset in
             guard let self, let folder = self.folder else { return }
-            self.io.gitHistory(folder, id: id, branch: branch, search: search, offset: offset, wake: wakeGit)
+            self.io.gitHistory(folder, id: id, branch: branch, search: search, path: path, offset: offset, wake: wakeGit)
         }
         gitLogPane.onFiles = { [weak self] root, id, commit in
             self?.io.gitCommitFiles(root, id: id, commit: commit, wake: wakeGit)
@@ -2000,6 +2001,112 @@ final class WorkspaceWindow {
                 try $0.commit(message: message, paths: paths)
             }
         }
+    }
+
+    /// Git actions for one changed file in the Commit tool window.
+    private func presentCommitFileMenu(_ change: GitFileStatus, at point: CGPoint) {
+        dismissDropdown()
+        guard let snapshot = gitSnapshot else { return }
+        let root = snapshot.root
+        let url = root.appendingPathComponent(change.path)
+        let name = url.lastPathComponent
+        let untracked = change.kind == .untracked
+        var items: [DropdownMenuOverlay.Item] = [
+            .action(icon: .splitHorizontal, title: "Show Diff") { [weak self] in self?.openDiff(change.path) }
+        ]
+        if change.kind != .deleted {
+            items.append(.action(icon: .code, title: "Open in Editor") { [weak self] in self?.open(url) })
+        }
+        items += [
+            .separator,
+            .action(icon: .refresh, title: untracked ? "Delete…" : "Rollback…") { [weak self] in
+                self?.confirmRollback(change, root: root)
+            }
+        ]
+        if untracked {
+            items.append(.action(icon: .plus, title: "Add to VCS") { [weak self] in
+                self?.io.git(root, action: "Added \(name) to Git") { try $0.stage([change.path]) }
+            })
+        } else if change.isStaged {
+            items.append(.action(icon: .minus, title: "Unstage") { [weak self] in
+                self?.io.git(root, action: "Unstaged \(name)") { try $0.unstage([change.path]) }
+            })
+        } else {
+            items.append(.action(icon: .plus, title: "Stage") { [weak self] in
+                self?.io.git(root, action: "Staged \(name)") { try $0.stage([change.path]) }
+            })
+        }
+        if untracked {
+            // Like JetBrains: ignore the file itself, its extension, or its folder.
+            var patterns = ["/" + change.path]
+            if !url.pathExtension.isEmpty { patterns.append("*." + url.pathExtension) }
+            if let slash = change.path.lastIndex(of: "/") { patterns.append("/" + change.path[..<slash] + "/") }
+            items.append(.separator)
+            for pattern in patterns {
+                items.append(.action(icon: .close, title: "Add \(pattern) to .gitignore") { [weak self] in
+                    self?.io.git(root, action: "Added \(pattern) to .gitignore") { try $0.addToGitignore(pattern) }
+                })
+            }
+        } else {
+            items += [
+                .separator,
+                .action(icon: .gitBranch, title: "Show History") { [weak self] in
+                    guard let self else { return }
+                    if !(self.bottomVisible && self.bottomHost.tool == .git) { self.showBottomTool(.git) }
+                    self.gitLogPane.showHistory(of: change.path)
+                }
+            ]
+        }
+        items += [
+            .separator,
+            .action(icon: .file, title: "Copy Path") { [weak self] in
+                self?.input.platform.clipboardString = WorkspacePaths.display(url)
+                self?.status.setMessage("Copied path")
+            },
+            .action(icon: .file, title: "Copy Relative Path") { [weak self] in
+                self?.input.platform.clipboardString = change.path
+                self?.status.setMessage("Copied relative path")
+            }
+        ]
+        if change.kind != .deleted {
+            items.append(.action(icon: .folderOpen, title: Self.revealTitle) { [weak self] in self?.revealInFileManager(url) })
+        }
+        let width = DropdownMenuOverlay.fittingWidth(renderer: renderer, items: items, minimum: 220,
+                                                     maximum: max(220, min(480, self.root.bounds.width - 16)))
+        presentDropdown(anchor: point, width: width, items: items)
+    }
+
+    /// Discards a file's changes: tracked files go back to HEAD, new and untracked files move to
+    /// the Recycle Bin (a renamed file also gets its original back).
+    private func confirmRollback(_ change: GitFileStatus, root: URL) {
+        let name = (change.path as NSString).lastPathComponent
+        let url = root.appendingPathComponent(change.path)
+        let dirty = documents.values.contains { $0.isDirty && WorkspacePaths.display($0.saved.url).lowercased() == WorkspacePaths.display(url).lowercased() }
+        let removesFile = [.untracked, .added, .renamed].contains(change.kind)
+        let message = (removesFile ? "\(name) moves to the \(Self.trashName)." : "Local changes to \(name) are discarded.")
+            + (dirty ? " Unsaved edits in the editor are lost." : "")
+        notifications.post(
+            kind: .warning, title: change.kind == .untracked ? "Delete \(name)?" : "Roll back \(name)?", message: message,
+            actions: [
+                .init(title: change.kind == .untracked ? "Delete" : "Rollback") { [weak self] in
+                    self?.io.git(root, action: "Rolled back \(name)") { git in
+                        switch change.kind {
+                        case .untracked:
+                            try WorkspaceFileOperations.moveToTrash(url)
+                        case .added:
+                            try git.unstage([change.path])
+                            try WorkspaceFileOperations.moveToTrash(url)
+                        case .renamed:
+                            try git.unstage([change.path])
+                            try WorkspaceFileOperations.moveToTrash(url)
+                            if let original = change.originalPath { try git.rollback([original]) }
+                        case .modified, .deleted, .conflicted:
+                            try git.rollback([change.path])
+                        }
+                    }
+                },
+                .init(title: "Cancel") {}
+            ])
     }
 
     private func openDiff(_ path: String) {

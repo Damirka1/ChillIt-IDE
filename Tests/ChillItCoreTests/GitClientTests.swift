@@ -12,7 +12,7 @@ struct GitClientTests {
             GitFileStatus(path: "merge.swift", kind: .conflicted, isStaged: false),
             GitFileStatus(path: "new.swift", kind: .added, isStaged: true),
             GitFileStatus(path: "notes.md", kind: .untracked, isStaged: false),
-            GitFileStatus(path: "renamed.swift", kind: .renamed, isStaged: true),
+            GitFileStatus(path: "renamed.swift", kind: .renamed, isStaged: true, originalPath: "old.swift"),
             GitFileStatus(path: "Sources/a.swift", kind: .modified, isStaged: false)
         ])
     }
@@ -53,6 +53,37 @@ struct GitClientTests {
 
         #expect(throws: GitError.self) { try git.commit(message: "  ", paths: ["b.txt"]) }
         #expect(GitClient.repository(containing: git.root)?.root.lastPathComponent == git.root.lastPathComponent)
+    }
+
+    @Test(.enabled(if: ProcessRunner.locate("git") != nil))
+    func stagesRollsBackIgnoresAndFiltersHistoryByFile() throws {
+        let git = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: git.root) }
+        let a = git.root.appendingPathComponent("a.txt")
+        try FileIOGate.write(Data("one\n".utf8), to: a)
+        try FileIOGate.write(Data("x\n".utf8), to: git.root.appendingPathComponent("b.txt"))
+        try git.commit(message: "feat: add a and b", paths: ["a.txt", "b.txt"])
+        try FileIOGate.write(Data("x\ny\n".utf8), to: git.root.appendingPathComponent("b.txt"))
+        try git.commit(message: "feat: change b", paths: ["b.txt"])
+
+        // History of one file skips commits that did not touch it.
+        #expect(try git.history(path: "a.txt").commits.map(\.subject) == ["feat: add a and b"])
+        #expect(try git.history(path: "b.txt").commits.count == 2)
+
+        try FileIOGate.write(Data("changed\n".utf8), to: a)
+        try git.stage(["a.txt"])
+        #expect(try git.status().first?.isStaged == true)
+        try git.unstage(["a.txt"])
+        #expect(try git.status().first == GitFileStatus(path: "a.txt", kind: .modified, isStaged: false))
+        try git.rollback(["a.txt"])
+        #expect(try git.status().isEmpty)
+        // core.autocrlf may check it out with CRLF on Windows.
+        #expect(try String(contentsOf: a, encoding: .utf8).trimmingCharacters(in: .newlines) == "one")
+
+        try FileIOGate.write(Data("log\n".utf8), to: git.root.appendingPathComponent("debug.log"))
+        #expect(try git.addToGitignore("*.log"))
+        #expect(try git.addToGitignore("*.log") == false)
+        #expect(try git.status() == [GitFileStatus(path: ".gitignore", kind: .untracked, isStaged: false)])
     }
 
     @Test(.enabled(if: ProcessRunner.locate("git") != nil))
