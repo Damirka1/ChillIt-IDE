@@ -92,7 +92,7 @@ private final class MarkdownBody: Widget {
             if heading > 0 && heading <= 6 && line.dropFirst(heading).hasPrefix(" ") {
                 append(inline(String(line.dropFirst(heading + 1)), size: Float(30 - heading * 2), bold: true))
             } else if line.hasPrefix(">") {
-                append(inline("▎ " + line.dropFirst().trimmingCharacters(in: .whitespaces)), 12)
+                append(MarkdownQuote(content: inline(line.dropFirst().trimmingCharacters(in: .whitespaces))))
             } else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("+ ") {
                 append(inline("• " + line.dropFirst(2)), 12)
             } else if line.contains("|") && (line.hasPrefix("|") || (index < lines.count && lines[index].contains("---"))) {
@@ -239,5 +239,21 @@ private final class MarkdownModeControl: Widget {
         let next = min(2, max(0, Int(localPoint.x / max(1, bounds.width / 3))))
         if next != selected { selected = next; setNeedsLayout(); onChange(next) }
         return true
+    }
+}
+
+private final class MarkdownQuote: Widget {
+    private let content: Widget
+    private let bar = RectangleWidget()
+    init(content: Widget) { self.content = content; super.init(); addChild(bar); addChild(content) }
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        let size = content.sizeThatFits(CGSize(width: max(20, proposed.width - 16), height: proposed.height))
+        return CGSize(width: proposed.width, height: size.height + 8)
+    }
+    override func layoutSubviews() {
+        bar.color = theme.dividerColor
+        bar.frame = CGRect(x: 0, y: 0, width: 3, height: bounds.height)
+        content.frame = CGRect(x: 16, y: 4, width: max(20, bounds.width - 16), height: max(0, bounds.height - 8))
+        content.layout()
     }
 }
