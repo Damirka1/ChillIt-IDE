@@ -4,6 +4,21 @@ import Testing
 
 struct WorkspaceFilesTests {
     @Test
+    func routesBinaryPDFWithoutTextDecoding() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("binary.PDF")
+        let bytes = Data([0x25, 0x50, 0x44, 0x46, 0xff, 0x00])
+        try FileIOGate.write(bytes, to: file)
+        guard case .pdf(let opened) = try WorkspaceFiles.open(file) else {
+            Issue.record("PDF must use the viewer branch")
+            return
+        }
+        #expect(opened.lastPathComponent == file.lastPathComponent)
+        #expect(try FileIOGate.read(file) == bytes)
+    }
+
+    @Test
     func savesUTF8WithBOMAndCRLF() throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

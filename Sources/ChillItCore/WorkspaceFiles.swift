@@ -83,6 +83,7 @@ public struct WorkspaceDocument: Sendable {
 public enum WorkspaceItem: Sendable {
     case directory(URL, [WorkspaceEntry])
     case document(WorkspaceDocument)
+    case pdf(URL)
 }
 
 public enum WorkspaceFiles {
@@ -106,6 +107,7 @@ public enum WorkspaceFiles {
             return .directory(url, entries)
         }
         guard values.isRegularFile == true else { throw WorkspaceFileError.unsupportedItem }
+        if url.pathExtension.lowercased() == "pdf" { return .pdf(url) }
         return .document(try WorkspaceDocument(url: url, original: FileIOGate.read(url)))
     }
 }

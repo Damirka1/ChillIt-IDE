@@ -168,6 +168,7 @@ final class WorkspaceWindow {
     private var welcome: WelcomeView!
     private var folder: URL?
     private var folderEntries: [URL: [WorkspaceEntry]] = [:]
+    private var pdfPanes: [String: PDFPane] = [:]
     private var markdownPanes: [String: MarkdownPane] = [:]
     private var documents: [String: OpenDocument] = [:]
     private var displayedID: String?
@@ -450,6 +451,7 @@ final class WorkspaceWindow {
         }
         tabs.onClose = { [weak self] id in
             guard let self else { return }
+            self.pdfPanes[id] = nil
             self.markdownPanes[id] = nil
             self.documents.removeValue(forKey: id)
             self.languageServices.close(id: id)
@@ -715,7 +717,7 @@ final class WorkspaceWindow {
     var isOpening: Bool { opening }
     var openFolder: URL? { folder }
     var isIndexing: Bool { folder != nil && fileIndex == nil }
-    var displayedDocumentURL: URL? { displayedID.flatMap { documents[$0]?.saved.url } }
+    var displayedDocumentURL: URL? { displayedID.flatMap { documents[$0]?.saved.url ?? pdfPanes[$0]?.url } }
 
     /// Types `text` at the caret of the shown editor, as a key press would.
     func benchmarkType(_ text: String) {
@@ -725,6 +727,7 @@ final class WorkspaceWindow {
     }
 
     func update() {
+        for pane in pdfPanes.values where pane.update() { root.requestAnimationTick() }
         newProjectOverlay?.update()
         for terminal in allTerminals { terminal.drain() }
         runPane.terminal.drain()
@@ -756,6 +759,8 @@ final class WorkspaceWindow {
                 case .success(.directory(let url, let entries)):
                     bottomPanel.recordLog("Opened folder \(url.lastPathComponent) (\(entries.count) items)")
                     showFolder(url, entries: entries)
+                case .success(.pdf(let url)):
+                    showPDF(url)
                 case .success(.document(let document)):
                     bottomPanel.recordLog("Opened \(document.url.lastPathComponent)")
                     showDocument(document)
@@ -800,12 +805,15 @@ final class WorkspaceWindow {
                        let id = documents.first(where: { $0.value.saved.url == document.url })?.key {
                         tabs.setPinned(true, for: id)
                     }
+                } else if case .success(.pdf(let url)) = result {
+                    showPDF(url)
+                    if pendingPinned.remove(Self.sessionPath(url)) != nil { tabs.setPinned(true, for: url.path(percentEncoded: false)) }
                 } else if case .failure(let error) = result {
                     bottomPanel.recordProblem("Could not reopen \(url.lastPathComponent): \(error.localizedDescription)")
                 }
                 if restoreRemaining == 0, let active = restoreActive {
                     restoreActive = nil
-                    if let id = documents.first(where: { Self.sessionPath($0.value.saved.url) == active })?.key {
+                    if let id = documents.first(where: { Self.sessionPath($0.value.saved.url) == active })?.key ?? pdfPanes.first(where: { Self.sessionPath($0.value.url) == active })?.key {
                         tabs.selectTab(id: id)
                     }
                 }
@@ -1374,6 +1382,7 @@ final class WorkspaceWindow {
 
     private func openFilesForSession() -> [WorkspaceSession.OpenFile] {
         tabs.tabs.compactMap { tab -> WorkspaceSession.OpenFile? in
+            if let pdf = pdfPanes[tab.id] { return .init(path: WorkspacePaths.display(pdf.url), line: 0, column: 0, pinned: tab.isPinned) }
             guard let document = documents[tab.id] else { return nil }
             return .init(path: WorkspacePaths.display(document.saved.url),
                          line: document.editor.cursorLine, column: document.editor.cursorColumn, pinned: tab.isPinned)
@@ -1384,7 +1393,7 @@ final class WorkspaceWindow {
         let expanded = browser.expandedIDs.compactMap { ($0.base as? URL).map(WorkspacePaths.display) }.sorted()
         let state = ProjectState(
             openFiles: openFilesForSession(),
-            activeFile: displayedID.flatMap { documents[$0] }.map { WorkspacePaths.display($0.saved.url) },
+            activeFile: displayedID.flatMap { documents[$0]?.saved.url ?? pdfPanes[$0]?.url }.map(WorkspacePaths.display),
             runConfiguration: selectedRunName,
             expandedFolders: expanded,
             bottomPanelVisible: bottomVisible,
@@ -1428,7 +1437,7 @@ final class WorkspaceWindow {
         let others = all.filter { $0.id != id && !$0.isPinned }.map(\.id)
         let left = unpinned(all[..<index])
         let right = unpinned(all[(index + 1)...])
-        let url = documents[id]?.saved.url
+        let url = documents[id]?.saved.url ?? pdfPanes[id]?.url
         var items: [DropdownMenuOverlay.Item] = [
             .action(icon: .close, title: "Close", enabled: !tab.isPinned) { [weak self] in self?.closeTabs([id]) },
             .action(icon: .close, title: "Close Other Tabs", enabled: !others.isEmpty) { [weak self] in self?.closeTabs(others) },
@@ -1546,6 +1555,16 @@ final class WorkspaceWindow {
         folderEntries.values.contains { $0.contains { $0.url == url && $0.isDirectory } }
     }
 
+    private func showPDF(_ url: URL) {
+        let id = url.path(percentEncoded: false)
+        if pdfPanes[id] == nil {
+            pdfPanes[id] = PDFPane(renderer: renderer, url: url, images: context.renderer.imageStore)
+            tabs.openTab(EditorTabItem(id: id, title: url.lastPathComponent))
+            root.requestAnimationTick()
+        } else { tabs.selectTab(id: id) }
+        if folder == nil { io.list(url.deletingLastPathComponent(), asRoot: true) }
+    }
+
     private func showDocument(_ document: WorkspaceDocument) {
         let id = document.url.path(percentEncoded: false)
         if documents[id] == nil {
@@ -1652,7 +1671,16 @@ final class WorkspaceWindow {
         editorPane.documentToolbar = id.flatMap { markdownPanes[$0]?.modeControl }
         editorPane.setNeedsLayout()
         editorArea.removeAllChildren()
-        if let id, let diff = diffViews[id] {
+        if let id, let pdf = pdfPanes[id] {
+            editorArea.addChild(pdf.frame(maxWidth: .infinity, maxHeight: .infinity))
+            findBar.attach(nil)
+            findBar.dismiss()
+            editorPane.showInspectionCheck = false
+            input.resignFirstResponder()
+            status.setBreadcrumbs([pdf.url.lastPathComponent])
+            status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "PDF")
+            status.setMessage("")
+        } else if let id, let diff = diffViews[id] {
             editorArea.addChild(diff.viewer.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(nil)
             editorPane.showInspectionCheck = false
@@ -1711,7 +1739,7 @@ final class WorkspaceWindow {
 
     private func updateTitle() {
         var parts: [String] = []
-        if let id = displayedID, let document = documents[id] { parts.append(document.saved.url.lastPathComponent) }
+        if let id = displayedID, let url = documents[id]?.saved.url ?? pdfPanes[id]?.url { parts.append(url.lastPathComponent) }
         if let folder, folder.lastPathComponent != "ChillIt IDE" { parts.append(folder.lastPathComponent) }
         parts.append("ChillIt IDE")
         context.setTitle(parts.joined(separator: " — "))
@@ -2810,7 +2838,7 @@ final class WorkspaceWindow {
             runToolbarGroup.targetName = "Run"
             return
         }
-        let active = displayedID.flatMap { documents[$0]?.saved.url }
+        let active = displayedID.flatMap { documents[$0]?.saved.url ?? pdfPanes[$0]?.url }
         let dotnetProjects = fileIndex?.entries.filter { $0.name.hasSuffix(".csproj") }.map(\.relativePath)
         customRunConfigurations = CustomRunConfigurations.load(in: folder)
         let detected = RunConfigurations.detect(in: folder, activeFile: active, swiftExecutables: swiftProducts,
@@ -2865,7 +2893,7 @@ final class WorkspaceWindow {
         dismissDropdown()
         guard runConfigOverlay == nil, let folder else { return }
         let entries = fileIndex?.entries ?? []
-        let active = displayedID.flatMap { documents[$0]?.saved.url }
+        let active = displayedID.flatMap { documents[$0]?.saved.url ?? pdfPanes[$0]?.url }
         let context = RunConfigurationContext(
             root: folder,
             dotnetProjects: entries.filter { $0.name.hasSuffix(".csproj") }.map(\.relativePath).sorted(),
@@ -3735,7 +3763,7 @@ final class WorkspaceWindow {
         let session = WorkspaceSession(
             folder: folder.map(WorkspacePaths.display),
             openFiles: files,
-            activeFile: displayedID.flatMap { documents[$0] }.map { WorkspacePaths.display($0.saved.url) },
+            activeFile: displayedID.flatMap { documents[$0]?.saved.url ?? pdfPanes[$0]?.url }.map(WorkspacePaths.display),
             sidebarVisible: sidebarVisible,
             sidebarFraction: Double(sidebarVisible ? split.fraction : sidebarFraction),
             bottomPanelVisible: bottomVisible,
