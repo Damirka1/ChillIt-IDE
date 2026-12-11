@@ -90,7 +90,7 @@ final class PDFPane: Widget {
     }
     private func updateStatus() {
         guard pages.count > 0 else { return }
-        let page = pages.page(at: scroll.contentOffset.y)
+        let page = pages.page(at: scroll.contentOffset.y + scroll.bounds.height / 2)
         status.string = "Page \(page) / \(pages.count) · \(Int(zoom * 100))%"
     }
     override func layoutSubviews() {
