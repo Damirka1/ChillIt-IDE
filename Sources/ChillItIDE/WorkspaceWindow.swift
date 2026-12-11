@@ -8,6 +8,8 @@ final class WorkspaceWindow {
     static let settingsKey = "settings.editor"
     static let sdkSettingsKey = "settings.sdks"
     static let sessionKey = "workspace.session"
+    /// Per-project tabs, run configuration, tree and bottom panel (ProjectStateStore).
+    static let projectsKey = "workspace.projects"
 
     let root = OverlayHost()
 
@@ -103,6 +105,8 @@ final class WorkspaceWindow {
     /// Session state is written shortly after the last change.
     private var sessionDirtySince: Date?
     private var restoreRemaining = 0
+    /// Tree folders to expand as their parents' listings arrive (lowercased display paths).
+    private var pendingExpanded: Set<String> = []
     private var restoreActive: String?
     /// Caret positions from the saved session, keyed by lowercased display path.
     private var pendingCursor: [String: CodePosition] = [:]
@@ -758,6 +762,7 @@ final class WorkspaceWindow {
                         folderEntries[url] = entries
                         rebuildTree()
                     }
+                    expandPendingFolders(in: entries)
                 case .failure(let error):
                     bottomPanel.recordProblem(error.localizedDescription)
                     notifications.post(
@@ -1250,6 +1255,12 @@ final class WorkspaceWindow {
 
     private func showFolder(_ url: URL, entries: [WorkspaceEntry]) {
         let workspaceChanged = folder != url
+        let previous = workspaceChanged ? folder : nil
+        if let previous {
+            // Leave the old project as it was, to come back to it later.
+            saveProjectState(for: previous)
+            closeCleanDocuments()
+        }
         if workspaceChanged {
             fileIndex = nil
             testsPane.workspaceChanged()
@@ -1290,6 +1301,93 @@ final class WorkspaceWindow {
         updateTitle()
         input.resignFirstResponder()
         if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
+        if workspaceChanged {
+            // At launch the session restore already reopens this project's files.
+            restoreProjectState(for: url, reopeningFiles: restoreRemaining == 0)
+        }
+    }
+
+    // MARK: - Per-project state
+
+    private static func bottomToolName(_ tool: BottomHost.Tool) -> String {
+        switch tool {
+        case .problems: "problems"
+        case .terminal: "terminal"
+        case .run: "run"
+        case .debug: "debug"
+        case .git: "git"
+        case .tests: "tests"
+        case .packages: "packages"
+        }
+    }
+
+    private static func bottomTool(named name: String) -> BottomHost.Tool? {
+        let all: [BottomHost.Tool] = [.problems, .terminal, .run, .debug, .git, .tests, .packages]
+        return all.first { bottomToolName($0) == name }
+    }
+
+    private func openFilesForSession() -> [WorkspaceSession.OpenFile] {
+        tabs.tabs.compactMap { tab -> WorkspaceSession.OpenFile? in
+            guard let document = documents[tab.id] else { return nil }
+            return .init(path: WorkspacePaths.display(document.saved.url),
+                         line: document.editor.cursorLine, column: document.editor.cursorColumn)
+        }
+    }
+
+    private func saveProjectState(for project: URL) {
+        let expanded = browser.expandedIDs.compactMap { ($0.base as? URL).map(WorkspacePaths.display) }.sorted()
+        let state = ProjectState(
+            openFiles: openFilesForSession(),
+            activeFile: displayedID.flatMap { documents[$0] }.map { WorkspacePaths.display($0.saved.url) },
+            runConfiguration: selectedRunName,
+            expandedFolders: expanded,
+            bottomPanelVisible: bottomVisible,
+            bottomTool: Self.bottomToolName(bottomHost.tool))
+        var store = ProjectStateStore.load(from: UserDefaults.standard.data(forKey: Self.projectsKey))
+        store.set(state, for: WorkspacePaths.display(project))
+        Preferences.set(store.encoded(), forKey: Self.projectsKey)
+    }
+
+    /// Closes the tabs of the project being left; ones with unsaved edits stay open.
+    private func closeCleanDocuments() {
+        for tab in tabs.tabs where documents[tab.id]?.isDirty != true {
+            tabs.closeTab(id: tab.id)
+        }
+    }
+
+    private func restoreProjectState(for project: URL, reopeningFiles: Bool) {
+        guard let state = ProjectStateStore.load(from: UserDefaults.standard.data(forKey: Self.projectsKey))
+            .state(for: WorkspacePaths.display(project))?.existingOnly() else { return }
+        if let run = state.runConfiguration {
+            selectedRunName = run
+            refreshRunConfigurations()
+        }
+        pendingExpanded = Set(state.expandedFolders.map { Self.sessionPath(URL(fileURLWithPath: $0)) })
+        if let entries = folderEntries[project] { expandPendingFolders(in: entries) }
+        if let name = state.bottomTool, let tool = Self.bottomTool(named: name) {
+            bottomHost.tool = tool
+            updateBottomStripe()
+        }
+        setBottomPanel(visible: state.bottomPanelVisible)
+        guard reopeningFiles, !state.openFiles.isEmpty else { return }
+        restoreRemaining = state.openFiles.count
+        restoreActive = state.activeFile?.lowercased()
+        for file in state.openFiles {
+            pendingCursor[file.path.lowercased()] = CodePosition(line: file.line, column: file.column)
+            io.openForRestore(URL(fileURLWithPath: file.path))
+        }
+        root.requestAnimationTick()
+    }
+
+    /// Expands restored tree folders once their parent's listing is known.
+    private func expandPendingFolders(in entries: [WorkspaceEntry]) {
+        guard !pendingExpanded.isEmpty else { return }
+        for entry in entries where entry.isDirectory {
+            guard pendingExpanded.remove(Self.sessionPath(entry.url)) != nil else { continue }
+            browser.expandedIDs.insert(AnyHashable(entry.url))
+            if folderEntries[entry.url] == nil { io.list(entry.url, asRoot: false) }
+        }
+        rebuildTree()
     }
 
     private func rebuildTree() {
@@ -3504,11 +3602,9 @@ final class WorkspaceWindow {
 
     private func saveSession() {
         sessionDirtySince = nil
-        let files = tabs.tabs.compactMap { tab -> WorkspaceSession.OpenFile? in
-            guard let document = documents[tab.id] else { return nil }
-            return .init(path: WorkspacePaths.display(document.saved.url),
-                         line: document.editor.cursorLine, column: document.editor.cursorColumn)
-        }
+        let files = openFilesForSession()
+        // The current project's state survives a restart, not only a switch.
+        if let folder { saveProjectState(for: folder) }
         let session = WorkspaceSession(
             folder: folder.map(WorkspacePaths.display),
             openFiles: files,

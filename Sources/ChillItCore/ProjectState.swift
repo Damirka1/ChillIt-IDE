@@ -1,0 +1,96 @@
+import Foundation
+
+/// What a project looked like when you last left it: reopened when you switch back to it.
+public struct ProjectState: Codable, Equatable, Sendable {
+    public var openFiles: [WorkspaceSession.OpenFile]
+    public var activeFile: String?
+    /// Name of the selected run configuration.
+    public var runConfiguration: String?
+    /// Folders expanded in the project tree (absolute paths).
+    public var expandedFolders: [String]
+    public var bottomPanelVisible: Bool
+    /// Bottom tool window: "run", "debug", "terminal", "git", "tests", "packages", "problems".
+    public var bottomTool: String?
+
+    public init(openFiles: [WorkspaceSession.OpenFile] = [], activeFile: String? = nil, runConfiguration: String? = nil,
+                expandedFolders: [String] = [], bottomPanelVisible: Bool = false, bottomTool: String? = nil) {
+        self.openFiles = openFiles
+        self.activeFile = activeFile
+        self.runConfiguration = runConfiguration
+        self.expandedFolders = expandedFolders
+        self.bottomPanelVisible = bottomPanelVisible
+        self.bottomTool = bottomTool
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case openFiles, activeFile, runConfiguration, expandedFolders, bottomPanelVisible, bottomTool
+    }
+
+    /// Tolerates fields added later.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        openFiles = try c.decodeIfPresent([WorkspaceSession.OpenFile].self, forKey: .openFiles) ?? []
+        activeFile = try c.decodeIfPresent(String.self, forKey: .activeFile)
+        runConfiguration = try c.decodeIfPresent(String.self, forKey: .runConfiguration)
+        expandedFolders = try c.decodeIfPresent([String].self, forKey: .expandedFolders) ?? []
+        bottomPanelVisible = try c.decodeIfPresent(Bool.self, forKey: .bottomPanelVisible) ?? false
+        bottomTool = try c.decodeIfPresent(String.self, forKey: .bottomTool)
+    }
+
+    /// The state without files and folders that no longer exist.
+    public func existingOnly(fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> ProjectState {
+        var copy = self
+        copy.openFiles = copy.openFiles.filter { fileExists($0.path) }
+        copy.expandedFolders = copy.expandedFolders.filter(fileExists)
+        if let active = copy.activeFile, !copy.openFiles.contains(where: { $0.path == active }) {
+            copy.activeFile = copy.openFiles.last?.path
+        }
+        return copy
+    }
+}
+
+/// Per-project states, keyed by the project folder (case-insensitive), most recent first.
+public struct ProjectStateStore: Codable, Equatable, Sendable {
+    public static let maxProjects = 30
+
+    private var entries: [Entry]
+
+    private struct Entry: Codable, Equatable, Sendable {
+        var folder: String
+        var state: ProjectState
+    }
+
+    public init() { entries = [] }
+
+    private static func key(_ folder: String) -> String {
+        var path = folder.replacingOccurrences(of: "\\", with: "/").lowercased()
+        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+        return path
+    }
+
+    public func state(for folder: String) -> ProjectState? {
+        let key = Self.key(folder)
+        return entries.first { Self.key($0.folder) == key }?.state
+    }
+
+    /// Stores `state` for `folder` and moves it to the front; the oldest projects drop off.
+    public mutating func set(_ state: ProjectState, for folder: String) {
+        let key = Self.key(folder)
+        entries.removeAll { Self.key($0.folder) == key }
+        entries.insert(Entry(folder: folder, state: state), at: 0)
+        if entries.count > Self.maxProjects { entries.removeLast(entries.count - Self.maxProjects) }
+    }
+
+    public var folders: [String] { entries.map(\.folder) }
+
+    public static func load(from data: Data?) -> ProjectStateStore {
+        guard let data, let store = try? JSONDecoder().decode(ProjectStateStore.self, from: data) else { return .init() }
+        return store
+    }
+
+    public func encoded() -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(self)) ?? Data()
+    }
+}
