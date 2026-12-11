@@ -159,7 +159,7 @@ struct ChillItIDE {
     /// version comes from the executable's VERSIONINFO; on macOS from the bundle.
     private static var splash: AlloySplash {
         let image = ChillIcons.shared.assetsRoot?.appendingPathComponent("Splash/splash.png")
-        let fonts = Bundle.module.resourceURL?.appendingPathComponent("Fonts")
+        let fonts = Bundle.chillItResources.resourceURL?.appendingPathComponent("Fonts")
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         return AlloySplash(
             imagePath: image.flatMap { FileManager.default.fileExists(atPath: $0.path) ? WorkspacePaths.display($0) : nil },
@@ -170,7 +170,7 @@ struct ChillItIDE {
     }
 
     private static func loadFontData(named name: String) -> Data? {
-        guard let url = Bundle.module.url(forResource: name, withExtension: "ttf", subdirectory: "Fonts") else {
+        guard let url = Bundle.chillItResources.url(forResource: name, withExtension: "ttf", subdirectory: "Fonts") else {
             return nil
         }
         return try? Data(contentsOf: url)

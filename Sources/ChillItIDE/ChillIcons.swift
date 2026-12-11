@@ -216,7 +216,7 @@ final class ChillIcons {
     private static func locateAssetsRoot() -> URL? {
         let fm = FileManager.default
         var candidates: [URL] = []
-        if let res = Bundle.module.resourceURL {
+        if let res = Bundle.chillItResources.resourceURL {
             candidates.append(res.appendingPathComponent("Assets"))
         }
         // The macOS app bundle keeps them in Contents/Resources/Assets.
