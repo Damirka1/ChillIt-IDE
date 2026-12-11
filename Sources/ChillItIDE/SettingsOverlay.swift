@@ -471,6 +471,8 @@ final class SettingsOverlay: Widget {
         choice("Right margin", "Vertical guide at a column", [("Off", nil), ("80", 80), ("100", 100), ("120", 120)] as [(String, Int?)],
                \.rightMargin, fallback: 3)
         toggle("Soft wrap", "Wrap long lines at the window edge", \.wrapLines)
+        choice("Tabs that do not fit", "Scroll keeps one row; Multiple rows shows every tab, like Visual Studio",
+               [("Scroll", EditorSettings.TabOverflow.scroll), ("Multiple rows", .wrap)], \.tabOverflow, fallback: 0)
         toggle("Inline problems", "Underline errors and warnings; the Problems panel always lists them", \.showInlineProblems)
 
         // Files

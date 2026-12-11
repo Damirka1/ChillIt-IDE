@@ -21,6 +21,14 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case hide
     }
 
+    /// Editor tabs that do not fit in one row.
+    public enum TabOverflow: String, Codable, CaseIterable, Sendable {
+        /// One row that scrolls sideways.
+        case scroll
+        /// More rows of tabs, so all of them stay visible (like Visual Studio).
+        case wrap
+    }
+
     public enum LineSpacing: String, Codable, CaseIterable, Sendable {
         case compact, normal, relaxed
 
@@ -50,6 +58,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     /// Soft wrap long lines instead of scrolling sideways.
     public var wrapLines = false
     public var lineSpacing = LineSpacing.normal
+    public var tabOverflow = TabOverflow.scroll
     public var showLineNumbers = true
     public var highlightCurrentLine = true
     /// Typing an opening bracket or quote inserts its closer.
@@ -159,6 +168,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         )
         wrapLines = value(.wrapLines, d.wrapLines)
         lineSpacing = value(.lineSpacing, d.lineSpacing)
+        tabOverflow = value(.tabOverflow, d.tabOverflow)
         showLineNumbers = value(.showLineNumbers, d.showLineNumbers)
         highlightCurrentLine = value(.highlightCurrentLine, d.highlightCurrentLine)
         autoCloseBrackets = value(.autoCloseBrackets, d.autoCloseBrackets)
@@ -190,7 +200,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave, wrapLines
-        case lineSpacing, showLineNumbers, highlightCurrentLine, showInlineProblems
+        case lineSpacing, showLineNumbers, highlightCurrentLine, showInlineProblems, tabOverflow
         case autoCloseBrackets, smartIndent, smartHome
         case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, excludedFolders
         case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart
@@ -211,6 +221,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(autoSave, forKey: .autoSave)
         try c.encode(wrapLines, forKey: .wrapLines)
         try c.encode(lineSpacing, forKey: .lineSpacing)
+        try c.encode(tabOverflow, forKey: .tabOverflow)
         try c.encode(showLineNumbers, forKey: .showLineNumbers)
         try c.encode(highlightCurrentLine, forKey: .highlightCurrentLine)
         try c.encode(autoCloseBrackets, forKey: .autoCloseBrackets)

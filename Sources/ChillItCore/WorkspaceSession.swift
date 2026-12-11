@@ -7,11 +7,32 @@ public struct WorkspaceSession: Codable, Equatable, Sendable {
         public var path: String
         public var line: Int
         public var column: Int
+        /// Pinned tab (kept at the start of the tab bar).
+        public var pinned: Bool
 
-        public init(path: String, line: Int = 0, column: Int = 0) {
+        public init(path: String, line: Int = 0, column: Int = 0, pinned: Bool = false) {
             self.path = path
             self.line = max(0, line)
             self.column = max(0, column)
+            self.pinned = pinned
+        }
+
+        private enum CodingKeys: String, CodingKey { case path, line, column, pinned }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(path: try c.decode(String.self, forKey: .path),
+                      line: try c.decodeIfPresent(Int.self, forKey: .line) ?? 0,
+                      column: try c.decodeIfPresent(Int.self, forKey: .column) ?? 0,
+                      pinned: try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(path, forKey: .path)
+            try c.encode(line, forKey: .line)
+            try c.encode(column, forKey: .column)
+            if pinned { try c.encode(pinned, forKey: .pinned) }
         }
     }
 

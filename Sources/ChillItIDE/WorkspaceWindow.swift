@@ -114,6 +114,8 @@ final class WorkspaceWindow {
     private var restoreRemaining = 0
     /// Tree folders to expand as their parents' listings arrive (lowercased display paths).
     private var pendingExpanded: Set<String> = []
+    /// Restored files whose tabs were pinned (lowercased display paths).
+    private var pendingPinned: Set<String> = []
     private var restoreActive: String?
     /// Caret positions from the saved session, keyed by lowercased display path.
     private var pendingCursor: [String: CodePosition] = [:]
@@ -237,6 +239,7 @@ final class WorkspaceWindow {
         tabs.style = .pill
         tabs.barHeight = 38
         tabs.closeIconTexture = ChillIcons.shared.uiGlyph("close")
+        tabs.pinIconTexture = ChillIcons.shared.uiGlyph("pin")
         browser.indentPerLevel = 20
         browser.fontSize = 13
         ChillIcons.shared.style(browser)
@@ -438,6 +441,12 @@ final class WorkspaceWindow {
             self.root.requestAnimationTick()
         }
         tabs.onSelect = { [weak self] in self?.display($0) }
+        tabs.overflow = settings.tabOverflow == .wrap ? .wrap : .scroll
+        tabs.onContextMenu = { [weak self] id, point in self?.presentTabMenu(for: id, at: point) }
+        tabs.onUnpin = { [weak self] id in
+            guard let self else { return }
+            self.setPinned(!(self.tabs.tabs.first { $0.id == id }?.isPinned ?? false), id)
+        }
         tabs.onClose = { [weak self] id in
             guard let self else { return }
             self.documents.removeValue(forKey: id)
@@ -785,6 +794,10 @@ final class WorkspaceWindow {
                 restoreRemaining = max(0, restoreRemaining - 1)
                 if case .success(.document(let document)) = result {
                     showDocument(document)
+                    if pendingPinned.remove(Self.sessionPath(document.url)) != nil,
+                       let id = documents.first(where: { $0.value.saved.url == document.url })?.key {
+                        tabs.setPinned(true, for: id)
+                    }
                 } else if case .failure(let error) = result {
                     bottomPanel.recordProblem("Could not reopen \(url.lastPathComponent): \(error.localizedDescription)")
                 }
@@ -1361,7 +1374,7 @@ final class WorkspaceWindow {
         tabs.tabs.compactMap { tab -> WorkspaceSession.OpenFile? in
             guard let document = documents[tab.id] else { return nil }
             return .init(path: WorkspacePaths.display(document.saved.url),
-                         line: document.editor.cursorLine, column: document.editor.cursorColumn)
+                         line: document.editor.cursorLine, column: document.editor.cursorColumn, pinned: tab.isPinned)
         }
     }
 
@@ -1377,6 +1390,73 @@ final class WorkspaceWindow {
         var store = ProjectStateStore.load(from: UserDefaults.standard.data(forKey: Self.projectsKey))
         store.set(state, for: WorkspacePaths.display(project))
         Preferences.set(store.encoded(), forKey: Self.projectsKey)
+    }
+
+    // MARK: - Tab menu
+
+    private func setPinned(_ pinned: Bool, _ id: String) {
+        tabs.setPinned(pinned, for: id)
+        markSessionDirty()
+        editorPane.setNeedsLayout()
+    }
+
+    /// Closes tabs; ones with unsaved edits stay open (save them first), and say so.
+    private func closeTabs(_ ids: [String]) {
+        var kept = 0
+        for id in ids {
+            if documents[id]?.isDirty == true {
+                kept += 1
+            } else {
+                tabs.closeTab(id: id)
+            }
+        }
+        if kept > 0 {
+            status.setMessage("\(kept) tab\(kept == 1 ? " has" : "s have") unsaved changes and stayed open")
+        }
+        editorPane.setNeedsLayout()
+        root.requestAnimationTick()
+    }
+
+    private func presentTabMenu(for id: String, at point: CGPoint) {
+        dismissDropdown()
+        let all = tabs.tabs
+        guard let index = all.firstIndex(where: { $0.id == id }) else { return }
+        let tab = all[index]
+        let unpinned = { (items: ArraySlice<EditorTabItem>) in items.filter { !$0.isPinned }.map(\.id) }
+        let others = all.filter { $0.id != id && !$0.isPinned }.map(\.id)
+        let left = unpinned(all[..<index])
+        let right = unpinned(all[(index + 1)...])
+        let url = documents[id]?.saved.url
+        var items: [DropdownMenuOverlay.Item] = [
+            .action(icon: .close, title: "Close", enabled: !tab.isPinned) { [weak self] in self?.closeTabs([id]) },
+            .action(icon: .close, title: "Close Other Tabs", enabled: !others.isEmpty) { [weak self] in self?.closeTabs(others) },
+            .action(icon: .close, title: "Close Tabs to the Left", enabled: !left.isEmpty) { [weak self] in self?.closeTabs(left) },
+            .action(icon: .close, title: "Close Tabs to the Right", enabled: !right.isEmpty) { [weak self] in self?.closeTabs(right) },
+            .action(icon: .close, title: "Close All Tabs") { [weak self] in self?.closeTabs(all.map(\.id)) }
+        ]
+        if all.contains(where: \.isPinned) {
+            let unpinnedAll = all.filter { !$0.isPinned }.map(\.id)
+            items.append(.action(icon: .close, title: "Close Unpinned Tabs", enabled: !unpinnedAll.isEmpty) { [weak self] in
+                self?.closeTabs(unpinnedAll)
+            })
+        }
+        items += [
+            .separator,
+            .action(icon: .check, title: tab.isPinned ? "Unpin Tab" : "Pin Tab") { [weak self] in
+                self?.setPinned(!tab.isPinned, id)
+            }
+        ]
+        if let url {
+            items += [
+                .separator,
+                .action(icon: .file, title: "Copy Path") { [weak self] in
+                    self?.input.platform.clipboardString = WorkspacePaths.display(url)
+                    self?.status.setMessage("Copied path")
+                },
+                .action(icon: .folderOpen, title: Self.revealTitle) { [weak self] in self?.revealInFileManager(url) }
+            ]
+        }
+        presentDropdown(anchor: point, width: 240, items: items)
     }
 
     /// Closes the tabs of the project being left; ones with unsaved edits stay open.
@@ -1405,6 +1485,7 @@ final class WorkspaceWindow {
         restoreActive = state.activeFile?.lowercased()
         for file in state.openFiles {
             pendingCursor[file.path.lowercased()] = CodePosition(line: file.line, column: file.column)
+            if file.pinned { pendingPinned.insert(Self.sessionPath(URL(fileURLWithPath: file.path))) }
             io.openForRestore(URL(fileURLWithPath: file.path))
         }
         root.requestAnimationTick()
@@ -1740,6 +1821,10 @@ final class WorkspaceWindow {
         Preferences.set(new.encoded(), forKey: Self.settingsKey)
         for document in documents.values { apply(new, to: document.editor, fileName: document.saved.url.lastPathComponent) }
         for terminal in allTerminals + [runPane.terminal] { apply(new, to: terminal) }
+        if old.tabOverflow != new.tabOverflow {
+            tabs.overflow = new.tabOverflow == .wrap ? .wrap : .scroll
+            editorPane.setNeedsLayout()
+        }
         if old.showInlineProblems != new.showInlineProblems { for id in documents.keys { applyMarkers(to: id) } }
         if old.disabledLanguageServers != new.disabledLanguageServers { reattachLanguageServers() }
         if old.excludedFolders != new.excludedFolders, let folder { reindex(folder) }
@@ -3665,6 +3750,7 @@ final class WorkspaceWindow {
         restoreActive = saved.activeFile?.lowercased()
         for file in saved.openFiles {
             pendingCursor[file.path.lowercased()] = CodePosition(line: file.line, column: file.column)
+            if file.pinned { pendingPinned.insert(Self.sessionPath(URL(fileURLWithPath: file.path))) }
             io.openForRestore(URL(fileURLWithPath: file.path))
         }
         sessionDirtySince = nil
@@ -4069,7 +4155,7 @@ private final class EditorPane: Widget {
 
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
-        let tabHeight = tabs.tabs.isEmpty ? 0 : tabs.barHeight
+        let tabHeight = tabs.tabs.isEmpty ? 0 : tabs.preferredHeight(forWidth: bounds.width)
         tabs.frame = CGRect(x: 0, y: 0, width: bounds.width, height: tabHeight)
         tabs.layout()
         let findHeight = findBar.preferredHeight
