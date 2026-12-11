@@ -1,13 +1,37 @@
 import AlloyApp
+import ChillItCore
 import Foundation
 #if os(macOS)
 import Metal
 #endif
 
+/// With CHILLIT_STARTUP_PROFILE=<file>, writes milliseconds since process start for each
+/// startup phase to that file. Unset in normal use.
+@MainActor
+enum StartupProfile {
+    private static let path = ProcessInfo.processInfo.environment["CHILLIT_STARTUP_PROFILE"]
+    private static var lines: [String] = []
+    private static var done = false
+
+    static func mark(_ phase: String) {
+        guard path != nil, !done else { return }
+        let ms = Benchmark.millisecondsSinceProcessStart() ?? -1
+        lines.append(String(format: "%8.1f ms  %@", ms, phase))
+    }
+
+    static func firstFrame() {
+        guard let path, !done else { return }
+        mark("first frame")
+        done = true
+        try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+    }
+}
+
 @main
 struct ChillItIDE {
     @MainActor
     static func main() {
+        StartupProfile.mark("main")
         #if os(Windows)
         WindowsConsole.attachHiddenIfNeeded()
         #endif
@@ -36,10 +60,13 @@ struct ChillItIDE {
                 redrawPolicy: capturePath == nil && benchmark == nil && qaDir == nil ? .onDemand : .automatic
             ),
             buildRoot: { context in
+                StartupProfile.mark("renderer ready")
                 guard let renderer = context.textRenderer else { return Widget() }
                 ChillIcons.shared.configure(store: context.renderer.imageStore, scale: context.contentScale)
                 registerFonts(device: context.renderer.device)
+                StartupProfile.mark("fonts")
                 let workspace = WorkspaceWindow(context: context, renderer: renderer, appearance: appearance)
+                StartupProfile.mark("workspace window")
                 window = workspace
                 // `-key value` pairs are UserDefaults overrides, not paths.
                 if benchmark != nil {
@@ -49,9 +76,11 @@ struct ChillItIDE {
                 } else {
                     workspace.restoreSession()
                 }
+                StartupProfile.mark("project opened")
                 return workspace.root
             },
             onFrame: { ctx, _ in
+                StartupProfile.firstFrame()
                 window?.update()
                 if let benchmark, let window, benchmark.frame(window) {
                     ctx.requestQuit()
