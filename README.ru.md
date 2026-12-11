@@ -141,7 +141,7 @@ Scripts/package-macos.sh --dmg
 На Windows (с Visual Studio 2022 Build Tools, Windows SDK и Vulkan SDK) скрипт ниже собирает релизный `ChillItIDE.exe` со встроенной иконкой `.ico` и ресурсом версии, добавляет `Assets` и `ChillItTools`, упаковывает портативный `.zip` и собирает установщик Inno Setup (если установлен `ISCC.exe`):
 
 ```powershell
-.\Scripts\package-windows.ps1 -Version 0.3.0
+.\Scripts\package-windows.ps1 -Version 0.3.1
 ```
 
 ## Дальнейшие планы

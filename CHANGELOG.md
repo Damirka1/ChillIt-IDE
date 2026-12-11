@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1 — 2026-12-11
+
+### Fixed
+
+- The macOS app downloaded from GitHub no longer crashes at launch: fonts and shaders are found in the app's Contents/Resources.
+
+### Downloads
+
+- Windows x64 installer and portable ZIP.
+- macOS Apple Silicon DMG.
+
 ## 0.3.0 — 2026-12-11
 
 ### Added
