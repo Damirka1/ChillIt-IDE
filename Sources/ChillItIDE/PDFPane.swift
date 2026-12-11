@@ -13,6 +13,7 @@ final class PDFPane: Widget {
     private let status: TextWidget
     private var zoomControl: ChoiceControl!
     private let images: UIImageStore?
+    private var pendingScrollOffset: CGPoint?
     private var zoom: CGFloat = 1
     private var process: Process?
     private let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("ChillItPDF-" + UUID().uuidString)
@@ -27,7 +28,10 @@ final class PDFPane: Widget {
         status.fontSize = 13
         zoomControl = ChoiceControl(renderer, options: ["50%", "75%", "100%", "150%", "200%"], selectedIndex: 2) { [weak self] index in
             guard let self else { return }
-            self.zoom = [0.5, 0.75, 1, 1.5, 2][index]
+            let next: CGFloat = [0.5, 0.75, 1, 1.5, 2][index]
+            let ratio = next / self.zoom
+            self.pendingScrollOffset = CGPoint(x: self.scroll.contentOffset.x * ratio, y: self.scroll.contentOffset.y * ratio)
+            self.zoom = next
             self.pages.zoom = self.zoom
             self.setNeedsLayout()
         }
@@ -80,8 +84,7 @@ final class PDFPane: Widget {
             if let texture = images?.image(contentsOf: file) { pages.append(texture) }
         }
         if pages.count == 0 {
-            let error = (try? String(contentsOf: temporary.appendingPathComponent("error.txt"), encoding: .utf8)) ?? "The file is damaged, encrypted, or could not be rendered."
-            status.string = "Unable to open PDF: " + error
+            status.string = "Unable to open PDF. The file may be damaged or password protected."
         } else { updateStatus() }
         setNeedsLayout()
     }
@@ -100,6 +103,11 @@ final class PDFPane: Widget {
         scroll.frame = CGRect(x: 0, y: 36, width: bounds.width, height: max(0, bounds.height - 36))
         scroll.setNeedsLayout()
         scroll.layout()
+        if let offset = pendingScrollOffset {
+            pendingScrollOffset = nil
+            scroll.contentOffset = offset
+            scroll.layout()
+        }
         updateStatus()
     }
     #if os(Windows)
@@ -141,7 +149,7 @@ try {
 }
 
 private final class PDFPages: Widget {
-    var zoom: CGFloat = 1
+    var zoom: CGFloat = 1 { didSet { setNeedsLayout() } }
     private var images: [ImageWidget] = []
     var count: Int { images.count }
     func append(_ texture: any GfxTexture) { let image = ImageWidget(texture: texture); image.contentMode = .fit; images.append(image); addChild(image) }
