@@ -1649,6 +1649,7 @@ final class WorkspaceWindow {
         if let id, let document = documents[id] {
             io.checkDisk([(id: id, document: document.saved)])
         }
+        editorPane.documentToolbar = id.flatMap { markdownPanes[$0]?.modeControl }
         editorPane.setNeedsLayout()
         editorArea.removeAllChildren()
         if let id, let diff = diffViews[id] {
@@ -4123,6 +4124,13 @@ private final class Pane: Widget {
 
 /// Tabs above the editor; the tab strip disappears when nothing is open (sits inside an `Island`).
 private final class EditorPane: Widget {
+    var documentToolbar: Widget? {
+        didSet {
+            oldValue?.removeFromParent()
+            if let documentToolbar { addChild(documentToolbar) }
+            setNeedsLayout()
+        }
+    }
     var showInspectionCheck = false { didSet { if showInspectionCheck != oldValue { setNeedsLayout() } } }
     /// Problems in the shown file; zero shows the green check.
     var problemCounts = (errors: 0, warnings: 0) {
@@ -4166,8 +4174,12 @@ private final class EditorPane: Widget {
 
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
-        let tabHeight = tabs.tabs.isEmpty ? 0 : tabs.preferredHeight(forWidth: bounds.width)
-        tabs.frame = CGRect(x: 0, y: 0, width: bounds.width, height: tabHeight)
+        let toolbarWidth: CGFloat = documentToolbar == nil ? 0 : 184
+        let tabsWidth = max(0, bounds.width - toolbarWidth)
+        let tabHeight = tabs.tabs.isEmpty ? 0 : tabs.preferredHeight(forWidth: tabsWidth)
+        tabs.frame = CGRect(x: 0, y: 0, width: tabsWidth, height: tabHeight)
+        documentToolbar?.frame = CGRect(x: tabsWidth + 4, y: max(0, (min(26, tabHeight) - 26) / 2), width: 176, height: 26)
+        documentToolbar?.layout()
         tabs.layout()
         let findHeight = findBar.preferredHeight
         findBar.frame = CGRect(x: 0, y: tabHeight, width: bounds.width, height: findHeight)

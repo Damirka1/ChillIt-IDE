@@ -9,6 +9,7 @@ final class MarkdownPane: Widget {
     private let body = MarkdownBody()
     private var mode = 1
     private var control: MarkdownModeControl!
+    var modeControl: Widget { control }
     private let divider = RectangleWidget()
 
     init(renderer: TextRenderer, editor: CodeEditorWidget, url: URL, images: UIImageStore?, openLink: @escaping (URL) -> Void) {
@@ -26,20 +27,17 @@ final class MarkdownPane: Widget {
         addChild(editor)
         addChild(preview)
         addChild(divider)
-        addChild(control)
     }
 
     func update(_ text: String) { body.update(text); preview.setNeedsLayout(); setNeedsLayout() }
 
     override func layoutSubviews() {
-        control.frame = CGRect(x: max(8, bounds.width - 188), y: 3, width: 176, height: 26)
-        control.layout()
-        let height = max(0, bounds.height - 34)
+        let height = max(0, bounds.height)
         let left = mode == 0 ? bounds.width : (mode == 1 ? bounds.width / 2 : 0)
-        editor.frame = CGRect(x: 0, y: 34, width: left, height: height)
-        preview.frame = CGRect(x: left, y: 34, width: mode == 0 ? 0 : bounds.width - left, height: height)
+        editor.frame = CGRect(x: 0, y: 0, width: left, height: height)
+        preview.frame = CGRect(x: left, y: 0, width: mode == 0 ? 0 : bounds.width - left, height: height)
         divider.color = theme.dividerColor
-        divider.frame = mode == 1 ? CGRect(x: left, y: 34, width: 1, height: height) : .zero
+        divider.frame = mode == 1 ? CGRect(x: left, y: 0, width: 1, height: height) : .zero
         editor.layout()
         preview.setNeedsLayout()
         preview.layout()
