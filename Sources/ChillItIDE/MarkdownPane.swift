@@ -86,7 +86,6 @@ final class MarkdownPane: Widget {
         divider.color = theme.dividerColor
         divider.frame = mode == 1 ? CGRect(x: left, y: 0, width: 1, height: height) : .zero
         editor.layout()
-        preview.setNeedsLayout()
         preview.layout()
         if scrollDriver == .preview, mode != 0 {
             let offset = previewWasAtEnd ? max(0, preview.contentSize.height - preview.bounds.height)
@@ -110,16 +109,23 @@ private final class MarkdownBody: Widget {
     private var lineCount = 0
     private(set) var scrollMap = MarkdownScrollMap(anchors: [])
     private var source = ""
+    private var measuredWidth: CGFloat?
+    private var positionedWidth: CGFloat?
+    private var measuredHeight: CGFloat = 0
+    private var rowFrames: [CGRect] = []
 
     func update(_ text: String) {
         guard source != text || rows.isEmpty else { return }
         source = text
+        measuredWidth = nil
+        positionedWidth = nil
         removeAllChildren()
         rows = []
         let lines = text.components(separatedBy: "\n")
         lineCount = lines.count
         var index = 0, blockLine = 0
         func append(_ widget: Widget, _ inset: CGFloat = 0, sourceLine: Int? = nil) {
+            widget.clipsToBounds = true
             rows.append((widget, inset, sourceLine ?? blockLine))
             addChild(widget)
         }
@@ -174,28 +180,68 @@ private final class MarkdownBody: Widget {
         MarkdownInline(renderer: renderer, text: text, size: size, bold: bold, baseURL: baseURL, openLink: openLink)
     }
     override func environmentDidChange() { super.environmentDidChange(); let text = source; source = ""; update(text) }
-    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        let width = max(40, proposed.width - 40)
-        return CGSize(width: proposed.width, height: rows.reduce(32) { $0 + $1.0.sizeThatFits(CGSize(width: max(20, width - $1.1), height: .greatestFiniteMagnitude)).height + 6 })
-    }
-    override func layoutSubviews() {
+    /// Scrolling translates this surface; only edits and width changes invalidate block geometry.
+    private func measure(at width: CGFloat) {
+        guard measuredWidth != width else { return }
         var y: CGFloat = 16
         var anchors: [MarkdownScrollMap.Anchor] = []
+        rowFrames.removeAll(keepingCapacity: true)
         for (widget, inset, sourceLine) in rows {
             anchors.append(.init(sourceLine: Double(sourceLine), previewOffset: Double(y)))
-            let width = max(20, bounds.width - 40 - inset)
-            let height = widget.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-            widget.frame = CGRect(x: 20 + inset, y: y, width: width, height: height)
-            widget.layout()
+            let available = max(20, width - 40 - inset)
+            let height = widget.layoutSize(CGSize(width: available, height: .greatestFiniteMagnitude)).height
+            rowFrames.append(CGRect(x: 20 + inset, y: y, width: available, height: height))
             y += height + 6
         }
-        anchors.append(.init(sourceLine: Double(lineCount), previewOffset: Double(y + 16)))
+        measuredWidth = width
+        measuredHeight = y + 16
+        anchors.append(.init(sourceLine: Double(lineCount), previewOffset: Double(measuredHeight)))
         scrollMap = MarkdownScrollMap(anchors: anchors)
+    }
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        measure(at: proposed.width)
+        return CGSize(width: proposed.width, height: measuredHeight)
+    }
+    override func layoutSubviews() {
+        measure(at: bounds.width)
+        guard positionedWidth != bounds.width else { return }
+        for (row, frame) in zip(rows, rowFrames) {
+            row.0.frame = frame
+            row.0.layout()
+        }
+        positionedWidth = bounds.width
+    }
+    private func firstRow(endingAfter y: CGFloat) -> Int {
+        var low = 0, high = rowFrames.count
+        while low < high {
+            let middle = (low + high) / 2
+            if rowFrames[middle].maxY <= y { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+    override func hitTest(_ point: CGPoint) -> Widget? {
+        guard isHitTestVisible, isEnabled, frame.contains(point) else { return nil }
+        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        let index = firstRow(endingAfter: local.y)
+        if rows.indices.contains(index), rowFrames[index].contains(local), let hit = rows[index].0.hitTest(local) { return hit }
+        return self
+    }
+    override func renderChildren(into encoder: any GfxRenderCommandEncoder, context: inout WidgetRenderContext) {
+        guard let parent else { return }
+        let top = -frame.minY, bottom = top + parent.bounds.height
+        var index = firstRow(endingAfter: top)
+        while index < rows.count, rowFrames[index].minY < bottom {
+            rows[index].0.render(into: encoder, context: &context)
+            index += 1
+        }
     }
 }
 
 private final class MarkdownInline: Widget {
     private var words: [TextWidget] = []
+    private var measuredWidth: CGFloat?
+    private var positionedWidth: CGFloat?
+    private var wordFrames: [CGRect] = []
     init(renderer: TextRenderer, text: String, size: Float, bold: Bool, baseURL: URL, openLink: @escaping (URL) -> Void) {
         super.init()
         // Keep formatting per word so native widgets can wrap at word boundaries.
@@ -229,18 +275,25 @@ private final class MarkdownInline: Widget {
         if end < ns.length { add(ns.substring(from: end)) }
     }
     private func frames(_ width: CGFloat) -> [CGRect] {
+        if measuredWidth == width { return wordFrames }
         var x: CGFloat = 0, y: CGFloat = 0, height: CGFloat = 0
-        return words.map { word in
-            let size = word.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        wordFrames = words.map { word in
+            let size = word.layoutSize(CGSize(width: width, height: .greatestFiniteMagnitude))
             if x > 0 && x + size.width > width { x = 0; y += max(20, height); height = 0 }
             let frame = CGRect(x: x, y: y, width: min(width, size.width), height: max(20, size.height))
             x += size.width
             height = max(height, frame.height)
             return frame
         }
+        measuredWidth = width
+        return wordFrames
     }
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: proposed.width, height: frames(proposed.width).map(\.maxY).max() ?? 20) }
-    override func layoutSubviews() { for (word, frame) in zip(words, frames(bounds.width)) { word.frame = frame; word.setNeedsLayout(); word.layout() } }
+    override func layoutSubviews() {
+        guard positionedWidth != bounds.width else { return }
+        for (word, frame) in zip(words, frames(bounds.width)) { word.frame = frame; word.layout() }
+        positionedWidth = bounds.width
+    }
 }
 private final class MarkdownWord: TextWidget {
     var link: URL?
