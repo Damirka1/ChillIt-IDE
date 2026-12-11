@@ -7,6 +7,10 @@ final class MarkdownPane: Widget {
     private let editor: CodeEditorWidget
     private let preview = ScrollViewWidget()
     private let body = MarkdownBody()
+    private enum ScrollDriver { case editor, preview }
+    private var scrollDriver: ScrollDriver = .editor
+    private var synchronizing = false
+    private var layingOut = false
     private var mode = 1
     private var control: MarkdownModeControl!
     var modeControl: Widget { control }
@@ -20,6 +24,8 @@ final class MarkdownPane: Widget {
         body.images = images
         body.openLink = openLink
         preview.setContent(body)
+        editor.onVerticalScroll = { [weak self] _ in self?.viewportMoved(by: .editor) }
+        preview.onContentOffsetChange = { [weak self] _ in self?.viewportMoved(by: .preview) }
         control = MarkdownModeControl(renderer: renderer) { [weak self] mode in
             self?.mode = mode
             self?.setNeedsLayout()
@@ -29,9 +35,50 @@ final class MarkdownPane: Widget {
         addChild(divider)
     }
 
-    func update(_ text: String) { body.update(text); preview.setNeedsLayout(); setNeedsLayout() }
+    func update(_ text: String) { scrollDriver = .editor; body.update(text); preview.setNeedsLayout(); setNeedsLayout() }
+
+    private func viewportMoved(by driver: ScrollDriver) {
+        guard !synchronizing, !layingOut else { return }
+        scrollDriver = driver
+        guard mode == 1 else { return }
+        synchronize(from: driver)
+    }
+
+    private func synchronize(from driver: ScrollDriver) {
+        guard !synchronizing, mode == 1, editor.bounds.width > 0, preview.bounds.width > 0 else { return }
+        synchronizing = true
+        defer { synchronizing = false }
+        let metrics = editor.scrollMetrics
+        let editorEnd = max(0, metrics.content - metrics.viewport)
+        let previewEnd = max(0, preview.contentSize.height - preview.bounds.height)
+        switch driver {
+        case .editor:
+            let line = editor.topVisibleSourceLine
+            let offset = editorEnd > 0 && metrics.offset >= editorEnd - 0.5
+                ? previewEnd : CGFloat(body.scrollMap.previewOffset(forSourceLine: Double(line)))
+            preview.contentOffset = CGPoint(x: 0, y: offset)
+            preview.setNeedsLayout()
+            preview.layout()
+        case .preview:
+            if previewEnd > 0 && preview.contentOffset.y >= previewEnd - 0.5 {
+                editor.scroll(toOffset: editorEnd)
+            } else {
+                let line = CGFloat(body.scrollMap.sourceLine(forPreviewOffset: Double(preview.contentOffset.y)))
+                editor.scroll(toSourceLine: line)
+            }
+        }
+    }
 
     override func layoutSubviews() {
+        // Capture the logical location before width changes rebuild wrapping and block heights.
+        let line = scrollDriver == .editor ? editor.topVisibleSourceLine
+            : CGFloat(body.scrollMap.sourceLine(forPreviewOffset: Double(preview.contentOffset.y)))
+        let oldEditorSize = editor.bounds.size
+        let oldMetrics = editor.scrollMetrics
+        let editorWasAtEnd = oldMetrics.content > oldMetrics.viewport && oldMetrics.offset >= oldMetrics.content - oldMetrics.viewport - 0.5
+        let previewWasAtEnd = preview.contentSize.height > preview.bounds.height && preview.contentOffset.y >= preview.contentSize.height - preview.bounds.height - 0.5
+        layingOut = true
+        defer { layingOut = false }
         let height = max(0, bounds.height)
         let left = mode == 0 ? bounds.width : (mode == 1 ? bounds.width / 2 : 0)
         editor.frame = CGRect(x: 0, y: 0, width: left, height: height)
@@ -41,6 +88,16 @@ final class MarkdownPane: Widget {
         editor.layout()
         preview.setNeedsLayout()
         preview.layout()
+        if scrollDriver == .preview, mode != 0 {
+            let offset = previewWasAtEnd ? max(0, preview.contentSize.height - preview.bounds.height)
+                : CGFloat(body.scrollMap.previewOffset(forSourceLine: Double(line)))
+            preview.contentOffset = CGPoint(x: 0, y: offset)
+            preview.layout()
+        } else if scrollDriver == .editor, mode != 2, oldEditorSize != editor.bounds.size {
+            if editorWasAtEnd { editor.scroll(toOffset: editor.scrollMetrics.content) }
+            else { editor.scroll(toSourceLine: line) }
+        }
+        synchronize(from: scrollDriver)
     }
 }
 
@@ -49,7 +106,9 @@ private final class MarkdownBody: Widget {
     var baseURL = URL(fileURLWithPath: ".")
     var images: UIImageStore?
     var openLink: (URL) -> Void = { _ in }
-    private var rows: [(Widget, CGFloat)] = []
+    private var rows: [(Widget, CGFloat, Int)] = []
+    private var lineCount = 0
+    private(set) var scrollMap = MarkdownScrollMap(anchors: [])
     private var source = ""
 
     func update(_ text: String) {
@@ -58,22 +117,28 @@ private final class MarkdownBody: Widget {
         removeAllChildren()
         rows = []
         let lines = text.components(separatedBy: "\n")
-        var index = 0
-        func append(_ widget: Widget, _ inset: CGFloat = 0) { rows.append((widget, inset)); addChild(widget) }
+        lineCount = lines.count
+        var index = 0, blockLine = 0
+        func append(_ widget: Widget, _ inset: CGFloat = 0, sourceLine: Int? = nil) {
+            rows.append((widget, inset, sourceLine ?? blockLine))
+            addChild(widget)
+        }
         while index < lines.count {
+            blockLine = index
             let line = lines[index].trimmingCharacters(in: .whitespaces)
             index += 1
             if line.hasPrefix("```") || line.hasPrefix("~~~") {
                 let fence = String(line.prefix(3))
                 let language = SourceLanguage(fileName: "code." + line.dropFirst(3).trimmingCharacters(in: .whitespaces))
+                let codeStart = index
                 var code: [String] = []
                 while index < lines.count && !lines[index].hasPrefix(fence) { code.append(lines[index]); index += 1 }
                 if index < lines.count { index += 1 }
-                for line in code {
+                for (offset, line) in code.enumerated() {
                     let label = TextWidget(textRenderer: FontRegistry.shared.renderer(for: .mono) ?? renderer)
                     label.fontSize = 12
                     label.spans = ChillHighlighter.make(for: language)(line.isEmpty ? " " : line, theme)
-                    append(label, 12)
+                    append(label, 12, sourceLine: codeStart + offset)
                 }
                 continue
             }
@@ -115,13 +180,17 @@ private final class MarkdownBody: Widget {
     }
     override func layoutSubviews() {
         var y: CGFloat = 16
-        for (widget, inset) in rows {
+        var anchors: [MarkdownScrollMap.Anchor] = []
+        for (widget, inset, sourceLine) in rows {
+            anchors.append(.init(sourceLine: Double(sourceLine), previewOffset: Double(y)))
             let width = max(20, bounds.width - 40 - inset)
             let height = widget.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
             widget.frame = CGRect(x: 20 + inset, y: y, width: width, height: height)
             widget.layout()
             y += height + 6
         }
+        anchors.append(.init(sourceLine: Double(lineCount), previewOffset: Double(y + 16)))
+        scrollMap = MarkdownScrollMap(anchors: anchors)
     }
 }
 
