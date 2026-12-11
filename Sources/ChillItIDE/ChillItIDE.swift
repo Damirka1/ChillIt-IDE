@@ -179,6 +179,16 @@ struct ChillItIDE {
     /// Registers IBM Plex Mono as `.mono` (used by `CodeEditorWidget`) and
     /// IBM Plex Sans SemiBold as `.custom("semibold")` for headings and alerts.
     private static func registerFonts(device: any GfxDevice) {
+        #if os(Windows)
+        let italicPath = (ProcessInfo.processInfo.environment["SystemRoot"] ?? "C:\\Windows") + "/Fonts/segoeuii.ttf"
+        #elseif os(macOS)
+        let italicPath = "/System/Library/Fonts/Supplemental/Arial Italic.ttf"
+        #endif
+        #if os(Windows) || os(macOS)
+        if let data = try? Data(contentsOf: URL(fileURLWithPath: italicPath)) {
+            _ = try? FontRegistry.shared.register(ttfData: data, for: .custom("italic"), device: device, atlasSize: 1024)
+        }
+        #endif
         if let monoData = loadFontData(named: "IBMPlexMono-Regular") {
             do {
                 try FontRegistry.shared.register(ttfData: monoData, for: .mono, device: device, atlasSize: 2048)

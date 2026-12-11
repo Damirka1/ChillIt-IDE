@@ -168,6 +168,7 @@ final class WorkspaceWindow {
     private var welcome: WelcomeView!
     private var folder: URL?
     private var folderEntries: [URL: [WorkspaceEntry]] = [:]
+    private var markdownPanes: [String: MarkdownPane] = [:]
     private var documents: [String: OpenDocument] = [:]
     private var displayedID: String?
     private var nextOpenRequest = 0
@@ -449,6 +450,7 @@ final class WorkspaceWindow {
         }
         tabs.onClose = { [weak self] id in
             guard let self else { return }
+            self.markdownPanes[id] = nil
             self.documents.removeValue(forKey: id)
             self.languageServices.close(id: id)
             self.analyzedDocuments.remove(id)
@@ -1564,6 +1566,7 @@ final class WorkspaceWindow {
             editor.onChange = { [weak self] text in
                 guard let self else { return }
                 self.documents[id]?.text = text
+                self.markdownPanes[id]?.update(text)
                 self.updateTab(id)
                 self.languageServices.change(id: id, text: text)
                 self.completionAfterEdit(in: id)
@@ -1591,6 +1594,13 @@ final class WorkspaceWindow {
                 self?.markSessionDirty()
             }
             documents[id] = OpenDocument(saved: document, editor: editor, text: document.text)
+            if document.url.pathExtension.lowercased() == "md" {
+                let pane = MarkdownPane(renderer: renderer, editor: editor, url: document.url, images: context.renderer.imageStore) { [weak self] url in
+                    self?.input.platform.openURL(url)
+                }
+                pane.update(document.text)
+                markdownPanes[id] = pane
+            }
             editor.warningColor = palette.warning
             if languageServices.open(id: id, url: document.url, text: document.text,
                                      root: folder ?? document.url.deletingLastPathComponent()) {
@@ -1648,7 +1658,7 @@ final class WorkspaceWindow {
             status.setBreadcrumbs(["Diff", diff.path])
             status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "Diff")
         } else if let id, let document = documents[id] {
-            editorArea.addChild(document.editor.frame(maxWidth: .infinity, maxHeight: .infinity))
+            editorArea.addChild((markdownPanes[id] ?? document.editor as Widget).frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(document.editor)
             editorPane.showInspectionCheck = analyzedDocuments.contains(id)
             applyMarkers(to: id)
@@ -3810,6 +3820,7 @@ final class WorkspaceWindow {
         document.editor.text = updated.text
         documents[id]?.saved = updated
         documents[id]?.text = updated.text
+        markdownPanes[id]?.update(updated.text)
         announcedDiskChange[id] = nil
         let line = min(caret.line, document.editor.lines.count - 1)
         let column = min(caret.column, document.editor.lines[line].count)
