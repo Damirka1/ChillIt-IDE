@@ -31,6 +31,10 @@ enum StartupProfile {
 struct ChillItIDE {
     @MainActor
     static func main() {
+        // The installer runs `ChillItIDE.exe --warmup` once: Windows Defender checks a new
+        // executable and its DLLs on first start (seconds for unsigned files), and this way that
+        // happens during installation instead of the user's first launch.
+        if CommandLine.arguments.contains("--warmup") { return }
         StartupProfile.mark("main")
         #if os(Windows)
         WindowsConsole.attachHiddenIfNeeded()
@@ -57,7 +61,8 @@ struct ChillItIDE {
                 iconPath: ChillIcons.shared.windowsIconPath,
                 fontSource: fontSource,
                 clearColor: palette.clearColor,
-                redrawPolicy: capturePath == nil && benchmark == nil && qaDir == nil ? .onDemand : .automatic
+                redrawPolicy: capturePath == nil && benchmark == nil && qaDir == nil ? .onDemand : .automatic,
+                splash: capturePath == nil && benchmark == nil && qaDir == nil ? Self.splash : nil
             ),
             buildRoot: { context in
                 StartupProfile.mark("renderer ready")
@@ -148,6 +153,20 @@ struct ChillItIDE {
         #else
         return context.captureOffscreenBGRA(scaleOverride: scaleOverride)
         #endif
+    }
+
+    /// Startup splash: the art from Assets/Splash and the app's IBM Plex fonts. On Windows the
+    /// version comes from the executable's VERSIONINFO; on macOS from the bundle.
+    private static var splash: AlloySplash {
+        let image = ChillIcons.shared.assetsRoot?.appendingPathComponent("Splash/splash.png")
+        let fonts = Bundle.module.resourceURL?.appendingPathComponent("Fonts")
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        return AlloySplash(
+            imagePath: image.flatMap { FileManager.default.fileExists(atPath: $0.path) ? WorkspacePaths.display($0) : nil },
+            title: "ChillIt IDE",
+            subtitle: version,
+            tagline: "Calm, fast editing for every project",
+            fontDirectory: fonts.map(WorkspacePaths.display))
     }
 
     private static func loadFontData(named name: String) -> Data? {

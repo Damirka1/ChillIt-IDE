@@ -219,6 +219,10 @@ final class ChillIcons {
         if let res = Bundle.module.resourceURL {
             candidates.append(res.appendingPathComponent("Assets"))
         }
+        // The macOS app bundle keeps them in Contents/Resources/Assets.
+        if let res = Bundle.main.resourceURL {
+            candidates.append(res.appendingPathComponent("Assets"))
+        }
         candidates.append(URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("Assets"))
         if let exe = Bundle.main.executableURL {
             var dir = exe.deletingLastPathComponent()

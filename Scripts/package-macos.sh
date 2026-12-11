@@ -43,6 +43,12 @@ cp "$BIN/ChillItIDE" "$CONTENTS/MacOS/ChillItIDE"
 for bundle in "$BIN"/*.bundle; do
     [ -e "$bundle" ] && ditto "$bundle" "$CONTENTS/Resources/$(basename "$bundle")"
 done
+# UI and file-type icons, the splash art and the window icon (not the icon sources).
+mkdir -p "$CONTENTS/Resources/Assets/AppIcon"
+for folder in Icons FileIcons Splash; do
+    [ -d "$ROOT/Assets/$folder" ] && ditto "$ROOT/Assets/$folder" "$CONTENTS/Resources/Assets/$folder"
+done
+[ -d "$ROOT/Assets/AppIcon/png" ] && ditto "$ROOT/Assets/AppIcon/png" "$CONTENTS/Resources/Assets/AppIcon/png"
 
 # Copy libraries that are not part of macOS (MoltenVK from Homebrew, for example)
 # into Frameworks and point the executable at the copies.

@@ -46,4 +46,13 @@ Name: "{group}\Uninstall ChillIt IDE"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\ChillIt IDE"; Filename: "{app}\ChillItIDE.exe"; IconFilename: "{app}\Assets\AppIcon\windows\ChillIt.ico"; Tasks: desktopicon
 
 [Run]
+; Windows Defender checks each new, unsigned executable and its DLLs on its first start, which
+; took ~5 s before the IDE's window. Starting them once here moves that wait into installation.
+; `--warmup` makes the IDE exit right after loading; the bundled tools just print a version.
+Filename: "{app}\ChillItIDE.exe"; Parameters: "--warmup"; StatusMsg: "Preparing ChillIt IDE for its first start..."; Flags: runhidden waituntilterminated
+Filename: "{app}\ChillItTools\node\node.exe"; Parameters: "--version"; StatusMsg: "Preparing language servers..."; Flags: runhidden waituntilterminated skipifdoesntexist
+Filename: "{app}\ChillItTools\clangd\bin\clangd.exe"; Parameters: "--version"; Flags: runhidden waituntilterminated skipifdoesntexist
+Filename: "{app}\ChillItTools\netcoredbg\netcoredbg.exe"; Parameters: "--version"; Flags: runhidden waituntilterminated skipifdoesntexist
+Filename: "{app}\ChillItTools\jre\bin\java.exe"; Parameters: "-version"; Flags: runhidden waituntilterminated skipifdoesntexist
+Filename: "{app}\ChillItTools\jre-kotlin\bin\java.exe"; Parameters: "-version"; Flags: runhidden waituntilterminated skipifdoesntexist
 Filename: "{app}\ChillItIDE.exe"; Description: "{cm:LaunchProgram,ChillIt IDE}"; Flags: nowait postinstall skipifsilent
