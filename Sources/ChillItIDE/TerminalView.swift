@@ -430,7 +430,8 @@ private final class TerminalRowWidget: Widget {
 
 /// Terminal tool window chrome: a header with restart and hide, above the terminal.
 final class TerminalPane: Widget {
-    let terminal: TerminalView
+    /// The shown terminal; each project has its own (see `show(_:project:)`).
+    private(set) var terminal: TerminalView
     var onCollapse: () -> Void = {}
     var onRestart: () -> Void = {}
     private let title: Label
@@ -450,11 +451,24 @@ final class TerminalPane: Widget {
         collapse.onPress = { [weak self] in self?.onCollapse() }
     }
 
+    /// Swaps in another project's terminal; the one taken out keeps its shell and history.
+    func show(_ next: TerminalView, project: String?) {
+        title.string = project.map { "Terminal: \($0)" } ?? "Terminal"
+        guard next !== terminal else {
+            setNeedsLayout()
+            return
+        }
+        terminal.removeFromParent()
+        terminal = next
+        addChild(next)
+        setNeedsLayout()
+    }
+
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
 
     override func layoutSubviews() {
         let header: CGFloat = 36
-        let size = title.layoutSize(CGSize(width: 200, height: header))
+        let size = title.layoutSize(CGSize(width: 400, height: header))
         title.frame = CGRect(x: 12, y: 0, width: size.width, height: header)
         title.layout()
         collapse.frame = CGRect(x: bounds.width - 32, y: 6, width: 24, height: 24)

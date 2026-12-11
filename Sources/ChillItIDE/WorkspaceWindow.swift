@@ -43,6 +43,13 @@ final class WorkspaceWindow {
     private let structureStripeButton: ToolStripeButton
     private let monitoringStripeButton: ToolStripeButton
     private let terminalPane: TerminalPane
+    /// One terminal per project (keyed by `sessionPath`); the hidden ones keep running.
+    private var projectTerminals: [String: TerminalView] = [:]
+    private var allTerminals: [TerminalView] {
+        var all = Array(projectTerminals.values)
+        if !all.contains(where: { $0 === terminalPane.terminal }) { all.append(terminalPane.terminal) }
+        return all
+    }
     private let runPane: RunPane
     private var runConfigurations: [RunConfiguration] = []
     private var customRunConfigurations: [CustomRunConfiguration] = []
@@ -708,7 +715,7 @@ final class WorkspaceWindow {
 
     func update() {
         newProjectOverlay?.update()
-        terminalPane.terminal.drain()
+        for terminal in allTerminals { terminal.drain() }
         runPane.terminal.drain()
         for event in debugController.drain() { handle(event) }
         if let pending = runAfterSaving, saving.isEmpty {
@@ -1301,6 +1308,7 @@ final class WorkspaceWindow {
         updateTitle()
         input.resignFirstResponder()
         if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
+        if workspaceChanged { switchTerminal(to: url) }
         if workspaceChanged {
             // At launch the session restore already reopens this project's files.
             restoreProjectState(for: url, reopeningFiles: restoreRemaining == 0)
@@ -1308,6 +1316,29 @@ final class WorkspaceWindow {
     }
 
     // MARK: - Per-project state
+
+    /// Shows `project`'s own terminal, creating it (in the project folder) the first time.
+    private func switchTerminal(to project: URL) {
+        let key = Self.sessionPath(project)
+        let wasFocused = input.focusedWidget === terminalPane.terminal
+        let terminal: TerminalView
+        if let existing = projectTerminals[key] {
+            terminal = existing
+        } else if projectTerminals.isEmpty {
+            // The first project takes the terminal the pane was created with.
+            terminal = terminalPane.terminal
+        } else {
+            terminal = TerminalView(renderer: renderer)
+            apply(settings, to: terminal)
+            terminal.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
+        }
+        projectTerminals[key] = terminal
+        terminalPane.show(terminal, project: project.lastPathComponent)
+        if bottomVisible && bottomHost.tool == .terminal {
+            terminal.startIfNeeded(in: project)
+            if wasFocused { input.becomeFirstResponder(terminal) }
+        }
+    }
 
     private static func bottomToolName(_ tool: BottomHost.Tool) -> String {
         switch tool {
@@ -1708,7 +1739,7 @@ final class WorkspaceWindow {
         settings = new
         Preferences.set(new.encoded(), forKey: Self.settingsKey)
         for document in documents.values { apply(new, to: document.editor, fileName: document.saved.url.lastPathComponent) }
-        for terminal in [terminalPane.terminal, runPane.terminal] { apply(new, to: terminal) }
+        for terminal in allTerminals + [runPane.terminal] { apply(new, to: terminal) }
         if old.showInlineProblems != new.showInlineProblems { for id in documents.keys { applyMarkers(to: id) } }
         if old.disabledLanguageServers != new.disabledLanguageServers { reattachLanguageServers() }
         if old.excludedFolders != new.excludedFolders, let folder { reindex(folder) }
@@ -2545,7 +2576,7 @@ final class WorkspaceWindow {
         if sessionDirtySince != nil { saveSession() }
         debugController.stop()
         runPane.terminal.stop()
-        terminalPane.terminal.stop()
+        for terminal in allTerminals { terminal.stop() }
         languageServices.stopAll()
     }
 
