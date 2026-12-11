@@ -27,6 +27,10 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 **Editor and workspace**
 - Project tree with context menu, inline rename, and deletion to the Trash / Recycle Bin.
 - Drag in the editor to select text, or drag across line numbers to select whole lines. The editor context menu includes Cut, Copy, Paste, Select All, Find, and Comment Line.
+- Pinned tabs, middle-click closing, tab context actions, and compact multiple-row or scrolling overflow. Closing an unselected tab keeps the scroll position.
+- Native Markdown with **Editor / Split / Preview**, live updates, synchronized scrolling, formatting, highlighted code, tables, links, and relative images.
+- PDF tabs with scrollable pages, zoom, and the current page number.
+- Each project remembers its open tabs, pins, run configuration, and layout.
 - Tabs, Find/Replace (`Ctrl+F` / `Ctrl+H`), Go to File (`Ctrl+O`), and Find in Files (`Ctrl+Shift+F`).
 - Recent Files (`Ctrl+E`), Go to Line (`Ctrl+L`, `line` or `line:column`), and up to 10 Recent Projects in the app menu, Welcome screen, macOS Dock menu, and Windows Taskbar/Start Jump List.
 - Smart typing: brackets and quotes close themselves (and typing the closer steps over it), Enter after `{`, `(`, `[` or Python's `:` indents the next line, Tab/Shift+Tab indent and outdent the selected lines, Backspace removes a whole indent level and Home goes to the first non-blank character. Each can be turned off in Settings → Editor.
@@ -53,7 +57,7 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 - Debug a JavaScript file or an npm script with the bundled `vscode-js-debug` adapter. Debugging uses DAP with ordinary and conditional breakpoints, a call stack, variables, and a debug console.
 
 **Tool windows**
-- Integrated terminal (POSIX PTY on macOS, ConPTY on Windows).
+- Integrated terminal for each project (POSIX PTY on macOS, ConPTY on Windows).
 - Git: commit panel (with Commit & Push), Initialize Git Repository (`master` by default) for non-Git folders, Fetch / Pull (fast-forward with merge/rebase fallback) / Push (auto `-u` on first push), ahead/behind counters on the branch widget, Git Log with a branch graph, branch and text filters, commit details, and a visual diff viewer.
 - Test Runner for `swift test`, `pytest`, `dotnet test`, Gradle `test`, and `ctest`, with a tree of suites and tests, durations, failure output, jump to the failing line, and rerun of all or failed tests.
 - NuGet (shown automatically in C# / F# `.NET` projects, configurable in Settings → View): search, install, update, remove, and restore packages, including central package management through `Directory.Packages.props`.
@@ -137,7 +141,7 @@ ChillIt renders with Metal on macOS. It needs an AlloyUI `dev` checkout that inc
 On Windows (with Visual Studio 2022 Build Tools, Windows SDK, and Vulkan SDK), the script below builds a release `ChillItIDE.exe` with the embedded `.ico` and version info, bundles `Assets` and `ChillItTools`, creates a portable `.zip`, and builds an Inno Setup installer if `ISCC.exe` is installed:
 
 ```powershell
-.\Scripts\package-windows.ps1 -Version 0.2.1
+.\Scripts\package-windows.ps1 -Version 0.3.0
 ```
 
 ## Roadmap
