@@ -44,6 +44,41 @@ struct ProjectTreeTests {
         #expect(index.includes("web/src", in: .tests))
         #expect(!index.includes("backend/Time Keeping/obj", in: .sources))
         #expect(!index.includes("docs/logo.png", in: .sources))
+
+        // Verify ProjectKind and isTest classification.
+        #expect(index.projectInfo(for: "") == DiscoveredProject(path: "", kind: .swift, isTest: false))
+        #expect(index.projectInfo(for: "backend/Time Keeping") == DiscoveredProject(path: "backend/Time Keeping", kind: .csharp, isTest: false))
+        #expect(index.projectInfo(for: "backend/Time Keeping.Tests") == DiscoveredProject(path: "backend/Time Keeping.Tests", kind: .csharp, isTest: true))
+        #expect(index.projectInfo(for: "mobile")?.kind == .gradle)
+        #expect(index.projectInfo(for: "java")?.kind == .maven)
+        #expect(index.projectInfo(for: "native")?.kind == .cpp)
+        #expect(index.projectInfo(for: "python")?.kind == .python)
+        #expect(index.projectInfo(for: "web")?.kind == .node)
+        #expect(index.projectInfo(for: "apple")?.kind == .xcode)
+        #expect(index.projectInfo(for: "docs")?.kind == .web)
+    }
+
+    @Test func detectsTestCsprojByPackageReferenceAndFormatsTitlesWithoutProjectPrefix() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let appDir = root.appendingPathComponent("TimeKeeping", isDirectory: true)
+        let qaDir = root.appendingPathComponent("QualityCheck", isDirectory: true)
+        try FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: qaDir, withIntermediateDirectories: true)
+        try "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>".write(
+            to: appDir.appendingPathComponent("TimeKeeping.csproj"), atomically: true, encoding: .utf8
+        )
+        try "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"xunit\" Version=\"2.9.0\" /></ItemGroup></Project>".write(
+            to: qaDir.appendingPathComponent("QualityCheck.csproj"), atomically: true, encoding: .utf8
+        )
+        let index = ProjectTreeIndex(.build(root: root))
+        #expect(index.projectInfo(for: "TimeKeeping") == DiscoveredProject(path: "TimeKeeping", kind: .csharp, isTest: false))
+        #expect(index.projectInfo(for: "QualityCheck") == DiscoveredProject(path: "QualityCheck", kind: .csharp, isTest: true))
+
+        // No "Project · " prefix; root / same-name project disambiguated with "(root)".
+        #expect(ProjectTreeView.project("").title(workspace: "TimeKeeping") == "TimeKeeping (root)")
+        #expect(ProjectTreeView.project("TimeKeeping").title(workspace: "TimeKeeping") == "TimeKeeping (root)")
+        #expect(ProjectTreeView.project("TimeKeeping.Tests").title(workspace: "TimeKeeping") == "TimeKeeping.Tests")
     }
 
     @Test func allFilesAndFilteredViewsUseTheSameListing() throws {

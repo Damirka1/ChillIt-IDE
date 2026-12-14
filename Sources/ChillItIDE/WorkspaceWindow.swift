@@ -1739,11 +1739,14 @@ final class WorkspaceWindow {
 
     private func updateTreePicker() {
         guard let folder else { return }
-        treeOptions = [.workspace, .allFiles, .sources, .tests]
-        treeOptions += (treeIndex?.projects ?? []).map(ProjectTreeView.project)
-        if !treeOptions.contains(treeView) { treeOptions.append(treeView) }
-        treePicker.replaceItems(treeOptions.map { $0.title(workspace: folder.lastPathComponent) },
-                                selectedIndex: treeOptions.firstIndex(of: treeView) ?? 0)
+        let built = ProjectTreePickerPresenter.build(
+            workspaceName: folder.lastPathComponent,
+            selectedView: treeView,
+            index: treeIndex,
+            appearance: appearance
+        )
+        treeOptions = built.options
+        treePicker.replaceRichItems(built.items, selectedIndex: built.selectedOptionIndex)
     }
 
     private func selectTreeView(_ view: ProjectTreeView) {
@@ -4558,6 +4561,7 @@ final class WorkspaceWindow {
         root.themeOverride = palette.widgetTheme
         context.renderer.clearColor = palette.clearColor
         context.setDarkTitleBar(appearance == .dark)
+        updateTreePicker()
         tabs.pillBorderColor = palette.tabSelectedBorder
         browser.inactiveSelectionColor = palette.selectionInactive
         for doc in documents.values {

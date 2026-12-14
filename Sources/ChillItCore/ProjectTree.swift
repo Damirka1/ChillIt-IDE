@@ -1,5 +1,52 @@
 import Foundation
 
+/// Ecosystem / build-system kind of a discovered project directory.
+public enum ProjectKind: String, Codable, Equatable, Sendable {
+    case csharp
+    case fsharp
+    case vb
+    case cpp
+    case swift
+    case xcode
+    case gradle
+    case maven
+    case python
+    case node
+    case meson
+    case make
+    case web
+    case unknown
+
+    /// Higher priority wins when multiple manifests exist in the same directory.
+    var priority: Int {
+        switch self {
+        case .csharp, .fsharp, .vb: 100
+        case .swift, .xcode: 95
+        case .gradle, .maven: 90
+        case .cpp: 85
+        case .node: 80
+        case .python: 75
+        case .meson: 70
+        case .make: 50
+        case .web: 30
+        case .unknown: 0
+        }
+    }
+}
+
+/// Metadata for one project root discovered inside the workspace.
+public struct DiscoveredProject: Equatable, Sendable {
+    public let path: String
+    public let kind: ProjectKind
+    public let isTest: Bool
+
+    public init(path: String, kind: ProjectKind, isTest: Bool) {
+        self.path = path
+        self.kind = kind
+        self.isTest = isTest
+    }
+}
+
 /// A presentation choice only. All workspace services keep their original root.
 public enum ProjectTreeView: Codable, Equatable, Sendable {
     case workspace, allFiles, sources, tests
@@ -40,11 +87,14 @@ public enum ProjectTreeView: Codable, Equatable, Sendable {
 
     public func title(workspace: String) -> String {
         switch self {
-        case .workspace: workspace
-        case .allFiles: "All Files"
-        case .sources: "Sources"
-        case .tests: "Tests"
-        case .project(let path): "Project · " + (path.isEmpty ? workspace : path)
+        case .workspace: return workspace
+        case .allFiles: return "All Files"
+        case .sources: return "Sources"
+        case .tests: return "Tests"
+        case .project(let path):
+            if path.isEmpty { return "\(workspace) (root)" }
+            if path.caseInsensitiveCompare(workspace) == .orderedSame { return "\(path) (root)" }
+            return path
         }
     }
 }
@@ -52,32 +102,50 @@ public enum ProjectTreeView: Codable, Equatable, Sendable {
 /// Build the filtered branches on the indexing queue, not during tree layout.
 public struct ProjectTreeIndex: Sendable {
     public let projects: [String]
+    public let projectInfos: [DiscoveredProject]
     private var sources: Set<String> = []
     private var tests: Set<String> = []
 
-    private static let manifests: Set<String> = [
-        "package.swift", "pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle",
-        "settings.gradle.kts", "cmakelists.txt", "meson.build", "makefile", "pyproject.toml",
-        "setup.py", "requirements.txt", "pipfile", "package.json", "tsconfig.json", "jsconfig.json",
-        "deno.json", "index.html"
-    ]
     private static let testFolders: Set<String> = [
         "test", "tests", "__tests__", "spec", "specs", "androidtest", "uitests",
         "unittests", "integrationtests", "testfixtures", "e2e", "cypress"
     ]
 
     public init(_ index: WorkspaceFileIndex) {
-        var roots = Set<String>()
+        var detected: [String: (kind: ProjectKind, isTest: Bool)] = [:]
         for entry in index.entries {
             let path = entry.relativePath
             let name = entry.name.lowercased()
             let directory = String(path.dropLast(entry.name.count).dropLast())
-            if Self.manifests.contains(name) || name.hasSuffix(".csproj") || name.hasSuffix(".fsproj")
-                || name.hasSuffix(".vcxproj") || name.hasSuffix(".vbproj") {
-                roots.insert(directory)
+
+            var matchedDir: String?
+            var matchedKind: ProjectKind?
+            var manifestSuggestsTest = false
+
+            if let kind = Self.kind(forManifest: name) {
+                matchedDir = directory
+                matchedKind = kind
+                if kind == .csharp || kind == .fsharp || kind == .vb {
+                    let manifestURL = index.root.appendingPathComponent(path)
+                    manifestSuggestsTest = Self.dotnetProjectReferencesTestFramework(at: manifestURL)
+                        || Self.isTestProjectName((entry.name as NSString).deletingPathExtension)
+                }
             } else if name == "project.pbxproj", directory.lowercased().hasSuffix(".xcodeproj") {
-                roots.insert(directory.split(separator: "/").dropLast().joined(separator: "/"))
+                matchedDir = directory.split(separator: "/").dropLast().joined(separator: "/")
+                matchedKind = .xcode
             }
+
+            if let dir = matchedDir, let kind = matchedKind {
+                let dirName = dir.isEmpty ? index.root.lastPathComponent : (dir as NSString).lastPathComponent
+                let isTest = manifestSuggestsTest || Self.isTestProjectName(dirName)
+                if let existing = detected[dir] {
+                    let bestKind = kind.priority > existing.kind.priority ? kind : existing.kind
+                    detected[dir] = (bestKind, existing.isTest || isTest)
+                } else {
+                    detected[dir] = (kind, isTest)
+                }
+            }
+
             let language = SourceLanguage(fileName: name)
             guard language != .plainText else { continue }
             if Self.isTest(path, language: language) {
@@ -86,7 +154,54 @@ public struct ProjectTreeIndex: Sendable {
                 Self.insert(path, into: &sources)
             }
         }
-        projects = roots.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let sortedPaths = detected.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        projects = sortedPaths
+        projectInfos = sortedPaths.map { path in
+            let info = detected[path]!
+            return DiscoveredProject(path: path, kind: info.kind, isTest: info.isTest)
+        }
+    }
+
+    public func projectInfo(for path: String) -> DiscoveredProject? {
+        projectInfos.first { $0.path == path }
+    }
+
+    private static func kind(forManifest lowerName: String) -> ProjectKind? {
+        if lowerName.hasSuffix(".csproj") { return .csharp }
+        if lowerName.hasSuffix(".fsproj") { return .fsharp }
+        if lowerName.hasSuffix(".vbproj") { return .vb }
+        if lowerName.hasSuffix(".vcxproj") || lowerName == "cmakelists.txt" { return .cpp }
+        switch lowerName {
+        case "package.swift": return .swift
+        case "pom.xml": return .maven
+        case "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts": return .gradle
+        case "meson.build": return .meson
+        case "makefile": return .make
+        case "pyproject.toml", "setup.py", "requirements.txt", "pipfile": return .python
+        case "package.json", "tsconfig.json", "jsconfig.json", "deno.json": return .node
+        case "index.html": return .web
+        default: return nil
+        }
+    }
+
+    private static func isTestProjectName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower.hasSuffix(".tests") || lower.hasSuffix(".test")
+            || lower.hasSuffix("tests") || lower.hasSuffix("specs")
+            || lower.hasSuffix(".specs") || testFolders.contains(lower)
+    }
+
+    private static func dotnetProjectReferencesTestFramework(at url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+              (values.fileSize ?? 0) <= 512 * 1024,
+              let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .utf8)?.lowercased() else {
+            return false
+        }
+        return text.contains("xunit")
+            || text.contains("nunit")
+            || text.contains("mstest")
+            || text.contains("microsoft.net.test.sdk")
     }
 
     private static func insert(_ path: String, into paths: inout Set<String>) {
