@@ -143,6 +143,10 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var showStructurePanelButton = true
     public var showMonitoringPanelButton = true
     public var showNotificationsPanelButton = true
+    public var showAIPanelButton = true
+
+    // AI Assistant & Inline Completion
+    public var ai = AISettings()
 
     public init(fontSize: Int = 13, tabWidth: Int = 4, rightMargin: Int? = 120,
                 showIndentGuides: Bool = true, autoSave: AutoSave = .off) {
@@ -168,6 +172,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
             .filter { !$0.isEmpty && !$0.contains("/") && !$0.contains("\\") && seen.insert($0).inserted }
         disabledLanguageServers = Array(Set(disabledLanguageServers).intersection(Self.languageServerIDs)).sorted()
         terminalShell = terminalShell.trimmingCharacters(in: .whitespacesAndNewlines)
+        ai.normalize()
     }
 
     public func languageServerEnabled(_ languageID: String) -> Bool {
@@ -259,6 +264,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         showStructurePanelButton = value(.showStructurePanelButton, d.showStructurePanelButton)
         showMonitoringPanelButton = value(.showMonitoringPanelButton, d.showMonitoringPanelButton)
         showNotificationsPanelButton = value(.showNotificationsPanelButton, d.showNotificationsPanelButton)
+        showAIPanelButton = value(.showAIPanelButton, d.showAIPanelButton)
+        ai = value(.ai, d.ai)
         normalize()
     }
 
@@ -274,7 +281,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case nugetPanel, gitPanels
         case showDebugPanelButton, showTestsPanelButton, showProblemsPanelButton
         case showTerminalPanelButton, showRunPanelButton
-        case showStructurePanelButton, showMonitoringPanelButton, showNotificationsPanelButton
+        case showStructurePanelButton, showMonitoringPanelButton, showNotificationsPanelButton, showAIPanelButton
+        case ai
     }
 
     // A hidden right margin is stored as an explicit null: a missing key means "default".
@@ -338,6 +346,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(showStructurePanelButton, forKey: .showStructurePanelButton)
         try c.encode(showMonitoringPanelButton, forKey: .showMonitoringPanelButton)
         try c.encode(showNotificationsPanelButton, forKey: .showNotificationsPanelButton)
+        try c.encode(showAIPanelButton, forKey: .showAIPanelButton)
+        try c.encode(ai, forKey: .ai)
     }
 
     public static func load(from data: Data?) -> EditorSettings {

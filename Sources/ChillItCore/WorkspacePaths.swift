@@ -19,8 +19,16 @@ public enum WorkspacePaths {
 
     /// `url`'s path relative to `folder`, or nil when it lies outside it.
     public static func relative(_ url: URL, to folder: URL) -> String? {
-        let base = display(folder)
-        let full = display(url)
+        if let direct = relativePath(display(url), to: display(folder)) {
+            return direct
+        }
+        return relativePath(
+            display(url.resolvingSymlinksInPath()),
+            to: display(folder.resolvingSymlinksInPath())
+        )
+    }
+
+    private static func relativePath(_ full: String, to base: String) -> String? {
         guard full.count > base.count, full.lowercased().hasPrefix(base.lowercased()) else { return nil }
         let rest = full.dropFirst(base.count)
         guard rest.first == "/" else { return nil }

@@ -20,3 +20,6 @@ Desktop.ini
 # Bundled language servers and debuggers (Scripts/fetch-tools.swift)
 /Tools/
 /dist/
+
+# Local API keys and environment overrides
+.env

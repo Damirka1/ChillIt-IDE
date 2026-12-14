@@ -1,0 +1,345 @@
+import Foundation
+
+/// A single message in an OpenAI-compatible chat request.
+public struct AIChatMessage: Codable, Equatable, Sendable {
+    public enum Role: String, Codable, Sendable {
+        case system
+        case user
+        case assistant
+    }
+
+    public var role: Role
+    public var content: String
+
+    public init(role: Role, content: String) {
+        self.role = role
+        self.content = content
+    }
+}
+
+/// Snapshot of the active editor state passed to AI features without touching UI widgets off-main-thread.
+public struct AIEditorContext: Equatable, Sendable {
+    public var fileName: String
+    public var relativePath: String
+    public var language: String
+    public var fullText: String
+    public var cursorLine: Int
+    public var cursorColumn: Int
+    public var selectedText: String?
+    public var selectionStartLine: Int?
+    public var selectionEndLine: Int?
+
+    public init(
+        fileName: String,
+        relativePath: String,
+        language: String,
+        fullText: String,
+        cursorLine: Int = 0,
+        cursorColumn: Int = 0,
+        selectedText: String? = nil,
+        selectionStartLine: Int? = nil,
+        selectionEndLine: Int? = nil
+    ) {
+        self.fileName = fileName
+        self.relativePath = relativePath
+        self.language = language
+        self.fullText = fullText
+        self.cursorLine = cursorLine
+        self.cursorColumn = cursorColumn
+        self.selectedText = selectedText
+        self.selectionStartLine = selectionStartLine
+        self.selectionEndLine = selectionEndLine
+    }
+}
+
+/// Segment of an assistant response parsed for rich rendering (prose vs fenced code blocks).
+public enum AIResponseSegment: Equatable, Sendable {
+    case text(String)
+    case code(language: String, content: String)
+}
+
+/// Builds token-budgeted prompts for Chat, Inline Completion, and Inline Edit,
+/// scaling cleanly across 128K (Qwen 4 35B A3B), 256K (Gemma 4 27B A4B), and 1M (DeepSeek) contexts.
+public enum AIContextBuilder {
+    /// Fast O(1) token estimate (~3.6 UTF-8 bytes per token for code/prose mix).
+    public static func estimateTokens(_ text: String) -> Int {
+        max(0, (text.utf8.count + 3) / 4)
+    }
+
+    /// Clips a string to roughly `maxBytes` from the start or end on UTF-8 / line boundaries.
+    public static func clipTail(_ text: String, maxBytes: Int) -> String {
+        guard text.utf8.count > maxBytes, maxBytes > 0 else { return text }
+        let startOffset = text.utf8.count - maxBytes
+        let idx = text.utf8.index(text.utf8.startIndex, offsetBy: startOffset)
+        let aligned = String.Index(idx, within: text) ?? text.startIndex
+        var slice = text[aligned...]
+        if let newline = slice.firstIndex(of: "\n") {
+            slice = slice[slice.index(after: newline)...]
+        }
+        return String(slice)
+    }
+
+    public static func clipHead(_ text: String, maxBytes: Int) -> String {
+        guard text.utf8.count > maxBytes, maxBytes > 0 else { return text }
+        let idx = text.utf8.index(text.utf8.startIndex, offsetBy: maxBytes)
+        let aligned = String.Index(idx, within: text) ?? text.endIndex
+        var slice = text[..<aligned]
+        if let newline = slice.lastIndex(of: "\n") {
+            slice = slice[..<newline]
+        }
+        return String(slice)
+    }
+
+    /// Builds chat messages with system instructions, optional active-file context, and history
+    /// trimmed to fit comfortably inside `profile.contextWindow - profile.maxOutputTokens`.
+    public static func buildChatMessages(
+        profile: AIModelProfile,
+        history: [AIChatMessage],
+        editorContext: AIEditorContext?,
+        includeFileContext: Bool
+    ) -> [AIChatMessage] {
+        let usableTokens = max(2048, Int(Double(profile.contextWindow - profile.maxOutputTokens) * 0.85))
+        let maxFileBytes = min(usableTokens * 2, 160_000) // cap single-file dump at ~40K tokens for speed
+
+        var systemParts: [String] = [
+            "You are an expert software engineering assistant integrated into ChillIt IDE.",
+            "Give concise, accurate, idiomatic answers. When providing code, use fenced markdown code blocks with the language tag.",
+            "Match the language of the user's message."
+        ]
+
+        if includeFileContext, let ctx = editorContext {
+            var block = "\n\nActive file: `\(ctx.relativePath)` (language: \(ctx.language), cursor: line \(ctx.cursorLine + 1), col \(ctx.cursorColumn + 1))."
+            if let sel = ctx.selectedText, !sel.isEmpty {
+                let clippedSel = clipHead(sel, maxBytes: min(maxFileBytes / 2, 48_000))
+                let lineDesc: String
+                if let s = ctx.selectionStartLine, let e = ctx.selectionEndLine {
+                    lineDesc = " (lines \(s + 1)-\(e + 1))"
+                } else {
+                    lineDesc = ""
+                }
+                block += "\nSelected code\(lineDesc):\n```\(ctx.language)\n\(clippedSel)\n```"
+            }
+            if !ctx.fullText.isEmpty {
+                let clippedFile = clipHead(ctx.fullText, maxBytes: maxFileBytes)
+                let truncatedNote = clippedFile.utf8.count < ctx.fullText.utf8.count ? " (truncated)" : ""
+                block += "\nFull file content\(truncatedNote):\n```\(ctx.language)\n\(clippedFile)\n```"
+            }
+            systemParts.append(block)
+        }
+
+        let systemMessage = AIChatMessage(role: .system, content: systemParts.joined(separator: " "))
+        var usedTokens = estimateTokens(systemMessage.content)
+
+        // Keep newest history turns within the remaining token budget.
+        var keptReverse: [AIChatMessage] = []
+        for message in history.reversed() {
+            let cost = estimateTokens(message.content) + 8
+            if usedTokens + cost > usableTokens && !keptReverse.isEmpty {
+                break
+            }
+            keptReverse.append(message)
+            usedTokens += cost
+        }
+
+        return [systemMessage] + keptReverse.reversed()
+    }
+
+    /// Builds a low-latency inline completion prompt with bounded prefix/suffix around the cursor.
+    public static func buildInlineCompletionMessages(
+        fileName: String,
+        language: String,
+        prefix: String,
+        suffix: String,
+        contextWindow: Int
+    ) -> [AIChatMessage] {
+        // Keep completion prompt tight for fast TTFT even on 128K/256K models.
+        let prefixBudget = min(12_000, max(2_000, contextWindow / 16))
+        let suffixBudget = min(4_000, max(1_000, contextWindow / 48))
+        let clippedPrefix = clipTail(prefix, maxBytes: prefixBudget)
+        let clippedSuffix = clipHead(suffix, maxBytes: suffixBudget)
+
+        let system = """
+        You are an ultra-fast inline code completion engine inside ChillIt IDE.
+        Output ONLY the exact code to insert at <CURSOR>.
+        Rules:
+        - Do NOT wrap output in markdown fences (no ```).
+        - Do NOT repeat code already present immediately before <CURSOR> or after <CURSOR>.
+        - Do NOT add explanations or comments unless completing a comment.
+        - Keep the completion concise (1 to 6 lines max) and syntactically valid for \(language).
+        """
+
+        let user = """
+        File: \(fileName) (\(language))
+        <PREFIX>
+        \(clippedPrefix)<CURSOR>\(clippedSuffix)
+        </PREFIX>
+        Complete at <CURSOR>:
+        """
+
+        return [
+            AIChatMessage(role: .system, content: system),
+            AIChatMessage(role: .user, content: user)
+        ]
+    }
+
+    /// Builds an inline edit-by-prompt request that returns clean replacement code only.
+    public static func buildInlineEditMessages(
+        fileName: String,
+        language: String,
+        instruction: String,
+        selectedCode: String,
+        surroundingBefore: String,
+        surroundingAfter: String,
+        contextWindow: Int
+    ) -> [AIChatMessage] {
+        let contextBudget = min(16_000, max(4_000, contextWindow / 12))
+        let before = clipTail(surroundingBefore, maxBytes: contextBudget)
+        let after = clipHead(surroundingAfter, maxBytes: contextBudget / 2)
+
+        let system = """
+        You are an inline code editing engine in ChillIt IDE.
+        Rewrite or generate ONLY the replacement code for the target region according to the user's instruction.
+        Rules:
+        - Output ONLY raw code with no markdown fences and no explanation.
+        - Preserve indentation style and surrounding conventions.
+        - Do not include the surrounding before/after context in your output.
+        """
+
+        let user: String
+        if selectedCode.isEmpty {
+            user = """
+            File: \(fileName) (\(language))
+            Instruction: \(instruction)
+
+            Context before cursor:
+            \(before)
+
+            Context after cursor:
+            \(after)
+
+            Output ONLY the code to insert at the cursor:
+            """
+        } else {
+            user = """
+            File: \(fileName) (\(language))
+            Instruction: \(instruction)
+
+            Context before selection:
+            \(before)
+
+            Target code to replace:
+            \(selectedCode)
+
+            Context after selection:
+            \(after)
+
+            Output ONLY the replacement code:
+            """
+        }
+
+        return [
+            AIChatMessage(role: .system, content: system),
+            AIChatMessage(role: .user, content: user)
+        ]
+    }
+
+    /// Strips accidental markdown fences, `<CURSOR>` markers, and duplicate prefix/suffix overlaps
+    /// from an inline completion or inline edit response.
+    public static func sanitizeCodeOutput(_ raw: String, prefix: String = "", suffix: String = "") -> String {
+        var text = raw.replacingOccurrences(of: "\r\n", with: "\n")
+
+        // Strip leading/trailing markdown code fence if model emitted one.
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("```") {
+            var lines = trimmed.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            if !lines.isEmpty && lines[0].hasPrefix("```") {
+                lines.removeFirst()
+            }
+            if !lines.isEmpty && lines.last?.trimmingCharacters(in: .whitespaces) == "```" {
+                lines.removeLast()
+            }
+            text = lines.joined(separator: "\n")
+        }
+
+        text = text.replacingOccurrences(of: "<CURSOR>", with: "")
+
+        // Remove accidental repetition of the current line's prefix.
+        if !prefix.isEmpty {
+            let currentLinePrefix = prefix.split(separator: "\n", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+            if !currentLinePrefix.isEmpty, text.hasPrefix(currentLinePrefix) {
+                text.removeFirst(currentLinePrefix.count)
+            }
+        }
+
+        // Remove trailing overlap with the start of suffix on the same line.
+        if !suffix.isEmpty, !text.isEmpty {
+            let nextLinePart = suffix.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? ""
+            if !nextLinePart.isEmpty {
+                let maxOverlap = min(text.count, nextLinePart.count)
+                if maxOverlap > 0 {
+                    for len in stride(from: maxOverlap, through: 1, by: -1) {
+                        if text.hasSuffix(nextLinePart.prefix(len)) {
+                            text.removeLast(len)
+                            break
+                        }
+                    }
+                }
+            }
+        }
+
+        return text
+    }
+
+    /// Parses markdown assistant text into prose and fenced code blocks so the UI can render
+    /// syntax-tinted blocks with Copy / Insert / Apply actions.
+    public static func parseResponseSegments(_ markdown: String) -> [AIResponseSegment] {
+        let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+        let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+        var segments: [AIResponseSegment] = []
+        var textLines: [Substring] = []
+        var codeLines: [Substring] = []
+        var inCode = false
+        var codeLang = ""
+
+        func flushText() {
+            let joined = textLines.joined(separator: "\n").trimmingCharacters(in: .newlines)
+            if !joined.isEmpty {
+                segments.append(.text(joined))
+            }
+            textLines.removeAll(keepingCapacity: true)
+        }
+
+        func flushCode() {
+            let joined = codeLines.joined(separator: "\n")
+            segments.append(.code(language: codeLang, content: joined))
+            codeLines.removeAll(keepingCapacity: true)
+            codeLang = ""
+        }
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                if !inCode {
+                    flushText()
+                    inCode = true
+                    codeLang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                } else {
+                    flushCode()
+                    inCode = false
+                }
+            } else if inCode {
+                codeLines.append(line)
+            } else {
+                textLines.append(line)
+            }
+        }
+
+        if inCode {
+            flushCode()
+        } else {
+            flushText()
+        }
+
+        return segments
+    }
+}

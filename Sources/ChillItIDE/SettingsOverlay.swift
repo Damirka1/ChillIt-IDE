@@ -367,6 +367,7 @@ final class SettingsOverlay: Widget {
     private var syntaxControls: SyntaxColorControls?
     private var buttons: [SettingsCategoryButton] = []
     private(set) var selectedCategory = 0
+    private(set) var aiCategoryIndex: Int?
     private var appearProgress: Float = 0
 
     init(renderer: TextRenderer, appearance: Appearance, settings: EditorSettings,
@@ -453,6 +454,7 @@ final class SettingsOverlay: Widget {
         toggle("Notifications", "Show Notifications button in the right stripe", \.showNotificationsPanelButton)
         toggle("Structure", "Show File Structure button in the right stripe", \.showStructurePanelButton)
         toggle("Monitoring", "Show Monitoring button in the right stripe", \.showMonitoringPanelButton)
+        toggle("AI Assistant", "Show AI Assistant button in the right stripe", \.showAIPanelButton)
 
         // Editor
         page("Editor")
@@ -629,6 +631,94 @@ final class SettingsOverlay: Widget {
         row("Language servers and debuggers", bundledRoot ?? "Run Scripts/fetch-tools.swift",
             Label(renderer, bundledRoot == nil ? "Not installed" : "Installed", size: 12,
                   role: bundledRoot == nil ? .muted : .primary))
+
+        // AI Models & Assistant
+        page("AI")
+        aiCategoryIndex = pages.count - 1
+        section("Assistant")
+        toggle("Enable AI Assistant", "Turn on AI chat, inline prompt edits (Cmd+K), and completions", \.ai.enabled)
+        toggle("Include active file context", "Send active file and selection to chat (scaled to model context window)", \.ai.includeActiveFileContext)
+        let profileOptions = current.ai.profiles.map { ($0.name, $0.id) }
+        if !profileOptions.isEmpty {
+            choice("Chat & Edit model", "Active model for the AI panel and Cmd+K inline edits",
+                   profileOptions, \.ai.activeChatProfileID)
+            choice("Autocomplete model", "Model used for inline ghost-text suggestions",
+                   profileOptions, \.ai.activeCompletionProfileID)
+        }
+        section("Inline autocomplete")
+        toggle("Ghost-text completions", "Suggest code inline as you type (Tab to accept, Option+Right for next word)", \.ai.inlineCompletionEnabled)
+        choice("Trigger delay", "Pause after typing before requesting a completion",
+               AISettings.debounceOptionsMs.map { ("\($0) ms", $0) }, \.ai.inlineCompletionDebounceMs, fallback: 1)
+        choice("Max completion tokens", "Upper token limit per inline suggestion",
+               AISettings.completionMaxTokenOptions.map { (String($0), $0) }, \.ai.inlineCompletionMaxTokens, fallback: 1)
+
+        for profile in current.ai.profiles {
+            let pid = profile.id
+            section("Model: \(profile.name) (\(profile.contextBadge))")
+            row("Base URL", "OpenAI-compatible endpoint (e.g. https://api.deepseek.com/v1 or http://host:8000/v1)",
+                PathField(renderer, value: profile.baseURL, placeholder: "http://localhost:8000/v1",
+                          accessibility: "\(profile.name) base URL") { value in
+                    update { s in
+                        if let i = s.ai.profiles.firstIndex(where: { $0.id == pid }) {
+                            s.ai.profiles[i].baseURL = value
+                        }
+                    }
+                })
+            row("Model ID", "Exact model name expected by the API server",
+                PathField(renderer, value: profile.modelID, placeholder: "model-id",
+                          accessibility: "\(profile.name) model ID") { value in
+                    update { s in
+                        if let i = s.ai.profiles.firstIndex(where: { $0.id == pid }) {
+                            s.ai.profiles[i].modelID = value
+                        }
+                    }
+                })
+            row("API Key / $ENV", "Literal key, $DEEPSEEK_KEY (from .env), or blank for local servers",
+                PathField(renderer, value: profile.apiKey, placeholder: "$DEEPSEEK_KEY or blank",
+                          accessibility: "\(profile.name) API key") { value in
+                    update { s in
+                        if let i = s.ai.profiles.firstIndex(where: { $0.id == pid }) {
+                            s.ai.profiles[i].apiKey = value
+                        }
+                    }
+                })
+            let ctxOptions = AISettings.contextWindowOptions.map { ctx -> (String, Int) in
+                let label = ctx >= 1_000_000 ? "\(ctx / 1_048_576)M" : "\(ctx / 1024)K"
+                return (label, ctx)
+            }
+            let ctxSelected = ctxOptions.firstIndex(where: { $0.1 == profile.contextWindow }) ?? 2
+            row("Context window", "Token budget for prompt & file context",
+                ChoiceControl(renderer, options: ctxOptions.map(\.0), selectedIndex: ctxSelected) { idx in
+                    let chosen = ctxOptions[idx].1
+                    update { s in
+                        if let i = s.ai.profiles.firstIndex(where: { $0.id == pid }) {
+                            s.ai.profiles[i].contextWindow = chosen
+                        }
+                    }
+                })
+            let outOptions = AISettings.maxOutputTokenOptions.map { (String($0), $0) }
+            let outSelected = outOptions.firstIndex(where: { $0.1 == profile.maxOutputTokens }) ?? 2
+            row("Max output tokens", "Maximum generated tokens per response",
+                ChoiceControl(renderer, options: outOptions.map(\.0), selectedIndex: outSelected) { idx in
+                    let chosen = outOptions[idx].1
+                    update { s in
+                        if let i = s.ai.profiles.firstIndex(where: { $0.id == pid }) {
+                            s.ai.profiles[i].maxOutputTokens = chosen
+                        }
+                    }
+                })
+            let tempOptions = AISettings.temperatureOptions.map { (String(format: "%.1f", $0), $0) }
+            let tempSelected = tempOptions.firstIndex(where: { abs($0.1 - profile.temperature) < 0.05 }) ?? 1
+            row("Temperature", "Lower values produce more deterministic code",
+                ChoiceControl(renderer, options: tempOptions.map(\.0), selectedIndex: tempSelected) { idx in
+                    let chosen = tempOptions[idx].1
+                    update { s in
+                        if let i = s.ai.profiles.firstIndex(where: { $0.id == pid }) {
+                            s.ai.profiles[i].temperature = chosen
+                        }
+                    }
+                })
+        }
 
         // Keymap
         if !shortcuts.isEmpty {

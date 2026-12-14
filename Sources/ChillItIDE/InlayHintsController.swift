@@ -32,6 +32,7 @@ final class InlayHintsController {
     private var rawHintsRevision: UInt64 = 0
     private var rawHintsRange: ClosedRange<Int>?
     private var applied: AppliedState?
+    private(set) var currentHints: [Int: [EditorInlineHint]] = [:]
 
     func reset() {
         activeEditor?.inlineHints = [:]
@@ -44,6 +45,7 @@ final class InlayHintsController {
         rawHintsRevision = 0
         rawHintsRange = nil
         applied = nil
+        currentHints = [:]
         debounceUntil = Date().addingTimeInterval(0.25)
     }
 
@@ -77,8 +79,11 @@ final class InlayHintsController {
     ) {
         let enabled = settings.showTypeInlayHints || settings.showParameterInlayHints
         guard enabled, let id, let editor, services.supportsInlayHints(id: id) else {
-            if let activeEditor, !activeEditor.inlineHints.isEmpty {
-                activeEditor.inlineHints = [:]
+            if !currentHints.isEmpty {
+                currentHints = [:]
+                if let activeEditor, !activeEditor.inlineHints.isEmpty {
+                    activeEditor.inlineHints = [:]
+                }
             }
             if !enabled {
                 applied = nil
@@ -105,6 +110,7 @@ final class InlayHintsController {
             rawHintsRange = nil
             applied = nil
             // Keep existing hints briefly or clear immediately on edit to avoid misplaced hints.
+            currentHints = [:]
             editor.inlineHints = [:]
             debounceUntil = Date().addingTimeInterval(0.32)
         }
@@ -177,6 +183,7 @@ final class InlayHintsController {
             )
             grouped[hint.line, default: []].append(item)
         }
+        currentHints = grouped
         editor.inlineHints = grouped
     }
 }

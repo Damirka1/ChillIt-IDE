@@ -266,12 +266,14 @@ private final class TintedGlyphButton: Widget {
 /// styled after JetBrains New UI right tool windows.
 final class RightToolPanel: Widget {
     enum Tool: String {
+        case ai
         case notifications
         case structure
         case monitoring
 
         var title: String {
             switch self {
+            case .ai: "AI Assistant"
             case .notifications: "Notifications"
             case .structure: "Structure"
             case .monitoring: "Monitoring"
@@ -292,6 +294,8 @@ final class RightToolPanel: Widget {
     private let titleLabel: TextWidget
     private let collapseButton: IconButton
     private let headerDivider = Surface(.divider)
+
+    let aiPane: AIPane
 
     // Monitoring view: the IDE, then the launched program with its child processes.
     private let monitoringMessage: Label
@@ -334,6 +338,7 @@ final class RightToolPanel: Widget {
         ]
         emptyTitle = Label(renderer, "", size: 13, role: .secondary)
         emptyDetail = Label(renderer, "", size: 12, role: .muted)
+        aiPane = AIPane(renderer: renderer)
         super.init()
         clipsToBounds = true
         for w in [titleLabel, headerDivider, monitoringMessage, monitoringSub, emptyIcon, emptyTitle, emptyDetail] as [Widget] {
@@ -353,6 +358,7 @@ final class RightToolPanel: Widget {
         addChild(emptyIcon)
         addChild(emptyTitle)
         addChild(emptyDetail)
+        addChild(aiPane)
         collapseButton.onPress = { [weak self] in self?.onCollapse() }
         syncTool()
     }
@@ -403,6 +409,8 @@ final class RightToolPanel: Widget {
     private func syncTool() {
         titleLabel.string = tool.title
         switch tool {
+        case .ai:
+            break
         case .monitoring:
             break
         case .notifications:
@@ -440,7 +448,21 @@ final class RightToolPanel: Widget {
         let contentTop = headerH + 1
         let contentH = max(0, bounds.height - contentTop)
 
-        if tool == .monitoring {
+        if tool == .ai {
+            emptyIcon.frame = .zero
+            emptyTitle.frame = .zero
+            emptyDetail.frame = .zero
+            monitoringMessage.frame = .zero
+            monitoringSub.frame = .zero
+            for card in metricCards + appCards { card.frame = .zero }
+            for w in [appDivider, appTitle, appSub, appHint] as [Widget] { w.frame = .zero }
+
+            aiPane.isHitTestVisible = true
+            aiPane.frame = CGRect(x: 0, y: contentTop, width: bounds.width, height: contentH)
+            aiPane.layout()
+        } else if tool == .monitoring {
+            aiPane.isHitTestVisible = false
+            aiPane.frame = .zero
             emptyIcon.frame = .zero
             emptyTitle.frame = .zero
             emptyDetail.frame = .zero
@@ -481,6 +503,8 @@ final class RightToolPanel: Widget {
             appSub.layout()
             appHint.layout()
         } else {
+            aiPane.isHitTestVisible = false
+            aiPane.frame = .zero
             monitoringMessage.frame = .zero
             monitoringSub.frame = .zero
             for card in metricCards + appCards { card.frame = .zero }

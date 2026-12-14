@@ -46,6 +46,7 @@ final class WorkspaceWindow {
     private let notificationsStripeButton: ToolStripeButton
     private let structureStripeButton: ToolStripeButton
     private let monitoringStripeButton: ToolStripeButton
+    private let aiStripeButton: ToolStripeButton
     private let terminalPane: TerminalPane
     /// One terminal per project (keyed by `sessionPath`); the hidden ones keep running.
     private var projectTerminals: [String: TerminalView] = [:]
@@ -102,6 +103,8 @@ final class WorkspaceWindow {
     private var languageServices: LanguageServices!
     private let usageLenses = UsageLenses()
     private let inlayHints = InlayHintsController()
+    private let aiCompletion = AIInlineCompletionController()
+    private var aiInlineEditOverlay: AIInlineEditOverlay?
     private let stickyScroll = StickyScrollController()
     private let minimapController = MinimapController()
     private let testGutter = TestGutterController()
@@ -257,6 +260,7 @@ final class WorkspaceWindow {
         notificationsStripeButton = ToolStripeButton(.info, glyph: "tool-notifications", accessibility: "Notifications", isActive: false) {}
         structureStripeButton = ToolStripeButton(.code, glyph: "tool-structure", accessibility: "Structure", isActive: false) {}
         monitoringStripeButton = ToolStripeButton(.refresh, glyph: "history", accessibility: "Monitoring", isActive: false) {}
+        aiStripeButton = ToolStripeButton(.code, glyph: "bulb", accessibility: "AI Assistant", isActive: false) {}
         terminalPane = TerminalPane(renderer: renderer)
         runPane = RunPane(renderer: renderer)
         debugPane = DebugPane(renderer: renderer)
@@ -369,7 +373,7 @@ final class WorkspaceWindow {
                      terminalStripeButton, problemsStripeButton]
         )
         self.rightStripe = ToolStripe(
-            top: [notificationsStripeButton, structureStripeButton, monitoringStripeButton]
+            top: [aiStripeButton, notificationsStripeButton, structureStripeButton, monitoringStripeButton]
         )
         let body = WorkspaceBody(leftStripe: leftStripe, rightStripe: rightStripe, content: verticalSplit)
 
@@ -435,7 +439,9 @@ final class WorkspaceWindow {
         notificationsStripeButton.onPress = { [weak self] in self?.showRightTool(.notifications) }
         structureStripeButton.onPress = { [weak self] in self?.showRightTool(.structure) }
         monitoringStripeButton.onPress = { [weak self] in self?.showRightTool(.monitoring) }
+        aiStripeButton.onPress = { [weak self] in self?.showRightTool(.ai) }
         rightPanel.onCollapse = { [weak self] in self?.setRightPanel(visible: false) }
+        configureAI(context: context)
         runPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         debugPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         gitLogPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
@@ -748,6 +754,18 @@ final class WorkspaceWindow {
         shortcuts.register(id: "sidebar", title: "Toggle Sidebar", shortcut: KeyChord(.character("b"), modifiers: .primary)) {
             [weak self] in self?.toggleSidebar()
         }
+        shortcuts.register(id: "aiAssistant", title: "AI Assistant",
+                           shortcut: KeyChord(.character("i"), modifiers: [.primary, .shift])) {
+            [weak self] in self?.showRightTool(.ai)
+        }
+        shortcuts.register(id: "aiInlineEdit", title: "Edit with AI",
+                           shortcut: KeyChord(.character("k"), modifiers: .primary)) {
+            [weak self] in self?.presentAIInlineEdit()
+        }
+        shortcuts.register(id: "aiComplete", title: "Trigger AI Inline Completion",
+                           shortcut: KeyChord(.character("\\"), modifiers: .alt)) {
+            [weak self] in self?.aiCompletion.triggerNow()
+        }
         var seen: [String: Int] = [:]
         for command in shortcuts.commands {
             guard let chord = command.shortcut else { continue }
@@ -764,7 +782,15 @@ final class WorkspaceWindow {
                 self.dismissDocumentation()
                 if event.key == .escape { return true }
             }
+            if event.phase == .down, let self, let overlay = self.aiInlineEditOverlay {
+                if overlay.handleKey(event) { return true }
+            }
             if event.phase == .down, let self, self.completionPopup != nil, self.handleCompletionKey(event) {
+                return true
+            }
+            if event.phase == .down, let self, self.completionPopup == nil,
+               let focusedEditor = self.input.focusedWidget as? CodeEditorWidget,
+               self.aiCompletion.handleKey(event, in: focusedEditor) {
                 return true
             }
             if event.phase == .down, let self, self.handleTreeKey(event) {
@@ -974,6 +1000,17 @@ final class WorkspaceWindow {
             usageLenses.update(id: id, editor: document.editor, services: languageServices, renderer: renderer)
         }
         inlayHints.update(id: displayedID, editor: source?.editor, services: languageServices, settings: settings)
+        aiCompletion.update(
+            id: displayedID,
+            fileName: source?.saved.url.lastPathComponent,
+            language: source.map { SourceLanguage(fileName: $0.saved.url.lastPathComponent) } ?? .plainText,
+            editor: source?.editor,
+            settings: settings,
+            baseLSPHints: inlayHints.currentHints,
+            renderer: renderer
+        )
+        rightPanel.aiPane.tick()
+        aiInlineEditOverlay?.tick()
         stickyScroll.update(
             id: displayedID,
             editor: source?.editor,
@@ -1020,7 +1057,7 @@ final class WorkspaceWindow {
             refocusEditor = false
             if !(input.focusedWidget is TextField), !(input.focusedWidget is CodeEditorWidget), !(input.focusedWidget is TerminalView),
                promptOverlay == nil, searchOverlay == nil, settingsOverlay == nil, newProjectOverlay == nil,
-               runConfigOverlay == nil,
+               runConfigOverlay == nil, aiInlineEditOverlay == nil,
                let id = displayedID, let editor = documents[id]?.editor {
                 input.becomeFirstResponder(editor)
             }
@@ -2348,6 +2385,12 @@ final class WorkspaceWindow {
             }
         }
         for pane in metadataPanes.values { apply(new, to: pane.editor, fileName: "Metadata.cs") }
+        if old.ai != new.ai {
+            rightPanel.aiPane.syncSettings(new.ai)
+            if !new.ai.enabled || !new.ai.inlineCompletionEnabled {
+                aiCompletion.dismiss()
+            }
+        }
         Preferences.set(new.encoded(), forKey: Self.settingsKey)
         for document in documents.values { apply(new, to: document.editor, fileName: document.saved.url.lastPathComponent) }
         for terminal in allTerminals + [runPane.terminal] { apply(new, to: terminal) }
@@ -2384,6 +2427,7 @@ final class WorkspaceWindow {
         notificationsStripeButton.isHidden = !settings.showNotificationsPanelButton
         structureStripeButton.isHidden = !settings.showStructurePanelButton
         monitoringStripeButton.isHidden = !settings.showMonitoringPanelButton
+        aiStripeButton.isHidden = !settings.showAIPanelButton
 
         if sidebarVisible && sidebarHost.tool == .commit && !showGit {
             showSidebarTool(.project)
@@ -2402,6 +2446,7 @@ final class WorkspaceWindow {
         }
         if rightVisible {
             let currentHidden = switch rightPanel.tool {
+            case .ai: !settings.showAIPanelButton
             case .notifications: !settings.showNotificationsPanelButton
             case .structure: !settings.showStructurePanelButton
             case .monitoring: !settings.showMonitoringPanelButton
@@ -2451,6 +2496,187 @@ final class WorkspaceWindow {
             reattachLanguageServers(restart: true)
         }
         settingsOverlay = nil
+        root.setNeedsLayout()
+        if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
+    }
+
+    // MARK: - AI Assistant & Inline Edit
+
+    private func configureAI(context: AlloyAppContext) {
+        let wake: @Sendable () -> Void = { [weak context] in context?.wakeFromBackground() }
+        let pane = rightPanel.aiPane
+        pane.wake = wake
+        pane.envProvider = { [weak self] in self?.loadAIEnv() ?? [:] }
+        pane.contextProvider = { [weak self] in self?.currentAIEditorContext() }
+        pane.onSelectProfile = { [weak self] profileID in
+            guard let self else { return }
+            var updated = self.settings
+            updated.ai.activeChatProfileID = profileID
+            updated.ai.activeCompletionProfileID = profileID
+            self.updateSettings(updated)
+        }
+        pane.onToggleFileContext = { [weak self] include in
+            guard let self else { return }
+            var updated = self.settings
+            updated.ai.includeActiveFileContext = include
+            self.updateSettings(updated)
+        }
+        pane.onOpenSettings = { [weak self] in self?.presentAISettings() }
+        pane.onOpenInlineEdit = { [weak self] in self?.presentAIInlineEdit() }
+        pane.onCopyCode = { [weak self] code in
+            self?.input.platform.clipboardString = code
+            self?.notifications.post(kind: .info, title: "AI Assistant", message: "Code copied to clipboard")
+        }
+        pane.onInsertCode = { [weak self] code in
+            self?.insertCodeFromAI(code, replaceSelection: false)
+        }
+        pane.onReplaceSelection = { [weak self] code in
+            self?.insertCodeFromAI(code, replaceSelection: true)
+        }
+        pane.syncSettings(settings.ai)
+
+        aiCompletion.wake = wake
+        aiCompletion.envProvider = { [weak self] in self?.loadAIEnv() ?? [:] }
+    }
+
+    private func loadAIEnv() -> [String: String] {
+        var dirs: [URL] = []
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        dirs.append(cwd)
+        if let execDir = Bundle.main.executableURL?.deletingLastPathComponent() {
+            dirs.append(execDir)
+            // When running via `swift run` from `.build/arm64-apple-macosx/debug`, check package root too.
+            dirs.append(execDir.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent())
+        }
+        if let assetsRoot = ChillIcons.shared.assetsRoot {
+            dirs.append(assetsRoot.deletingLastPathComponent())
+        }
+        if let folder {
+            dirs.append(folder)
+        }
+        return DotEnvLoader.load(directories: dirs)
+    }
+
+    private func currentAIEditorContext() -> AIEditorContext? {
+        guard let id = displayedID, let doc = documents[id] else { return nil }
+        let editor = doc.editor
+        let url = doc.saved.url
+        let rel = folder.flatMap { WorkspacePaths.relative(url, to: $0) } ?? url.lastPathComponent
+        let lang = SourceLanguage(fileName: url.lastPathComponent).rawValue
+        let sel = editor.selectedText
+        let selRange = editor.selectionRange
+        return AIEditorContext(
+            fileName: url.lastPathComponent,
+            relativePath: rel,
+            language: lang,
+            fullText: editor.text,
+            cursorLine: editor.cursorLine,
+            cursorColumn: editor.cursorColumn,
+            selectedText: sel.isEmpty ? nil : sel,
+            selectionStartLine: selRange?.start.line,
+            selectionEndLine: selRange?.end.line
+        )
+    }
+
+    private func insertCodeFromAI(_ code: String, replaceSelection: Bool) {
+        guard let id = displayedID, let doc = documents[id] else {
+            notifications.post(kind: .warning, title: "AI Assistant", message: "Open a file in the editor first")
+            return
+        }
+        let editor = doc.editor
+        guard editor.isEditable else { return }
+        if replaceSelection, let range = editor.selectedRange {
+            editor.replaceCharacters(in: range, with: code, recordUndo: true)
+        } else {
+            editor.insertString(code)
+        }
+        input.becomeFirstResponder(editor)
+    }
+
+    private func presentAISettings() {
+        presentSettings()
+        if let overlay = settingsOverlay, let aiIdx = overlay.aiCategoryIndex {
+            overlay.select(aiIdx)
+        }
+    }
+
+    private func presentAIInlineEdit() {
+        guard settings.ai.enabled else {
+            notifications.post(kind: .warning, title: "AI Assistant", message: "AI Assistant is disabled in Settings")
+            return
+        }
+        guard aiInlineEditOverlay == nil else { return }
+        guard let id = displayedID, let doc = documents[id], doc.editor.isEditable else {
+            notifications.post(kind: .info, title: "AI Inline Edit", message: "Open an editable file to use Cmd+K")
+            return
+        }
+        dismissDropdown()
+        dismissSearchEverywhere()
+        aiCompletion.dismiss()
+
+        let editor = doc.editor
+        let url = doc.saved.url
+        let lang = SourceLanguage(fileName: url.lastPathComponent).rawValue
+
+        let targetRange: Range<Int>
+        let lineDesc: String
+        let selectedCode: String
+        if let sel = editor.selectedRange, let posRange = editor.selectionRange {
+            targetRange = sel
+            selectedCode = editor.selectedText
+            lineDesc = posRange.start.line == posRange.end.line
+                ? "line \(posRange.start.line + 1)"
+                : "lines \(posRange.start.line + 1)-\(posRange.end.line + 1)"
+        } else {
+            let lineRange = editor.lineRange(containing: editor.caretIndex)
+            targetRange = lineRange
+            selectedCode = editor.lines.indices.contains(editor.cursorLine) ? editor.lines[editor.cursorLine] : ""
+            lineDesc = "line \(editor.cursorLine + 1)"
+        }
+
+        let fullText = editor.text
+        let startIdx = fullText.index(fullText.startIndex, offsetBy: min(targetRange.lowerBound, fullText.count))
+        let endIdx = fullText.index(fullText.startIndex, offsetBy: min(targetRange.upperBound, fullText.count))
+        let before = String(fullText[..<startIdx])
+        let after = String(fullText[endIdx...])
+
+        let overlay = AIInlineEditOverlay(
+            renderer: renderer,
+            profile: settings.ai.activeChatProfile,
+            env: loadAIEnv(),
+            fileName: url.lastPathComponent,
+            language: lang,
+            lineRangeDescription: lineDesc,
+            selectedCode: selectedCode,
+            surroundingBefore: before,
+            surroundingAfter: after,
+            wake: { [weak context] in context?.wakeFromBackground() }
+        )
+        overlay.onAccept = { [weak self, weak editor] newCode in
+            guard let self else { return }
+            self.dismissAIInlineEdit()
+            if let editor, editor.isEditable {
+                let count = editor.text.count
+                let clampedLower = min(targetRange.lowerBound, count)
+                let clampedUpper = min(max(clampedLower, targetRange.upperBound), count)
+                editor.replaceCharacters(in: clampedLower..<clampedUpper, with: newCode, recordUndo: true)
+                self.input.becomeFirstResponder(editor)
+            }
+        }
+        overlay.onDismiss = { [weak self] in
+            self?.dismissAIInlineEdit()
+        }
+
+        aiInlineEditOverlay = overlay
+        root.addChild(overlay)
+        root.setNeedsLayout()
+        input.becomeFirstResponder(overlay.field)
+    }
+
+    private func dismissAIInlineEdit() {
+        guard let overlay = aiInlineEditOverlay else { return }
+        overlay.removeFromParent()
+        aiInlineEditOverlay = nil
         root.setNeedsLayout()
         if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
     }
@@ -2656,6 +2882,7 @@ final class WorkspaceWindow {
     }
 
     private func updateRightStripe() {
+        aiStripeButton.isActive = rightVisible && rightPanel.tool == .ai
         notificationsStripeButton.isActive = rightVisible && rightPanel.tool == .notifications
         structureStripeButton.isActive = rightVisible && rightPanel.tool == .structure
         monitoringStripeButton.isActive = rightVisible && rightPanel.tool == .monitoring
