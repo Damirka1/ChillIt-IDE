@@ -91,6 +91,7 @@ final class WorkspaceWindow {
     private let findBar: FindReplaceBar
     private var languageServices: LanguageServices!
     private let usageLenses = UsageLenses()
+    private let editorHighlights = EditorHighlights()
     /// Latest diagnostics per lowercased display path.
     private var diagnosticsByPath: [String: (url: URL, items: [LSPDiagnostic])] = [:]
     private var completionPopup: CompletionPopup?
@@ -750,6 +751,11 @@ final class WorkspaceWindow {
             beginDebugging(pending)
         }
         for event in languageServices.drain(activeID: displayedID) { handle(event) }
+        let source = displayedID.flatMap { documents[$0] }
+        let activeEditor = source?.editor ?? displayedID.flatMap { metadataPanes[$0]?.editor }
+        editorHighlights.update(editor: activeEditor,
+                                language: source.map { SourceLanguage(fileName: $0.saved.url.lastPathComponent) } ?? .csharp,
+                                settings: settings, wake: { [weak context] in context?.wakeFromBackground() })
         if settings.showUsageCounts, let id = displayedID, let document = documents[id] {
             usageLenses.update(id: id, editor: document.editor, services: languageServices, renderer: renderer)
         }

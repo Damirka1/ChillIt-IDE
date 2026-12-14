@@ -61,6 +61,10 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var tabOverflow = TabOverflow.scroll
     public var showLineNumbers = true
     public var showUsageCounts = true
+    public var rainbowBrackets = true
+    public var highlightBracketPair = true
+    public var highlightOccurrences = true
+    public var highlightTasks = true
     public var syntaxColors = SyntaxColors()
     public var highlightCurrentLine = true
     /// Typing an opening bracket or quote inserts its closer.
@@ -173,6 +177,10 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         tabOverflow = value(.tabOverflow, d.tabOverflow)
         showLineNumbers = value(.showLineNumbers, d.showLineNumbers)
         showUsageCounts = value(.showUsageCounts, d.showUsageCounts)
+        rainbowBrackets = value(.rainbowBrackets, d.rainbowBrackets)
+        highlightBracketPair = value(.highlightBracketPair, d.highlightBracketPair)
+        highlightOccurrences = value(.highlightOccurrences, d.highlightOccurrences)
+        highlightTasks = value(.highlightTasks, d.highlightTasks)
         syntaxColors = value(.syntaxColors, d.syntaxColors)
         highlightCurrentLine = value(.highlightCurrentLine, d.highlightCurrentLine)
         autoCloseBrackets = value(.autoCloseBrackets, d.autoCloseBrackets)
@@ -204,6 +212,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case syntaxColors
+        case rainbowBrackets, highlightBracketPair, highlightOccurrences, highlightTasks
         case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave, wrapLines
         case lineSpacing, showLineNumbers, showUsageCounts, highlightCurrentLine, showInlineProblems, tabOverflow
         case autoCloseBrackets, smartIndent, smartHome
@@ -229,6 +238,10 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(tabOverflow, forKey: .tabOverflow)
         try c.encode(showLineNumbers, forKey: .showLineNumbers)
         try c.encode(showUsageCounts, forKey: .showUsageCounts)
+        try c.encode(rainbowBrackets, forKey: .rainbowBrackets)
+        try c.encode(highlightBracketPair, forKey: .highlightBracketPair)
+        try c.encode(highlightOccurrences, forKey: .highlightOccurrences)
+        try c.encode(highlightTasks, forKey: .highlightTasks)
         try c.encode(syntaxColors, forKey: .syntaxColors)
         try c.encode(highlightCurrentLine, forKey: .highlightCurrentLine)
         try c.encode(autoCloseBrackets, forKey: .autoCloseBrackets)

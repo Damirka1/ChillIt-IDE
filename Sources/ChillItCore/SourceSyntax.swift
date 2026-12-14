@@ -126,6 +126,7 @@ public enum SourceLanguage: String, Sendable, CaseIterable {
 public enum SyntaxRole: String, Sendable, CaseIterable {
     case plain, keyword, type, function, property, string, number, comment, attribute
     case namespace, interface, structure, enumeration, parameter, variable, constant, typeParameter, field, event
+    case bracketOne, bracketTwo, bracketThree, todo, fixme, hack
 }
 
 public struct SyntaxToken: Sendable, Equatable {

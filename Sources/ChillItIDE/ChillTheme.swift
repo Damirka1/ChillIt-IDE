@@ -94,6 +94,8 @@ struct ChillPalette {
         info: hex(0x3574F0),
         syntax: [
             .plain: hex(0x080808),
+            .bracketOne: hex(0x9A5900), .bracketTwo: hex(0x7638AC), .bracketThree: hex(0x00777B),
+            .todo: hex(0x005EB8), .fixme: hex(0xBA292F), .hack: hex(0xA15500),
             .keyword: hex(0x0033B3),
             .type: hex(0x167568), .interface: hex(0x427322), .structure: hex(0x007C80),
             .namespace: hex(0x536580), .enumeration: hex(0x80560A), .constant: hex(0xA04919),
@@ -150,6 +152,8 @@ struct ChillPalette {
         info: hex(0x548AF7),
         syntax: [
             .plain: hex(0xBCBEC4),
+            .bracketOne: hex(0xF1C75B), .bracketTwo: hex(0xCB95F4), .bracketThree: hex(0x60CBE7),
+            .todo: hex(0x70B9FF), .fixme: hex(0xFF8086), .hack: hex(0xFFB266),
             .keyword: hex(0xCF8E6D),
             .type: hex(0x59C7B6), .interface: hex(0xACCE80), .structure: hex(0x74D7CD),
             .namespace: hex(0x9CAEC8), .enumeration: hex(0xE5C27B), .constant: hex(0xF4AF79),
@@ -301,12 +305,16 @@ enum ChillHighlighter {
         }
     }
 
+    static func colors(for language: SourceLanguage, theme: WidgetTheme) -> Palette {
+        let palette = ChillPalette.of(theme)
+        let dark = palette.island == ChillPalette.dark.island
+        return palettes.withLock { dark ? $0.dark[language] : $0.light[language] }
+            ?? palette.syntaxColors(for: language, overrides: SyntaxColors())
+    }
+
     static func make(for language: SourceLanguage, semantic: SemanticHighlighting? = nil) -> SyntaxHighlighter {
         { line, theme in
-            let palette = ChillPalette.of(theme)
-            let dark = palette.island == ChillPalette.dark.island
-            let colors = palettes.withLock { dark ? $0.dark[language] : $0.light[language] }
-                ?? palette.syntaxColors(for: language, overrides: SyntaxColors())
+            let colors = colors(for: language, theme: theme)
             let fallback = colors[.plain] ?? theme.textPrimary
             let tokens = semantic?.tokens(for: line, language: language) ?? SyntaxTokenizer.tokenize(line, language: language)
             return tokens.map {

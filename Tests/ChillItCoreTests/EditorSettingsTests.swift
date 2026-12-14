@@ -7,6 +7,10 @@ struct EditorSettingsTests {
     func roundTripsThroughJSON() {
         var settings = EditorSettings(fontSize: 15, tabWidth: 2, rightMargin: nil, showIndentGuides: false, autoSave: .afterDelay)
         settings.showUsageCounts = false
+        settings.rainbowBrackets = false
+        settings.highlightBracketPair = false
+        settings.highlightOccurrences = false
+        settings.highlightTasks = false
         #expect(EditorSettings.load(from: settings.encoded()) == settings)
     }
 
@@ -22,6 +26,7 @@ struct EditorSettingsTests {
         let settings = EditorSettings.load(from: Data(json.utf8))
         #expect(settings.fontSize == 24)
         #expect(settings.showUsageCounts)
+        #expect(settings.rainbowBrackets && settings.highlightBracketPair && settings.highlightOccurrences && settings.highlightTasks)
         #expect(settings.tabWidth == 4)
         #expect(settings.rightMargin == 120)
         #expect(settings.autoSave == .off)

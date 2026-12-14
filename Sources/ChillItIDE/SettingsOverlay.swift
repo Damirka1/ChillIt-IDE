@@ -471,6 +471,11 @@ final class SettingsOverlay: Widget {
         section("Display")
         toggle("Line numbers", nil, \.showLineNumbers)
         toggle("CodeLens usage counts", "Show clickable references above types and functions", \.showUsageCounts)
+        section("Highlighting")
+        toggle("Rainbow brackets", "Color brackets by nesting depth", \.rainbowBrackets)
+        toggle("Matching brackets", "Highlight both ends of the pair at the caret", \.highlightBracketPair)
+        toggle("Word occurrences", "Match whole names in the current file", \.highlightOccurrences)
+        toggle("Task markers", "Highlight TODO, FIXME and HACK", \.highlightTasks)
         toggle("Highlight current line", nil, \.highlightCurrentLine)
         choice("Right margin", "Vertical guide at a column", [("Off", nil), ("80", 80), ("100", 100), ("120", 120)] as [(String, Int?)],
                \.rightMargin, fallback: 3)
@@ -495,6 +500,10 @@ final class SettingsOverlay: Widget {
             case .function: "Functions and methods"
             case .typeParameter: "Type parameters"
             case .attribute: "Attributes and decorators"
+            case .bracketOne: "Brackets · level 1"
+            case .bracketTwo: "Brackets · level 2"
+            case .bracketThree: "Brackets · level 3"
+            case .todo, .fixme, .hack: role.rawValue.uppercased()
             default: role.rawValue.capitalized
             }
             row(title, nil, colors.control(role))
