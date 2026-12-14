@@ -87,6 +87,12 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var autoSaveDelay: TimeInterval = 1
     public var trimTrailingWhitespace = false
     public var ensureFinalNewline = false
+    /// Keep automatic local snapshots of edited, renamed, and deleted files outside the project.
+    public var localHistoryEnabled = true
+    /// Days to retain local history entries before pruning.
+    public var localHistoryRetentionDays = 30
+    /// Skip snapshotting files larger than this limit (in megabytes).
+    public var localHistoryMaxFileMB = 5
     /// Folder names skipped by the project index, Go to File and Find in Files.
     public var excludedFolders: [String] = EditorSettings.defaultExcludedFolders
 
@@ -203,6 +209,9 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         autoSaveDelay = value(.autoSaveDelay, d.autoSaveDelay)
         trimTrailingWhitespace = value(.trimTrailingWhitespace, d.trimTrailingWhitespace)
         ensureFinalNewline = value(.ensureFinalNewline, d.ensureFinalNewline)
+        localHistoryEnabled = value(.localHistoryEnabled, d.localHistoryEnabled)
+        localHistoryRetentionDays = value(.localHistoryRetentionDays, d.localHistoryRetentionDays)
+        localHistoryMaxFileMB = value(.localHistoryMaxFileMB, d.localHistoryMaxFileMB)
         excludedFolders = value(.excludedFolders, d.excludedFolders)
         terminalShell = value(.terminalShell, d.terminalShell)
         terminalFontSize = value(.terminalFontSize, d.terminalFontSize)
@@ -231,7 +240,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave, wrapLines
         case lineSpacing, showLineNumbers, showUsageCounts, showTypeInlayHints, showParameterInlayHints, stickyScroll, highlightCurrentLine, showInlineProblems, tabOverflow
         case autoCloseBrackets, smartIndent, smartHome
-        case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, excludedFolders
+        case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, localHistoryEnabled, localHistoryRetentionDays, localHistoryMaxFileMB, excludedFolders
         case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart, showInlineDebugValues, showTestGutterIcons
         case disabledLanguageServers
         case nugetPanel, gitPanels
@@ -269,6 +278,9 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(autoSaveDelay, forKey: .autoSaveDelay)
         try c.encode(trimTrailingWhitespace, forKey: .trimTrailingWhitespace)
         try c.encode(ensureFinalNewline, forKey: .ensureFinalNewline)
+        try c.encode(localHistoryEnabled, forKey: .localHistoryEnabled)
+        try c.encode(localHistoryRetentionDays, forKey: .localHistoryRetentionDays)
+        try c.encode(localHistoryMaxFileMB, forKey: .localHistoryMaxFileMB)
         try c.encode(excludedFolders, forKey: .excludedFolders)
         try c.encode(terminalShell, forKey: .terminalShell)
         try c.encode(terminalFontSize, forKey: .terminalFontSize)

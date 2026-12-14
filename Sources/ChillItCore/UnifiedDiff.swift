@@ -343,4 +343,212 @@ public struct ParsedDiff: Sendable, Equatable {
         let newRange = prefix < newEnd ? (prefix..<newEnd) : nil
         return (oldRange, newRange)
     }
+
+    /// Generates a standard unified diff string comparing `old` and `new` (LF-normalized).
+    public static func generateUnified(
+        old: String,
+        new: String,
+        oldLabel: String = "a/file",
+        newLabel: String = "b/file",
+        contextLines: Int = 3
+    ) -> String {
+        let a = splitLinesForDiff(old)
+        let b = splitLinesForDiff(new)
+        guard a != b else { return "" }
+
+        enum Op { case equal(Int, Int), delete(Int), insert(Int) }
+        let ops: [Op] = computeMyersOps(a: a, b: b).map {
+            switch $0 {
+            case .equal(let i, let j): .equal(i, j)
+            case .delete(let i): .delete(i)
+            case .insert(let j): .insert(j)
+            }
+        }
+        guard ops.contains(where: { if case .equal = $0 { false } else { true } }) else { return "" }
+
+        // Group changed ops with surrounding context into hunks.
+        let ctx = max(0, contextLines)
+        var changeIndices: [Int] = []
+        for (idx, op) in ops.enumerated() {
+            if case .equal = op { continue }
+            changeIndices.append(idx)
+        }
+        guard !changeIndices.isEmpty else { return "" }
+
+        var hunkRanges: [ClosedRange<Int>] = []
+        var lo = max(0, changeIndices[0] - ctx)
+        var hi = min(ops.count - 1, changeIndices[0] + ctx)
+        for idx in changeIndices.dropFirst() {
+            let nextLo = max(0, idx - ctx)
+            let nextHi = min(ops.count - 1, idx + ctx)
+            if nextLo <= hi + 1 {
+                hi = max(hi, nextHi)
+            } else {
+                hunkRanges.append(lo...hi)
+                lo = nextLo
+                hi = nextHi
+            }
+        }
+        hunkRanges.append(lo...hi)
+
+        var out: [String] = ["--- \(oldLabel)", "+++ \(newLabel)"]
+        for range in hunkRanges {
+            var oldStart = 0
+            var newStart = 0
+            var oldCount = 0
+            var newCount = 0
+            var body: [String] = []
+            for i in range {
+                switch ops[i] {
+                case .equal(let ai, let bi):
+                    if oldStart == 0 { oldStart = ai + 1 }
+                    if newStart == 0 { newStart = bi + 1 }
+                    oldCount += 1
+                    newCount += 1
+                    body.append(" " + a[ai])
+                case .delete(let ai):
+                    if oldStart == 0 { oldStart = ai + 1 }
+                    oldCount += 1
+                    body.append("-" + a[ai])
+                case .insert(let bi):
+                    if newStart == 0 { newStart = bi + 1 }
+                    newCount += 1
+                    body.append("+" + b[bi])
+                }
+            }
+            if oldStart == 0 {
+                // Pure insertion: find preceding old line number.
+                var prevOld = 0
+                for k in stride(from: range.lowerBound - 1, through: 0, by: -1) {
+                    if case .equal(let ai, _) = ops[k] { prevOld = ai + 1; break }
+                    if case .delete(let ai) = ops[k] { prevOld = ai + 1; break }
+                }
+                oldStart = prevOld
+            }
+            if newStart == 0 {
+                var prevNew = 0
+                for k in stride(from: range.lowerBound - 1, through: 0, by: -1) {
+                    if case .equal(_, let bi) = ops[k] { prevNew = bi + 1; break }
+                    if case .insert(let bi) = ops[k] { prevNew = bi + 1; break }
+                }
+                newStart = prevNew
+            }
+            out.append("@@ -\(oldStart),\(oldCount) +\(newStart),\(newCount) @@")
+            out.append(contentsOf: body)
+        }
+        return out.joined(separator: "\n") + "\n"
+    }
+
+    private enum DiffOp { case equal(Int, Int), delete(Int), insert(Int) }
+
+    private static func splitLinesForDiff(_ text: String) -> [String] {
+        guard !text.isEmpty else { return [] }
+        let norm = text.replacingOccurrences(of: "\r\n", with: "\n")
+        var lines = norm.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if lines.last == "" && norm.hasSuffix("\n") {
+            lines.removeLast()
+        }
+        return lines
+    }
+
+    /// Myers O((N+M)D) line diff, with prefix/suffix trimming for speed.
+    private static func computeMyersOps(a: [String], b: [String]) -> [DiffOp] {
+        var prefix = 0
+        let minLen = min(a.count, b.count)
+        while prefix < minLen && a[prefix] == b[prefix] { prefix += 1 }
+
+        var suffix = 0
+        while suffix < (minLen - prefix) && a[a.count - 1 - suffix] == b[b.count - 1 - suffix] {
+            suffix += 1
+        }
+
+        let midA = Array(a[prefix..<(a.count - suffix)])
+        let midB = Array(b[prefix..<(b.count - suffix)])
+
+        var result: [DiffOp] = []
+        result.reserveCapacity(a.count + b.count)
+        for i in 0..<prefix { result.append(.equal(i, i)) }
+
+        let n = midA.count
+        let m = midB.count
+        if n == 0 {
+            for j in 0..<m { result.append(.insert(prefix + j)) }
+        } else if m == 0 {
+            for i in 0..<n { result.append(.delete(prefix + i)) }
+        } else {
+            let maxD = min(n + m, 4096)
+            let offset = maxD
+            var v = [Int](repeating: 0, count: 2 * maxD + 1)
+            var trace: [[Int]] = []
+            var foundD: Int? = nil
+
+            outer: for d in 0...maxD {
+                trace.append(v)
+                var k = -d
+                while k <= d {
+                    var x: Int
+                    if k == -d || (k != d && v[offset + k - 1] < v[offset + k + 1]) {
+                        x = v[offset + k + 1]
+                    } else {
+                        x = v[offset + k - 1] + 1
+                    }
+                    var y = x - k
+                    while x < n && y < m && midA[x] == midB[y] {
+                        x += 1
+                        y += 1
+                    }
+                    v[offset + k] = x
+                    if x >= n && y >= m {
+                        foundD = d
+                        break outer
+                    }
+                    k += 2
+                }
+            }
+
+            if let finalD = foundD {
+                var midOps: [DiffOp] = []
+                var x = n
+                var y = m
+                for d in stride(from: finalD, through: 0, by: -1) {
+                    let prevV = trace[d]
+                    let k = x - y
+                    let prevK: Int
+                    if k == -d || (k != d && prevV[offset + k - 1] < prevV[offset + k + 1]) {
+                        prevK = k + 1
+                    } else {
+                        prevK = k - 1
+                    }
+                    let prevX = prevV[offset + prevK]
+                    let prevY = prevX - prevK
+                    while x > prevX && y > prevY {
+                        midOps.append(.equal(prefix + x - 1, prefix + y - 1))
+                        x -= 1
+                        y -= 1
+                    }
+                    if d > 0 {
+                        if x == prevX {
+                            midOps.append(.insert(prefix + prevY))
+                        } else {
+                            midOps.append(.delete(prefix + prevX))
+                        }
+                    }
+                    x = prevX
+                    y = prevY
+                }
+                result.append(contentsOf: midOps.reversed())
+            } else {
+                // Fallback for extremely large diffs (>4096 edits): replace whole middle block.
+                for i in 0..<n { result.append(.delete(prefix + i)) }
+                for j in 0..<m { result.append(.insert(prefix + j)) }
+            }
+        }
+
+        for s in 0..<suffix {
+            let ai = a.count - suffix + s
+            let bi = b.count - suffix + s
+            result.append(.equal(ai, bi))
+        }
+        return result
+    }
 }

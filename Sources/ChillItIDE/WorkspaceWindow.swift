@@ -135,6 +135,9 @@ final class WorkspaceWindow {
     private var announcedDiskChange: [String: String] = [:]
     private var dropdownOverlay: DropdownMenuOverlay?
     private var settingsOverlay: SettingsOverlay?
+    private let localHistory = LocalHistoryStore()
+    private let localHistoryQueue = DispatchQueue(label: "ChillItIDE.localHistory", qos: .utility)
+    private var localHistoryOverlay: LocalHistoryOverlay?
     /// Last Settings category, so reopening returns to it.
     private var settingsCategory = 0
     private var keymap: [SettingsOverlay.Shortcut] = []
@@ -654,6 +657,10 @@ final class WorkspaceWindow {
                     self?.dismissNewProject()
                     return true
                 }
+                if self?.localHistoryOverlay != nil {
+                    self?.dismissLocalHistory()
+                    return true
+                }
                 if self?.settingsOverlay != nil {
                     self?.dismissSettings()
                     return true
@@ -710,6 +717,10 @@ final class WorkspaceWindow {
             return topBar.isInteractive(at: point) ? .client : .caption
         }
         findBar.onClose = { [weak self] in self?.closeFind() }
+        findBar.onBeforeReplaceAll = { [weak self] in
+            guard let self, let id = self.displayedID, let doc = self.documents[id] else { return }
+            self.recordLocalHistory(url: doc.saved.url, text: doc.text, label: "Before Replace All")
+        }
         languageServices = LanguageServices(wake: { [weak context] in context?.wakeFromBackground() })
         languageServices.isEnabled = { [settings] in settings.languageServerEnabled($0) }
         for terminal in [terminalPane.terminal, runPane.terminal] { apply(settings, to: terminal) }
@@ -1547,6 +1558,9 @@ final class WorkspaceWindow {
         if let url {
             items += [
                 .separator,
+                .action(icon: .refresh, title: "Local History…") { [weak self] in
+                    self?.presentLocalHistory(for: url, isFolder: false)
+                },
                 .action(icon: .file, title: "Copy Path") { [weak self] in
                     self?.input.platform.clipboardString = WorkspacePaths.display(url)
                     self?.status.setMessage("Copied path")
@@ -1938,6 +1952,7 @@ final class WorkspaceWindow {
         pendingAutoSave[id] = nil
         guard let document = documents[id], document.isDirty, saving.insert(id).inserted else { return }
         io.save(document.saved, id: id, text: document.text)
+        recordLocalHistory(url: document.saved.url, text: document.text, label: "Saved")
         status.setMessage("Saving \(document.saved.url.lastPathComponent)…")
     }
 
@@ -2144,6 +2159,105 @@ final class WorkspaceWindow {
         settingsOverlay = nil
         root.setNeedsLayout()
         if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
+    }
+
+    // MARK: - Local History
+
+    func recordLocalHistory(url: URL, text: String, label: String, wasDeleted: Bool = false) {
+        guard settings.localHistoryEnabled else { return }
+        let store = localHistory
+        let policy = LocalHistoryPolicy(
+            maxAgeDays: settings.localHistoryRetentionDays,
+            maxFileBytes: max(1, settings.localHistoryMaxFileMB) * 1024 * 1024
+        )
+        let data = Data(text.utf8)
+        localHistoryQueue.async {
+            store.policy = policy
+            store.record(url: url, content: data, label: label, wasDeleted: wasDeleted)
+        }
+    }
+
+    func recordLocalHistoryFile(url: URL, label: String, wasDeleted: Bool = false) {
+        guard settings.localHistoryEnabled else { return }
+        let store = localHistory
+        let policy = LocalHistoryPolicy(
+            maxAgeDays: settings.localHistoryRetentionDays,
+            maxFileBytes: max(1, settings.localHistoryMaxFileMB) * 1024 * 1024
+        )
+        localHistoryQueue.async {
+            store.policy = policy
+            store.recordFile(at: url, label: label, wasDeleted: wasDeleted)
+        }
+    }
+
+    private func presentLocalHistory(for url: URL, isFolder: Bool) {
+        dismissDropdown()
+        dismissSearchEverywhere()
+        dismissLocalHistory()
+        localHistory.policy = LocalHistoryPolicy(
+            maxAgeDays: settings.localHistoryRetentionDays,
+            maxFileBytes: max(1, settings.localHistoryMaxFileMB) * 1024 * 1024
+        )
+        let entries = isFolder ? localHistory.entries(inFolder: url) : localHistory.entries(for: url)
+        let overlay = LocalHistoryOverlay(
+            renderer: renderer,
+            store: localHistory,
+            title: url.lastPathComponent,
+            isFolder: isFolder,
+            entries: entries,
+            currentTextProvider: { [weak self] entry in
+                let targetURL = URL(fileURLWithPath: entry.path)
+                if let open = self?.documents.values.first(where: {
+                    LocalHistoryStore.canonicalPath($0.saved.url).lowercased() == entry.path.lowercased()
+                }) {
+                    return open.text
+                }
+                guard let data = try? FileIOGate.read(targetURL) else { return nil }
+                return String(data: data, encoding: .utf8)
+            }
+        )
+        overlay.onClose = { [weak self] in self?.dismissLocalHistory() }
+        overlay.onRevert = { [weak self] entry, restoredText in
+            self?.restoreFromLocalHistory(entry: entry, text: restoredText)
+        }
+        localHistoryOverlay = overlay
+        root.addChild(overlay)
+        root.setNeedsLayout()
+        input.resignFirstResponder()
+    }
+
+    private func dismissLocalHistory() {
+        guard let overlay = localHistoryOverlay else { return }
+        overlay.removeFromParent()
+        localHistoryOverlay = nil
+        root.setNeedsLayout()
+        if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
+    }
+
+    private func restoreFromLocalHistory(entry: LocalHistoryEntry, text: String) {
+        let targetURL = URL(fileURLWithPath: entry.path)
+        let existed = FileManager.default.fileExists(atPath: targetURL.path)
+        if let open = documents.values.first(where: {
+            LocalHistoryStore.canonicalPath($0.saved.url).lowercased() == entry.path.lowercased()
+        }) {
+            recordLocalHistory(url: open.saved.url, text: open.text, label: "Before revert")
+            open.editor.replaceText(text)
+            dismissLocalHistory()
+            status.setMessage("Reverted \(entry.fileName) in editor")
+            return
+        }
+        do {
+            if existed { recordLocalHistoryFile(url: targetURL, label: "Before revert") }
+            try FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileIOGate.write(Data(text.utf8), to: targetURL, options: .atomic)
+            dismissLocalHistory()
+            if let folder { reindex(folder) }
+            reloadListing(targetURL.deletingLastPathComponent())
+            open(targetURL)
+            status.setMessage(existed ? "Reverted \(entry.fileName)" : "Restored \(entry.fileName)")
+        } catch {
+            reportFileError("Could not restore \(entry.fileName)", error)
+        }
     }
 
     // MARK: - Chrome
@@ -2540,6 +2654,7 @@ final class WorkspaceWindow {
             kind: .warning, title: change.kind == .untracked ? "Delete \(name)?" : "Roll back \(name)?", message: message,
             actions: [
                 .init(title: change.kind == .untracked ? "Delete" : "Rollback") { [weak self] in
+                    self?.recordLocalHistoryFile(url: root.appendingPathComponent(change.path), label: "Before git rollback")
                     self?.io.git(root, action: "Rolled back \(name)") { git in
                         switch change.kind {
                         case .untracked:
@@ -2638,6 +2753,12 @@ final class WorkspaceWindow {
             .action(icon: .search, title: "Find…", shortcut: ShortcutLabel.text("Ctrl+F")) { [weak self] in self?.openFind(replace: false) },
             .action(icon: .code, title: "Comment Line", shortcut: ShortcutLabel.text("Ctrl+/"), enabled: editable) { [weak self] in
                 self?.toggleLineComment()
+            },
+            .separator,
+            .action(icon: .refresh, title: "Local History…", enabled: displayedID.flatMap { documents[$0] } != nil) { [weak self] in
+                if let self, let id = self.displayedID, let url = self.documents[id]?.saved.url {
+                    self.presentLocalHistory(for: url, isFolder: false)
+                }
             }
         ])
     }
@@ -2664,6 +2785,9 @@ final class WorkspaceWindow {
                 .separator,
                 .action(icon: .pencil, title: "Rename…", shortcut: "F2") { [weak self] in self?.renameInTree(url) },
                 .action(icon: .trash, title: "Delete…", shortcut: "Delete") { [weak self] in self?.confirmDelete(url) },
+                .action(icon: .refresh, title: "Local History…") { [weak self] in
+                    self?.presentLocalHistory(for: url, isFolder: self?.isFolderURL(url) ?? false)
+                },
                 .separator,
                 .action(icon: .file, title: "Copy Path") { [weak self] in
                     self?.input.platform.clipboardString = WorkspacePaths.display(url)
@@ -2797,6 +2921,7 @@ final class WorkspaceWindow {
                 let parent = self.listedParent(of: url) ?? url.deletingLastPathComponent()
                 let wasDisplayed = affected.contains { $0 == self.displayedID }
                 do {
+                    if !isFolder { self.recordLocalHistoryFile(url: url, label: "Before rename") }
                     let renamed = try WorkspaceFileOperations.rename(url, to: trimmed)
                     for id in affected { self.tabs.closeTab(id: id) }
                     if isFolder {
@@ -2837,6 +2962,7 @@ final class WorkspaceWindow {
     private func delete(_ url: URL, closing affected: [String]) {
         let parent = listedParent(of: url) ?? url.deletingLastPathComponent()
         do {
+            if !isFolderURL(url) { recordLocalHistoryFile(url: url, label: "Before delete", wasDeleted: true) }
             try WorkspaceFileOperations.moveToTrash(url)
         } catch {
             reportFileError("Could not delete \(url.lastPathComponent)", error)
@@ -4067,6 +4193,7 @@ final class WorkspaceWindow {
             case .unchanged:
                 announcedDiskChange[id] = nil
             case .modified(let updated):
+                recordLocalHistory(url: document.saved.url, text: document.saved.text, label: "Before external change")
                 if !document.isDirty {
                     reload(id, from: updated)
                     bottomPanel.recordLog("Reloaded \(name): changed on disk")

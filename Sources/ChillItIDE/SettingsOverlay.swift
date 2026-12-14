@@ -527,6 +527,7 @@ final class SettingsOverlay: Widget {
                EditorSettings.autoSaveDelays.map { ($0 < 1 ? "\($0) s" : "\(Int($0)) s", $0) }, \.autoSaveDelay, fallback: 1)
         toggle("Trim trailing whitespace", "Remove spaces and tabs at line ends on save", \.trimTrailingWhitespace)
         toggle("Final newline", "End files with a line break on save", \.ensureFinalNewline)
+        toggle("Local History", "Keep local file snapshots on save, rename, delete and refactoring", \.localHistoryEnabled)
         section("Project")
         let excluded = PathField(renderer, value: settings.excludedFolders.joined(separator: ", "),
                                  placeholder: "Folder names, comma separated", accessibility: "Excluded folders") { value in
