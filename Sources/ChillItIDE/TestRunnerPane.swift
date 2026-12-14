@@ -101,6 +101,10 @@ final class TestRunnerPane: Widget {
 
     private var state: State { target.flatMap { states[$0] } ?? State() }
 
+    var allResults: [TestCaseResult] { states.values.flatMap(\.tests) }
+    var availableTargets: [TestTarget] { targets }
+    var activeTarget: TestTarget? { target }
+
     func workspaceChanged() {
         workspaceAvailable = true
         isIndexing = true
@@ -168,7 +172,7 @@ final class TestRunnerPane: Widget {
             case .runAll:
                 state.collected = true
                 if report.error == nil || !report.tests.isEmpty { state.tests = report.tests }
-            case .rerun:
+            case .rerun, .runFilter:
                 state.collected = true
                 state.tests = report.mergingRerun(into: state.tests)
             }
@@ -194,7 +198,7 @@ final class TestRunnerPane: Widget {
         if let pending {
             switch pending.action {
             case .discover: status.string = "Discovering tests…"
-            case .runAll, .rerun: status.string = "Running tests…"
+            case .runAll, .rerun, .runFilter: status.string = "Running tests…"
             }
         } else if let error = state.error {
             status.string = error

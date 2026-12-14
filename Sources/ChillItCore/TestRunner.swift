@@ -63,6 +63,7 @@ public enum TestAction: Sendable {
     case discover
     case runAll
     case rerun([TestCaseResult])
+    case runFilter(String)
 
     var isDiscovery: Bool {
         if case .discover = self { return true }
@@ -221,7 +222,11 @@ private struct TestRunSession {
         }
         let junit = scratch.appendingPathComponent("swift.xml")
         var args = ["test", "--xunit-output", WorkspacePaths.display(junit)]
-        if let filter = exactRegex(selectors(action).compactMap(\.selector)) { args += ["--filter", filter] }
+        if case .runFilter(let pattern) = action, !pattern.isEmpty {
+            args += ["--filter", pattern]
+        } else if let filter = exactRegex(selectors(action).compactMap(\.selector)) {
+            args += ["--filter", filter]
+        }
         let result = try run("swift", args)
         let console = result.stdoutText + "\n" + result.stderrText
         let tests = try reports(in: scratch, extension: "xml").flatMap { url in
@@ -239,8 +244,12 @@ private struct TestRunSession {
             args += ["--collect-only", "-q"]
         } else {
             args += ["--junitxml", WorkspacePaths.display(junit)]
-            let names = selectors(action).compactMap(\.selector)
-            if !names.isEmpty { args += ["--"] + Array(Set(names)).sorted() }
+            if case .runFilter(let pattern) = action, !pattern.isEmpty {
+                args += ["-k", pattern]
+            } else {
+                let names = selectors(action).compactMap(\.selector)
+                if !names.isEmpty { args += ["--"] + Array(Set(names)).sorted() }
+            }
         }
         let result = try run(python(), args)
         let discovery = try TestReportParser.pytestCollection(collected)
@@ -288,7 +297,9 @@ private struct TestRunSession {
             return report(TestReportParser.dotnetList(result.stdoutText), output: result)
         }
         args += ["--logger", "trx;LogFilePrefix=chillit", "--results-directory", WorkspacePaths.display(scratch)]
-        if let filter = Self.vstestFilter(selectors(action).compactMap(\.selector)) {
+        if case .runFilter(let pattern) = action, !pattern.isEmpty {
+            args += ["--filter", "FullyQualifiedName~\(pattern)"]
+        } else if let filter = Self.vstestFilter(selectors(action).compactMap(\.selector)) {
             args += ["--filter", filter]
         }
         let result = try run("dotnet", args)
@@ -323,6 +334,7 @@ private struct TestRunSession {
         var args = prefix + ["-I", WorkspacePaths.display(initScript), "--console=plain", "--no-configuration-cache", "--no-build-cache",
                              "-Dchillit.results=\(WorkspacePaths.display(results))", "-Dchillit.selection=\(WorkspacePaths.display(selection))", "test"]
         if action.isDiscovery { args.append("--test-dry-run") }
+        else if case .runFilter(let pattern) = action, !pattern.isEmpty { args += ["--tests", "*\(pattern)*"] }
         let result = try run(tool, args)
         var tests: [TestCaseResult] = []
         for folder in (try? FileManager.default.contentsOfDirectory(at: results, includingPropertiesForKeys: nil)) ?? [] {
@@ -388,7 +400,9 @@ private struct TestRunSession {
 
         let junit = scratch.appendingPathComponent("ctest.xml")
         var args = prefix + ["--output-on-failure", "--output-junit", WorkspacePaths.display(junit)]
-        if let filter = exactRegex(selectors(action).compactMap(\.selector), capturing: true) {
+        if case .runFilter(let pattern) = action, !pattern.isEmpty {
+            args += ["-R", NSRegularExpression.escapedPattern(for: pattern)]
+        } else if let filter = exactRegex(selectors(action).compactMap(\.selector), capturing: true) {
             args += ["-R", filter]
         }
         let result = try run("ctest", args)

@@ -99,6 +99,7 @@ final class WorkspaceWindow {
     private let usageLenses = UsageLenses()
     private let inlayHints = InlayHintsController()
     private let stickyScroll = StickyScrollController()
+    private let testGutter = TestGutterController()
     private let editorHighlights = EditorHighlights()
     private let debugInline = DebugInlinePresenter()
     /// Latest diagnostics per lowercased display path.
@@ -387,6 +388,15 @@ final class WorkspaceWindow {
         gitLogPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         testsPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         testsPane.onAction = { [weak self] target, action in self?.runTests(action, on: target) }
+        testGutter.onRunTest = { [weak self] symbol in self?.runGutterTest(symbol) }
+        testGutter.onDebugTest = { [weak self] _ in self?.startDebugging() }
+        testGutter.onShowMenu = { [weak self] symbol, point in
+            guard let self else { return }
+            self.presentDropdown(anchor: point, width: 200, items: [
+                .action(icon: .play, title: "Run '\(symbol.name)'") { [weak self] in self?.runGutterTest(symbol) },
+                .action(icon: .bug, title: "Debug Tests") { [weak self] in self?.startDebugging() }
+            ])
+        }
         testsPane.onOpenSource = { [weak self] target, location in self?.openTestSource(location, in: target) }
         packagesPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         packagesPane.onAction = { [weak self] project, action in self?.runNuGet(action, project: project) }
@@ -793,6 +803,13 @@ final class WorkspaceWindow {
             language: source.map { SourceLanguage(fileName: $0.saved.url.lastPathComponent) } ?? .plainText,
             enabled: settings.showInlineDebugValues
         )
+        testGutter.update(
+            editor: source?.editor,
+            fileName: source?.saved.url.lastPathComponent,
+            language: source.map { SourceLanguage(fileName: $0.saved.url.lastPathComponent) } ?? .plainText,
+            enabled: settings.showTestGutterIcons,
+            renderer: renderer
+        )
         if refocusEditor {
             refocusEditor = false
             if !(input.focusedWidget is TextField), !(input.focusedWidget is CodeEditorWidget), !(input.focusedWidget is TerminalView),
@@ -894,6 +911,8 @@ final class WorkspaceWindow {
                 if let overlay = searchOverlay { runQuickSearch(overlay.mode, overlay.field.text) }
             case .tests(let id, let result):
                 testsPane.finish(id, result)
+                testGutter.updateResults(testsPane.allResults)
+                if let active = displayedID { applyMarkers(to: active) }
             case .metrics(let id, let ide, let app):
                 guard id == monitorRequest else { continue }
                 rightPanel.updateMetrics(ide: ide, app: app)
@@ -3213,6 +3232,15 @@ final class WorkspaceWindow {
 
     // MARK: - Tests
 
+    private func runGutterTest(_ symbol: DetectedTestSymbol) {
+        guard let target = testsPane.activeTarget ?? testsPane.availableTargets.first else {
+            status.setMessage("No test target detected in this workspace")
+            return
+        }
+        if !bottomVisible || bottomHost.tool != .tests { showBottomTool(.tests) }
+        runTests(.runFilter(symbol.filter), on: target)
+    }
+
     private func runTests(_ action: TestAction, on target: TestTarget) {
         guard target.directory == folder else { return }
         if documents.values.contains(where: {
@@ -3370,7 +3398,7 @@ final class WorkspaceWindow {
 
     private func applyMarkers(to id: String) {
         guard let document = documents[id] else { return }
-        let list = markers(for: id)
+        let list = markers(for: id) + (id == displayedID ? testGutter.assertionMarkers : [])
         document.editor.markers = settings.showInlineProblems ? list : []
         if id == displayedID {
             editorPane.problemCounts = (list.filter { $0.severity == .error }.count,

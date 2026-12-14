@@ -101,6 +101,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var showDebugPanelOnStart = true
     /// Show paused variable values after the end of visible source lines while debugging.
     public var showInlineDebugValues = true
+    /// Show clickable run/status icons in the editor gutter next to test functions and suites.
+    public var showTestGutterIcons = true
 
     // Languages
     /// LSP language ids whose language server is not started.
@@ -208,6 +210,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         clearRunConsole = value(.clearRunConsole, d.clearRunConsole)
         showDebugPanelOnStart = value(.showDebugPanelOnStart, d.showDebugPanelOnStart)
         showInlineDebugValues = value(.showInlineDebugValues, d.showInlineDebugValues)
+        showTestGutterIcons = value(.showTestGutterIcons, d.showTestGutterIcons)
         disabledLanguageServers = value(.disabledLanguageServers, d.disabledLanguageServers)
         nugetPanel = value(.nugetPanel, d.nugetPanel)
         gitPanels = value(.gitPanels, d.gitPanels)
@@ -229,7 +232,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case lineSpacing, showLineNumbers, showUsageCounts, showTypeInlayHints, showParameterInlayHints, stickyScroll, highlightCurrentLine, showInlineProblems, tabOverflow
         case autoCloseBrackets, smartIndent, smartHome
         case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, excludedFolders
-        case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart, showInlineDebugValues
+        case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart, showInlineDebugValues, showTestGutterIcons
         case disabledLanguageServers
         case nugetPanel, gitPanels
         case showDebugPanelButton, showTestsPanelButton, showProblemsPanelButton
@@ -273,6 +276,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(clearRunConsole, forKey: .clearRunConsole)
         try c.encode(showDebugPanelOnStart, forKey: .showDebugPanelOnStart)
         try c.encode(showInlineDebugValues, forKey: .showInlineDebugValues)
+        try c.encode(showTestGutterIcons, forKey: .showTestGutterIcons)
         try c.encode(disabledLanguageServers, forKey: .disabledLanguageServers)
         try c.encode(nugetPanel, forKey: .nugetPanel)
         try c.encode(gitPanels, forKey: .gitPanels)
