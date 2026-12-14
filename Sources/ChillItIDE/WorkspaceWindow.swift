@@ -126,6 +126,8 @@ final class WorkspaceWindow {
     private var usagesPopup: UsagesPopup?
     /// Settings of one breakpoint, opened next to its gutter dot.
     private var breakpointPopup: BreakpointPopup?
+    /// Ctrl/Cmd+wheel travel not yet turned into a font size step (one wheel notch is 32 pt).
+    private var zoomScroll: CGFloat = 0
     private var fileIndex: WorkspaceFileIndex?
     private var quickFileResults: [WorkspaceFileIndex.Entry] = []
     private var textResults: [TextSearchHit] = []
@@ -884,6 +886,11 @@ final class WorkspaceWindow {
         }
         usageLenses.onOpenCommit = { [weak self] hash in self?.gitEditor.onOpenCommitInLog?(hash) }
         gitEditor.onBlameChange = { [weak self] in self?.usageLenses.refreshRows() }
+        input.onModifiedScroll = { [weak self] point, delta, modifiers in
+            guard let self, modifiers == .primary, self.isEditor(at: point) else { return false }
+            self.zoomEditor(by: delta.y)
+            return true
+        }
         languageServices.onMissingServer = { [weak self] entry in
             self?.notifications.post(kind: .info, title: "\(entry.name) is not installed",
                                      message: "Code analysis and completion need it. \(entry.installHint)",
@@ -1981,6 +1988,7 @@ final class WorkspaceWindow {
                 guard let self, let editor else { return }
                 self.presentEditorMenu(editor, at: point)
             }
+            editor.conditionalBreakpointGlyph = ChillIcons.shared.uiGlyph("breakpoint-conditional")
             editor.breakpoints = editorBreakpoints(for: document.url)
             if let location = executionLocation, location.key == Self.debugSourceKey(document.url) {
                 editor.executionLine = location.line
@@ -2264,6 +2272,32 @@ final class WorkspaceWindow {
         }
         languageServices.stopUnused()
         refreshProblems()
+    }
+
+    private func isEditor(at rootPoint: CGPoint) -> Bool {
+        var widget = root.hitTest(rootPoint)
+        while let current = widget {
+            if current is CodeEditorWidget { return true }
+            widget = current.parent
+        }
+        return false
+    }
+
+    /// Ctrl/Cmd+wheel: one notch makes the editor font 1 pt larger (away from you) or smaller.
+    private func zoomEditor(by deltaY: CGFloat) {
+        let notch: CGFloat = 32
+        if (zoomScroll > 0) != (-deltaY > 0) { zoomScroll = 0 }
+        zoomScroll -= deltaY
+        let steps = Int(zoomScroll / notch)
+        guard steps != 0 else { return }
+        zoomScroll -= CGFloat(steps) * notch
+        let range = EditorSettings.fontSizes
+        let size = min(range.upperBound, max(range.lowerBound, settings.fontSize + steps))
+        guard size != settings.fontSize else { return }
+        var new = settings
+        new.fontSize = size
+        updateSettings(new)
+        status.setMessage("Editor font size: \(size) pt")
     }
 
     private func updateSettings(_ new: EditorSettings) {
