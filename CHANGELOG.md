@@ -5,6 +5,10 @@
 ### Added
 
 - Inline variable values while debugging: live DAP local values shown at the end of visible source lines with changed-value highlights and truncation.
+- Debugger value inspector: hover popups (with 350 ms delay) and clickable inline values showing lazy-expanded object trees, paged large collections, Text/JSON/Hex-Dec-Bin view modes, Copy Value/Expression, Set Value (DAP `setVariable`/`setExpression`), a Watches section in the Debug pane, and resizable/pinnable floating inspector windows.
+- Breakpoint gutter hover feedback: position-aware `pointingHand` cursor, ghost breakpoint preview dot on empty lines, and subtle highlight over existing breakpoints.
+- Project tree view dropdown with grouped sections (**Views** / **Projects**), per-ecosystem project icons, test-project flask badges, and middle-truncated labels without the `Project · ` prefix.
+- Indent guides aligned strictly before line text (never touching glyphs), unbroken across blank lines inside blocks, with active-block highlighting.
 - LSP inlay hints for inferred types and parameter names with full inline column mapping and separate type/parameter toggles.
 - Sticky scroll header pinning up to 5 enclosing scopes (types, functions, blocks) at the top of the editor via LSP `documentSymbol` with a syntax-based fallback and click-to-jump navigation.
 - Run and debug tests directly from gutter icons (`▶`, `✓`, `✗`) with inline failure summaries and assertion markers below failed test lines.
