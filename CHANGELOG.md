@@ -1,9 +1,10 @@
 # Changelog
 
-## 0.5.0 — Unreleased
+## 0.5.0 — 2026-12-14
 
 ### Added
 
+- AI Assistant integration: right-panel AI chat (`Cmd+Shift+I`) with high-FPS batched SSE streaming (`tok/s` telemetry, `reasoning_content` preview, Copy / Insert / Apply code block actions), debounced inline ghost-text autocomplete (`Tab` accept, `Option+Right` accept word, `Esc` dismiss, `Option+\` manual trigger), `Cmd+K` inline edit-by-prompt overlay with undoable replacement, `.env` API key loading, and an **AI** Settings page with OpenAI-compatible profiles for DeepSeek V4.1 Flash, vLLM, and llama.cpp (including Qwen 4 35B A3B 128K and Gemma 4 27B A4B 256K presets).
 - Inline variable values while debugging: live DAP local values shown at the end of visible source lines with changed-value highlights and truncation.
 - Debugger value inspector: hover popups (with 350 ms delay) and clickable inline values showing lazy-expanded object trees, paged large collections, Text/JSON/Hex-Dec-Bin view modes, Copy Value/Expression, Set Value (DAP `setVariable`/`setExpression`), a Watches section in the Debug pane, and resizable/pinnable floating inspector windows.
 - Breakpoint gutter hover feedback: position-aware `pointingHand` cursor, ghost breakpoint preview dot on empty lines, and subtle highlight over existing breakpoints.

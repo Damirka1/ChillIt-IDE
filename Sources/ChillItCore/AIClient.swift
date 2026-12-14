@@ -145,7 +145,7 @@ public struct AISSEParser: Sendable {
 
 /// High-performance async OpenAI-compatible client supporting DeepSeek, vLLM, llama.cpp,
 /// Ollama, LM Studio, and any `/v1/chat/completions` endpoint.
-public final class AIClient: Sendable {
+public final class AIClient: @unchecked Sendable {
     public static let shared = AIClient()
 
     private let session: URLSession
@@ -174,7 +174,7 @@ public final class AIClient: Sendable {
         applyAuthHeaders(&request, profile: profile, env: env)
 
         let started = ContinuousClock.now
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request)
         let elapsed = started.duration(to: .now)
         let latencyMs = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
 
@@ -254,7 +254,7 @@ public final class AIClient: Sendable {
         )
         request.timeoutInterval = 15
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request)
         try Task.checkCancellation()
         try validateHTTP(response: response, data: data)
 
@@ -355,7 +355,7 @@ public final class AIClient: Sendable {
 
         #if canImport(FoundationNetworking)
         // Cross-platform fallback for Windows/Linux FoundationNetworking where URLSession.bytes is unavailable.
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performData(for: request)
         try Task.checkCancellation()
         try validateHTTP(response: response, data: data)
         var parser = AISSEParser()
@@ -419,4 +419,53 @@ public final class AIClient: Sendable {
         onEvent(.completed(makeMetrics()))
         #endif
     }
+
+    private func performData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        #if canImport(FoundationNetworking)
+        let box = URLSessionTaskBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = session.dataTask(with: request) { data, response, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else if let data, let response {
+                        continuation.resume(returning: (data, response))
+                    } else {
+                        continuation.resume(throwing: AIClientError("Empty network response."))
+                    }
+                }
+                box.set(task)
+                task.resume()
+            }
+        } onCancel: {
+            box.cancel()
+        }
+        #else
+        return try await session.data(for: request)
+        #endif
+    }
 }
+
+#if canImport(FoundationNetworking)
+private final class URLSessionTaskBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: URLSessionDataTask?
+    private var cancelled = false
+
+    func set(_ task: URLSessionDataTask) {
+        lock.lock()
+        self.task = task
+        let shouldCancel = cancelled
+        lock.unlock()
+        if shouldCancel { task.cancel() }
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let current = task
+        lock.unlock()
+        current?.cancel()
+    }
+}
+#endif
