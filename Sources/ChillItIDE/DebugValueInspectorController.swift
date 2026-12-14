@@ -19,9 +19,17 @@ final class DebugValueInspectorController {
     private var pendingHover: (expression: String, point: CGPoint, fireAt: Date)?
     private var activeHoverExpression: String?
     private var activePopup: DebugValuePopupWidget?
+    /// Leaving the expression closes the popup only after a short grace period, so the
+    /// pointer can travel to it across neighbouring code.
+    private var dismissAt: Date?
+    /// Once the pointer has been inside, the popup stays until Esc, a click outside or a step.
+    private var popupIsSticky = false
+    private static let dismissGrace: TimeInterval = 0.3
     private var floatingWindows: [DebugValueFloatingWindow] = []
 
     var hasActivePopup: Bool { activePopup != nil }
+    /// Hover and dismissal timers need frames while the pointer rests.
+    var needsTick: Bool { pendingHover != nil || dismissAt != nil }
 
     init(renderer: TextRenderer, hostRoot: Widget, debugController: DebugController) {
         self.renderer = renderer
@@ -40,24 +48,31 @@ final class DebugValueInspectorController {
             dismissPopup()
             return
         }
-        guard let info, lines.indices.contains(info.line) else {
-            pendingHover = nil
-            if activePopup?.isPointerInside != true {
-                dismissPopup()
+        if let popup = activePopup {
+            if popup.isPointerInside { popupIsSticky = true }
+            if popupIsSticky {
+                pendingHover = nil
+                dismissAt = nil
+                return
             }
-            return
+            if let info, popup.corridorContains(info.rootPoint) {
+                pendingHover = nil
+                dismissAt = nil
+                return
+            }
         }
-        guard let expr = DebugValueInspector.expression(in: lines[info.line], at: info.column, language: language) else {
+        guard let info, lines.indices.contains(info.line),
+              let expr = DebugValueInspector.expression(in: lines[info.line], at: info.column, language: language) else {
             pendingHover = nil
-            if activePopup?.isPointerInside != true {
-                dismissPopup()
-            }
+            scheduleDismiss()
             return
         }
         if expr == activeHoverExpression, activePopup != nil {
             pendingHover = nil
+            dismissAt = nil
             return
         }
+        if activePopup != nil { scheduleDismiss() }
         if pendingHover?.expression == expr {
             return
         }
@@ -66,6 +81,14 @@ final class DebugValueInspectorController {
 
     /// Called every frame from `WorkspaceWindow.update()`.
     func tick() {
+        if let popup = activePopup, popup.isPointerInside {
+            popupIsSticky = true
+            dismissAt = nil
+        }
+        if let deadline = dismissAt, Date() >= deadline {
+            dismissAt = nil
+            if !popupIsSticky { dismissPopup() }
+        }
         guard let pending = pendingHover else { return }
         guard Date() >= pending.fireAt else { return }
         pendingHover = nil
@@ -95,6 +118,13 @@ final class DebugValueInspectorController {
         activePopup = nil
         activeHoverExpression = nil
         pendingHover = nil
+        dismissAt = nil
+        popupIsSticky = false
+    }
+
+    private func scheduleDismiss() {
+        guard activePopup != nil, !popupIsSticky, dismissAt == nil else { return }
+        dismissAt = Date().addingTimeInterval(Self.dismissGrace)
     }
 
     /// Closes the hover popup when clicking outside of it.
@@ -685,12 +715,28 @@ private final class DebugValuePopupWidget: Widget {
         return super.hitTest(point)
     }
 
+    /// The card plus the band between the hovered line and the card, widened a little
+    /// so a diagonal path toward the card does not count as leaving.
+    func corridorContains(_ rootPoint: CGPoint) -> Bool {
+        guard cardFrame != .zero else { return false }
+        let origin = absoluteFrame.origin
+        let point = CGPoint(x: rootPoint.x - origin.x, y: rootPoint.y - origin.y)
+        let left = min(anchor.x, cardFrame.minX) - 24
+        let right = max(anchor.x, cardFrame.maxX) + 24
+        // Starts past the hovered line, so other expressions on that line still open their own popup.
+        let isBelow = cardFrame.minY >= anchor.y
+        let top = isBelow ? anchor.y + 6 : cardFrame.minY
+        let bottom = isBelow ? cardFrame.maxY : anchor.y - 6
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top).contains(point)
+    }
+
     override func layoutSubviews() {
         let w: CGFloat = min(440, max(280, bounds.width - 24))
         let h: CGFloat = min(300, max(180, bounds.height - 40))
         let x = max(8, min(anchor.x, bounds.width - w - 8))
-        let belowY = anchor.y + 18
-        let y = (belowY + h <= bounds.height - 8) ? belowY : max(8, anchor.y - h - 10)
+        // Just under the hovered line, so reaching the card crosses as little code as possible.
+        let belowY = anchor.y + 12
+        let y = (belowY + h <= bounds.height - 8) ? belowY : max(8, anchor.y - h - 12)
         cardFrame = CGRect(x: x.rounded(), y: y.rounded(), width: w, height: h)
 
         border.frame = cardFrame.insetBy(dx: -1, dy: -1)

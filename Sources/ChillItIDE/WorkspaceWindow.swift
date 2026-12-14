@@ -957,6 +957,7 @@ final class WorkspaceWindow {
             enabled: settings.showInlineDebugValues
         )
         debugValueInspector.tick()
+        if debugValueInspector.needsTick { root.requestAnimationTick() }
         testGutter.update(
             editor: source?.editor,
             fileName: source?.saved.url.lastPathComponent,
