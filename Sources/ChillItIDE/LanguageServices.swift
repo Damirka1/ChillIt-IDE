@@ -23,6 +23,7 @@ final class LanguageServices {
         /// One server's answer; several may arrive for one request.
         case workspaceSymbols(request: Int, [LSPWorkspaceSymbol])
         case symbols(request: Int, [LSPSymbol])
+        case inlayHints(request: Int, [LSPInlayHint])
         case codeActions(request: Int, [LSPCodeAction])
         case resolvedAction(request: Int, LSPCodeAction)
         case commandFailed(LSPRequestError)
@@ -50,6 +51,7 @@ final class LanguageServices {
         case signatureHelp(Int, LSPSignatureHelp?)
         case workspaceSymbols(Int, [LSPWorkspaceSymbol])
         case symbols(Int, [LSPSymbol])
+        case inlayHints(Int, [LSPInlayHint])
         case codeActions(Int, [LSPCodeAction])
         case resolvedAction(Int, LSPCodeAction)
         case commandFailed(LSPRequestError)
@@ -270,6 +272,17 @@ final class LanguageServices {
     }
 
     func supportsUsageCounts(id: String) -> Bool { documents[id]?.client.supportsUsageCounts == true }
+    func supportsInlayHints(id: String) -> Bool { documents[id]?.client.supportsInlayHints == true }
+
+    func inlayHints(id: String, range: LSPRange) -> Int? {
+        guard supportsInlayHints(id: id) else { return nil }
+        return request(id) { document, request, inbox, wake in
+            document.client.inlayHints(document.url, range: range) { hints in
+                inbox.events.withLock { $0.append(.inlayHints(request, hints)) }
+                wake()
+            }
+        }
+    }
 
     func countUsages(id: String, symbol: LSPSymbol) -> Int? {
         request(id) { document, request, inbox, wake in
@@ -379,6 +392,7 @@ final class LanguageServices {
             case .signatureHelp(let request, let help): .signatureHelp(request: request, help)
             case .workspaceSymbols(let request, let symbols): .workspaceSymbols(request: request, symbols)
             case .symbols(let request, let symbols): .symbols(request: request, symbols)
+            case .inlayHints(let request, let hints): .inlayHints(request: request, hints)
             case .codeActions(let request, let actions): .codeActions(request: request, actions)
             case .resolvedAction(let request, let action): .resolvedAction(request: request, action)
             case .commandFailed(let error): .commandFailed(error)

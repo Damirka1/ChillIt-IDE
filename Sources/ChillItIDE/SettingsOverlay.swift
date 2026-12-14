@@ -471,6 +471,8 @@ final class SettingsOverlay: Widget {
         section("Display")
         toggle("Line numbers", nil, \.showLineNumbers)
         toggle("CodeLens usage counts", "Show clickable references above types and functions", \.showUsageCounts)
+        toggle("Inlay hints: types", "Show inferred type hints from the language server", \.showTypeInlayHints)
+        toggle("Inlay hints: parameters", "Show parameter name hints at call sites", \.showParameterInlayHints)
         section("Highlighting")
         toggle("Rainbow brackets", "Color brackets by nesting depth", \.rainbowBrackets)
         toggle("Matching brackets", "Highlight both ends of the pair at the caret", \.highlightBracketPair)

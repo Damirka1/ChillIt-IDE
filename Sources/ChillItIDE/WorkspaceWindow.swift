@@ -97,6 +97,7 @@ final class WorkspaceWindow {
     private let findBar: FindReplaceBar
     private var languageServices: LanguageServices!
     private let usageLenses = UsageLenses()
+    private let inlayHints = InlayHintsController()
     private let editorHighlights = EditorHighlights()
     private let debugInline = DebugInlinePresenter()
     /// Latest diagnostics per lowercased display path.
@@ -776,6 +777,7 @@ final class WorkspaceWindow {
         if settings.showUsageCounts, let id = displayedID, let document = documents[id] {
             usageLenses.update(id: id, editor: document.editor, services: languageServices, renderer: renderer)
         }
+        inlayHints.update(id: displayedID, editor: source?.editor, services: languageServices, settings: settings)
         debugInline.apply(
             to: source?.editor,
             sourceKey: source.map { Self.debugSourceKey($0.saved.url) },
@@ -3239,7 +3241,10 @@ final class WorkspaceWindow {
     private func handle(_ event: LanguageServices.Event) {
         switch event {
         case .refreshCounts(let id):
-            if id == displayedID { usageLenses.reset() }
+            if id == displayedID {
+                usageLenses.reset()
+                inlayHints.invalidate()
+            }
         case .usageCount(let request, let locations):
             usageLenses.receive(request, locations: locations)
         case .semantic(let id, let tokens):
@@ -3310,6 +3315,8 @@ final class WorkspaceWindow {
             presentSearchEverywhere(.structure)
             searchOverlay?.field.text = ""
             showSymbols(filter: "")
+        case .inlayHints(let request, let hints):
+            inlayHints.receive(request, hints: hints)
         case .codeActions(let request, let actions):
             guard let pending = codeActionsRequest, pending.request == request else { return }
             codeActionsRequest = nil

@@ -321,6 +321,57 @@ public struct LSPRequestError: Error, Sendable, Equatable {
     public let message: String
 }
 
+/// An inline type or parameter hint returned by LSP `textDocument/inlayHint`.
+public struct LSPInlayHint: Sendable, Equatable {
+    public enum Kind: Int, Sendable {
+        case other = 0
+        case type = 1
+        case parameter = 2
+    }
+
+    public let line: Int
+    /// UTF-16 code unit offset on `line`.
+    public let character: Int
+    public let label: String
+    public let kind: Kind
+    public let paddingLeft: Bool
+    public let paddingRight: Bool
+
+    public init(line: Int, character: Int, label: String, kind: Kind = .other,
+                paddingLeft: Bool = false, paddingRight: Bool = false) {
+        self.line = line
+        self.character = character
+        self.label = label
+        self.kind = kind
+        self.paddingLeft = paddingLeft
+        self.paddingRight = paddingRight
+    }
+
+    public static func parse(_ value: JSONValue) -> LSPInlayHint? {
+        guard let pos = value["position"],
+              let line = pos["line"]?.intValue,
+              let character = pos["character"]?.intValue else { return nil }
+        let labelText: String
+        if let str = value["label"]?.stringValue {
+            labelText = str
+        } else if let parts = value["label"]?.arrayValue {
+            labelText = parts.compactMap { $0["value"]?.stringValue }.joined()
+        } else {
+            return nil
+        }
+        guard !labelText.isEmpty else { return nil }
+        let kind = Kind(rawValue: value["kind"]?.intValue ?? 0) ?? .other
+        return LSPInlayHint(
+            line: line,
+            character: character,
+            label: labelText,
+            kind: kind,
+            paddingLeft: value["paddingLeft"]?.boolValue ?? false,
+            paddingRight: value["paddingRight"]?.boolValue ?? false
+        )
+    }
+}
+
 public struct LSPLocation: Sendable, Hashable {
     public let url: URL
     public let line: Int
@@ -461,6 +512,7 @@ public final class LanguageServerClient: @unchecked Sendable {
         var pending: [Int: @Sendable (JSONValue?, String?) -> Void] = [:]
         var initialized = false
         var usageProviders = false
+        var inlayHintProvider = false
         var legend: (types: [String], modifiers: [String])?
         var queued: [Data] = []
         var versions: [String: Int] = [:]
@@ -532,10 +584,12 @@ public final class LanguageServerClient: @unchecked Sendable {
                         "dataSupport": true,
                         "resolveSupport": ["properties": ["edit"]]
                     ],
-                    "hover": ["contentFormat": ["plaintext"]]
+                    "hover": ["contentFormat": ["plaintext"]],
+                    "inlayHint": ["dynamicRegistration": false]
                 ],
                 "workspace": ["configuration": true, "workspaceFolders": true, "applyEdit": true,
                               "semanticTokens": ["refreshSupport": true],
+                              "inlayHint": ["refreshSupport": true],
                               "workspaceEdit": ["documentChanges": true]]
             ]
         ]
@@ -548,6 +602,7 @@ public final class LanguageServerClient: @unchecked Sendable {
                 return value?.boolValue == true
             }
             let supportsUsages = enabled(caps?["documentSymbolProvider"]) && enabled(caps?["referencesProvider"])
+            let supportsInlayHints = enabled(caps?["inlayHintProvider"])
             if let full = provider?["full"], full.boolValue == true || full["delta"] != nil || full == [:],
                let legend = provider?["legend"], let types = legend["tokenTypes"]?.arrayValue {
                 let modifiers = legend["tokenModifiers"]?.arrayValue ?? []
@@ -557,11 +612,12 @@ public final class LanguageServerClient: @unchecked Sendable {
             let queued = self.state.withLock { state -> [Data] in
                 state.initialized = true
                 state.usageProviders = supportsUsages
+                state.inlayHintProvider = supportsInlayHints
                 defer { state.queued.removeAll() }
                 return state.queued
             }
             for message in queued { self.write(message) }
-            if self.supportsSemanticTokens || supportsUsages { self.onSemanticRefresh?() }
+            if self.supportsSemanticTokens || supportsUsages || supportsInlayHints { self.onSemanticRefresh?() }
         }
     }
 
@@ -753,6 +809,22 @@ public final class LanguageServerClient: @unchecked Sendable {
     }
 
     public var supportsSemanticTokens: Bool { state.withLock { $0.legend != nil && $0.initialized } }
+    public var supportsInlayHints: Bool { state.withLock { $0.inlayHintProvider && $0.initialized } }
+
+    public func inlayHints(_ url: URL, range: LSPRange,
+                           completion: @escaping @Sendable ([LSPInlayHint]) -> Void) {
+        guard supportsInlayHints else { completion([]); return }
+        let params: JSONValue = [
+            "textDocument": ["uri": .string(LSPText.uri(for: url))],
+            "range": [
+                "start": ["line": .number(Double(range.startLine)), "character": .number(Double(range.startCharacter))],
+                "end": ["line": .number(Double(range.endLine)), "character": .number(Double(range.endCharacter))]
+            ]
+        ]
+        sendRequest("textDocument/inlayHint", params) { result in
+            completion((result?.arrayValue ?? []).compactMap(LSPInlayHint.parse))
+        }
+    }
 
     public func semanticTokens(_ url: URL, text: String, completion: @escaping @Sendable (SemanticHighlighting?) -> Void) {
         guard let legend = state.withLock({ $0.legend }) else { completion(nil); return }
@@ -847,7 +919,7 @@ public final class LanguageServerClient: @unchecked Sendable {
             if let id = message["id"] {
                 // A request from the server: answer what we can so it does not wait.
                 switch method {
-                case "workspace/semanticTokens/refresh":
+                case "workspace/semanticTokens/refresh", "workspace/inlayHint/refresh":
                     respond(id: id, result: .null)
                     onSemanticRefresh?()
                 case "workspace/workspaceFolders":
