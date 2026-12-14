@@ -99,6 +99,7 @@ final class WorkspaceWindow {
     private let usageLenses = UsageLenses()
     private let inlayHints = InlayHintsController()
     private let stickyScroll = StickyScrollController()
+    private let minimapController = MinimapController()
     private let testGutter = TestGutterController()
     private let gitEditor = GitEditorController()
     private let structuralSelection = StructuralSelectionController()
@@ -392,12 +393,21 @@ final class WorkspaceWindow {
             self.status.setMessage("Git commit \(String(hash.prefix(7)))")
         }
         gitEditor.onStageHunk = { [weak self] hunk, relPath, root in
-            let patch = GitInlineDiff.stagePatch(for: hunk, path: relPath)
-            self?.io.git(root, action: "Staged hunk in \(relPath)") { git in
+            guard let self else { return }
+            let bufferText = self.displayedID.flatMap { self.documents[$0]?.editor.lines.joined(separator: "\n") }.map { $0 + "\n" } ?? ""
+            let targetRange = hunk.newLineRange
+            self.io.git(root, action: "Staged hunk in \(relPath)") { git in
+                let indexText = (try? git.fileContent(at: "", path: relPath)) ?? ""
+                guard let patch = GitInlineDiff.stagePatchAgainstIndex(
+                    indexText: indexText,
+                    bufferText: bufferText,
+                    targetRange: targetRange,
+                    path: relPath
+                ) else { return }
                 try git.stagePatch(patch)
             }
-            self?.dismissGitHunkPopup()
-            self?.gitEditor.invalidate()
+            self.dismissGitHunkPopup()
+            self.gitEditor.invalidate()
         }
         gitEditor.onShowHunkPopup = { [weak self] hunk, point in
             self?.presentGitHunkPopup(hunk, at: point)
@@ -589,9 +599,9 @@ final class WorkspaceWindow {
         let lineCommands: [(String, String, KeyChord, () -> Void)] = [
             ("commentLine", "Comment with Line Comment", KeyChord(.character("/"), modifiers: .primary),
              { [weak self] in self?.toggleLineComment() }),
-            ("duplicateLine", "Duplicate Line or Selection", KeyChord(.character("d"), modifiers: [.primary, .shift]),
+            ("duplicateLine", "Duplicate Line or Selection", KeyChord(.character("d"), modifiers: .primary),
              { [weak self] in self?.applyLineEdit { LineEditing.duplicate($0, range: $1) } }),
-            ("addNextOccurrence", "Add Next Occurrence", KeyChord(.character("d"), modifiers: .primary),
+            ("addNextOccurrence", "Add Next Occurrence", KeyChord(.character("j"), modifiers: .alt),
              { [weak self] in
                  guard let self, self.settings.multiCursorEnabled, let id = self.displayedID else { return }
                  self.documents[id]?.editor.addNextOccurrence()
@@ -828,6 +838,7 @@ final class WorkspaceWindow {
         welcome.setRecent(recentWorkspaces)
         context.onOpenRecentItem = { [weak self] path in self?.open(path: path) }
         publishRecentProjects()
+        pruneLocalHistory()
         updateToolPanelVisibility()
         display(nil)
         if UserDefaults.standard.bool(forKey: "workspace.demoNotification") {
@@ -897,6 +908,13 @@ final class WorkspaceWindow {
             services: languageServices,
             enabled: settings.stickyScroll,
             wake: { [weak context] in context?.wakeFromBackground() }
+        )
+        minimapController.update(
+            editor: source?.editor,
+            documentID: displayedID,
+            language: source.map { SourceLanguage(fileName: $0.saved.url.lastPathComponent) } ?? .plainText,
+            services: languageServices,
+            enabled: settings.showMinimap
         )
         debugInline.apply(
             to: source?.editor,
@@ -2132,6 +2150,7 @@ final class WorkspaceWindow {
         editor.indentAfter = settings.smartIndent ? rules.indentAfter : []
         editor.smartHome = settings.smartHome
         editor.multiCursorEnabled = settings.multiCursorEnabled
+        editor.showsMinimap = settings.showMinimap
         editor.fontSize = Float(settings.fontSize)
         editor.lineHeight = CGFloat(settings.lineHeight)
         editor.tabSpaces = settings.tabWidth
@@ -2204,6 +2223,9 @@ final class WorkspaceWindow {
         if old.showInlineProblems != new.showInlineProblems { for id in documents.keys { applyMarkers(to: id) } }
         if old.showUsageCounts != new.showUsageCounts { usageLenses.reset() }
         if old.disabledLanguageServers != new.disabledLanguageServers { reattachLanguageServers() }
+        if old.localHistoryRetentionDays != new.localHistoryRetentionDays || old.localHistoryMaxFileMB != new.localHistoryMaxFileMB {
+            pruneLocalHistory()
+        }
         if old.excludedFolders != new.excludedFolders, let folder {
             reindex(folder)
             if case .project = treeView { rebuildTree() }
@@ -2316,6 +2338,23 @@ final class WorkspaceWindow {
 
     func recordLocalHistoryFile(url: URL, label: String, wasDeleted: Bool = false) {
         guard settings.localHistoryEnabled else { return }
+        let policy = LocalHistoryPolicy(
+            maxAgeDays: settings.localHistoryRetentionDays,
+            maxFileBytes: max(1, settings.localHistoryMaxFileMB) * 1024 * 1024
+        )
+        // Read bytes synchronously BEFORE the caller mutates, renames, or trashes the file.
+        guard let data = LocalHistoryStore.readSnapshotData(at: url, maxFileBytes: policy.maxFileBytes) else {
+            return
+        }
+        let store = localHistory
+        localHistoryQueue.async {
+            store.policy = policy
+            store.record(url: url, content: data, label: label, wasDeleted: wasDeleted)
+        }
+    }
+
+    func pruneLocalHistory() {
+        guard settings.localHistoryEnabled else { return }
         let store = localHistory
         let policy = LocalHistoryPolicy(
             maxAgeDays: settings.localHistoryRetentionDays,
@@ -2323,7 +2362,7 @@ final class WorkspaceWindow {
         )
         localHistoryQueue.async {
             store.policy = policy
-            store.recordFile(at: url, label: label, wasDeleted: wasDeleted)
+            store.prune()
         }
     }
 
@@ -3641,6 +3680,7 @@ final class WorkspaceWindow {
         case .symbols(let request, let symbols):
             if usageLenses.receive(request, symbols: symbols) { return }
             if stickyScroll.receive(request, symbols: symbols) { return }
+            if minimapController.receive(request, symbols: symbols) { return }
             guard let pending = symbolsRequest, pending.request == request else { return }
             symbolsRequest = nil
             guard !symbols.isEmpty else {
@@ -4563,6 +4603,7 @@ final class WorkspaceWindow {
         recent.insert(path, at: 0)
         Preferences.set(Array(recent.prefix(Self.maxRecentProjects)), forKey: Self.recentKey)
         publishRecentProjects()
+        pruneLocalHistory()
     }
 
     private func publishRecentProjects() {

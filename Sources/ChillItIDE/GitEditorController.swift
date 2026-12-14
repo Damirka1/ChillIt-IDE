@@ -9,7 +9,7 @@ import Synchronization
 final class GitEditorController {
     private final class LoadJob: Sendable {
         let cancelled = Atomic(false)
-        let result = Mutex<(base: String?, blame: [Int: GitBlameLine])?>(nil)
+        let result = Mutex<(base: String?, headHash: String?, blame: [Int: GitBlameLine]?)?>(nil)
     }
 
     private final class DiffJob: Sendable {
@@ -28,6 +28,9 @@ final class GitEditorController {
     private var activeRelativePath: String?
     private var baseText: String?
     private var blameByLine: [Int: GitBlameLine] = [:]
+    private var cachedBlameURL: URL?
+    private var cachedBlameHead: String?
+    private var needsReload = false
     private(set) var hunks: [GitHunkChange] = []
     private var changedLines: Set<Int> = []
     private var lastRevision: UInt64 = 0
@@ -48,13 +51,15 @@ final class GitEditorController {
         diffJob?.cancelled.store(true, ordering: .relaxed)
         diffJob = nil
         baseText = nil
-        blameByLine = [:]
-        activeURL = nil
+        needsReload = true
         lastBlameAppliedLine = nil
     }
 
     func toggleAnnotate() {
         isAnnotateActive.toggle()
+        if isAnnotateActive && blameByLine.isEmpty {
+            needsReload = true
+        }
         applyAnnotateGutter()
     }
 
@@ -92,25 +97,39 @@ final class GitEditorController {
             return
         }
 
-        if activeEditor !== editor || activeURL != url || activeRepoRoot != repoRoot {
-            clearActiveEditor()
-            activeEditor = editor
-            activeURL = url
-            activeRepoRoot = repoRoot
-            activeRelativePath = relative
-            lastRevision = editor.textRevision
-            lastCursorLine = editor.cursorLine
-            blameDelayUntil = Date().addingTimeInterval(0.45)
+        let editorChanged = activeEditor !== editor || activeURL != url || activeRepoRoot != repoRoot
+        let wantBlame = settings.showInlineGitBlame || isAnnotateActive
+        if editorChanged || needsReload {
+            if editorChanged {
+                clearActiveEditor()
+                activeEditor = editor
+                activeURL = url
+                activeRepoRoot = repoRoot
+                activeRelativePath = relative
+                lastRevision = editor.textRevision
+                lastCursorLine = editor.cursorLine
+                blameDelayUntil = Date().addingTimeInterval(0.45)
+            }
+            needsReload = false
 
             let job = LoadJob()
+            loadJob?.cancelled.store(true, ordering: .relaxed)
             loadJob = job
             let git = GitClient(root: repoRoot)
+            let prevBlameURL = cachedBlameURL
+            let prevBlameHead = cachedBlameHead
             queue.async {
                 guard !job.cancelled.load(ordering: .relaxed) else { return }
+                let headHash = git.headCommitHash()
                 let base = (try? git.fileContent(at: "HEAD", path: relative))
-                let blame = (try? git.blame(path: relative)) ?? [:]
+                let blame: [Int: GitBlameLine]?
+                if wantBlame && (prevBlameURL != url || prevBlameHead != headHash || headHash == nil) {
+                    blame = (try? git.blame(path: relative)) ?? [:]
+                } else {
+                    blame = nil
+                }
                 guard !job.cancelled.load(ordering: .relaxed) else { return }
-                job.result.withLock { $0 = (base, blame) }
+                job.result.withLock { $0 = (base, headHash, blame) }
                 wake()
             }
         }
@@ -118,7 +137,11 @@ final class GitEditorController {
         if let loaded = loadJob?.result.withLock({ $0 }) {
             loadJob = nil
             baseText = loaded.base
-            blameByLine = loaded.blame
+            if let freshBlame = loaded.blame {
+                blameByLine = freshBlame
+                cachedBlameURL = url
+                cachedBlameHead = loaded.headHash
+            }
             scheduleDiff(editor: editor, delay: 0, wake: wake)
             applyAnnotateGutter()
             lastBlameAppliedLine = nil

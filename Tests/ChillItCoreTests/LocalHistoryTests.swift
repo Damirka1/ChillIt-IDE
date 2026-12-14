@@ -81,6 +81,33 @@ struct LocalHistoryTests {
         #expect(deleted.count == 1)
         #expect(deleted[0].fileName == "gone.swift")
         #expect(store.text(for: deleted[0]) == "let gone = 2\n")
+
+        // Verify persistence reloads cleanly from append-only index.jsonl in a fresh store instance.
+        let reloaded = LocalHistoryStore(root: store.root)
+        #expect(reloaded.entries(inFolder: project).count == 2)
+        #expect(reloaded.deletedFiles(inFolder: project).count == 1)
+    }
+
+    @Test func capturesBytesSynchronouslyBeforeImmediateDelete() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("chillit-hist-sync-\(UUID().uuidString)")
+        let project = FileManager.default.temporaryDirectory.appendingPathComponent("chillit-proj-sync-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: project)
+        }
+
+        let file = project.appendingPathComponent("ephemeral.swift")
+        try "let important = 42\n".write(to: file, atomically: true, encoding: .utf8)
+
+        let data = try #require(LocalHistoryStore.readSnapshotData(at: file, maxFileBytes: 1024 * 1024))
+        // Immediately delete before recording.
+        try FileManager.default.removeItem(at: file)
+
+        let store = LocalHistoryStore(root: root)
+        let entry = try #require(store.record(url: file, content: data, label: "Before delete", wasDeleted: true))
+        #expect(store.text(for: entry) == "let important = 42\n")
+        #expect(store.deletedFiles(inFolder: project).count == 1)
     }
 
     @Test func generatesUnifiedDiffAndParsesBack() {

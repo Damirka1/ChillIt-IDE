@@ -61,6 +61,41 @@ struct GitInlineDiffTests {
         #expect(stagedContent == "l1\nL2\nl3\nl4\nl5\nl6\n")
     }
 
+    @Test func stagesSecondHunkCleanlyAfterFirstHunkShiftsIndexLines() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("chillit-stage-shift-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let git = try GitClient.initializeRepository(at: dir)
+        let file = dir.appendingPathComponent("code.txt")
+        let base = "a\nb\nc\nd\ne\nf\n"
+        try base.write(to: file, atomically: true, encoding: .utf8)
+        try git.stage(["code.txt"])
+        _ = try ProcessRunner.run("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "init"], in: dir)
+
+        // Hunk 1 inserts 3 lines near top (shifting line numbers by +3); Hunk 2 inserts a line near bottom.
+        let edited = "a\nNEW1\nNEW2\nNEW3\nb\nc\nd\ne\nBOTTOM_NEW\nf\n"
+        let headHunks = GitInlineDiff.computeHunks(baseText: base, currentText: edited)
+        #expect(headHunks.count == 2)
+
+        // Stage hunk 1 against index.
+        let idx0 = try git.fileContent(at: "", path: "code.txt")
+        let patch1 = try #require(GitInlineDiff.stagePatchAgainstIndex(
+            indexText: idx0, bufferText: edited, targetRange: headHunks[0].newLineRange, path: "code.txt"
+        ))
+        try git.stagePatch(patch1)
+
+        // Stage hunk 2 against the updated index (whose line numbers shifted by +3!).
+        let idx1 = try git.fileContent(at: "", path: "code.txt")
+        let patch2 = try #require(GitInlineDiff.stagePatchAgainstIndex(
+            indexText: idx1, bufferText: edited, targetRange: headHunks[1].newLineRange, path: "code.txt"
+        ))
+        try git.stagePatch(patch2)
+
+        let finalIndex = try git.fileContent(at: "", path: "code.txt")
+        #expect(finalIndex == edited)
+    }
+
     @Test func parsesGitBlamePorcelainAndRelativeDate() {
         let hash = String(repeating: "a", count: 40)
         let sample = """

@@ -13,7 +13,8 @@
 - Structural selection (`Ctrl+W` / `Ctrl+Shift+W`, macOS `⌥↑` / `⌥↓`) using LSP `textDocument/selectionRange` with a syntax fallback across words, expressions, strings, arguments, brackets, lines, and blocks.
 - Refactoring preview dialog for Rename and Code Actions with per-file checkboxes, side-by-side diffs, file create/rename/delete operations, pre-apply Local History snapshots, and inline rename popup.
 - Paged large-file and log viewer mode above a configurable size threshold (default 20 MB) with background sparse line indexing, LRU page cache, Tail auto-follow, streaming substring/regex line filtering preserving original line numbers, log level highlighting (`ERROR`/`WARN`/`INFO`/`DEBUG`), and a 1 GB benchmark mode (`-bench.largeFile`).
-- Multi-cursor editing (`Alt+Click`, `Ctrl+D`/`⌘D` add next occurrence, `Ctrl+Shift+L`/`⌘⇧L` select all occurrences, `Ctrl+Alt+Up/Down` column cursors, `Esc` collapse) with single-undo batch edits, overlap merging, and line-per-cursor paste.
+- Semantic minimap showing cached syntax-colored code strips, LSP/syntax section headings (`MARK:`/`#region`, types, functions), Git diff ticks, diagnostic markers, and interactive click-and-drag viewport scrolling.
+- Multi-cursor editing (`Alt+Click`, `Alt+J` add next occurrence, `Ctrl+Shift+L`/`⌘⇧L` select all occurrences, `Ctrl+Alt+Up/Down` column cursors, `Esc` collapse) with single-undo batch edits, overlap merging, macOS native text input support, and line-per-cursor paste.
 
 ## 0.4.0 — 2026-12-14
 

@@ -476,14 +476,23 @@ public struct ParsedDiff: Sendable, Equatable {
         } else if m == 0 {
             for i in 0..<n { result.append(.delete(prefix + i)) }
         } else {
-            let maxD = min(n + m, 4096)
+            let maxD = min(n + m, 1024)
             let offset = maxD
             var v = [Int](repeating: 0, count: 2 * maxD + 1)
-            var trace: [[Int]] = []
+            // Flat triangular trace: for step d >= 1, stores the d active diagonals from step d - 1
+            // at indices base..<(base + d) where base = (d - 1) * d / 2.
+            var flatTrace: [Int] = []
             var foundD: Int? = nil
 
             outer: for d in 0...maxD {
-                trace.append(v)
+                if d > 0 {
+                    // Save the d active diagonals from step d - 1: k = -(d-1), -(d-1)+2, ..., (d-1)
+                    var saveK = -(d - 1)
+                    while saveK <= (d - 1) {
+                        flatTrace.append(v[offset + saveK])
+                        saveK += 2
+                    }
+                }
                 var k = -d
                 while k <= d {
                     var x: Int
@@ -510,35 +519,42 @@ public struct ParsedDiff: Sendable, Equatable {
                 var midOps: [DiffOp] = []
                 var x = n
                 var y = m
-                for d in stride(from: finalD, through: 0, by: -1) {
-                    let prevV = trace[d]
+                func savedV(step d: Int, diagonal k: Int) -> Int {
+                    let base = (d - 1) * d / 2
+                    return flatTrace[base + (k + (d - 1)) / 2]
+                }
+                for d in stride(from: finalD, through: 1, by: -1) {
                     let k = x - y
                     let prevK: Int
-                    if k == -d || (k != d && prevV[offset + k - 1] < prevV[offset + k + 1]) {
+                    if k == -d || (k != d && savedV(step: d, diagonal: k - 1) < savedV(step: d, diagonal: k + 1)) {
                         prevK = k + 1
                     } else {
                         prevK = k - 1
                     }
-                    let prevX = prevV[offset + prevK]
+                    let prevX = savedV(step: d, diagonal: prevK)
                     let prevY = prevX - prevK
                     while x > prevX && y > prevY {
                         midOps.append(.equal(prefix + x - 1, prefix + y - 1))
                         x -= 1
                         y -= 1
                     }
-                    if d > 0 {
-                        if x == prevX {
-                            midOps.append(.insert(prefix + prevY))
-                        } else {
-                            midOps.append(.delete(prefix + prevX))
-                        }
+                    if x == prevX {
+                        midOps.append(.insert(prefix + prevY))
+                    } else {
+                        midOps.append(.delete(prefix + prevX))
                     }
                     x = prevX
                     y = prevY
                 }
+                // Initial d == 0 snake from (0, 0) to (x, y).
+                while x > 0 && y > 0 {
+                    midOps.append(.equal(prefix + x - 1, prefix + y - 1))
+                    x -= 1
+                    y -= 1
+                }
                 result.append(contentsOf: midOps.reversed())
             } else {
-                // Fallback for extremely large diffs (>4096 edits): replace whole middle block.
+                // Fallback for massively rewritten files (>1024 edits): replace trimmed middle block.
                 for i in 0..<n { result.append(.delete(prefix + i)) }
                 for j in 0..<m { result.append(.insert(prefix + j)) }
             }

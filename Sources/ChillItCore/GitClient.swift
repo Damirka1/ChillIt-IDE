@@ -391,6 +391,13 @@ public struct GitClient: Sendable {
         try push()
     }
 
+    /// Returns the full HEAD commit SHA, or nil if the repository has no commits yet.
+    public func headCommitHash() -> String? {
+        guard let raw = try? git(["rev-parse", "HEAD"]) else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     /// Reads the file content at a git revision (e.g. `"HEAD"` or `""` for the index).
     public func fileContent(at revision: String = "HEAD", path: String) throws -> String {
         let normalized = path.replacingOccurrences(of: "\\", with: "/")

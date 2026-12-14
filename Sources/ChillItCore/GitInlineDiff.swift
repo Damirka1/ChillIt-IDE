@@ -128,6 +128,30 @@ public enum GitInlineDiff {
         return out.joined(separator: "\n") + "\n"
     }
 
+    /// Computes hunks against the current Git index (`git show :path`) and builds a patch for the
+    /// hunk covering `targetRange`, preventing line-number drift when other hunks are already staged.
+    public static func stagePatchAgainstIndex(
+        indexText: String,
+        bufferText: String,
+        targetRange: Range<Int>,
+        path: String
+    ) -> String? {
+        let indexHunks = computeHunks(baseText: indexText, currentText: bufferText)
+        guard !indexHunks.isEmpty else { return nil }
+        let matched = indexHunks.first { candidate in
+            if targetRange.isEmpty {
+                return candidate.anchorLine == targetRange.lowerBound
+                    || candidate.newLineRange.contains(targetRange.lowerBound)
+            }
+            if candidate.newLineRange.isEmpty {
+                return targetRange.contains(candidate.anchorLine)
+            }
+            return candidate.newLineRange.overlaps(targetRange)
+        }
+        guard let hunk = matched else { return nil }
+        return stagePatch(for: hunk, path: path)
+    }
+
     /// Returns the index of the next or previous hunk relative to `currentLine` (wrapping around).
     public static func navigateHunk(from currentLine: Int, hunks: [GitHunkChange], forward: Bool) -> GitHunkChange? {
         guard !hunks.isEmpty else { return nil }

@@ -57,8 +57,11 @@ public final class LocalHistoryStore: @unchecked Sendable {
     public let root: URL
     private let blobsDirectory: URL
     private let indexURL: URL
+    private let legacyIndexURL: URL
     private let lock = NSLock()
     private var entriesCache: [LocalHistoryEntry]?
+    private var lastPruneDate: Date?
+    private var recordsSincePrune = 0
     public var policy: LocalHistoryPolicy
 
     public static var defaultRoot: URL {
@@ -70,8 +73,21 @@ public final class LocalHistoryStore: @unchecked Sendable {
     public init(root: URL = LocalHistoryStore.defaultRoot, policy: LocalHistoryPolicy = LocalHistoryPolicy()) {
         self.root = root
         self.blobsDirectory = root.appendingPathComponent("blobs", isDirectory: true)
-        self.indexURL = root.appendingPathComponent("index.json")
+        self.indexURL = root.appendingPathComponent("index.jsonl")
+        self.legacyIndexURL = root.appendingPathComponent("index.json")
         self.policy = policy
+    }
+
+    /// Reads file bytes synchronously if it is a regular file within `maxFileBytes`.
+    /// Call before destructive operations (delete/rename/rollback/refactor) so bytes are captured
+    /// before disk mutation, then pass the returned `Data` to `record(...)` on a background queue.
+    public static func readSnapshotData(at url: URL, maxFileBytes: Int) -> Data? {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true,
+              (values.fileSize ?? 0) <= maxFileBytes else {
+            return nil
+        }
+        return try? FileIOGate.read(url)
     }
 
     /// Normalizes a file URL into a canonical `/` key (lowercased on Windows for case-insensitive matching).
@@ -126,7 +142,12 @@ public final class LocalHistoryStore: @unchecked Sendable {
             wasDeleted: wasDeleted
         )
         all.append(entry)
-        saveIndexLocked(all)
+        entriesCache = all
+        appendIndexEntryLocked(entry)
+        recordsSincePrune += 1
+        if shouldAutoPruneLocked(now: date) {
+            pruneLocked(now: date)
+        }
         return entry
     }
 
@@ -138,10 +159,7 @@ public final class LocalHistoryStore: @unchecked Sendable {
         wasDeleted: Bool = false,
         at date: Date = Date()
     ) -> LocalHistoryEntry? {
-        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-              values.isRegularFile == true,
-              (values.fileSize ?? 0) <= policy.maxFileBytes,
-              let data = try? FileIOGate.read(url) else {
+        guard let data = Self.readSnapshotData(at: url, maxFileBytes: policy.maxFileBytes) else {
             return nil
         }
         return record(url: url, content: data, label: label, wasDeleted: wasDeleted, at: date)
@@ -212,6 +230,18 @@ public final class LocalHistoryStore: @unchecked Sendable {
     public func prune(now: Date = Date()) {
         lock.lock()
         defer { lock.unlock() }
+        pruneLocked(now: now)
+    }
+
+    private func shouldAutoPruneLocked(now: Date) -> Bool {
+        if recordsSincePrune >= 64 { return true }
+        guard let last = lastPruneDate else { return false }
+        return now.timeIntervalSince(last) >= 3600
+    }
+
+    private func pruneLocked(now: Date) {
+        lastPruneDate = now
+        recordsSincePrune = 0
 
         let cutoff = now.addingTimeInterval(-TimeInterval(policy.maxAgeDays) * 86_400)
         var kept = loadIndexLocked().filter { $0.timestamp >= cutoff }
@@ -267,21 +297,60 @@ public final class LocalHistoryStore: @unchecked Sendable {
 
     private func loadIndexLocked() -> [LocalHistoryEntry] {
         if let cached = entriesCache { return cached }
-        guard let data = try? FileIOGate.read(indexURL),
-              let decoded = try? JSONDecoder().decode([LocalHistoryEntry].self, from: data) else {
-            entriesCache = []
-            return []
+        let decoder = JSONDecoder()
+        if let data = try? FileIOGate.read(indexURL),
+           let text = String(data: data, encoding: .utf8) {
+            var entries: [LocalHistoryEntry] = []
+            for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+                if let entry = try? decoder.decode(LocalHistoryEntry.self, from: Data(line.utf8)) {
+                    entries.append(entry)
+                }
+            }
+            entriesCache = entries
+            return entries
         }
-        entriesCache = decoded
-        return decoded
+        // Migrate legacy index.json if present.
+        if let data = try? FileIOGate.read(legacyIndexURL),
+           let decoded = try? decoder.decode([LocalHistoryEntry].self, from: data) {
+            entriesCache = decoded
+            saveIndexLocked(decoded)
+            try? FileManager.default.removeItem(at: legacyIndexURL)
+            return decoded
+        }
+        entriesCache = []
+        return []
+    }
+
+    private func appendIndexEntryLocked(_ entry: LocalHistoryEntry) {
+        ensureDirectoriesLocked()
+        guard var data = try? JSONEncoder().encode(entry) else { return }
+        data.append(0x0A)
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: indexURL.path) {
+            try? FileIOGate.write(data, to: indexURL, options: .atomic)
+            return
+        }
+        if let handle = try? FileHandle(forWritingTo: indexURL) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else if let all = entriesCache {
+            saveIndexLocked(all)
+        }
     }
 
     private func saveIndexLocked(_ entries: [LocalHistoryEntry]) {
         entriesCache = entries
         ensureDirectoriesLocked()
-        if let data = try? JSONEncoder().encode(entries) {
-            try? FileIOGate.write(data, to: indexURL, options: .atomic)
+        let encoder = JSONEncoder()
+        var buffer = Data()
+        for entry in entries {
+            if let line = try? encoder.encode(entry) {
+                buffer.append(line)
+                buffer.append(0x0A)
+            }
         }
+        try? FileIOGate.write(buffer, to: indexURL, options: .atomic)
     }
 
     // MARK: - Portable SHA-256
