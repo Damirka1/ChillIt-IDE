@@ -21,6 +21,7 @@ final class StickyScrollController {
     private var symbolScopes: [StickyScope] = []
     private var mergedScopes: [StickyScope] = []
     private var symbolRequestID: Int?
+    private var wantsSymbols = false
     private var lastTopLine: Int = -1
 
     func reset() {
@@ -88,14 +89,17 @@ final class StickyScrollController {
                 wake()
             }
 
-            if symbolRequestID == nil {
-                symbolRequestID = services.symbols(id: id)
-            }
+            wantsSymbols = true
         }
 
         if let ready = job?.result.withLock({ $0 }) {
             syntaxScopes = ready
             job = nil
+            // The debounced syntax pass ran, so typing paused: refresh symbols once, not per keystroke.
+            if wantsSymbols, symbolRequestID == nil {
+                wantsSymbols = false
+                symbolRequestID = services.symbols(id: id)
+            }
             mergedScopes = StickyScopes.merge(symbols: symbolScopes, syntax: syntaxScopes)
             lastTopLine = -1
         }

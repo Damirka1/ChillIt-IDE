@@ -16,8 +16,12 @@ final class WorkspaceWindow {
     private struct OpenDocument {
         var saved: WorkspaceDocument
         let editor: CodeEditorWidget
-        var text: String
-        var isDirty: Bool { !text.utf8.elementsEqual(saved.text.utf8) }
+        /// Built from the editor when needed: joining a large file on every keystroke is too slow.
+        var text: String { editor.text }
+        /// The editor revision whose text equals `saved`. Typing makes the document dirty at
+        /// once; `checkCleanAfterTyping` clears it again if the edits were undone.
+        var cleanRevision: UInt64
+        var isDirty: Bool { editor.textRevision != cleanRevision }
     }
 
     private let context: AlloyAppContext
@@ -207,6 +211,11 @@ final class WorkspaceWindow {
     private var nextOpenRequest = 0
     private var opening = false
     private var saving: Set<String> = []
+    /// Editor revision each in-flight save wrote; the document is clean if nothing changed since.
+    private var savingRevision: [String: UInt64] = [:]
+    /// When the user last edited, and the revisions already compared against the saved text.
+    private var lastEditAt = Date.distantPast
+    private var cleanCheckedRevision: [String: UInt64] = [:]
     var isBusy: Bool { opening || !saving.isEmpty || sessionDirtySince != nil || restoreRemaining > 0 }
     private var appearance: Appearance
     private var sidebarFraction: CGFloat = 0.24
@@ -978,7 +987,8 @@ final class WorkspaceWindow {
             documentID: displayedID,
             language: source.map { SourceLanguage(fileName: $0.saved.url.lastPathComponent) } ?? .plainText,
             services: languageServices,
-            enabled: settings.showMinimap
+            enabled: settings.showMinimap,
+            wake: { [weak context] in context?.wakeFromBackground() }
         )
         debugInline.apply(
             to: source?.editor,
@@ -994,7 +1004,8 @@ final class WorkspaceWindow {
             fileName: source?.saved.url.lastPathComponent,
             language: source.map { SourceLanguage(fileName: $0.saved.url.lastPathComponent) } ?? .plainText,
             enabled: settings.showTestGutterIcons,
-            renderer: renderer
+            renderer: renderer,
+            wake: { [weak context] in context?.wakeFromBackground() }
         )
         gitEditor.update(
             editor: source?.editor,
@@ -1004,6 +1015,7 @@ final class WorkspaceWindow {
             debugInlineActive: debugInline.isActive,
             wake: { [weak context] in context?.wakeFromBackground() }
         )
+        checkCleanAfterTyping()
         if refocusEditor {
             refocusEditor = false
             if !(input.focusedWidget is TextField), !(input.focusedWidget is CodeEditorWidget), !(input.focusedWidget is TerminalView),
@@ -1205,11 +1217,16 @@ final class WorkspaceWindow {
                 checkOpenDocuments()
             case .saved(let id, let result):
                 saving.remove(id)
+                let savedRevision = savingRevision.removeValue(forKey: id)
                 switch result {
                 case .success(let document):
                     refreshGit()
                     languageServices.save(id: id)
                     documents[id]?.saved = document
+                    // Edits made while the file was being written keep it dirty.
+                    if let savedRevision, documents[id]?.editor.textRevision == savedRevision {
+                        documents[id]?.cleanRevision = savedRevision
+                    }
                     updateTab(id)
                     bottomPanel.recordLog("Saved \(document.url.lastPathComponent)")
                     showStatus(for: document)
@@ -1967,12 +1984,12 @@ final class WorkspaceWindow {
                 guard let self, let editor else { return }
                 self.debugValueInspector.handleCodeHover(info: info, lines: editor.lines, language: language)
             }
-            editor.onChange = { [weak self] text in
-                guard let self else { return }
-                self.documents[id]?.text = text
-                self.markdownPanes[id]?.update(text)
+            editor.onEdit = { [weak self, weak editor] in
+                guard let self, let editor else { return }
+                self.lastEditAt = Date()
+                if let pane = self.markdownPanes[id] { pane.update(editor.text) }
                 self.updateTab(id)
-                self.languageServices.change(id: id, text: text)
+                self.languageServices.change(id: id) { [weak editor] in editor?.text ?? "" }
                 if self.displayedID == id { self.usageLenses.reset() }
                 self.completionAfterEdit(in: id)
                 self.signatureHelpAfterEdit(in: id)
@@ -2001,7 +2018,7 @@ final class WorkspaceWindow {
                 self?.updatePosition(line: line, column: column)
                 self?.markSessionDirty()
             }
-            documents[id] = OpenDocument(saved: document, editor: editor, text: document.text)
+            documents[id] = OpenDocument(saved: document, editor: editor, cleanRevision: editor.textRevision)
             if document.url.pathExtension.lowercased() == "md" {
                 let pane = MarkdownPane(renderer: renderer, editor: editor, url: document.url, images: context.renderer.imageStore) { [weak self] url in
                     self?.input.platform.openURL(url)
@@ -2181,8 +2198,10 @@ final class WorkspaceWindow {
         }
         pendingAutoSave[id] = nil
         guard let document = documents[id], document.isDirty, saving.insert(id).inserted else { return }
-        io.save(document.saved, id: id, text: document.text)
-        recordLocalHistory(url: document.saved.url, text: document.text, label: "Saved")
+        let text = document.text
+        savingRevision[id] = document.editor.textRevision
+        io.save(document.saved, id: id, text: text)
+        recordLocalHistory(url: document.saved.url, text: text, label: "Saved")
         status.setMessage("Saving \(document.saved.url.lastPathComponent)…")
     }
 
@@ -2272,6 +2291,20 @@ final class WorkspaceWindow {
         }
         languageServices.stopUnused()
         refreshProblems()
+    }
+
+    /// Once typing pauses, compares the displayed document with its saved text, so undoing all
+    /// edits makes it clean again. One full comparison per pause, never per keystroke.
+    private func checkCleanAfterTyping() {
+        guard let id = displayedID, let document = documents[id], document.isDirty,
+              Date().timeIntervalSince(lastEditAt) > 0.4 else { return }
+        let revision = document.editor.textRevision
+        guard cleanCheckedRevision[id] != revision else { return }
+        cleanCheckedRevision[id] = revision
+        if document.text.utf8.elementsEqual(document.saved.text.utf8) {
+            documents[id]?.cleanRevision = revision
+            updateTab(id)
+        }
     }
 
     private func isEditor(at rootPoint: CGPoint) -> Bool {
@@ -4698,7 +4731,7 @@ final class WorkspaceWindow {
         let caret = CodePosition(line: document.editor.cursorLine, column: document.editor.cursorColumn)
         document.editor.text = updated.text
         documents[id]?.saved = updated
-        documents[id]?.text = updated.text
+        documents[id]?.cleanRevision = document.editor.textRevision
         markdownPanes[id]?.update(updated.text)
         announcedDiskChange[id] = nil
         let line = min(caret.line, document.editor.lines.count - 1)
@@ -4711,6 +4744,9 @@ final class WorkspaceWindow {
     /// Keeps the editor text and treats the disk version as the new base, so the next save overwrites it.
     private func keepLocalChanges(_ id: String, over updated: WorkspaceDocument) {
         documents[id]?.saved = updated
+        // The editor still holds local edits: dirty until a comparison says otherwise.
+        documents[id]?.cleanRevision = .max
+        cleanCheckedRevision[id] = nil
         updateTab(id)
     }
 

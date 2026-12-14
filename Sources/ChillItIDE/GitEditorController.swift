@@ -242,11 +242,13 @@ final class GitEditorController {
             editor.overviewMarks = []
             return
         }
-        let current = editor.lines.joined(separator: "\n") + "\n"
+        // Copying the array is O(1); joining the whole file happens off the main thread.
+        let lines = editor.lines
         let job = DiffJob()
         diffJob = job
         queue.asyncAfter(deadline: .now() + delay) {
             guard !job.cancelled.load(ordering: .relaxed) else { return }
+            let current = lines.joined(separator: "\n") + "\n"
             let computed = GitInlineDiff.computeHunks(baseText: base, currentText: current)
             guard !job.cancelled.load(ordering: .relaxed) else { return }
             job.result.withLock { $0 = computed }

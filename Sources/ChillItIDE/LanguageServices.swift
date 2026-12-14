@@ -67,6 +67,8 @@ final class LanguageServices {
         /// Extra servers for the same file (Tailwind CSS); completions only.
         var companions: [LanguageServerClient] = []
         var text: String
+        /// The editor's text, read when the change is sent rather than on every keystroke.
+        var textSource: (() -> String)?
         var changedAt: Date?
         var semanticDirty = true
         var semanticRequest: UUID?
@@ -122,9 +124,9 @@ final class LanguageServices {
         return true
     }
 
-    func change(id: String, text: String) {
+    func change(id: String, text: @escaping () -> String) {
         guard documents[id] != nil else { return }
-        documents[id]?.text = text
+        documents[id]?.textSource = text
         documents[id]?.changedAt = Date()
         documents[id]?.semanticDirty = true
         documents[id]?.semanticAfter = Date().addingTimeInterval(0.4)
@@ -419,8 +421,11 @@ final class LanguageServices {
 
     private func flush(_ id: String) {
         guard let document = documents[id], document.changedAt != nil else { return }
+        let text = document.textSource?() ?? document.text
         documents[id]?.changedAt = nil
-        for client in [document.client] + document.companions { client.change(document.url, text: document.text) }
+        documents[id]?.text = text
+        documents[id]?.textSource = nil
+        for client in [document.client] + document.companions { client.change(document.url, text: text) }
     }
 
     private func client(for entry: LanguageServerCatalog.Entry, root: URL,

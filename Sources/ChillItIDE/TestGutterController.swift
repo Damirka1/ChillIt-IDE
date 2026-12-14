@@ -1,6 +1,7 @@
 import AlloyApp
 import ChillItCore
 import Foundation
+import Synchronization
 
 /// Populates clickable ▶ / ✓ / ✗ icons in the editor gutter for test functions and suites,
 /// renders inline failure summaries below failed tests, and provides assertion failure markers.
@@ -12,6 +13,18 @@ final class TestGutterController {
         let resultsVersion: UInt64
         let isDark: Bool
     }
+
+    /// Test detection scans the whole file, so it runs off the main thread once typing pauses.
+    private final class DetectJob: Sendable {
+        let cancelled = Atomic(false)
+        let result = Mutex<[DetectedTestSymbol]?>(nil)
+    }
+
+    private static let debounce: TimeInterval = 0.3
+    private let queue = DispatchQueue(label: "ChillItIDE.testGutter", qos: .utility)
+    private var detectJob: DetectJob?
+    private var detected: [DetectedTestSymbol] = []
+    private var detectedRevision: (editor: ObjectIdentifier, revision: UInt64)?
 
     var onRunTest: ((DetectedTestSymbol) -> Void)?
     var onDebugTest: ((DetectedTestSymbol) -> Void)?
@@ -31,6 +44,10 @@ final class TestGutterController {
     }
 
     func reset() {
+        detectJob?.cancelled.store(true, ordering: .relaxed)
+        detectJob = nil
+        detected = []
+        detectedRevision = nil
         activeEditor?.gutterIcons = [:]
         activeEditor?.setLineFooters([])
         activeEditor = nil
@@ -44,17 +61,43 @@ final class TestGutterController {
         fileName: String?,
         language: SourceLanguage,
         enabled: Bool,
-        renderer: TextRenderer
+        renderer: TextRenderer,
+        wake: @escaping @Sendable () -> Void
     ) {
         guard enabled, let editor, let fileName else {
             if activeEditor != nil { reset() }
             return
         }
 
+        let editorID = ObjectIdentifier(editor)
+        if let finished = detectJob?.result.withLock({ $0 }) {
+            detectJob = nil
+            detected = finished
+        }
+        let current = (editor: editorID, revision: editor.textRevision)
+        if detectedRevision.map({ $0.editor != current.editor || $0.revision != current.revision }) ?? true {
+            let switched = detectedRevision?.editor != editorID
+            detectedRevision = current
+            if switched { detected = [] }
+            detectJob?.cancelled.store(true, ordering: .relaxed)
+            let job = DetectJob()
+            detectJob = job
+            let lines = editor.lines
+            queue.asyncAfter(deadline: .now() + (switched ? 0 : Self.debounce)) {
+                guard !job.cancelled.load(ordering: .relaxed) else { return }
+                let found = TestGutterDetector.detect(lines: lines, language: language, fileName: fileName)
+                guard !job.cancelled.load(ordering: .relaxed) else { return }
+                job.result.withLock { $0 = found }
+                wake()
+            }
+        }
+        // Icons follow the latest finished detection; the scan itself is not repeated here.
+        let detectionVersion = detectJob == nil ? editor.textRevision : 0
+
         let isDark = editor.theme.cardBackground == ChillPalette.dark.island
         let key = CacheKey(
             editorID: ObjectIdentifier(editor),
-            revision: editor.textRevision,
+            revision: detectionVersion,
             resultsVersion: resultsVersion,
             isDark: isDark
         )
@@ -67,7 +110,6 @@ final class TestGutterController {
             activeEditor = editor
         }
 
-        let detected = TestGutterDetector.detect(lines: editor.lines, language: language, fileName: fileName)
         symbolsByLine = Dictionary(uniqueKeysWithValues: detected.map { ($0.line, $0) })
 
         let palette = ChillPalette.of(editor.theme)
