@@ -103,6 +103,10 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var localHistoryRetentionDays = 30
     /// Skip snapshotting files larger than this limit (in megabytes).
     public var localHistoryMaxFileMB = 5
+    /// Open huge files in paged read-only mode (disables syntax highlighting and LSP).
+    public var largeFileModeEnabled = true
+    /// File size threshold in megabytes to switch into large-file mode.
+    public var largeFileThresholdMB = 20
     /// Folder names skipped by the project index, Go to File and Find in Files.
     public var excludedFolders: [String] = EditorSettings.defaultExcludedFolders
 
@@ -227,6 +231,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         localHistoryEnabled = value(.localHistoryEnabled, d.localHistoryEnabled)
         localHistoryRetentionDays = value(.localHistoryRetentionDays, d.localHistoryRetentionDays)
         localHistoryMaxFileMB = value(.localHistoryMaxFileMB, d.localHistoryMaxFileMB)
+        largeFileModeEnabled = value(.largeFileModeEnabled, d.largeFileModeEnabled)
+        largeFileThresholdMB = value(.largeFileThresholdMB, d.largeFileThresholdMB)
         excludedFolders = value(.excludedFolders, d.excludedFolders)
         terminalShell = value(.terminalShell, d.terminalShell)
         terminalFontSize = value(.terminalFontSize, d.terminalFontSize)
@@ -255,7 +261,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave, wrapLines
         case lineSpacing, showLineNumbers, showUsageCounts, showTypeInlayHints, showParameterInlayHints, stickyScroll, showGitGutterMarkers, showInlineGitBlame, highlightCurrentLine, showInlineProblems, tabOverflow
         case autoCloseBrackets, smartIndent, smartHome, structuralSelectionEnabled, previewRefactorings, skipPreviewForSingleFileRefactoring
-        case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, localHistoryEnabled, localHistoryRetentionDays, localHistoryMaxFileMB, excludedFolders
+        case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, localHistoryEnabled, localHistoryRetentionDays, localHistoryMaxFileMB, largeFileModeEnabled, largeFileThresholdMB, excludedFolders
         case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart, showInlineDebugValues, showTestGutterIcons
         case disabledLanguageServers
         case nugetPanel, gitPanels
@@ -301,6 +307,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(localHistoryEnabled, forKey: .localHistoryEnabled)
         try c.encode(localHistoryRetentionDays, forKey: .localHistoryRetentionDays)
         try c.encode(localHistoryMaxFileMB, forKey: .localHistoryMaxFileMB)
+        try c.encode(largeFileModeEnabled, forKey: .largeFileModeEnabled)
+        try c.encode(largeFileThresholdMB, forKey: .largeFileThresholdMB)
         try c.encode(excludedFolders, forKey: .excludedFolders)
         try c.encode(terminalShell, forKey: .terminalShell)
         try c.encode(terminalFontSize, forKey: .terminalFontSize)

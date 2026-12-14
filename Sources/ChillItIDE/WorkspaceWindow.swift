@@ -189,6 +189,7 @@ final class WorkspaceWindow {
     private var folder: URL?
     private var folderEntries: [URL: [WorkspaceEntry]] = [:]
     private var pdfPanes: [String: PDFPane] = [:]
+    private var largeFilePanes: [String: LargeFilePane] = [:]
     private var metadataPanes: [String: (editor: CodeEditorWidget, assembly: String, symbol: String)] = [:]
     private var markdownPanes: [String: MarkdownPane] = [:]
     private var documents: [String: OpenDocument] = [:]
@@ -508,6 +509,7 @@ final class WorkspaceWindow {
         tabs.onClose = { [weak self] id in
             guard let self else { return }
             self.pdfPanes[id] = nil
+            self.largeFilePanes[id] = nil
             self.metadataPanes[id] = nil
             self.markdownPanes[id] = nil
             self.documents.removeValue(forKey: id)
@@ -832,7 +834,9 @@ final class WorkspaceWindow {
     var isOpening: Bool { opening }
     var openFolder: URL? { folder }
     var isIndexing: Bool { folder != nil && fileIndex == nil }
-    var displayedDocumentURL: URL? { displayedID.flatMap { documents[$0]?.saved.url ?? pdfPanes[$0]?.url } }
+    var displayedDocumentURL: URL? { displayedID.flatMap { documents[$0]?.saved.url ?? pdfPanes[$0]?.url ?? largeFilePanes[$0]?.url } }
+
+    var activeLargeFilePane: LargeFilePane? { displayedID.flatMap { largeFilePanes[$0] } }
 
     /// Types `text` at the caret of the shown editor, as a key press would.
     func benchmarkType(_ text: String) {
@@ -843,6 +847,7 @@ final class WorkspaceWindow {
 
     func update() {
         for pane in pdfPanes.values where pane.update() { root.requestAnimationTick() }
+        for pane in largeFilePanes.values where pane.update() { root.requestAnimationTick() }
         newProjectOverlay?.update()
         for terminal in allTerminals { terminal.drain() }
         runPane.terminal.drain()
@@ -914,6 +919,8 @@ final class WorkspaceWindow {
                     showFolder(url, entries: entries)
                 case .success(.pdf(let url)):
                     showPDF(url)
+                case .success(.largeFile(let url, let size)):
+                    showLargeFile(url, size: size)
                 case .success(.document(let document)):
                     bottomPanel.recordLog("Opened \(document.url.lastPathComponent)")
                     showDocument(document)
@@ -963,12 +970,15 @@ final class WorkspaceWindow {
                 } else if case .success(.pdf(let url)) = result {
                     showPDF(url)
                     if pendingPinned.remove(Self.sessionPath(url)) != nil { tabs.setPinned(true, for: url.path(percentEncoded: false)) }
+                } else if case .success(.largeFile(let url, let size)) = result {
+                    showLargeFile(url, size: size)
+                    if pendingPinned.remove(Self.sessionPath(url)) != nil { tabs.setPinned(true, for: url.path(percentEncoded: false)) }
                 } else if case .failure(let error) = result {
                     bottomPanel.recordProblem("Could not reopen \(url.lastPathComponent): \(error.localizedDescription)")
                 }
                 if restoreRemaining == 0, let active = restoreActive {
                     restoreActive = nil
-                    if let id = documents.first(where: { Self.sessionPath($0.value.saved.url) == active })?.key ?? pdfPanes.first(where: { Self.sessionPath($0.value.url) == active })?.key {
+                    if let id = documents.first(where: { Self.sessionPath($0.value.saved.url) == active })?.key ?? pdfPanes.first(where: { Self.sessionPath($0.value.url) == active })?.key ?? largeFilePanes.first(where: { Self.sessionPath($0.value.url) == active })?.key {
                         tabs.selectTab(id: id)
                     }
                 }
@@ -1129,7 +1139,7 @@ final class WorkspaceWindow {
         nextOpenRequest += 1
         opening = true
         status.setMessage("Opening \(url.lastPathComponent)…")
-        io.open(url, request: nextOpenRequest)
+        io.open(url, request: nextOpenRequest, largeFileThresholdBytes: largeFileThresholdBytes)
     }
 
     private func openParent() {
@@ -1553,6 +1563,7 @@ final class WorkspaceWindow {
     private func openFilesForSession() -> [WorkspaceSession.OpenFile] {
         tabs.tabs.compactMap { tab -> WorkspaceSession.OpenFile? in
             if let pdf = pdfPanes[tab.id] { return .init(path: WorkspacePaths.display(pdf.url), line: 0, column: 0, pinned: tab.isPinned) }
+            if let large = largeFilePanes[tab.id] { return .init(path: WorkspacePaths.display(large.url), line: 0, column: 0, pinned: tab.isPinned) }
             guard let document = documents[tab.id] else { return nil }
             return .init(path: WorkspacePaths.display(document.saved.url),
                          line: document.editor.cursorLine, column: document.editor.cursorColumn, pinned: tab.isPinned)
@@ -1672,7 +1683,7 @@ final class WorkspaceWindow {
         for file in state.openFiles {
             pendingCursor[file.path.lowercased()] = CodePosition(line: file.line, column: file.column)
             if file.pinned { pendingPinned.insert(Self.sessionPath(URL(fileURLWithPath: file.path))) }
-            io.openForRestore(URL(fileURLWithPath: file.path))
+            io.openForRestore(URL(fileURLWithPath: file.path), largeFileThresholdBytes: largeFileThresholdBytes)
         }
         root.requestAnimationTick()
     }
@@ -1793,6 +1804,28 @@ final class WorkspaceWindow {
         editor.select(from: CodePosition(line: range.startLine, column: start),
                       to: CodePosition(line: range.startLine, column: end))
         input.becomeFirstResponder(editor)
+    }
+
+    private var largeFileThresholdBytes: Int64? {
+        settings.largeFileModeEnabled ? Int64(max(1, settings.largeFileThresholdMB)) * 1024 * 1024 : nil
+    }
+
+    private func showLargeFile(_ url: URL, size: Int64) {
+        let id = url.path(percentEncoded: false)
+        if largeFilePanes[id] == nil {
+            largeFilePanes[id] = LargeFilePane(renderer: renderer, url: url, fileSizeBytes: size) { [weak context] in
+                context?.wakeFromBackground()
+            }
+            let fileName = url.lastPathComponent
+            let badge = ChillPalette.fileBadge(for: fileName)
+            let iconTex = ChillIcons.shared.fileIcon(forFileName: fileName, dark: appearance == .dark)
+            tabs.openTab(EditorTabItem(id: id, title: fileName, icon: badge.icon,
+                                       iconColor: badge.color, badgeText: badge.badge, iconTexture: iconTex))
+            root.requestAnimationTick()
+        } else {
+            tabs.selectTab(id: id)
+        }
+        if folder == nil { io.list(url.deletingLastPathComponent(), asRoot: true) }
     }
 
     private func showPDF(_ url: URL) {
@@ -1927,6 +1960,15 @@ final class WorkspaceWindow {
             status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "C# · Read-only")
             status.setMessage("Decompiled from \(pane.assembly)")
             updatePosition(line: pane.editor.cursorLine, column: pane.editor.cursorColumn)
+        } else if let id, let large = largeFilePanes[id] {
+            editorArea.addChild(large.frame(maxWidth: .infinity, maxHeight: .infinity))
+            findBar.attach(nil)
+            findBar.dismiss()
+            editorPane.showInspectionCheck = false
+            input.resignFirstResponder()
+            status.setBreadcrumbs([large.url.lastPathComponent])
+            status.setDocumentMeta(lineEnding: "", encoding: "UTF-8", indent: "", language: "Large File · Read-Only")
+            status.setMessage("")
         } else if let id, let pdf = pdfPanes[id] {
             editorArea.addChild(pdf.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(nil)
@@ -1996,7 +2038,7 @@ final class WorkspaceWindow {
     private func updateTitle() {
         var parts: [String] = []
         if let id = displayedID, let pane = metadataPanes[id] { parts.append("\(pane.symbol) [metadata]") }
-        if let id = displayedID, let url = documents[id]?.saved.url ?? pdfPanes[id]?.url { parts.append(url.lastPathComponent) }
+        if let id = displayedID, let url = documents[id]?.saved.url ?? pdfPanes[id]?.url ?? largeFilePanes[id]?.url { parts.append(url.lastPathComponent) }
         if let folder, folder.lastPathComponent != "ChillIt IDE" { parts.append(folder.lastPathComponent) }
         parts.append("ChillIt IDE")
         context.setTitle(parts.joined(separator: " — "))
@@ -4367,7 +4409,7 @@ final class WorkspaceWindow {
         for file in saved.openFiles {
             pendingCursor[file.path.lowercased()] = CodePosition(line: file.line, column: file.column)
             if file.pinned { pendingPinned.insert(Self.sessionPath(URL(fileURLWithPath: file.path))) }
-            io.openForRestore(URL(fileURLWithPath: file.path))
+            io.openForRestore(URL(fileURLWithPath: file.path), largeFileThresholdBytes: largeFileThresholdBytes)
         }
         sessionDirtySince = nil
         root.requestAnimationTick()

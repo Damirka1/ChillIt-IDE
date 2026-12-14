@@ -195,16 +195,20 @@ final class WorkspaceIO: Sendable {
         return generation
     }
 
-    func open(_ url: URL, request: Int) {
+    func open(_ url: URL, request: Int, largeFileThresholdBytes: Int64? = nil) {
         queue.async {
-            let result = Result { try WorkspaceFiles.open(url, includeHidden: true) }
+            let result = Result {
+                try WorkspaceFiles.open(url, includeHidden: true, largeFileThresholdBytes: largeFileThresholdBytes)
+            }
             self.completions.withLock { $0.append(.opened(request, result)) }
         }
     }
 
-    func openForRestore(_ url: URL) {
+    func openForRestore(_ url: URL, largeFileThresholdBytes: Int64? = nil) {
         queue.async {
-            let result = Result { try WorkspaceFiles.open(url) }
+            let result = Result {
+                try WorkspaceFiles.open(url, largeFileThresholdBytes: largeFileThresholdBytes)
+            }
             self.completions.withLock { $0.append(.restored(url, result)) }
         }
     }

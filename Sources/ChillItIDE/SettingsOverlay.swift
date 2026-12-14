@@ -533,6 +533,9 @@ final class SettingsOverlay: Widget {
         toggle("Trim trailing whitespace", "Remove spaces and tabs at line ends on save", \.trimTrailingWhitespace)
         toggle("Final newline", "End files with a line break on save", \.ensureFinalNewline)
         toggle("Local History", "Keep local file snapshots on save, rename, delete and refactoring", \.localHistoryEnabled)
+        toggle("Large file mode", "Open huge files in paged read-only mode with log tailing and streaming filter", \.largeFileModeEnabled)
+        choice("Large file threshold", "Files at or above this size open in large-file mode",
+               [("10 MB", 10), ("20 MB", 20), ("50 MB", 50), ("100 MB", 100)], \.largeFileThresholdMB, fallback: 1)
         section("Project")
         let excluded = PathField(renderer, value: settings.excludedFolders.joined(separator: ", "),
                                  placeholder: "Folder names, comma separated", accessibility: "Excluded folders") { value in

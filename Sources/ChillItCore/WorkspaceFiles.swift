@@ -85,12 +85,17 @@ public enum WorkspaceItem: Sendable {
     case directory(URL, [WorkspaceEntry])
     case document(WorkspaceDocument)
     case pdf(URL)
+    case largeFile(URL, Int64)
 }
 
 public enum WorkspaceFiles {
-    public static func open(_ location: URL, includeHidden: Bool = false) throws -> WorkspaceItem {
+    public static func open(
+        _ location: URL,
+        includeHidden: Bool = false,
+        largeFileThresholdBytes: Int64? = nil
+    ) throws -> WorkspaceItem {
         let url = location.standardizedFileURL.resolvingSymlinksInPath()
-        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey])
         if values.isDirectory == true {
             let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey]
             let children = try FileManager.default.contentsOfDirectory(
@@ -109,6 +114,10 @@ public enum WorkspaceFiles {
         }
         guard values.isRegularFile == true else { throw WorkspaceFileError.unsupportedItem }
         if url.pathExtension.lowercased() == "pdf" { return .pdf(url) }
+        if let threshold = largeFileThresholdBytes, threshold > 0,
+           let size = values.fileSize, Int64(size) >= threshold {
+            return .largeFile(url, Int64(size))
+        }
         return .document(try WorkspaceDocument(url: url, original: FileIOGate.read(url)))
     }
 }
