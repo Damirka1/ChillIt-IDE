@@ -90,6 +90,7 @@ final class WorkspaceWindow {
     private let editorPane: EditorPane
     private let findBar: FindReplaceBar
     private var languageServices: LanguageServices!
+    private let usageLenses = UsageLenses()
     /// Latest diagnostics per lowercased display path.
     private var diagnosticsByPath: [String: (url: URL, items: [LSPDiagnostic])] = [:]
     private var completionPopup: CompletionPopup?
@@ -681,6 +682,11 @@ final class WorkspaceWindow {
         languageServices.isEnabled = { [settings] in settings.languageServerEnabled($0) }
         for terminal in [terminalPane.terminal, runPane.terminal] { apply(settings, to: terminal) }
         languageServices.onLog = { [weak self] in self?.bottomPanel.recordLog($0) }
+        usageLenses.onSelect = { [weak self] name, locations in
+            self?.referencesRequest = nil
+            self?.usageSymbol = name
+            self?.showReferences(locations)
+        }
         languageServices.onMissingServer = { [weak self] entry in
             self?.notifications.post(kind: .info, title: "\(entry.name) is not installed",
                                      message: "Code analysis and completion need it. \(entry.installHint)",
@@ -742,6 +748,9 @@ final class WorkspaceWindow {
             beginDebugging(pending)
         }
         for event in languageServices.drain(activeID: displayedID) { handle(event) }
+        if settings.showUsageCounts, let id = displayedID, let document = documents[id] {
+            usageLenses.update(id: id, editor: document.editor, services: languageServices, renderer: renderer)
+        }
         if refocusEditor {
             refocusEditor = false
             if !(input.focusedWidget is TextField), !(input.focusedWidget is CodeEditorWidget), !(input.focusedWidget is TerminalView),
@@ -956,7 +965,7 @@ final class WorkspaceWindow {
             saveSession()
         }
         if opening || !saving.isEmpty || !pendingAutoSave.isEmpty || sessionDirtySince != nil
-            || languageServices.hasPendingChanges {
+            || languageServices.hasPendingChanges || usageLenses.waiting {
             root.requestAnimationTick()
         }
     }
@@ -1590,6 +1599,7 @@ final class WorkspaceWindow {
                 self.markdownPanes[id]?.update(text)
                 self.updateTab(id)
                 self.languageServices.change(id: id, text: text)
+                if self.displayedID == id { self.usageLenses.reset() }
                 self.completionAfterEdit(in: id)
                 self.signatureHelpAfterEdit(in: id)
                 if self.settings.autoSave == .afterDelay {
@@ -1660,6 +1670,7 @@ final class WorkspaceWindow {
         if settings.autoSave == .onSwitch, let previous = displayedID, previous != id {
             save(previous)
         }
+        usageLenses.reset()
         displayedID = id
         if let id {
             recentDocumentIDs.removeAll { $0 == id }
@@ -1833,6 +1844,7 @@ final class WorkspaceWindow {
     /// Opens or closes language servers after the per-language switches change; with
     /// `restart`, stops every server first so they start again with the current SDKs.
     private func reattachLanguageServers(restart: Bool = false) {
+        usageLenses.reset()
         languageServices.isEnabled = { [settings] in settings.languageServerEnabled($0) }
         if restart {
             languageServices.stopAll()
@@ -1868,6 +1880,7 @@ final class WorkspaceWindow {
             editorPane.setNeedsLayout()
         }
         if old.showInlineProblems != new.showInlineProblems { for id in documents.keys { applyMarkers(to: id) } }
+        if old.showUsageCounts != new.showUsageCounts { usageLenses.reset() }
         if old.disabledLanguageServers != new.disabledLanguageServers { reattachLanguageServers() }
         if old.excludedFolders != new.excludedFolders, let folder { reindex(folder) }
         updateToolPanelVisibility()
@@ -2992,6 +3005,7 @@ final class WorkspaceWindow {
     // MARK: - NuGet
 
     private func reloadCSharpAnalysis() {
+        usageLenses.reset()
         let files = documents.filter { $0.value.saved.url.pathExtension.lowercased() == "cs" }
         guard !files.isEmpty else { return }
         for id in files.keys {
@@ -3064,6 +3078,10 @@ final class WorkspaceWindow {
 
     private func handle(_ event: LanguageServices.Event) {
         switch event {
+        case .refreshCounts(let id):
+            if id == displayedID { usageLenses.reset() }
+        case .usageCount(let request, let locations):
+            usageLenses.receive(request, locations: locations)
         case .semantic(let id, let tokens):
             guard let doc = documents[id] else { return }
             doc.editor.highlighter = ChillHighlighter.make(for: SourceLanguage(fileName: doc.saved.url.lastPathComponent),
@@ -3116,6 +3134,7 @@ final class WorkspaceWindow {
             hoverRequest = nil
             showDocumentation(text, anchor: pending.anchor)
         case .symbols(let request, let symbols):
+            if usageLenses.receive(request, symbols: symbols) { return }
             guard let pending = symbolsRequest, pending.request == request else { return }
             symbolsRequest = nil
             guard !symbols.isEmpty else {

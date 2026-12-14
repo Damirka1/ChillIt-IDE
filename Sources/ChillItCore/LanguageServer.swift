@@ -317,7 +317,7 @@ public struct LSPRequestError: Error, Sendable, Equatable {
     public let message: String
 }
 
-public struct LSPLocation: Sendable, Equatable {
+public struct LSPLocation: Sendable, Hashable {
     public let url: URL
     public let line: Int
     public let character: Int
@@ -456,6 +456,7 @@ public final class LanguageServerClient: @unchecked Sendable {
         var nextID = 1
         var pending: [Int: @Sendable (JSONValue?, String?) -> Void] = [:]
         var initialized = false
+        var usageProviders = false
         var legend: (types: [String], modifiers: [String])?
         var queued: [Data] = []
         var versions: [String: Int] = [:]
@@ -537,6 +538,12 @@ public final class LanguageServerClient: @unchecked Sendable {
         sendRequest("initialize", params, beforeInitialized: true) { [weak self] result in
             guard let self else { return }
             let provider = result?["capabilities"]?["semanticTokensProvider"]
+            let caps = result?["capabilities"]
+            func enabled(_ value: JSONValue?) -> Bool {
+                if case .object = value { return true }
+                return value?.boolValue == true
+            }
+            let supportsUsages = enabled(caps?["documentSymbolProvider"]) && enabled(caps?["referencesProvider"])
             if let full = provider?["full"], full.boolValue == true || full["delta"] != nil || full == [:],
                let legend = provider?["legend"], let types = legend["tokenTypes"]?.arrayValue {
                 let modifiers = legend["tokenModifiers"]?.arrayValue ?? []
@@ -545,11 +552,12 @@ public final class LanguageServerClient: @unchecked Sendable {
             self.sendNotification("initialized", [:], beforeInitialized: true)
             let queued = self.state.withLock { state -> [Data] in
                 state.initialized = true
+                state.usageProviders = supportsUsages
                 defer { state.queued.removeAll() }
                 return state.queued
             }
             for message in queued { self.write(message) }
-            if self.supportsSemanticTokens { self.onSemanticRefresh?() }
+            if self.supportsSemanticTokens || supportsUsages { self.onSemanticRefresh?() }
         }
     }
 
@@ -641,6 +649,17 @@ public final class LanguageServerClient: @unchecked Sendable {
     }
 
     /// Every reference to the symbol at the position, including its declaration.
+    public var supportsUsageCounts: Bool { state.withLock { $0.usageProviders } }
+
+    public func usages(_ url: URL, symbol: LSPSymbol,
+                       completion: @escaping @Sendable ([LSPLocation]?) -> Void) {
+        let params = position(url, symbol.line, symbol.character, adding: ["context": ["includeDeclaration": false]])
+        sendRequestWithError("textDocument/references", params) { result, error in
+            guard error == nil, let result else { completion(nil); return }
+            completion(symbol.usageLocations(result, in: url))
+        }
+    }
+
     public func references(_ url: URL, line: Int, character: Int,
                            completion: @escaping @Sendable ([LSPLocation]) -> Void) {
         let params = position(url, line, character, adding: ["context": ["includeDeclaration": true]])

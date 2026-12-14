@@ -30,7 +30,7 @@ struct BundledToolsProbe {
                 </Project>
                 """)
         }
-        let text = "using Data; public class Use(Context db) {}"
+        let text = "using Data; public class Use(Context db) { public void Run() {} public void Start() { Run(); Run(); } }"
         try write("App/Use.cs", text)
         try write("Lib/Context.cs", "namespace Data; public class Context {}")
         _ = try ProcessRunner.run("dotnet", ["restore", "Test.slnx"], in: root)
@@ -61,6 +61,21 @@ struct BundledToolsProbe {
         #expect(found.withLock { $0 })
         #expect(tokens.withLock { $0.contains(SyntaxToken("db", .parameter)) })
         #expect(tokens.withLock { $0.contains(SyntaxToken("Context", .type)) })
+        try #require(client.supportsUsageCounts)
+        let counted = DispatchSemaphore(value: 0)
+        let count = Mutex<Int?>(nil)
+        client.documentSymbols(file) { symbols in
+            guard let method = symbols.first(where: { $0.showsUsageCount && $0.name.hasPrefix("Run") }) else {
+                counted.signal()
+                return
+            }
+            client.usages(file, symbol: method) { locations in
+                count.withLock { $0 = locations?.count }
+                counted.signal()
+            }
+        }
+        try #require(counted.wait(timeout: .now() + 60) == .success)
+        #expect(count.withLock { $0 } == 2)
     }
 
     @Test(.enabled(if: enabled), arguments: [

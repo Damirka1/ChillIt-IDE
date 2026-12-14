@@ -1161,17 +1161,17 @@ private final class BottomToolEntryRow: Widget {
 }
 
 /// Clickable link action inside a notification balloon (2.9).
-private final class BalloonLinkButton: Widget {
+final class BalloonLinkButton: Widget {
     private let label: TextWidget
     private let onPress: () -> Void
     private var hovered = false { didSet { setNeedsLayout() } }
 
-    init(_ renderer: TextRenderer, title: String, onPress: @escaping () -> Void) {
+    init(_ renderer: TextRenderer, title: String, fontSize: Float = 13, onPress: @escaping () -> Void) {
         self.label = TextWidget(textRenderer: renderer)
         self.onPress = onPress
         super.init()
         cursor = .pointingHand
-        label.fontSize = 13
+        label.fontSize = fontSize
         label.string = title
         label.isHitTestVisible = false
         addChild(label)

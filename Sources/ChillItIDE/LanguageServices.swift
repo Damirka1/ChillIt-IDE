@@ -8,6 +8,8 @@ import Synchronization
 @MainActor
 final class LanguageServices {
     enum Event {
+        case usageCount(Int, [LSPLocation]?)
+        case refreshCounts(String)
         case semantic(String, SemanticHighlighting?)
         case diagnostics(URL, [LSPDiagnostic])
         case completion(request: Int, [LSPCompletionItem])
@@ -35,6 +37,7 @@ final class LanguageServices {
     }
 
     private enum SendableEvent: Sendable {
+        case usageCount(Int, [LSPLocation]?)
         case refresh(ObjectIdentifier)
         case semantic(String, UUID, SemanticHighlighting?)
         case diagnostics(URL, [LSPDiagnostic])
@@ -248,6 +251,17 @@ final class LanguageServices {
         return request
     }
 
+    func supportsUsageCounts(id: String) -> Bool { documents[id]?.client.supportsUsageCounts == true }
+
+    func countUsages(id: String, symbol: LSPSymbol) -> Int? {
+        request(id) { document, request, inbox, wake in
+            document.client.usages(document.url, symbol: symbol) { locations in
+                inbox.events.withLock { $0.append(.usageCount(request, locations)) }
+                wake()
+            }
+        }
+    }
+
     func symbols(id: String) -> Int? {
         request(id) { document, request, inbox, wake in
             document.client.documentSymbols(document.url) { symbols in
@@ -324,6 +338,9 @@ final class LanguageServices {
                 for (id, doc) in documents where ObjectIdentifier(doc.client) == client {
                     documents[id]?.semanticDirty = true
                 }
+                if let activeID, let doc = documents[activeID], ObjectIdentifier(doc.client) == client {
+                    return .refreshCounts(activeID)
+                }
                 return nil
             }
             if case .semantic(let id, let request, let tokens) = event {
@@ -333,6 +350,7 @@ final class LanguageServices {
             }
             return switch event {
             case .refresh, .semantic: nil
+            case .usageCount(let request, let locations): .usageCount(request, locations)
             case .diagnostics(let url, let items): .diagnostics(url, items)
             case .completion(let request, let items): .completion(request: request, items)
             case .definition(let request, let locations): .definition(request: request, locations)

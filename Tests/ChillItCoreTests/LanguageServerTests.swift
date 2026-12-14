@@ -4,6 +4,19 @@ import Synchronization
 import Testing
 
 struct LanguageServerTests {
+    @Test func usageCountsExcludeDeclarationAndDuplicateLocations() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("My File.cs")
+        let uri = LSPText.uri(for: file)
+        let symbol = LSPSymbol(name: "Run", detail: nil, kind: 6, line: 3, character: 4, depth: 0)
+        let declaration: JSONValue = ["uri": .string(uri), "range": ["start": ["line": 3, "character": 4]]]
+        let call: JSONValue = ["uri": .string(uri), "range": ["start": ["line": 5, "character": 6]]]
+        let response: JSONValue = [declaration, call, call]
+        let locations = try #require(symbol.usageLocations(response, in: file))
+        #expect(locations.map(\.line) == [5])
+        #expect(symbol.usageLocations(.null, in: file) == [])
+        #expect(symbol.usageLocations(.string("error"), in: file) == nil)
+    }
+
     @Test func csharpWorkspaceSelectsOnlyOwningSolution() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let app = root.appendingPathComponent("src/My App", isDirectory: true)

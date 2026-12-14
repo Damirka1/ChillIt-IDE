@@ -467,6 +467,7 @@ final class SettingsOverlay: Widget {
         toggle("Smart Home", "Home goes to the first non-blank character, then to the line start", \.smartHome)
         section("Display")
         toggle("Line numbers", nil, \.showLineNumbers)
+        toggle("CodeLens usage counts", "Show clickable references above types and functions", \.showUsageCounts)
         toggle("Highlight current line", nil, \.highlightCurrentLine)
         choice("Right margin", "Vertical guide at a column", [("Off", nil), ("80", 80), ("100", 100), ("120", 120)] as [(String, Int?)],
                \.rightMargin, fallback: 3)

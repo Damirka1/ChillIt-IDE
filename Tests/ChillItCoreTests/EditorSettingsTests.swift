@@ -5,7 +5,8 @@ import Testing
 struct EditorSettingsTests {
     @Test
     func roundTripsThroughJSON() {
-        let settings = EditorSettings(fontSize: 15, tabWidth: 2, rightMargin: nil, showIndentGuides: false, autoSave: .afterDelay)
+        var settings = EditorSettings(fontSize: 15, tabWidth: 2, rightMargin: nil, showIndentGuides: false, autoSave: .afterDelay)
+        settings.showUsageCounts = false
         #expect(EditorSettings.load(from: settings.encoded()) == settings)
     }
 
@@ -20,6 +21,7 @@ struct EditorSettingsTests {
         let json = #"{"fontSize": 99, "tabWidth": 3, "rightMargin": 5, "autoSave": "sometimes"}"#
         let settings = EditorSettings.load(from: Data(json.utf8))
         #expect(settings.fontSize == 24)
+        #expect(settings.showUsageCounts)
         #expect(settings.tabWidth == 4)
         #expect(settings.rightMargin == 120)
         #expect(settings.autoSave == .off)

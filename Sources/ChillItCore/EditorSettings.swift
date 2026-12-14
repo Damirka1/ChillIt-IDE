@@ -60,6 +60,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var lineSpacing = LineSpacing.normal
     public var tabOverflow = TabOverflow.scroll
     public var showLineNumbers = true
+    public var showUsageCounts = true
     public var highlightCurrentLine = true
     /// Typing an opening bracket or quote inserts its closer.
     public var autoCloseBrackets = true
@@ -170,6 +171,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         lineSpacing = value(.lineSpacing, d.lineSpacing)
         tabOverflow = value(.tabOverflow, d.tabOverflow)
         showLineNumbers = value(.showLineNumbers, d.showLineNumbers)
+        showUsageCounts = value(.showUsageCounts, d.showUsageCounts)
         highlightCurrentLine = value(.highlightCurrentLine, d.highlightCurrentLine)
         autoCloseBrackets = value(.autoCloseBrackets, d.autoCloseBrackets)
         smartIndent = value(.smartIndent, d.smartIndent)
@@ -200,7 +202,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave, wrapLines
-        case lineSpacing, showLineNumbers, highlightCurrentLine, showInlineProblems, tabOverflow
+        case lineSpacing, showLineNumbers, showUsageCounts, highlightCurrentLine, showInlineProblems, tabOverflow
         case autoCloseBrackets, smartIndent, smartHome
         case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, excludedFolders
         case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart
@@ -223,6 +225,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(lineSpacing, forKey: .lineSpacing)
         try c.encode(tabOverflow, forKey: .tabOverflow)
         try c.encode(showLineNumbers, forKey: .showLineNumbers)
+        try c.encode(showUsageCounts, forKey: .showUsageCounts)
         try c.encode(highlightCurrentLine, forKey: .highlightCurrentLine)
         try c.encode(autoCloseBrackets, forKey: .autoCloseBrackets)
         try c.encode(smartIndent, forKey: .smartIndent)
