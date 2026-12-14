@@ -525,6 +525,7 @@ public final class LanguageServerClient: @unchecked Sendable {
         var initialized = false
         var usageProviders = false
         var inlayHintProvider = false
+        var selectionRangeProvider = false
         var legend: (types: [String], modifiers: [String])?
         var queued: [Data] = []
         var versions: [String: Int] = [:]
@@ -597,7 +598,8 @@ public final class LanguageServerClient: @unchecked Sendable {
                         "resolveSupport": ["properties": ["edit"]]
                     ],
                     "hover": ["contentFormat": ["plaintext"]],
-                    "inlayHint": ["dynamicRegistration": false]
+                    "inlayHint": ["dynamicRegistration": false],
+                    "selectionRange": ["dynamicRegistration": false]
                 ],
                 "workspace": ["configuration": true, "workspaceFolders": true, "applyEdit": true,
                               "semanticTokens": ["refreshSupport": true],
@@ -615,6 +617,7 @@ public final class LanguageServerClient: @unchecked Sendable {
             }
             let supportsUsages = enabled(caps?["documentSymbolProvider"]) && enabled(caps?["referencesProvider"])
             let supportsInlayHints = enabled(caps?["inlayHintProvider"])
+            let supportsSelectionRange = enabled(caps?["selectionRangeProvider"])
             if let full = provider?["full"], full.boolValue == true || full["delta"] != nil || full == [:],
                let legend = provider?["legend"], let types = legend["tokenTypes"]?.arrayValue {
                 let modifiers = legend["tokenModifiers"]?.arrayValue ?? []
@@ -625,6 +628,7 @@ public final class LanguageServerClient: @unchecked Sendable {
                 state.initialized = true
                 state.usageProviders = supportsUsages
                 state.inlayHintProvider = supportsInlayHints
+                state.selectionRangeProvider = supportsSelectionRange
                 defer { state.queued.removeAll() }
                 return state.queued
             }
@@ -822,6 +826,34 @@ public final class LanguageServerClient: @unchecked Sendable {
 
     public var supportsSemanticTokens: Bool { state.withLock { $0.legend != nil && $0.initialized } }
     public var supportsInlayHints: Bool { state.withLock { $0.inlayHintProvider && $0.initialized } }
+    public var supportsSelectionRange: Bool { state.withLock { $0.selectionRangeProvider && $0.initialized } }
+
+    public static func parseSelectionRanges(_ value: JSONValue?) -> [LSPRange] {
+        guard let first = value?.arrayValue?.first else { return [] }
+        var ranges: [LSPRange] = []
+        var node: JSONValue? = first
+        var guardCount = 0
+        while let current = node, guardCount < 128 {
+            guardCount += 1
+            if let range = LSPRange.parse(current["range"]) {
+                if ranges.last != range { ranges.append(range) }
+            }
+            node = current["parent"]
+        }
+        return ranges
+    }
+
+    public func selectionRanges(_ url: URL, line: Int, character: Int,
+                                completion: @escaping @Sendable ([LSPRange]) -> Void) {
+        guard supportsSelectionRange else { completion([]); return }
+        let params: JSONValue = [
+            "textDocument": ["uri": .string(LSPText.uri(for: url))],
+            "positions": [["line": .number(Double(line)), "character": .number(Double(character))]]
+        ]
+        sendRequest("textDocument/selectionRange", params) { result in
+            completion(Self.parseSelectionRanges(result))
+        }
+    }
 
     public func inlayHints(_ url: URL, range: LSPRange,
                            completion: @escaping @Sendable ([LSPInlayHint]) -> Void) {

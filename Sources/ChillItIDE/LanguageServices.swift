@@ -24,6 +24,7 @@ final class LanguageServices {
         case workspaceSymbols(request: Int, [LSPWorkspaceSymbol])
         case symbols(request: Int, [LSPSymbol])
         case inlayHints(request: Int, [LSPInlayHint])
+        case selectionRanges(request: Int, [LSPRange])
         case codeActions(request: Int, [LSPCodeAction])
         case resolvedAction(request: Int, LSPCodeAction)
         case commandFailed(LSPRequestError)
@@ -52,6 +53,7 @@ final class LanguageServices {
         case workspaceSymbols(Int, [LSPWorkspaceSymbol])
         case symbols(Int, [LSPSymbol])
         case inlayHints(Int, [LSPInlayHint])
+        case selectionRanges(Int, [LSPRange])
         case codeActions(Int, [LSPCodeAction])
         case resolvedAction(Int, LSPCodeAction)
         case commandFailed(LSPRequestError)
@@ -273,6 +275,18 @@ final class LanguageServices {
 
     func supportsUsageCounts(id: String) -> Bool { documents[id]?.client.supportsUsageCounts == true }
     func supportsInlayHints(id: String) -> Bool { documents[id]?.client.supportsInlayHints == true }
+    func supportsSelectionRange(id: String) -> Bool { documents[id]?.client.supportsSelectionRange == true }
+
+    func selectionRanges(id: String, line: Int, column: Int, lineText: String) -> Int? {
+        guard supportsSelectionRange(id: id) else { return nil }
+        return request(id) { document, request, inbox, wake in
+            document.client.selectionRanges(document.url, line: line,
+                                            character: LSPText.utf16Offset(ofColumn: column, in: lineText)) { ranges in
+                inbox.events.withLock { $0.append(.selectionRanges(request, ranges)) }
+                wake()
+            }
+        }
+    }
 
     func inlayHints(id: String, range: LSPRange) -> Int? {
         guard supportsInlayHints(id: id) else { return nil }
@@ -393,6 +407,7 @@ final class LanguageServices {
             case .workspaceSymbols(let request, let symbols): .workspaceSymbols(request: request, symbols)
             case .symbols(let request, let symbols): .symbols(request: request, symbols)
             case .inlayHints(let request, let hints): .inlayHints(request: request, hints)
+            case .selectionRanges(let request, let ranges): .selectionRanges(request: request, ranges)
             case .codeActions(let request, let actions): .codeActions(request: request, actions)
             case .resolvedAction(let request, let action): .resolvedAction(request: request, action)
             case .commandFailed(let error): .commandFailed(error)

@@ -468,6 +468,7 @@ final class SettingsOverlay: Widget {
         section("Typing")
         toggle("Auto-close brackets and quotes", "Typing ( [ { \" inserts the closer; typing the closer steps over it", \.autoCloseBrackets)
         toggle("Smart Home", "Home goes to the first non-blank character, then to the line start", \.smartHome)
+        toggle("Structural selection", "Expand and shrink selection by syntax nodes (Ctrl+W / Option+Up)", \.structuralSelectionEnabled)
         section("Display")
         toggle("Line numbers", nil, \.showLineNumbers)
         toggle("CodeLens usage counts", "Show clickable references above types and functions", \.showUsageCounts)

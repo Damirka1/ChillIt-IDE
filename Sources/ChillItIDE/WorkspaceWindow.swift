@@ -101,6 +101,7 @@ final class WorkspaceWindow {
     private let stickyScroll = StickyScrollController()
     private let testGutter = TestGutterController()
     private let gitEditor = GitEditorController()
+    private let structuralSelection = StructuralSelectionController()
     private var gitHunkPopup: GitHunkPopup?
     private let editorHighlights = EditorHighlights()
     private let debugInline = DebugInlinePresenter()
@@ -592,6 +593,32 @@ final class WorkspaceWindow {
              { [weak self] in self?.applyLineEdit { LineEditing.move($0, range: $1, up: true) } }),
             ("moveLineDown", "Move Line Down", KeyChord(.down, modifiers: [.alt, .shift]),
              { [weak self] in self?.applyLineEdit { LineEditing.move($0, range: $1, up: false) } }),
+            ("expandSelection", "Expand Selection",
+             {
+                 #if os(macOS)
+                 KeyChord(.up, modifiers: .alt)
+                 #else
+                 KeyChord(.character("w"), modifiers: .control)
+                 #endif
+             }(),
+             { [weak self] in
+                 guard let self, let id = self.displayedID, let doc = self.documents[id] else { return }
+                 let lang = SourceLanguage(fileName: doc.saved.url.lastPathComponent)
+                 self.structuralSelection.expand(editor: doc.editor, documentID: id, language: lang,
+                                                 services: self.languageServices, enabled: self.settings.structuralSelectionEnabled)
+             }),
+            ("shrinkSelection", "Shrink Selection",
+             {
+                 #if os(macOS)
+                 KeyChord(.down, modifiers: .alt)
+                 #else
+                 KeyChord(.character("w"), modifiers: [.control, .shift])
+                 #endif
+             }(),
+             { [weak self] in
+                 guard let self, let id = self.displayedID, let doc = self.documents[id] else { return }
+                 self.structuralSelection.shrink(editor: doc.editor, enabled: self.settings.structuralSelectionEnabled)
+             }),
         ]
         for (id, title, chord, handler) in lineCommands {
             shortcuts.register(id: id, title: title, shortcut: chord, handler: handler)
@@ -1811,6 +1838,7 @@ final class WorkspaceWindow {
                 editor.executionLine = location.line
             }
             editor.onCursorChange = { [weak self] line, column in
+                self?.structuralSelection.handleCursorOrEdit()
                 self?.dismissDocumentation()
                 if let self, self.signaturePopup != nil, self.signatureLine != line { self.dismissSignatureHelp() }
                 self?.updatePosition(line: line, column: column)
@@ -3553,6 +3581,8 @@ final class WorkspaceWindow {
             showSymbols(filter: "")
         case .inlayHints(let request, let hints):
             inlayHints.receive(request, hints: hints)
+        case .selectionRanges(let request, let ranges):
+            structuralSelection.receive(request, ranges: ranges)
         case .codeActions(let request, let actions):
             guard let pending = codeActionsRequest, pending.request == request else { return }
             codeActionsRequest = nil
