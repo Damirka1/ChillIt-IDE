@@ -1926,6 +1926,16 @@ final class WorkspaceWindow {
         guard new != settings else { return }
         let old = settings
         settings = new
+        if old.syntaxColors != new.syntaxColors {
+            ChillHighlighter.configure(new.syntaxColors)
+            root.themeOverride = ChillPalette.of(appearance).widgetTheme
+            var remaining = old
+            remaining.syntaxColors = new.syntaxColors
+            if remaining == new {
+                Preferences.set(new.encoded(), forKey: Self.settingsKey)
+                return
+            }
+        }
         for pane in metadataPanes.values { apply(new, to: pane.editor, fileName: "Metadata.cs") }
         Preferences.set(new.encoded(), forKey: Self.settingsKey)
         for document in documents.values { apply(new, to: document.editor, fileName: document.saved.url.lastPathComponent) }
@@ -2016,6 +2026,7 @@ final class WorkspaceWindow {
 
     private func dismissSettings() {
         guard let overlay = settingsOverlay else { return }
+        overlay.commitPendingColors()
         settingsCategory = overlay.selectedCategory
         overlay.removeFromParent()
         if languageServersNeedRestart {
@@ -3977,6 +3988,7 @@ final class WorkspaceWindow {
     }
 
     private func applyTheme() {
+        ChillHighlighter.configure(settings.syntaxColors)
         let palette = ChillPalette.of(appearance)
         root.themeOverride = palette.widgetTheme
         context.renderer.clearColor = palette.clearColor

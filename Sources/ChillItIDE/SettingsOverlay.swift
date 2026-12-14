@@ -364,6 +364,7 @@ final class SettingsOverlay: Widget {
     private let searchField: TextField
     private let noMatches: Label
     private var pages: [SettingsPage] = []
+    private var syntaxControls: SyntaxColorControls?
     private var buttons: [SettingsCategoryButton] = []
     private(set) var selectedCategory = 0
     private var appearProgress: Float = 0
@@ -429,8 +430,10 @@ final class SettingsOverlay: Widget {
         page("Appearance")
         section("Theme")
         row("Color theme", "Light or dark interface and editor colors",
-            ChoiceControl(renderer, options: ["Light", "Dark"], selectedIndex: appearance == .light ? 0 : 1) {
-                onAppearance($0 == 0 ? .light : .dark)
+            ChoiceControl(renderer, options: ["Light", "Dark"], selectedIndex: appearance == .light ? 0 : 1) { [weak self] index in
+                let selected: Appearance = index == 0 ? .light : .dark
+                self?.syntaxControls?.select(selected)
+                onAppearance(selected)
             })
 
         // View
@@ -475,6 +478,28 @@ final class SettingsOverlay: Widget {
         choice("Tabs that do not fit", "Scroll keeps one row; Multiple rows shows every tab, like Visual Studio",
                [("Scroll", EditorSettings.TabOverflow.scroll), ("Multiple rows", .wrap)], \.tabOverflow, fallback: 0)
         toggle("Inline problems", "Underline errors and warnings; the Problems panel always lists them", \.showInlineProblems)
+
+        page("Color Scheme")
+        let colors = SyntaxColorControls(renderer, values: settings.syntaxColors, appearance: appearance) { values in
+            update { $0.syntaxColors = values }
+        }
+        syntaxControls = colors
+        section("Current theme")
+        row("Language", "Overrides shared colors", colors.languagePicker())
+        row("Defaults", "Only the selected scope", colors.resetButton())
+        section("Choose a color or enter hex and press Enter")
+        for role in SyntaxRole.allCases {
+            let title: String = switch role {
+            case .plain: "Default text"
+            case .type: "Classes and types"
+            case .function: "Functions and methods"
+            case .typeParameter: "Type parameters"
+            case .attribute: "Attributes and decorators"
+            default: role.rawValue.capitalized
+            }
+            row(title, nil, colors.control(role))
+        }
+        colors.refresh()
 
         // Files
         page("Files")
@@ -599,6 +624,8 @@ final class SettingsOverlay: Widget {
 
     var categoryCount: Int { pages.count }
 
+    func commitPendingColors() { syntaxControls?.commitIfNeeded(force: true) }
+
     private func search(_ query: String) {
         for page in pages { page.filter = query }
         if pages[selectedCategory].matchCount == 0, let first = pages.firstIndex(where: { $0.matchCount > 0 }) {
@@ -628,6 +655,7 @@ final class SettingsOverlay: Widget {
 
     override func updateAnimation(dt: Float) {
         super.updateAnimation(dt: dt)
+        syntaxControls?.commitIfNeeded()
         if appearProgress < 1 {
             appearProgress = min(1, appearProgress + dt / 0.12)
             opacity = appearProgress

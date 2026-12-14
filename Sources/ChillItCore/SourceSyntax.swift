@@ -123,7 +123,7 @@ public enum SourceLanguage: String, Sendable, CaseIterable {
 }
 
 /// The role of a run of source text; the theme maps each role to a color.
-public enum SyntaxRole: Sendable, Equatable {
+public enum SyntaxRole: String, Sendable, CaseIterable {
     case plain, keyword, type, function, property, string, number, comment, attribute
     case namespace, interface, structure, enumeration, parameter, variable, constant, typeParameter, field, event
 }

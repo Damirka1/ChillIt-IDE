@@ -45,6 +45,7 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 - Diagnostics, completion, and Go to Declaration (`Ctrl+B` / `F12`).
 - For external C# symbols, the bundled csharp-ls can open decompiled code in a read-only metadata tab. Use `Ctrl+F` to search it. No source files are added to the project.
 - Semantic highlighting and clickable usage counts above declarations when supported by the language server. Toggle counts in Settings → Editor → CodeLens usage counts.
+- In Settings → Color Scheme, choose All languages or override individual colors for one language. Pick a swatch or enter `#RRGGBB` and press Enter. Light and dark themes keep separate settings. Reset restores the inherited color.
 - Find Usages (`Alt+F7` / `Shift+F12`): a filterable list of every reference across the project.
 - Rename Symbol (`Shift+F6` / `F2`): open files change in their editors and can be undone; other files are rewritten on disk with their encoding and line endings kept.
 - Reformat File (`Ctrl+Alt+L`) with the server's formatter, for example clangd or SourceKit-LSP.

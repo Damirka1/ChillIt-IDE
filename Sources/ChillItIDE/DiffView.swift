@@ -882,12 +882,7 @@ private enum DiffTextHelper {
 
     static func syntaxSpans(for text: String, language: SourceLanguage, theme: WidgetTheme) -> [TextSpan] {
         guard !text.isEmpty else { return [] }
-        let palette = ChillPalette.of(theme)
-        let colors = palette.syntaxColors(for: language)
-        let fallback = colors[.plain] ?? palette.text
-        return SyntaxTokenizer.tokenize(text, language: language).map {
-            TextSpan($0.text, color: colors[$0.role] ?? fallback, underline: $0.underline)
-        }
+        return ChillHighlighter.make(for: language)(text, theme)
     }
 }
 

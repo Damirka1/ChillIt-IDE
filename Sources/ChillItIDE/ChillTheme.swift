@@ -1,6 +1,7 @@
 import AlloyApp
 import ChillItCore
 import Foundation
+import Synchronization
 
 enum Appearance: String {
     case light, dark
@@ -181,8 +182,16 @@ struct ChillPalette {
         theme.cardBackground == dark.island ? dark : light
     }
 
-    func syntaxColors(for language: SourceLanguage) -> [SyntaxRole: SIMD4<Float>] {
-        language == .json ? jsonSyntax : syntax
+    func syntaxColors(for language: SourceLanguage?, overrides: SyntaxColors) -> [SyntaxRole: SIMD4<Float>] {
+        var colors = syntax
+        if language == .json { colors.merge(jsonSyntax) { _, json in json } }
+        let dark = island == Self.dark.island
+        for role in SyntaxRole.allCases {
+            if let value = overrides.resolved(role, language: language, dark: dark) {
+                colors[role] = Self.hex(value)
+            }
+        }
+        return colors
     }
 
     var widgetTheme: WidgetTheme {
@@ -279,10 +288,25 @@ struct ChillPalette {
 }
 
 enum ChillHighlighter {
+    typealias Palette = [SyntaxRole: SIMD4<Float>]
+    private static let palettes = Mutex((light: [SourceLanguage: Palette](), dark: [SourceLanguage: Palette]()))
+
+    /// Build once on a scheme change, outside the visible-row drawing path.
+    static func configure(_ overrides: SyntaxColors) {
+        palettes.withLock { cache in
+            for language in SourceLanguage.allCases {
+                cache.light[language] = ChillPalette.light.syntaxColors(for: language, overrides: overrides)
+                cache.dark[language] = ChillPalette.dark.syntaxColors(for: language, overrides: overrides)
+            }
+        }
+    }
+
     static func make(for language: SourceLanguage, semantic: SemanticHighlighting? = nil) -> SyntaxHighlighter {
         { line, theme in
             let palette = ChillPalette.of(theme)
-            let colors = palette.syntaxColors(for: language)
+            let dark = palette.island == ChillPalette.dark.island
+            let colors = palettes.withLock { dark ? $0.dark[language] : $0.light[language] }
+                ?? palette.syntaxColors(for: language, overrides: SyntaxColors())
             let fallback = colors[.plain] ?? theme.textPrimary
             let tokens = semantic?.tokens(for: line, language: language) ?? SyntaxTokenizer.tokenize(line, language: language)
             return tokens.map {
