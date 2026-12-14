@@ -491,6 +491,10 @@ final class DropdownMenuOverlay: Widget {
     private let borderRect = RectangleWidget()
     private let cardBg = RectangleWidget()
     private let rows: [Widget]
+    /// Long menus (many branches or run configurations) scroll inside a capped card.
+    private let scroll = ScrollViewWidget()
+    private let stack = DropdownRowStack()
+    private static let maxHeight: CGFloat = 520
     private var appearProgress: Float = 0
 
     init(renderer: TextRenderer, anchor: CGPoint, width: CGFloat = 240,
@@ -526,7 +530,10 @@ final class DropdownMenuOverlay: Widget {
         addChild(shadow)
         addChild(borderRect)
         addChild(cardBg)
-        for r in rows { addChild(r) }
+        stack.rows = rows
+        for r in rows { stack.addChild(r) }
+        scroll.setContent(stack)
+        addChild(scroll)
     }
 
     /// Width that shows every title whole, clamped to `minimum...maximum`.
@@ -544,7 +551,8 @@ final class DropdownMenuOverlay: Widget {
     }
 
     private var menuFrame: CGRect {
-        let totalH: CGFloat = rows.reduce(12) { $0 + $1.sizeThatFits(CGSize(width: menuWidth, height: 40)).height }
+        let rowsH: CGFloat = rows.reduce(12) { $0 + $1.sizeThatFits(CGSize(width: menuWidth, height: 40)).height }
+        let totalH = min(rowsH, Self.maxHeight, max(80, bounds.height - 16))
         let x = min(max(8, anchor.x), max(8, bounds.width - menuWidth - 8))
         let y = min(max(8, anchor.y), max(8, bounds.height - totalH - 8))
         return CGRect(x: x.rounded(), y: y.rounded(), width: menuWidth, height: totalH)
@@ -586,13 +594,8 @@ final class DropdownMenuOverlay: Widget {
         cardBg.cornerRadius = 7
         cardBg.color = palette.overlay
 
-        var y = card.minY + 6
-        for r in rows {
-            let h = r.sizeThatFits(CGSize(width: card.width - 10, height: 40)).height
-            r.frame = CGRect(x: card.minX + 5, y: y, width: max(0, card.width - 10), height: h)
-            r.layout()
-            y += h
-        }
+        scroll.frame = CGRect(x: card.minX + 5, y: card.minY + 6, width: max(0, card.width - 10), height: max(0, card.height - 12))
+        scroll.layout()
     }
 
     override func touchBegan(at localPoint: CGPoint) -> Bool {
@@ -600,6 +603,27 @@ final class DropdownMenuOverlay: Widget {
             onDismiss()
         }
         return true
+    }
+}
+
+/// Menu rows stacked top to bottom at their own heights.
+private final class DropdownRowStack: Widget {
+    var rows: [Widget] = []
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        let width = proposed.width.isFinite ? proposed.width : 240
+        let height = rows.reduce(0) { $0 + $1.sizeThatFits(CGSize(width: width, height: 40)).height }
+        return CGSize(width: width, height: height)
+    }
+
+    override func layoutSubviews() {
+        var y: CGFloat = 0
+        for row in rows {
+            let h = row.sizeThatFits(CGSize(width: bounds.width, height: 40)).height
+            row.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
+            row.layout()
+            y += h
+        }
     }
 }
 
