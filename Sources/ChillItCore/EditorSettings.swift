@@ -93,6 +93,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var saveBeforeRun = true
     public var clearRunConsole = true
     public var showDebugPanelOnStart = true
+    /// Show paused variable values after the end of visible source lines while debugging.
+    public var showInlineDebugValues = true
 
     // Languages
     /// LSP language ids whose language server is not started.
@@ -196,6 +198,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         saveBeforeRun = value(.saveBeforeRun, d.saveBeforeRun)
         clearRunConsole = value(.clearRunConsole, d.clearRunConsole)
         showDebugPanelOnStart = value(.showDebugPanelOnStart, d.showDebugPanelOnStart)
+        showInlineDebugValues = value(.showInlineDebugValues, d.showInlineDebugValues)
         disabledLanguageServers = value(.disabledLanguageServers, d.disabledLanguageServers)
         nugetPanel = value(.nugetPanel, d.nugetPanel)
         gitPanels = value(.gitPanels, d.gitPanels)
@@ -217,7 +220,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case lineSpacing, showLineNumbers, showUsageCounts, highlightCurrentLine, showInlineProblems, tabOverflow
         case autoCloseBrackets, smartIndent, smartHome
         case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, excludedFolders
-        case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart
+        case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart, showInlineDebugValues
         case disabledLanguageServers
         case nugetPanel, gitPanels
         case showDebugPanelButton, showTestsPanelButton, showProblemsPanelButton
@@ -257,6 +260,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(saveBeforeRun, forKey: .saveBeforeRun)
         try c.encode(clearRunConsole, forKey: .clearRunConsole)
         try c.encode(showDebugPanelOnStart, forKey: .showDebugPanelOnStart)
+        try c.encode(showInlineDebugValues, forKey: .showInlineDebugValues)
         try c.encode(disabledLanguageServers, forKey: .disabledLanguageServers)
         try c.encode(nugetPanel, forKey: .nugetPanel)
         try c.encode(gitPanels, forKey: .gitPanels)

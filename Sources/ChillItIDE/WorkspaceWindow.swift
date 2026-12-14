@@ -98,6 +98,7 @@ final class WorkspaceWindow {
     private var languageServices: LanguageServices!
     private let usageLenses = UsageLenses()
     private let editorHighlights = EditorHighlights()
+    private let debugInline = DebugInlinePresenter()
     /// Latest diagnostics per lowercased display path.
     private var diagnosticsByPath: [String: (url: URL, items: [LSPDiagnostic])] = [:]
     private var completionPopup: CompletionPopup?
@@ -775,6 +776,12 @@ final class WorkspaceWindow {
         if settings.showUsageCounts, let id = displayedID, let document = documents[id] {
             usageLenses.update(id: id, editor: document.editor, services: languageServices, renderer: renderer)
         }
+        debugInline.apply(
+            to: source?.editor,
+            sourceKey: source.map { Self.debugSourceKey($0.saved.url) },
+            language: source.map { SourceLanguage(fileName: $0.saved.url.lastPathComponent) } ?? .plainText,
+            enabled: settings.showInlineDebugValues
+        )
         if refocusEditor {
             refocusEditor = false
             if !(input.focusedWidget is TextField), !(input.focusedWidget is CodeEditorWidget), !(input.focusedWidget is TerminalView),
@@ -2958,10 +2965,12 @@ final class WorkspaceWindow {
             if let top = frames.first(where: { $0.url != nil }) { showFrame(top) }
         case .variables(let parent, let items):
             debugPane.setVariables(items, parent: parent)
+            if parent == nil { debugInline.receiveVariables(items) }
         case .continued:
             guard debugPane.isPaused else { return }
             debugPane.isPaused = false
             debugPane.clearState()
+            debugInline.clear(preserveHistory: true)
             setExecutionLocation(nil)
             status.setMessage("Running")
         case .output(let text):
@@ -2970,6 +2979,7 @@ final class WorkspaceWindow {
             debugPane.isActive = false
             debugPane.isPaused = false
             runToolbarGroup.isRunning = false
+            debugInline.clear(preserveHistory: false)
             setExecutionLocation(nil)
             debugPane.clearState()
             status.setMessage(message)
@@ -2980,7 +2990,9 @@ final class WorkspaceWindow {
 
     private func showFrame(_ frame: DebugStackFrame) {
         guard let url = frame.url else { return }
-        setExecutionLocation((Self.debugSourceKey(url), frame.line))
+        let key = Self.debugSourceKey(url)
+        debugInline.selectFrame(sourceKey: key, frameName: frame.name)
+        setExecutionLocation((key, frame.line))
         reveal(url, line: frame.line, column: 0, length: 0)
         debugController.loadVariables(frame: frame.id)
     }

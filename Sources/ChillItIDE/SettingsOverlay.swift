@@ -550,6 +550,7 @@ final class SettingsOverlay: Widget {
         section("Output")
         toggle("Clear Run console", "Clear output from the previous run", \.clearRunConsole)
         toggle("Show Debug panel", "Open the Debug panel when debugging starts", \.showDebugPanelOnStart)
+        toggle("Inline debug values", "Show paused variable values after the end of visible lines", \.showInlineDebugValues)
 
         // Languages
         page("Languages")
