@@ -28,6 +28,7 @@ final class DebugController {
         case ended(String)
         case frames([DebugStackFrame])
         case variables(Int?, [DebugVariable])
+        case callback(@MainActor @Sendable () -> Void)
     }
 
     private let wake: @Sendable () -> Void
@@ -39,6 +40,9 @@ final class DebugController {
     private(set) var stoppedThread: Int?
     private(set) var isActive = false
     private(set) var processID: UInt32?
+    var currentFrameID: Int?
+    var lastFrameVariables: [DebugVariable] = []
+    var capabilities: DebugCapabilities { session?.capabilities ?? DebugCapabilities() }
 
     private final class SessionBox: Sendable {
         let state = Mutex((id: UUID(), session: Optional<DebugSession>.none))
@@ -123,6 +127,7 @@ final class DebugController {
     }
 
     func loadVariables(frame: Int) {
+        currentFrameID = frame
         let id = sessionBox.state.withLock { $0.id }
         session?.variables(frame: frame) { [inbox, wake] items in
             inbox.events.withLock { $0.append((id, .variables(nil, items))) }
@@ -134,6 +139,75 @@ final class DebugController {
         let id = sessionBox.state.withLock { $0.id }
         session?.children(of: reference) { [inbox, wake] items in
             inbox.events.withLock { $0.append((id, .variables(reference, items))) }
+            wake()
+        }
+    }
+
+    func loadChildrenSlice(
+        of reference: Int,
+        filter: String? = nil,
+        start: Int? = nil,
+        count: Int? = nil,
+        completion: @escaping @MainActor @Sendable ([DebugVariable]) -> Void
+    ) {
+        let id = sessionBox.state.withLock { $0.id }
+        session?.children(of: reference, filter: filter, start: start, count: count) { [inbox, wake] items in
+            inbox.events.withLock {
+                $0.append((id, .callback { completion(items) }))
+            }
+            wake()
+        }
+    }
+
+    func evaluateDetailed(
+        _ expression: String,
+        frame: Int? = nil,
+        context: String = "hover",
+        completion: @escaping @MainActor @Sendable (Result<DebugEvaluation, any Error>) -> Void
+    ) {
+        let id = sessionBox.state.withLock { $0.id }
+        let targetFrame = frame ?? currentFrameID
+        guard let session else {
+            completion(.failure(DebugPreparation.Failure("No active debug session")))
+            return
+        }
+        session.evaluateDetailed(expression, frame: targetFrame, context: context) { [inbox, wake] result in
+            inbox.events.withLock {
+                $0.append((id, .callback { completion(result) }))
+            }
+            wake()
+        }
+    }
+
+    func setVariable(
+        parentReference: Int,
+        name: String,
+        value: String,
+        completion: @escaping @MainActor @Sendable (Result<String, any Error>) -> Void
+    ) {
+        let id = sessionBox.state.withLock { $0.id }
+        guard let session else { return }
+        session.setVariable(parentReference: parentReference, name: name, value: value) { [inbox, wake] result in
+            inbox.events.withLock {
+                $0.append((id, .callback { completion(result) }))
+            }
+            wake()
+        }
+    }
+
+    func setExpression(
+        _ expression: String,
+        value: String,
+        frame: Int? = nil,
+        completion: @escaping @MainActor @Sendable (Result<String, any Error>) -> Void
+    ) {
+        let id = sessionBox.state.withLock { $0.id }
+        let targetFrame = frame ?? currentFrameID
+        guard let session else { return }
+        session.setExpression(expression, value: value, frame: targetFrame) { [inbox, wake] result in
+            inbox.events.withLock {
+                $0.append((id, .callback { completion(result) }))
+            }
             wake()
         }
     }
@@ -161,7 +235,12 @@ final class DebugController {
                 stop()
                 return .ended(message)
             case .frames(let frames): return .frames(frames)
-            case .variables(let parent, let items): return .variables(parent: parent, items)
+            case .variables(let parent, let items):
+                if parent == nil { lastFrameVariables = items }
+                return .variables(parent: parent, items)
+            case .callback(let fn):
+                fn()
+                return nil
             }
         }
     }
@@ -179,9 +258,17 @@ final class DebugPane: Widget {
     var onCollapse: () -> Void = {}
     var onSelectFrame: (DebugStackFrame) -> Void = { _ in }
     var onExpandVariable: (Int) -> Void = { _ in }
+    var onWatchAdded: (String) -> Void = { _ in }
     var title: String = "Debug" { didSet { titleLabel.string = title; setNeedsLayout() } }
     var isPaused = false { didSet { updateButtons() } }
     var isActive = false { didSet { updateButtons() } }
+
+    private struct WatchEntry {
+        let expression: String
+        var value: String
+        var type: String?
+        var changed: Bool
+    }
 
     private let renderer: TextRenderer
     private let titleLabel: Label
@@ -189,14 +276,19 @@ final class DebugPane: Widget {
     private let collapseButton: IconButton
     private let framesTitle: Label
     private let variablesTitle: Label
+    private let watchesTitle: Label
     private let consoleTitle: Label
     private let framesList: VirtualListWidget
-    private let dividers = [Surface(.divider), Surface(.divider), Surface(.divider)]
+    private let watchesList: VirtualListWidget
+    private let watchField: TextField
+    private let addWatchButton: IconButton
+    private let dividers = [Surface(.divider), Surface(.divider), Surface(.divider), Surface(.divider)]
     private var frames: [DebugStackFrame] = []
     private var selectedFrame = 0
     /// Variable children by reference, for the lazily expanded tree.
     private var childrenByReference: [Int: [DebugVariable]] = [:]
     private var rootVariables: [DebugVariable] = []
+    private var watches: [WatchEntry] = []
 
     init(renderer: TextRenderer) {
         self.renderer = renderer
@@ -205,8 +297,12 @@ final class DebugPane: Widget {
         titleLabel = Label(renderer, "Debug", size: 13, role: .primary)
         framesTitle = Label(renderer, "Frames", size: 11, role: .muted)
         variablesTitle = Label(renderer, "Variables", size: 11, role: .muted)
+        watchesTitle = Label(renderer, "Watches", size: 11, role: .muted)
         consoleTitle = Label(renderer, "Console", size: 11, role: .muted)
         framesList = VirtualListWidget(itemCount: 0, rowHeight: 22, rowSpacing: 0) { _ in Widget() }
+        watchesList = VirtualListWidget(itemCount: 0, rowHeight: 22, rowSpacing: 0) { _ in Widget() }
+        watchField = TextField(textRenderer: renderer, placeholder: "Add watch expression…")
+        addWatchButton = IconButton(.plus, side: 20, iconSize: 11, accessibility: "Add Watch") {}
         buttons = [
             IconButton(.play, glyph: "resume", side: 24, iconSize: 14, accessibility: "Resume (F9)") {},
             IconButton(.arrowDown, glyph: "step-over", side: 24, iconSize: 14, accessibility: "Step Over (F8)") {},
@@ -217,8 +313,9 @@ final class DebugPane: Widget {
         collapseButton = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide Debug") {}
         super.init()
         clipsToBounds = true
-        for w in [titleLabel, framesTitle, variablesTitle, consoleTitle] as [Widget] { w.isHitTestVisible = false }
-        for w in [titleLabel, framesTitle, variablesTitle, consoleTitle, framesList, variables, console, collapseButton] as [Widget] {
+        for w in [titleLabel, framesTitle, variablesTitle, watchesTitle, consoleTitle] as [Widget] { w.isHitTestVisible = false }
+        for w in [titleLabel, framesTitle, variablesTitle, watchesTitle, consoleTitle,
+                  framesList, variables, watchField, addWatchButton, watchesList, console, collapseButton] as [Widget] {
             addChild(w)
         }
         for d in dividers { addChild(d) }
@@ -229,6 +326,20 @@ final class DebugPane: Widget {
         buttons[3].onPress = { [weak self] in self?.onStepOut() }
         buttons[4].onPress = { [weak self] in self?.onStop() }
         collapseButton.onPress = { [weak self] in self?.onCollapse() }
+        watchField.onSubmit = { [weak self] text in
+            guard let self else { return }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            self.watchField.text = ""
+            self.addWatch(trimmed)
+        }
+        addWatchButton.onPress = { [weak self] in
+            guard let self else { return }
+            let trimmed = self.watchField.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            self.watchField.text = ""
+            self.addWatch(trimmed)
+        }
         variables.indentPerLevel = 16
         variables.onExpansionChange = { [weak self] id, expanded in
             guard let self, expanded, let reference = id.base as? Int, reference > 0,
@@ -288,10 +399,70 @@ final class DebugPane: Widget {
         }
     }
 
+    func addWatch(_ expression: String) {
+        let trimmed = expression.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if !watches.contains(where: { $0.expression == trimmed }) {
+            watches.append(WatchEntry(expression: trimmed, value: "…", type: nil, changed: false))
+            reloadWatches()
+        }
+        onWatchAdded(trimmed)
+    }
+
+    @MainActor
+    func refreshWatches(using controller: DebugController) {
+        guard controller.stoppedThread != nil else {
+            for i in watches.indices { watches[i].changed = false }
+            reloadWatches()
+            return
+        }
+        let exprs = watches.map(\.expression)
+        for expr in exprs {
+            controller.evaluateDetailed(expr, context: "watch") { [weak self] result in
+                guard let self, let idx = self.watches.firstIndex(where: { $0.expression == expr }) else { return }
+                let prev = self.watches[idx].value
+                switch result {
+                case .success(let eval):
+                    self.watches[idx].changed = prev != "…" && prev != eval.result
+                    self.watches[idx].value = eval.result
+                    self.watches[idx].type = eval.type
+                case .failure(let error):
+                    self.watches[idx].changed = false
+                    self.watches[idx].value = "<\(error.localizedDescription)>"
+                    self.watches[idx].type = nil
+                }
+                self.reloadWatches()
+            }
+        }
+    }
+
+    private func reloadWatches() {
+        watchesList.reloadData(itemCount: watches.count) { [weak self] index in
+            guard let self, self.watches.indices.contains(index) else { return Widget() }
+            let entry = self.watches[index]
+            let detail = entry.type.map { "(\($0)) = \(entry.value)" } ?? "= \(entry.value)"
+            return DebugWatchRow(
+                renderer: self.renderer,
+                expression: entry.expression,
+                detail: detail,
+                changed: entry.changed
+            ) { [weak self] in
+                guard let self, let idx = self.watches.firstIndex(where: { $0.expression == entry.expression }) else { return }
+                self.watches.remove(at: idx)
+                self.reloadWatches()
+            }
+        }
+    }
+
     func clearState() {
         frames = []
         reloadFrames()
         setVariables([], parent: nil)
+        for i in watches.indices {
+            watches[i].value = "—"
+            watches[i].changed = false
+        }
+        reloadWatches()
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
@@ -314,9 +485,12 @@ final class DebugPane: Widget {
         let height = max(0, bounds.height - top - 4)
         let framesWidth = (bounds.width * 0.25).rounded()
         let variablesWidth = (bounds.width * 0.35).rounded()
+        let varsHeight = max(48, (height * 0.62).rounded())
+        let watchTop = top + varsHeight
         dividers[0].frame = CGRect(x: 0, y: header, width: bounds.width, height: 1)
         dividers[1].frame = CGRect(x: framesWidth, y: top, width: 1, height: height)
         dividers[2].frame = CGRect(x: framesWidth + variablesWidth, y: top, width: 1, height: height)
+        dividers[3].frame = CGRect(x: framesWidth + 1, y: watchTop, width: max(0, variablesWidth - 1), height: 1)
         for d in dividers { d.layout() }
         framesTitle.frame = CGRect(x: 12, y: top + 4, width: framesWidth - 16, height: 18)
         framesTitle.layout()
@@ -324,8 +498,18 @@ final class DebugPane: Widget {
         framesList.layout()
         variablesTitle.frame = CGRect(x: framesWidth + 12, y: top + 4, width: variablesWidth - 16, height: 18)
         variablesTitle.layout()
-        variables.frame = CGRect(x: framesWidth + 4, y: top + 24, width: variablesWidth - 8, height: max(0, height - 24))
+        variables.frame = CGRect(x: framesWidth + 4, y: top + 24, width: variablesWidth - 8, height: max(0, varsHeight - 26))
         variables.layout()
+
+        watchesTitle.frame = CGRect(x: framesWidth + 12, y: watchTop + 4, width: 70, height: 18)
+        watchesTitle.layout()
+        watchField.frame = CGRect(x: framesWidth + 8, y: watchTop + 24, width: max(40, variablesWidth - 40), height: 22)
+        watchField.layout()
+        addWatchButton.frame = CGRect(x: framesWidth + variablesWidth - 28, y: watchTop + 25, width: 20, height: 20)
+        addWatchButton.layout()
+        watchesList.frame = CGRect(x: framesWidth + 4, y: watchTop + 48, width: variablesWidth - 8,
+                                   height: max(0, height - varsHeight - 50))
+        watchesList.layout()
         let consoleX = framesWidth + variablesWidth
         consoleTitle.frame = CGRect(x: consoleX + 12, y: top + 4, width: 120, height: 18)
         consoleTitle.layout()
@@ -371,5 +555,38 @@ private final class DebugListRow: Widget {
     override func touchEnded(at localPoint: CGPoint) -> Bool {
         if bounds.contains(localPoint) { onPress() }
         return true
+    }
+}
+
+
+private final class DebugWatchRow: Widget {
+    private let exprLabel: Label
+    private let detailLabel: Label
+    private let removeButton: IconButton
+
+    init(renderer: TextRenderer, expression: String, detail: String, changed: Bool, onRemove: @escaping () -> Void) {
+        let mono = FontRegistry.shared.renderer(for: .mono) ?? renderer
+        self.exprLabel = Label(mono, expression, size: 11.5, role: .primary)
+        self.detailLabel = Label(mono, detail, size: 11.5, role: changed ? .accent : .secondary)
+        self.removeButton = IconButton(.close, side: 18, iconSize: 10, accessibility: "Remove Watch", onPress: onRemove)
+        super.init()
+        exprLabel.isHitTestVisible = false
+        detailLabel.isHitTestVisible = false
+        addChild(exprLabel)
+        addChild(detailLabel)
+        addChild(removeButton)
+    }
+
+    override func layoutSubviews() {
+        let removeW: CGFloat = 20
+        let exprSize = exprLabel.layoutSize(CGSize(width: bounds.width * 0.45, height: bounds.height))
+        exprLabel.frame = CGRect(x: 6, y: 0, width: min(exprSize.width, bounds.width * 0.45), height: bounds.height)
+        exprLabel.layout()
+        let detailX = exprLabel.frame.maxX + 6
+        let detailW = max(0, bounds.width - detailX - removeW - 4)
+        detailLabel.frame = CGRect(x: detailX, y: 0, width: detailW, height: bounds.height)
+        detailLabel.layout()
+        removeButton.frame = CGRect(x: bounds.width - removeW - 2, y: ((bounds.height - 18) / 2).rounded(), width: 18, height: 18)
+        removeButton.layout()
     }
 }

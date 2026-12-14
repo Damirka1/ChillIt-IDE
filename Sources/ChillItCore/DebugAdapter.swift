@@ -32,6 +32,85 @@ public struct DebugVariable: Sendable, Equatable {
     public let type: String?
     /// Non-zero when the variable has children to fetch.
     public let reference: Int
+    /// Optional expression that evaluates to this variable in the current frame.
+    public let evaluateName: String?
+    /// Number of named child variables (for structured objects).
+    public let namedVariables: Int?
+    /// Number of indexed child variables (for arrays/lists/collections).
+    public let indexedVariables: Int?
+
+    public init(
+        name: String,
+        value: String,
+        type: String? = nil,
+        reference: Int = 0,
+        evaluateName: String? = nil,
+        namedVariables: Int? = nil,
+        indexedVariables: Int? = nil
+    ) {
+        self.name = name
+        self.value = value
+        self.type = type
+        self.reference = reference
+        self.evaluateName = evaluateName
+        self.namedVariables = namedVariables
+        self.indexedVariables = indexedVariables
+    }
+}
+
+/// Capabilities reported by the debug adapter in response to `initialize`.
+public struct DebugCapabilities: Sendable, Equatable {
+    public var supportsSetVariable: Bool
+    public var supportsSetExpression: Bool
+    public var supportsEvaluateForHovers: Bool
+
+    public init(
+        supportsSetVariable: Bool = false,
+        supportsSetExpression: Bool = false,
+        supportsEvaluateForHovers: Bool = false
+    ) {
+        self.supportsSetVariable = supportsSetVariable
+        self.supportsSetExpression = supportsSetExpression
+        self.supportsEvaluateForHovers = supportsEvaluateForHovers
+    }
+}
+
+/// Detailed result of a DAP `evaluate` request, including `variablesReference` for lazy expansion.
+public struct DebugEvaluation: Sendable, Equatable {
+    public let expression: String
+    public let result: String
+    public let type: String?
+    public let reference: Int
+    public let namedVariables: Int?
+    public let indexedVariables: Int?
+
+    public init(
+        expression: String,
+        result: String,
+        type: String? = nil,
+        reference: Int = 0,
+        namedVariables: Int? = nil,
+        indexedVariables: Int? = nil
+    ) {
+        self.expression = expression
+        self.result = result
+        self.type = type
+        self.reference = reference
+        self.namedVariables = namedVariables
+        self.indexedVariables = indexedVariables
+    }
+
+    public var asVariable: DebugVariable {
+        DebugVariable(
+            name: expression,
+            value: result,
+            type: type,
+            reference: reference,
+            evaluateName: expression,
+            namedVariables: namedVariables,
+            indexedVariables: indexedVariables
+        )
+    }
 }
 
 /// What a debug adapter reports while a session runs.
@@ -189,7 +268,13 @@ public final class DebugSession: @unchecked Sendable {
         var pending: [Int: @Sendable (Bool, JSONValue?) -> Void] = [:]
         var decoder = LSPFrameDecoder()
         var breakpoints: [String: (url: URL, items: [SourceBreakpoint])] = [:]
+        var capabilities = DebugCapabilities()
         var ended = false
+    }
+
+    public var capabilities: DebugCapabilities {
+        if let child = focused.withLock({ $0 }) { return child.capabilities }
+        return state.withLock { $0.capabilities }
     }
 
     public init(launch: DebugLaunch) {
@@ -272,12 +357,20 @@ public final class DebugSession: @unchecked Sendable {
             "clientID": "chillit", "clientName": "ChillIt IDE", "adapterID": .string(launch.adapter.rawValue),
             "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path",
             "supportsStartDebuggingRequest": true, "supportsVariableType": true, "supportsRunInTerminalRequest": false
-        ]) { [weak self] ok, _ in
+        ]) { [weak self] ok, body in
             guard let self else { return }
             guard ok else {
                 self.onEvent?(.failed("The debug adapter did not initialize."))
                 self.stop()
                 return
+            }
+            if let body {
+                let caps = DebugCapabilities(
+                    supportsSetVariable: body["supportsSetVariable"]?.boolValue == true,
+                    supportsSetExpression: body["supportsSetExpression"]?.boolValue == true,
+                    supportsEvaluateForHovers: body["supportsEvaluateForHovers"]?.boolValue == true
+                )
+                self.state.withLock { $0.capabilities = caps }
             }
             self.request(launchCommand, arguments) { [weak self] ok, body in
                 if !ok {
@@ -359,12 +452,29 @@ public final class DebugSession: @unchecked Sendable {
         }
     }
 
-    public func children(of reference: Int, completion: @escaping @Sendable ([DebugVariable]) -> Void) {
-        request("variables", ["variablesReference": .number(Double(reference))]) { _, body in
+    public func children(
+        of reference: Int,
+        filter: String? = nil,
+        start: Int? = nil,
+        count: Int? = nil,
+        completion: @escaping @Sendable ([DebugVariable]) -> Void
+    ) {
+        var arguments: [String: JSONValue] = ["variablesReference": .number(Double(reference))]
+        if let filter { arguments["filter"] = .string(filter) }
+        if let start { arguments["start"] = .number(Double(start)) }
+        if let count { arguments["count"] = .number(Double(count)) }
+        request("variables", .object(arguments)) { _, body in
             let items = body?["variables"]?.arrayValue?.compactMap { item -> DebugVariable? in
                 guard let name = item["name"]?.stringValue else { return nil }
-                return DebugVariable(name: name, value: item["value"]?.stringValue ?? "", type: item["type"]?.stringValue,
-                                     reference: item["variablesReference"]?.intValue ?? 0)
+                return DebugVariable(
+                    name: name,
+                    value: item["value"]?.stringValue ?? "",
+                    type: item["type"]?.stringValue,
+                    reference: item["variablesReference"]?.intValue ?? 0,
+                    evaluateName: item["evaluateName"]?.stringValue,
+                    namedVariables: item["namedVariables"]?.intValue,
+                    indexedVariables: item["indexedVariables"]?.intValue
+                )
             } ?? []
             completion(items)
         }
@@ -375,6 +485,84 @@ public final class DebugSession: @unchecked Sendable {
         if let frame { arguments["frameId"] = .number(Double(frame)) }
         request("evaluate", .object(arguments)) { ok, body in
             completion(ok ? (body?["result"]?.stringValue ?? "") : (body?["message"]?.stringValue ?? "error"))
+        }
+    }
+
+    /// Evaluates `expression` in `frame`, returning structured `DebugEvaluation` (including `variablesReference`).
+    /// When `context == "hover"` fails, automatically falls back to `"watch"` and then `"repl"`.
+    public func evaluateDetailed(
+        _ expression: String,
+        frame: Int?,
+        context: String = "hover",
+        completion: @escaping @Sendable (Result<DebugEvaluation, any Error>) -> Void
+    ) {
+        var arguments: [String: JSONValue] = ["expression": .string(expression), "context": .string(context)]
+        if let frame { arguments["frameId"] = .number(Double(frame)) }
+        request("evaluate", .object(arguments)) { [weak self] ok, body in
+            if ok, let body {
+                let eval = DebugEvaluation(
+                    expression: expression,
+                    result: body["result"]?.stringValue ?? "",
+                    type: body["type"]?.stringValue,
+                    reference: body["variablesReference"]?.intValue ?? 0,
+                    namedVariables: body["namedVariables"]?.intValue,
+                    indexedVariables: body["indexedVariables"]?.intValue
+                )
+                completion(.success(eval))
+                return
+            }
+            if context == "hover", let self {
+                self.evaluateDetailed(expression, frame: frame, context: "watch", completion: completion)
+                return
+            }
+            if context == "watch", let self {
+                self.evaluateDetailed(expression, frame: frame, context: "repl", completion: completion)
+                return
+            }
+            let message = body?["message"]?.stringValue ?? "Evaluation failed"
+            completion(.failure(DebugPreparation.Failure(message)))
+        }
+    }
+
+    /// Updates a child variable's value via DAP `setVariable`.
+    public func setVariable(
+        parentReference: Int,
+        name: String,
+        value: String,
+        completion: @escaping @Sendable (Result<String, any Error>) -> Void
+    ) {
+        let arguments: [String: JSONValue] = [
+            "variablesReference": .number(Double(parentReference)),
+            "name": .string(name),
+            "value": .string(value)
+        ]
+        request("setVariable", .object(arguments)) { ok, body in
+            if ok {
+                completion(.success(body?["value"]?.stringValue ?? value))
+            } else {
+                completion(.failure(DebugPreparation.Failure(body?["message"]?.stringValue ?? "Failed to set variable")))
+            }
+        }
+    }
+
+    /// Updates an expression's value via DAP `setExpression`.
+    public func setExpression(
+        _ expression: String,
+        value: String,
+        frame: Int?,
+        completion: @escaping @Sendable (Result<String, any Error>) -> Void
+    ) {
+        var arguments: [String: JSONValue] = [
+            "expression": .string(expression),
+            "value": .string(value)
+        ]
+        if let frame { arguments["frameId"] = .number(Double(frame)) }
+        request("setExpression", .object(arguments)) { ok, body in
+            if ok {
+                completion(.success(body?["value"]?.stringValue ?? value))
+            } else {
+                completion(.failure(DebugPreparation.Failure(body?["message"]?.stringValue ?? "Failed to set expression")))
+            }
         }
     }
 
@@ -421,7 +609,7 @@ public final class DebugSession: @unchecked Sendable {
 
     private func request(_ command: String, _ arguments: JSONValue? = nil,
                          reply: (@Sendable (Bool, JSONValue?) -> Void)? = nil) {
-        if ["stackTrace", "scopes", "variables", "evaluate", "continue", "next", "stepIn", "stepOut", "pause"].contains(command),
+        if ["stackTrace", "scopes", "variables", "evaluate", "setVariable", "setExpression", "continue", "next", "stepIn", "stepOut", "pause"].contains(command),
            let child = focused.withLock({ $0 }) {
             child.request(command, arguments, reply: reply)
             return

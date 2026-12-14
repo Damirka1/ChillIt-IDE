@@ -106,6 +106,9 @@ final class WorkspaceWindow {
     private var gitHunkPopup: GitHunkPopup?
     private let editorHighlights = EditorHighlights()
     private let debugInline = DebugInlinePresenter()
+    private lazy var debugValueInspector = DebugValueInspectorController(
+        renderer: renderer, hostRoot: root, debugController: debugController
+    )
     /// Latest diagnostics per lowercased display path.
     private var diagnosticsByPath: [String: (url: URL, items: [LSPDiagnostic])] = [:]
     private var completionPopup: CompletionPopup?
@@ -471,6 +474,33 @@ final class WorkspaceWindow {
         debugPane.onStop = { [weak self] in self?.stopDebugging() }
         debugPane.onSelectFrame = { [weak self] frame in self?.showFrame(frame) }
         debugPane.onExpandVariable = { [weak self] reference in self?.debugController.loadChildren(of: reference) }
+        debugPane.onWatchAdded = { [weak self] _ in
+            guard let self else { return }
+            self.debugPane.refreshWatches(using: self.debugController)
+        }
+        debugValueInspector.onAddWatch = { [weak self] expr in
+            self?.debugPane.addWatch(expr)
+            self?.showBottomTool(.debug)
+        }
+        debugValueInspector.onCopyToClipboard = { [weak self] text in
+            self?.input.platform.clipboardString = text
+        }
+        debugValueInspector.onPresentContextMenu = { [weak self] items, point in
+            self?.presentDropdown(anchor: point, width: 240, items: items)
+        }
+        debugValueInspector.onRefreshVariables = { [weak self] in
+            guard let self, let frame = self.debugController.currentFrameID else { return }
+            self.debugController.loadVariables(frame: frame)
+            self.debugPane.refreshWatches(using: self.debugController)
+        }
+        debugInline.onClickVariable = { [weak self] name, line, editor in
+            guard let self else { return }
+            let col = editor.lines.indices.contains(line) ? editor.lines[line].count : 0
+            let caret = editor.caretRect(for: editor.characterIndex(for: CodePosition(line: line, column: col)))
+            let origin = editor.absoluteFrame.origin
+            let pt = CGPoint(x: origin.x + caret.maxX + 12, y: origin.y + caret.maxY)
+            self.debugValueInspector.inspectExpression(name, at: pt)
+        }
         debugPane.console.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
         terminalPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         terminalPane.onRestart = { [weak self] in
@@ -725,6 +755,10 @@ final class WorkspaceWindow {
             if event.phase == .down, let self, self.handleTreeKey(event) {
                 return true
             }
+            if event.phase == .down, event.key == .escape, let self, self.debugValueInspector.hasActivePopup {
+                self.debugValueInspector.dismissPopup()
+                return true
+            }
             if event.phase == .down, event.key == .escape, let self, self.signaturePopup != nil {
                 self.dismissSignatureHelp()
                 return true
@@ -922,6 +956,7 @@ final class WorkspaceWindow {
             language: source.map { SourceLanguage(fileName: $0.saved.url.lastPathComponent) } ?? .plainText,
             enabled: settings.showInlineDebugValues
         )
+        debugValueInspector.tick()
         testGutter.update(
             editor: source?.editor,
             fileName: source?.saved.url.lastPathComponent,
@@ -1896,6 +1931,10 @@ final class WorkspaceWindow {
             editor.indentGuideColor = palette.indentGuide
             editor.rightMarginColor = palette.rightMargin
             editor.highlighter = ChillHighlighter.make(for: language)
+            editor.onCodeHover = { [weak self, weak editor] info in
+                guard let self, let editor else { return }
+                self.debugValueInspector.handleCodeHover(info: info, lines: editor.lines, language: language)
+            }
             editor.onChange = { [weak self] text in
                 guard let self else { return }
                 self.documents[id]?.text = text
@@ -1924,6 +1963,7 @@ final class WorkspaceWindow {
             editor.onCursorChange = { [weak self] line, column in
                 self?.structuralSelection.handleCursorOrEdit()
                 self?.dismissDocumentation()
+                self?.debugValueInspector.dismissPopup()
                 if let self, self.signaturePopup != nil, self.signatureLine != line { self.dismissSignatureHelp() }
                 self?.updatePosition(line: line, column: column)
                 self?.markSessionDirty()
@@ -3336,12 +3376,17 @@ final class WorkspaceWindow {
             if let top = frames.first(where: { $0.url != nil }) { showFrame(top) }
         case .variables(let parent, let items):
             debugPane.setVariables(items, parent: parent)
-            if parent == nil { debugInline.receiveVariables(items) }
+            if parent == nil {
+                debugInline.receiveVariables(items)
+                debugValueInspector.onStopped()
+                debugPane.refreshWatches(using: debugController)
+            }
         case .continued:
             guard debugPane.isPaused else { return }
             debugPane.isPaused = false
             debugPane.clearState()
             debugInline.clear(preserveHistory: true)
+            debugValueInspector.onContinued()
             setExecutionLocation(nil)
             status.setMessage("Running")
         case .output(let text):
@@ -3351,6 +3396,7 @@ final class WorkspaceWindow {
             debugPane.isPaused = false
             runToolbarGroup.isRunning = false
             debugInline.clear(preserveHistory: false)
+            debugValueInspector.onEnded()
             setExecutionLocation(nil)
             debugPane.clearState()
             status.setMessage(message)

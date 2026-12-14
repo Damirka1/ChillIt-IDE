@@ -27,6 +27,8 @@ final class DebugInlinePresenter {
         weak var value: CodeEditorWidget?
     }
 
+    var onClickVariable: ((_ name: String, _ line: Int, _ editor: CodeEditorWidget) -> Void)?
+
     var isActive: Bool { activeSourceKey != nil && !variables.isEmpty }
 
     func selectFrame(sourceKey: String, frameName: String) {
@@ -119,10 +121,16 @@ final class DebugInlinePresenter {
                 let color = entry.changed ? accent : muted
                 spans.append(TextSpan("\(entry.name) = \(entry.value)", color: color))
             }
-            annotations[line] = EditorTrailingAnnotation(spans: spans)
+            let tag = entries.first.map { "debug:\($0.name)" }
+            annotations[line] = EditorTrailingAnnotation(spans: spans, tag: tag)
         }
 
         annotatedEditors[key.editorID] = WeakEditor(value: editor)
         editor.trailingAnnotations = annotations
+        editor.onTrailingAnnotationClick = { [weak self, weak editor] line, tag in
+            guard let self, let editor, tag.hasPrefix("debug:") else { return }
+            let name = String(tag.dropFirst("debug:".count))
+            self.onClickVariable?(name, line, editor)
+        }
     }
 }
