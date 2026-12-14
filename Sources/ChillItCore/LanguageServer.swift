@@ -173,9 +173,21 @@ public struct LSPSymbol: Sendable, Equatable {
     public let detail: String?
     public let kind: Int
     public let line: Int
+    /// Last line of the symbol's full body range (inclusive), equal to `line` when unknown.
+    public let endLine: Int
     /// UTF-16 offset of the symbol's name.
     public let character: Int
     public let depth: Int
+
+    public init(name: String, detail: String?, kind: Int, line: Int, endLine: Int? = nil, character: Int, depth: Int) {
+        self.name = name
+        self.detail = detail
+        self.kind = kind
+        self.line = line
+        self.endLine = endLine ?? line
+        self.character = character
+        self.depth = depth
+    }
 
     /// Short label for an LSP SymbolKind.
     public var kindName: String {
@@ -214,11 +226,11 @@ public struct LSPSymbol: Sendable, Equatable {
                 guard let name = item["name"]?.stringValue else { continue }
                 let kind = item["kind"]?.intValue ?? 0
                 if inFunction, variableKinds.contains(kind) { continue }
-                let range = LSPRange.parse(item["selectionRange"]) ?? LSPRange.parse(item["range"])
-                    ?? LSPRange.parse(item["location"]?["range"])
+                let fullRange = LSPRange.parse(item["range"]) ?? LSPRange.parse(item["location"]?["range"])
+                let range = LSPRange.parse(item["selectionRange"]) ?? fullRange
                 guard let range else { continue }
                 result.append(LSPSymbol(name: name, detail: item["detail"]?.stringValue ?? item["containerName"]?.stringValue,
-                                        kind: kind, line: range.startLine,
+                                        kind: kind, line: range.startLine, endLine: fullRange?.endLine ?? range.endLine,
                                         character: range.startCharacter, depth: depth))
                 if let children = item["children"]?.arrayValue {
                     visit(children, depth: depth + 1, inFunction: inFunction || functionKinds.contains(kind))

@@ -98,6 +98,7 @@ final class WorkspaceWindow {
     private var languageServices: LanguageServices!
     private let usageLenses = UsageLenses()
     private let inlayHints = InlayHintsController()
+    private let stickyScroll = StickyScrollController()
     private let editorHighlights = EditorHighlights()
     private let debugInline = DebugInlinePresenter()
     /// Latest diagnostics per lowercased display path.
@@ -778,6 +779,14 @@ final class WorkspaceWindow {
             usageLenses.update(id: id, editor: document.editor, services: languageServices, renderer: renderer)
         }
         inlayHints.update(id: displayedID, editor: source?.editor, services: languageServices, settings: settings)
+        stickyScroll.update(
+            id: displayedID,
+            editor: source?.editor,
+            language: source.map { SourceLanguage(fileName: $0.saved.url.lastPathComponent) } ?? .plainText,
+            services: languageServices,
+            enabled: settings.stickyScroll,
+            wake: { [weak context] in context?.wakeFromBackground() }
+        )
         debugInline.apply(
             to: source?.editor,
             sourceKey: source.map { Self.debugSourceKey($0.saved.url) },
@@ -3304,6 +3313,7 @@ final class WorkspaceWindow {
             showDocumentation(text, anchor: pending.anchor)
         case .symbols(let request, let symbols):
             if usageLenses.receive(request, symbols: symbols) { return }
+            if stickyScroll.receive(request, symbols: symbols) { return }
             guard let pending = symbolsRequest, pending.request == request else { return }
             symbolsRequest = nil
             guard !symbols.isEmpty else {

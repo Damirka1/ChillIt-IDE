@@ -65,6 +65,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var showTypeInlayHints = true
     /// Show parameter name inlay hints from the language server.
     public var showParameterInlayHints = true
+    /// Pin enclosing scope headers at the top of the editor while scrolling.
+    public var stickyScroll = true
     public var rainbowBrackets = true
     public var highlightBracketPair = true
     public var highlightOccurrences = true
@@ -185,6 +187,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         showUsageCounts = value(.showUsageCounts, d.showUsageCounts)
         showTypeInlayHints = value(.showTypeInlayHints, d.showTypeInlayHints)
         showParameterInlayHints = value(.showParameterInlayHints, d.showParameterInlayHints)
+        stickyScroll = value(.stickyScroll, d.stickyScroll)
         rainbowBrackets = value(.rainbowBrackets, d.rainbowBrackets)
         highlightBracketPair = value(.highlightBracketPair, d.highlightBracketPair)
         highlightOccurrences = value(.highlightOccurrences, d.highlightOccurrences)
@@ -223,7 +226,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case syntaxColors
         case rainbowBrackets, highlightBracketPair, highlightOccurrences, highlightTasks
         case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave, wrapLines
-        case lineSpacing, showLineNumbers, showUsageCounts, showTypeInlayHints, showParameterInlayHints, highlightCurrentLine, showInlineProblems, tabOverflow
+        case lineSpacing, showLineNumbers, showUsageCounts, showTypeInlayHints, showParameterInlayHints, stickyScroll, highlightCurrentLine, showInlineProblems, tabOverflow
         case autoCloseBrackets, smartIndent, smartHome
         case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, excludedFolders
         case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart, showInlineDebugValues
@@ -249,6 +252,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(showUsageCounts, forKey: .showUsageCounts)
         try c.encode(showTypeInlayHints, forKey: .showTypeInlayHints)
         try c.encode(showParameterInlayHints, forKey: .showParameterInlayHints)
+        try c.encode(stickyScroll, forKey: .stickyScroll)
         try c.encode(rainbowBrackets, forKey: .rainbowBrackets)
         try c.encode(highlightBracketPair, forKey: .highlightBracketPair)
         try c.encode(highlightOccurrences, forKey: .highlightOccurrences)
