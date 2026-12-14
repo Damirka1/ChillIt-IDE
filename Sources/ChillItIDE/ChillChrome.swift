@@ -1164,11 +1164,14 @@ private final class BottomToolEntryRow: Widget {
 final class BalloonLinkButton: Widget {
     private let label: TextWidget
     private let onPress: () -> Void
+    /// Secondary text color until hovered, for links that should not compete with the main one.
+    private let muted: Bool
     private var hovered = false { didSet { setNeedsLayout() } }
 
-    init(_ renderer: TextRenderer, title: String, fontSize: Float = 13, onPress: @escaping () -> Void) {
+    init(_ renderer: TextRenderer, title: String, fontSize: Float = 13, muted: Bool = false, onPress: @escaping () -> Void) {
         self.label = TextWidget(textRenderer: renderer)
         self.onPress = onPress
+        self.muted = muted
         super.init()
         cursor = .pointingHand
         label.fontSize = fontSize
@@ -1189,7 +1192,8 @@ final class BalloonLinkButton: Widget {
 
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
-        label.spans = [TextSpan(label.string, color: palette.link, underline: hovered)]
+        let color = muted && !hovered ? palette.textMuted : palette.link
+        label.spans = [TextSpan(label.string, color: color, underline: hovered)]
         label.frame = bounds
         label.layout()
     }
@@ -2073,5 +2077,39 @@ enum ShortcutLabel {
         #else
         return windows
         #endif
+    }
+}
+
+/// Shadow, border, fill and header divider of a popup card (value inspector, usages, breakpoint settings). Purely decorative and never
+/// hit-tested: interactive widgets are the card owner's own children, drawn above these layers.
+final class PopupCardChrome {
+    private let shadow = ShadowWidget()
+    private let border = RectangleWidget()
+    private let fill = RectangleWidget()
+    private let divider = RectangleWidget()
+
+    func install(in owner: Widget) {
+        for layer in [shadow, border, fill, divider] as [Widget] {
+            layer.isHitTestVisible = false
+            owner.addChild(layer)
+        }
+    }
+
+    func layout(card: CGRect, headerHeight: CGFloat, highlighted: Bool, theme: WidgetTheme) {
+        let palette = ChillPalette.of(theme)
+        let isDark = palette.island == ChillPalette.dark.island
+        shadow.frame = card
+        shadow.cornerRadius = 8
+        shadow.blurRadius = 18
+        shadow.offsetY = 6
+        shadow.color = SIMD4(0, 0, 0, isDark ? 0.42 : 0.16)
+        border.frame = card
+        border.cornerRadius = 8
+        border.color = highlighted ? palette.accent : palette.border
+        fill.frame = card.insetBy(dx: 1, dy: 1)
+        fill.cornerRadius = 7
+        fill.color = palette.overlay
+        divider.frame = CGRect(x: card.minX + 1, y: card.minY + headerHeight, width: max(0, card.width - 2), height: 1)
+        divider.color = palette.border
     }
 }

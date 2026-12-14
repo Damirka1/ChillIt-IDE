@@ -15,7 +15,16 @@ final class UsageLenses {
     private var renderNeeded = false
     private var scanned: ClosedRange<Int>?
     private var after = Date.distantPast
-    var onSelect: ((String, [LSPLocation]) -> Void)?
+    /// Symbol name, its usages, and the link's bottom-left corner in root coordinates.
+    var onSelect: ((String, [LSPLocation], CGPoint) -> Void)?
+    /// "Author, 2 days ago" for a declaration's lines, and the commit to open on click.
+    var authorProvider: ((ClosedRange<Int>) -> (text: String, commit: String?)?)?
+    var onOpenCommit: ((String) -> Void)?
+
+    /// Rebuilds the visible rows, e.g. after blame arrived.
+    func refreshRows() {
+        if !results.isEmpty { renderNeeded = true }
+    }
 
     func reset() {
         editor?.setLineHeaders([])
@@ -69,9 +78,21 @@ final class UsageLenses {
                     let name = symbols[index].name
                     let prefix = indices.count > 1 ? name + " · " : ""
                     let title = prefix + "\(locations.count) " + (locations.count == 1 ? "usage" : "usages")
-                    row.addLink(BalloonLinkButton(renderer, title: title, fontSize: 11) { [weak self] in
-                        self?.onSelect?(name, locations)
-                    })
+                    var link: BalloonLinkButton?
+                    link = BalloonLinkButton(renderer, title: title, fontSize: 11) { [weak self] in
+                        guard let frame = link?.absoluteFrame else { return }
+                        self?.onSelect?(name, locations, CGPoint(x: frame.minX, y: frame.maxY))
+                    }
+                    if let link { row.addLink(link) }
+                }
+                // The author of the latest change to the first declaration on this line.
+                if let first = indices.first {
+                    let symbol = symbols[first]
+                    if let author = self.authorProvider?(symbol.line...max(symbol.line, symbol.endLine)) {
+                        row.addAuthor(BalloonLinkButton(renderer, title: author.text, fontSize: 11, muted: true) { [weak self] in
+                            if let commit = author.commit { self?.onOpenCommit?(commit) }
+                        })
+                    }
                 }
                 return row
             }
@@ -93,6 +114,7 @@ final class UsageLenses {
 private final class UsageRow: Widget {
     private let inset: CGFloat
     private var links: [BalloonLinkButton] = []
+    private var author: BalloonLinkButton?
 
     init(inset: CGFloat) {
         self.inset = inset
@@ -104,13 +126,21 @@ private final class UsageRow: Widget {
         addChild(link)
     }
 
+    func addAuthor(_ link: BalloonLinkButton) {
+        author = link
+        addChild(link)
+    }
+
     override func layoutSubviews() {
+        // Sit on the bottom of the header row, right above the declaration it belongs to.
+        let height: CGFloat = 16
+        let y = bounds.height - height
         var x = inset
-        for link in links {
+        for link in links + (author.map { [$0] } ?? []) {
             let width = link.sizeThatFits(bounds.size).width + 4
-            link.frame = CGRect(x: x, y: 0, width: width, height: bounds.height)
+            link.frame = CGRect(x: x, y: y, width: width, height: height)
             link.layout()
-            x += width + 12
+            x += width + 14
         }
     }
 }

@@ -61,6 +61,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var tabOverflow = TabOverflow.scroll
     public var showLineNumbers = true
     public var showUsageCounts = true
+    /// Author and age of the last change to a declaration, next to its usage count.
+    public var showCodeAuthor = true
     /// Show inferred type inlay hints from the language server.
     public var showTypeInlayHints = true
     /// Show parameter name inlay hints from the language server.
@@ -209,6 +211,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         tabOverflow = value(.tabOverflow, d.tabOverflow)
         showLineNumbers = value(.showLineNumbers, d.showLineNumbers)
         showUsageCounts = value(.showUsageCounts, d.showUsageCounts)
+        showCodeAuthor = value(.showCodeAuthor, d.showCodeAuthor)
         showTypeInlayHints = value(.showTypeInlayHints, d.showTypeInlayHints)
         showParameterInlayHints = value(.showParameterInlayHints, d.showParameterInlayHints)
         stickyScroll = value(.stickyScroll, d.stickyScroll)
@@ -263,7 +266,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case syntaxColors
         case rainbowBrackets, highlightBracketPair, highlightOccurrences, highlightTasks
         case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave, wrapLines
-        case lineSpacing, showLineNumbers, showUsageCounts, showTypeInlayHints, showParameterInlayHints, stickyScroll, showMinimap, showGitGutterMarkers, showInlineGitBlame, highlightCurrentLine, showInlineProblems, tabOverflow
+        case lineSpacing, showLineNumbers, showUsageCounts, showCodeAuthor, showTypeInlayHints, showParameterInlayHints, stickyScroll, showMinimap, showGitGutterMarkers, showInlineGitBlame, highlightCurrentLine, showInlineProblems, tabOverflow
         case autoCloseBrackets, smartIndent, smartHome, structuralSelectionEnabled, multiCursorEnabled, previewRefactorings, skipPreviewForSingleFileRefactoring
         case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, localHistoryEnabled, localHistoryRetentionDays, localHistoryMaxFileMB, largeFileModeEnabled, largeFileThresholdMB, excludedFolders
         case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart, showInlineDebugValues, showTestGutterIcons
@@ -287,6 +290,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(tabOverflow, forKey: .tabOverflow)
         try c.encode(showLineNumbers, forKey: .showLineNumbers)
         try c.encode(showUsageCounts, forKey: .showUsageCounts)
+        try c.encode(showCodeAuthor, forKey: .showCodeAuthor)
         try c.encode(showTypeInlayHints, forKey: .showTypeInlayHints)
         try c.encode(showParameterInlayHints, forKey: .showParameterInlayHints)
         try c.encode(stickyScroll, forKey: .stickyScroll)

@@ -767,40 +767,6 @@ private final class DebugModeTab: Widget {
 
 // MARK: - Card chrome shared by the popup and floating windows
 
-/// Shadow, border, fill and header divider of an inspector card. Purely decorative and never
-/// hit-tested: interactive widgets are the card owner's own children, drawn above these layers.
-private final class DebugInspectorChrome {
-    private let shadow = ShadowWidget()
-    private let border = RectangleWidget()
-    private let fill = RectangleWidget()
-    private let divider = RectangleWidget()
-
-    func install(in owner: Widget) {
-        for layer in [shadow, border, fill, divider] as [Widget] {
-            layer.isHitTestVisible = false
-            owner.addChild(layer)
-        }
-    }
-
-    func layout(card: CGRect, headerHeight: CGFloat, highlighted: Bool, theme: WidgetTheme) {
-        let palette = ChillPalette.of(theme)
-        let isDark = palette.island == ChillPalette.dark.island
-        shadow.frame = card
-        shadow.cornerRadius = 8
-        shadow.blurRadius = 18
-        shadow.offsetY = 6
-        shadow.color = SIMD4(0, 0, 0, isDark ? 0.42 : 0.16)
-        border.frame = card
-        border.cornerRadius = 8
-        border.color = highlighted ? palette.accent : palette.border
-        fill.frame = card.insetBy(dx: 1, dy: 1)
-        fill.cornerRadius = 7
-        fill.color = palette.overlay
-        divider.frame = CGRect(x: card.minX + 1, y: card.minY + headerHeight, width: max(0, card.width - 2), height: 1)
-        divider.color = palette.border
-    }
-}
-
 /// `expression  Type` in the card header.
 private func makeInspectorTitle(_ renderer: TextRenderer) -> TextWidget {
     let title = TextWidget(textRenderer: FontRegistry.shared.renderer(for: .mono) ?? renderer)
@@ -825,7 +791,7 @@ private final class DebugValuePopupWidget: Widget {
     /// Tree row pitch: 22 pt rows plus the list's 1 pt spacing.
     private static let rowHeight: CGFloat = 23
 
-    private let chrome = DebugInspectorChrome()
+    private let chrome = PopupCardChrome()
     private let titleLabel: TextWidget
     private let pinBtn: IconButton
     private let closeBtn: IconButton
@@ -944,7 +910,7 @@ private final class DebugValuePopupWidget: Widget {
 private final class DebugValueFloatingWindow: Widget {
     private static let headerHeight: CGFloat = 34
 
-    private let chrome = DebugInspectorChrome()
+    private let chrome = PopupCardChrome()
     private let titleLabel: TextWidget
     private let pinBtn: IconButton
     private let closeBtn: IconButton

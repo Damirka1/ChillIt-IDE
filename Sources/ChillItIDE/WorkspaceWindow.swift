@@ -122,6 +122,8 @@ final class WorkspaceWindow {
     private let captionButtons: WindowCaptionButtons?
     private let notifications: NotificationStack
     private var searchOverlay: QuickSearchOverlay?
+    /// Usages of a CodeLens declaration, opened under the link.
+    private var usagesPopup: UsagesPopup?
     private var fileIndex: WorkspaceFileIndex?
     private var quickFileResults: [WorkspaceFileIndex.Entry] = []
     private var textResults: [TextSearchHit] = []
@@ -755,6 +757,13 @@ final class WorkspaceWindow {
             if event.phase == .down, let self, self.handleTreeKey(event) {
                 return true
             }
+            if event.phase == .down, let self, let popup = self.usagesPopup {
+                if event.key == .escape {
+                    self.dismissUsagesPopup()
+                    return true
+                }
+                if popup.handleKey(event) { return true }
+            }
             if event.phase == .down, event.key == .escape, let self, self.debugValueInspector.hasActivePopup {
                 self.debugValueInspector.dismissPopup()
                 return true
@@ -856,11 +865,19 @@ final class WorkspaceWindow {
         languageServices.isEnabled = { [settings] in settings.languageServerEnabled($0) }
         for terminal in [terminalPane.terminal, runPane.terminal] { apply(settings, to: terminal) }
         languageServices.onLog = { [weak self] in self?.bottomPanel.recordLog($0) }
-        usageLenses.onSelect = { [weak self] name, locations in
+        usageLenses.onSelect = { [weak self] name, locations, anchor in
             self?.referencesRequest = nil
             self?.usageSymbol = name
-            self?.showReferences(locations)
+            self?.showReferences(locations, near: anchor)
         }
+        usageLenses.authorProvider = { [weak self] lines in
+            guard let self, let change = self.gitEditor.lastChange(in: lines) else { return nil }
+            let others = change.otherAuthors > 0 ? " +\(change.otherAuthors)" : ""
+            guard let author = change.author, let hash = change.hash else { return ("You\(others), uncommitted", nil) }
+            return ("\(author)\(others), \(GitBlameLine.relativeDate(from: change.date))", hash)
+        }
+        usageLenses.onOpenCommit = { [weak self] hash in self?.gitEditor.onOpenCommitInLog?(hash) }
+        gitEditor.onBlameChange = { [weak self] in self?.usageLenses.refreshRows() }
         languageServices.onMissingServer = { [weak self] entry in
             self?.notifications.post(kind: .info, title: "\(entry.name) is not installed",
                                      message: "Code analysis and completion need it. \(entry.installHint)",
@@ -2266,7 +2283,7 @@ final class WorkspaceWindow {
             editorPane.setNeedsLayout()
         }
         if old.showInlineProblems != new.showInlineProblems { for id in documents.keys { applyMarkers(to: id) } }
-        if old.showUsageCounts != new.showUsageCounts { usageLenses.reset() }
+        if old.showUsageCounts != new.showUsageCounts || old.showCodeAuthor != new.showCodeAuthor { usageLenses.reset() }
         if old.disabledLanguageServers != new.disabledLanguageServers { reattachLanguageServers() }
         if old.localHistoryRetentionDays != new.localHistoryRetentionDays || old.localHistoryMaxFileMB != new.localHistoryMaxFileMB {
             pruneLocalHistory()
@@ -3935,7 +3952,7 @@ final class WorkspaceWindow {
         root.requestAnimationTick()
     }
 
-    private func showReferences(_ locations: [LSPLocation]) {
+    private func showReferences(_ locations: [LSPLocation], near anchor: CGPoint? = nil) {
         var fileLines: [URL: [String]] = [:]
         func lines(of url: URL) -> [String] {
             if let cached = fileLines[url] { return cached }
@@ -3959,9 +3976,48 @@ final class WorkspaceWindow {
             return
         }
         status.setMessage("\(usages.count) usage\(usages.count == 1 ? "" : "s") of \(usageSymbol)")
+        if let anchor {
+            presentUsagesPopup(near: anchor)
+            return
+        }
+        presentUsagesWindow()
+    }
+
+    private func presentUsagesWindow() {
         presentSearchEverywhere(.usages)
         searchOverlay?.field.text = ""
         showUsages(filter: "")
+    }
+
+    private func presentUsagesPopup(near anchor: CGPoint) {
+        dismissUsagesPopup()
+        dismissDropdown()
+        let items = usages.map {
+            UsagesPopup.Item(url: $0.url, line: $0.line, column: $0.column, preview: $0.preview,
+                             location: "\($0.url.lastPathComponent):\($0.line + 1)")
+        }
+        let popup = UsagesPopup(renderer: renderer, symbol: usageSymbol, items: items, anchor: anchor,
+                                dark: appearance == .dark, palette: ChillPalette.of(appearance))
+        let symbolLength = usageSymbol.count
+        popup.onOpen = { [weak self] item in
+            self?.dismissUsagesPopup()
+            self?.reveal(item.url, line: item.line, column: item.column, length: symbolLength)
+        }
+        popup.onShowAll = { [weak self] in
+            self?.dismissUsagesPopup()
+            self?.presentUsagesWindow()
+        }
+        popup.onDismiss = { [weak self] in self?.dismissUsagesPopup() }
+        usagesPopup = popup
+        root.addChild(popup)
+        root.setNeedsLayout()
+    }
+
+    private func dismissUsagesPopup() {
+        guard let popup = usagesPopup else { return }
+        popup.removeFromParent()
+        usagesPopup = nil
+        root.setNeedsLayout()
     }
 
     private func showUsages(filter: String) {

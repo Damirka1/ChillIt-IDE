@@ -18,6 +18,8 @@ final class GitEditorController {
     }
 
     var onOpenCommitInLog: ((String) -> Void)?
+    /// Fresh blame for the active file arrived (CodeLens authors depend on it).
+    var onBlameChange: (() -> Void)?
     var onStageHunk: ((GitHunkChange, String, URL) -> Void)?
     var onShowHunkPopup: ((GitHunkChange, CGPoint) -> Void)?
 
@@ -64,6 +66,30 @@ final class GitEditorController {
         applyAnnotateGutter()
     }
 
+    /// The most recent change among `lines` of the active file and how many other authors
+    /// touched them. Lines changed since the last commit win: they are newer than any commit.
+    func lastChange(in lines: ClosedRange<Int>) -> (author: String?, date: Date, hash: String?, otherAuthors: Int)? {
+        var latest: GitBlameLine?
+        var authors = Set<String>()
+        var uncommitted = false
+        for line in lines {
+            if changedLines.contains(line) {
+                uncommitted = true
+                continue
+            }
+            guard let info = blameByLine[line] else { continue }
+            if info.isUncommitted {
+                uncommitted = true
+                continue
+            }
+            authors.insert(info.author)
+            if latest.map({ info.date > $0.date }) ?? true { latest = info }
+        }
+        if uncommitted { return (nil, Date(), nil, authors.count) }
+        guard let latest else { return nil }
+        return (latest.author, latest.date, latest.hash, authors.count - 1)
+    }
+
     func navigateChange(forward: Bool) {
         guard let editor = activeEditor,
               let target = GitInlineDiff.navigateHunk(from: editor.cursorLine, hunks: hunks, forward: forward) else {
@@ -100,6 +126,7 @@ final class GitEditorController {
 
         let editorChanged = activeEditor !== editor || activeURL != url || activeRepoRoot != repoRoot
         let wantBlame = settings.showInlineGitBlame || isAnnotateActive
+            || (settings.showUsageCounts && settings.showCodeAuthor)
         if editorChanged || needsReload {
             if editorChanged {
                 clearActiveEditor()
@@ -145,6 +172,7 @@ final class GitEditorController {
                 blameByLine = freshBlame
                 cachedBlameURL = url
                 cachedBlameKey = loaded.blameKey
+                onBlameChange?()
             }
             scheduleDiff(editor: editor, delay: 0, wake: wake)
             applyAnnotateGutter()
@@ -256,7 +284,11 @@ final class GitEditorController {
                 }
             }
         }
-        changedLines = modified
+        if changedLines != modified {
+            changedLines = modified
+            // CodeLens authors read the changed lines too.
+            onBlameChange?()
+        }
         editor.gutterBars = bars
         editor.overviewMarks = marks
         editor.onGutterBarClick = { [weak self] _, tag, rootPoint in
