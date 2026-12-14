@@ -251,10 +251,14 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
     private var activeMode: DebugValueViewMode = .tree
     private var availableModes: [DebugValueViewMode] = [.tree, .text]
 
-    private var modeButtons: [(mode: DebugValueViewMode, btn: ButtonWidget)] = []
+    /// Mode switch shown in the owner's header.
+    let modeTabs = DebugModeTabs()
+    /// Called when the number of visible rows changes, so a popup can resize to its content.
+    var onContentChange: (() -> Void)?
     private let tree: TreeViewWidget
     private let textViewer: CodeEditorWidget
-    private let editBar = Surface(.panel)
+    private let editBar = Widget()
+    private let editBarBackground = RectangleWidget()
     private let editField: TextField
     private let editCancelBtn: IconButton
     private var editingMeta: NodeMeta?
@@ -285,7 +289,9 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
         self.editCancelBtn = IconButton(.close, side: 20, iconSize: 10, accessibility: "Cancel") {}
         super.init()
 
-        tree.indentPerLevel = 16
+        tree.indentPerLevel = 14
+        tree.fontSize = 12
+        modeTabs.onSelect = { [weak self] mode in self?.selectMode(mode) }
         textViewer.isEditable = false
         textViewer.showsLineNumbers = false
         textViewer.gutterWidth = 8
@@ -295,6 +301,8 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
         addChild(tree)
         addChild(textViewer)
         addChild(editBar)
+        editBarBackground.isHitTestVisible = false
+        editBar.addChild(editBarBackground)
         editBar.addChild(editField)
         editBar.addChild(editCancelBtn)
 
@@ -302,6 +310,7 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
         editField.onSubmit = { [weak self] newVal in self?.commitEdit(newVal) }
 
         tree.onExpansionChange = { [weak self] id, expanded in
+            self?.onContentChange?()
             guard let self, expanded, let key = id.base as? String else { return }
             guard let ref = self.refByNodeID[key], ref > 0, self.childrenByRef[ref] == nil else { return }
             let meta = self.nodeMetaByID[key]
@@ -363,23 +372,13 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
         )
         availableModes = modes
         if !modes.contains(activeMode) { activeMode = .tree }
-        for pair in modeButtons { pair.btn.removeFromParent() }
-        modeButtons.removeAll()
-        for mode in modes {
-            let btn = ButtonWidget(textRenderer: renderer)
-            btn.label = mode.rawValue
-            btn.fontSize = 11
-            btn.onPress = { [weak self] in
-                self?.selectMode(mode)
-            }
-            addChild(btn)
-            modeButtons.append((mode, btn))
-        }
+        modeTabs.setModes(modes, selected: activeMode)
         setNeedsLayout()
     }
 
     private func selectMode(_ mode: DebugValueViewMode) {
         activeMode = mode
+        modeTabs.setModes(availableModes, selected: mode)
         refreshTextViewer()
         setNeedsLayout()
     }
@@ -470,7 +469,49 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
             parentReference: nil,
             palette: palette
         )
-        tree.nodes = [rootNode]
+        // An object opens straight onto its fields; the header already names it.
+        if rootVariable.reference > 0 {
+            if childrenByRef[rootVariable.reference] == nil {
+                tree.nodes = [TreeViewWidget.Node(id: AnyHashable("loading"), title: "Loading…",
+                                                  titleColor: palette.textMuted)]
+            } else if rootNode.children.isEmpty {
+                tree.nodes = [TreeViewWidget.Node(id: AnyHashable("empty"), title: "No members",
+                                                  titleColor: palette.textMuted)]
+            } else {
+                tree.nodes = rootNode.children
+            }
+        } else {
+            tree.nodes = [rootNode]
+        }
+        onContentChange?()
+    }
+
+    /// Rows the tree shows now, for sizing a popup to its content.
+    var visibleRowCount: Int { tree.visibleRows.count }
+    var isShowingTree: Bool { activeMode == .tree }
+    /// Room the Set Value field takes below the content.
+    var extraHeight: CGFloat { editingMeta != nil ? 32 : 0 }
+
+    /// `name = value` with the value colored like source code; changed values use the accent.
+    private func titleSpans(for variable: DebugVariable, changed: Bool, palette: ChillPalette) -> [TextSpan] {
+        let shown = DebugValueInspector.displayValue(variable.value)
+        var spans = [TextSpan(variable.name, color: palette.syntax[.field] ?? palette.text)]
+        guard !shown.isEmpty else { return spans }
+        let valueColor: SIMD4<Float>
+        if changed {
+            valueColor = palette.accent
+        } else {
+            switch DebugValueInspector.valueKind(variable.value) {
+            case .string: valueColor = palette.syntax[.string] ?? palette.text
+            case .number: valueColor = palette.syntax[.number] ?? palette.text
+            case .keyword: valueColor = palette.syntax[.keyword] ?? palette.text
+            case .object: valueColor = palette.textSecondary
+            case .other: valueColor = palette.text
+            }
+        }
+        spans.append(TextSpan(" = ", color: palette.textMuted))
+        spans.append(TextSpan(shown, color: valueColor))
+        return spans
     }
 
     private func makeNode(
@@ -495,8 +536,7 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
             refByNodeID[nodeKey] = variable.reference
         }
 
-        let typed = variable.type.map { "\(variable.name): \($0)" } ?? variable.name
-        let title = variable.value.isEmpty ? typed : "\(typed) = \(variable.value)"
+        let title = variable.value.isEmpty ? variable.name : "\(variable.name) = \(variable.value)"
 
         var childNodes: [TreeViewWidget.Node] = []
         if variable.reference > 0, let loaded = childrenByRef[variable.reference] {
@@ -536,10 +576,11 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
         return TreeViewWidget.Node(
             id: AnyHashable(nodeKey),
             title: title,
-            titleColor: changed ? palette.accent : nil,
             isExpandable: variable.reference > 0,
             isExpandedByDefault: false,
-            children: childNodes
+            children: childNodes,
+            titleSpans: titleSpans(for: variable, changed: changed, palette: palette),
+            trailingText: variable.type.map(DebugValueInspector.shortTypeName)
         )
     }
 
@@ -606,22 +647,9 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
     }
 
     override func layoutSubviews() {
-        let tabH: CGFloat = 26
-        let palette = ChillPalette.of(theme)
-        var tx: CGFloat = 6
-        for (mode, btn) in modeButtons {
-            let isSelected = mode == activeMode
-            btn.normalColor = isSelected ? palette.accent : theme.controlFill
-            btn.textColor = isSelected ? SIMD4(1, 1, 1, 1) : theme.textPrimary
-            let sz = btn.sizeThatFits(CGSize(width: 90, height: 22))
-            btn.frame = CGRect(x: tx, y: 2, width: max(48, sz.width), height: 22)
-            btn.layout()
-            tx += btn.frame.width + 4
-        }
-
-        let editH: CGFloat = editingMeta != nil ? 28 : 0
-        let contentFrame = CGRect(x: 4, y: tabH + 2, width: max(0, bounds.width - 8),
-                                  height: max(0, bounds.height - tabH - editH - 6))
+        let editH: CGFloat = editingMeta != nil ? 32 : 0
+        let contentFrame = CGRect(x: 4, y: 4, width: max(0, bounds.width - 8),
+                                  height: max(0, bounds.height - editH - 8))
         if activeMode == .tree {
             tree.frame = contentFrame
             tree.layout()
@@ -633,28 +661,177 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
         }
 
         if editingMeta != nil {
-            editBar.frame = CGRect(x: 4, y: bounds.height - editH - 2, width: max(0, bounds.width - 8), height: editH)
-            editField.frame = CGRect(x: 2, y: 2, width: max(40, editBar.bounds.width - 26), height: 22)
+            editBar.frame = CGRect(x: 6, y: bounds.height - editH - 2, width: max(0, bounds.width - 12), height: editH - 4)
+            editBarBackground.frame = editBar.bounds
+            editBarBackground.cornerRadius = 6
+            editBarBackground.color = theme.controlFill
+            editField.frame = CGRect(x: 4, y: 2, width: max(40, editBar.bounds.width - 32), height: 24)
             editField.layout()
-            editCancelBtn.frame = CGRect(x: editBar.bounds.width - 22, y: 3, width: 20, height: 20)
+            editCancelBtn.frame = CGRect(x: editBar.bounds.width - 24, y: 4, width: 20, height: 20)
             editCancelBtn.layout()
-            editBar.layout()
         } else {
             editBar.frame = .zero
         }
     }
 }
 
+/// Compact segmented switch between Tree / Text / JSON / Hex views.
+final class DebugModeTabs: Widget {
+    var onSelect: (DebugValueViewMode) -> Void = { _ in }
+    private var tabs: [(mode: DebugValueViewMode, tab: DebugModeTab)] = []
+
+    func setModes(_ modes: [DebugValueViewMode], selected: DebugValueViewMode) {
+        if tabs.map(\.mode) != modes {
+            for item in tabs { item.tab.removeFromParent() }
+            tabs = modes.map { mode in
+                let tab = DebugModeTab(title: mode.rawValue)
+                tab.onPress = { [weak self] in self?.onSelect(mode) }
+                addChild(tab)
+                return (mode, tab)
+            }
+        }
+        for item in tabs { item.tab.isSelected = item.mode == selected }
+        setNeedsLayout()
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        let width = tabs.reduce(CGFloat(0)) { $0 + $1.tab.preferredWidth } + CGFloat(max(0, tabs.count - 1)) * 2
+        return CGSize(width: width, height: 22)
+    }
+
+    override func layoutSubviews() {
+        var x: CGFloat = 0
+        for item in tabs {
+            let width = item.tab.preferredWidth
+            item.tab.frame = CGRect(x: x, y: ((bounds.height - 22) / 2).rounded(), width: width, height: 22)
+            item.tab.layout()
+            x += width + 2
+        }
+    }
+}
+
+private final class DebugModeTab: Widget {
+    var onPress: () -> Void = {}
+    var isSelected = false { didSet { if isSelected != oldValue { setNeedsLayout() } } }
+    private let background = RectangleWidget()
+    private let label: TextWidget
+    private var hovered = false { didSet { if hovered != oldValue { setNeedsLayout() } } }
+
+    init(title: String) {
+        label = TextWidget(textRenderer: FontRegistry.shared.renderer(for: .custom("semibold")) ?? TextRenderer.current!)
+        super.init()
+        cursor = .pointingHand
+        label.string = title
+        label.fontSize = 11
+        label.isHitTestVisible = false
+        background.isHitTestVisible = false
+        addChild(background)
+        addChild(label)
+    }
+
+    var preferredWidth: CGFloat {
+        label.layoutSize(CGSize(width: 200, height: 22)).width + 16
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        background.frame = bounds
+        background.cornerRadius = 5
+        if isSelected {
+            background.color = SIMD4(palette.accent.x, palette.accent.y, palette.accent.z, 0.14)
+        } else if hovered {
+            background.color = palette.hover
+        } else {
+            background.color = .zero
+        }
+        label.color = isSelected ? palette.accent : palette.textSecondary
+        let size = label.layoutSize(bounds.size)
+        label.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: 0, width: size.width, height: bounds.height)
+        label.layout()
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { true }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if bounds.contains(localPoint) { onPress() }
+        return true
+    }
+}
+
+// MARK: - Card chrome shared by the popup and floating windows
+
+/// Shadow, border, fill and header divider of an inspector card. Purely decorative and never
+/// hit-tested: interactive widgets are the card owner's own children, drawn above these layers.
+private final class DebugInspectorChrome {
+    private let shadow = ShadowWidget()
+    private let border = RectangleWidget()
+    private let fill = RectangleWidget()
+    private let divider = RectangleWidget()
+
+    func install(in owner: Widget) {
+        for layer in [shadow, border, fill, divider] as [Widget] {
+            layer.isHitTestVisible = false
+            owner.addChild(layer)
+        }
+    }
+
+    func layout(card: CGRect, headerHeight: CGFloat, highlighted: Bool, theme: WidgetTheme) {
+        let palette = ChillPalette.of(theme)
+        let isDark = palette.island == ChillPalette.dark.island
+        shadow.frame = card
+        shadow.cornerRadius = 8
+        shadow.blurRadius = 18
+        shadow.offsetY = 6
+        shadow.color = SIMD4(0, 0, 0, isDark ? 0.42 : 0.16)
+        border.frame = card
+        border.cornerRadius = 8
+        border.color = highlighted ? palette.accent : palette.border
+        fill.frame = card.insetBy(dx: 1, dy: 1)
+        fill.cornerRadius = 7
+        fill.color = palette.overlay
+        divider.frame = CGRect(x: card.minX + 1, y: card.minY + headerHeight, width: max(0, card.width - 2), height: 1)
+        divider.color = palette.border
+    }
+}
+
+/// `expression  Type` in the card header.
+private func makeInspectorTitle(_ renderer: TextRenderer) -> TextWidget {
+    let title = TextWidget(textRenderer: FontRegistry.shared.renderer(for: .mono) ?? renderer)
+    title.fontSize = 12
+    title.isHitTestVisible = false
+    return title
+}
+
+private func inspectorTitleSpans(expression: String, type: String?, theme: WidgetTheme) -> [TextSpan] {
+    let palette = ChillPalette.of(theme)
+    var spans = [TextSpan(expression, color: palette.textHeading)]
+    if let type, !type.isEmpty {
+        spans.append(TextSpan("  " + DebugValueInspector.shortTypeName(type), color: palette.textMuted))
+    }
+    return spans
+}
+
 // MARK: - Hover Popup Widget
 
 private final class DebugValuePopupWidget: Widget {
-    private let card = Surface(.panel)
-    private let border = RectangleWidget()
-    private let titleLabel: Label
-    private let popOutBtn: IconButton
+    private static let headerHeight: CGFloat = 32
+    /// Tree row pitch: 22 pt rows plus the list's 1 pt spacing.
+    private static let rowHeight: CGFloat = 23
+
+    private let chrome = DebugInspectorChrome()
+    private let titleLabel: TextWidget
+    private let pinBtn: IconButton
     private let closeBtn: IconButton
     private let body: DebugValueInspectorBody
     private let anchor: CGPoint
+    private let rootExpression: String
     private(set) var isPointerInside = false
     private(set) var cardFrame: CGRect = .zero
 
@@ -672,8 +849,8 @@ private final class DebugValuePopupWidget: Widget {
         onValueEdited: @escaping () -> Void
     ) {
         self.anchor = anchor
-        let mono = FontRegistry.shared.renderer(for: .mono) ?? renderer
-        self.titleLabel = Label(mono, rootExpression, size: 12, role: .primary)
+        self.rootExpression = rootExpression
+        self.titleLabel = makeInspectorTitle(renderer)
         self.body = DebugValueInspectorBody(
             renderer: renderer,
             variable: variable,
@@ -684,22 +861,19 @@ private final class DebugValuePopupWidget: Widget {
             onContextMenu: onContextMenu,
             onValueEdited: onValueEdited
         )
-        self.popOutBtn = IconButton(.splitHorizontal, side: 20, iconSize: 11, accessibility: "Open in Floating Window") {}
-        self.closeBtn = IconButton(.close, side: 20, iconSize: 10, accessibility: "Close") {}
+        self.pinBtn = IconButton(.plus, glyph: "pin", side: 22, iconSize: 14, accessibility: "Pin in a Window") {}
+        self.closeBtn = IconButton(.close, side: 22, iconSize: 12, accessibility: "Close") {}
         super.init()
 
-        border.isHitTestVisible = false
-        border.cornerRadius = 7
-        titleLabel.isHitTestVisible = false
+        chrome.install(in: self)
+        addChild(titleLabel)
+        addChild(body.modeTabs)
+        addChild(pinBtn)
+        addChild(closeBtn)
+        addChild(body)
 
-        addChild(border)
-        addChild(card)
-        card.addChild(titleLabel)
-        card.addChild(popOutBtn)
-        card.addChild(closeBtn)
-        card.addChild(body)
-
-        popOutBtn.onPress = { [weak self] in
+        body.onContentChange = { [weak self] in self?.setNeedsLayout() }
+        pinBtn.onPress = { [weak self] in
             guard let self else { return }
             onPopOut(self.body.rootVariable, rootExpression, self.cardFrame)
         }
@@ -710,9 +884,14 @@ private final class DebugValuePopupWidget: Widget {
     override func hoverBegan() { isPointerInside = true }
     override func hoverEnded() { isPointerInside = false }
 
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
     override func hitTest(_ point: CGPoint) -> Widget? {
         guard cardFrame.contains(point) else { return nil }
-        return super.hitTest(point)
+        return super.hitTest(point) ?? self
     }
 
     /// The card plus the band between the hovered line and the card, widened a little
@@ -731,44 +910,50 @@ private final class DebugValuePopupWidget: Widget {
     }
 
     override func layoutSubviews() {
-        let w: CGFloat = min(440, max(280, bounds.width - 24))
-        let h: CGFloat = min(300, max(180, bounds.height - 40))
-        let x = max(8, min(anchor.x, bounds.width - w - 8))
+        let headerH = Self.headerHeight
+        let w: CGFloat = min(480, max(300, bounds.width - 24))
+        // Fit the rows that are open now; long lists scroll inside.
+        let rows = CGFloat(max(1, body.visibleRowCount))
+        let contentH = body.isShowingTree ? rows * Self.rowHeight + 10 : 220
+        let h = min(360, max(64, headerH + 1 + contentH + body.extraHeight))
+        let x = max(8, min(anchor.x - 16, bounds.width - w - 8))
         // Just under the hovered line, so reaching the card crosses as little code as possible.
         let belowY = anchor.y + 12
         let y = (belowY + h <= bounds.height - 8) ? belowY : max(8, anchor.y - h - 12)
         cardFrame = CGRect(x: x.rounded(), y: y.rounded(), width: w, height: h)
+        chrome.layout(card: cardFrame, headerHeight: headerH, highlighted: false, theme: theme)
 
-        border.frame = cardFrame.insetBy(dx: -1, dy: -1)
-        border.color = theme.dividerColor
-        card.frame = cardFrame
-
-        let headerH: CGFloat = 26
-        titleLabel.frame = CGRect(x: 10, y: 0, width: max(40, w - 62), height: headerH)
-        titleLabel.layout()
-        popOutBtn.frame = CGRect(x: w - 48, y: 3, width: 20, height: 20)
-        popOutBtn.layout()
-        closeBtn.frame = CGRect(x: w - 24, y: 3, width: 20, height: 20)
+        let c = cardFrame
+        closeBtn.frame = CGRect(x: c.maxX - 28, y: c.minY + 5, width: 22, height: 22)
         closeBtn.layout()
-        body.frame = CGRect(x: 0, y: headerH, width: w, height: max(0, h - headerH))
+        pinBtn.frame = CGRect(x: c.maxX - 52, y: c.minY + 5, width: 22, height: 22)
+        pinBtn.layout()
+        let tabsW = body.modeTabs.sizeThatFits(.zero).width
+        body.modeTabs.frame = CGRect(x: c.maxX - 60 - tabsW, y: c.minY + 5, width: tabsW, height: 22)
+        body.modeTabs.layout()
+        titleLabel.spans = inspectorTitleSpans(expression: rootExpression, type: body.rootVariable.type, theme: theme)
+        titleLabel.frame = CGRect(x: c.minX + 12, y: c.minY, width: max(40, c.width - tabsW - 84), height: headerH)
+        titleLabel.layout()
+        body.frame = CGRect(x: c.minX + 1, y: c.minY + headerH + 1, width: c.width - 2, height: max(0, c.height - headerH - 2))
         body.layout()
-        card.layout()
     }
 }
 
 // MARK: - Resizable, Pinnable Floating Window
 
 private final class DebugValueFloatingWindow: Widget {
-    private let card = Surface(.panel)
-    private let border = RectangleWidget()
-    private let headerBg = RectangleWidget()
-    private let titleLabel: Label
-    private let pinBtn: ButtonWidget
-    private let closeBtn: IconButton
-    private let resizeGrip = RectangleWidget()
-    private let body: DebugValueInspectorBody
+    private static let headerHeight: CGFloat = 34
 
-    private(set) var isPinned = true
+    private let chrome = DebugInspectorChrome()
+    private let titleLabel: TextWidget
+    private let pinBtn: IconButton
+    private let closeBtn: IconButton
+    private let gripH = RectangleWidget()
+    private let gripV = RectangleWidget()
+    private let body: DebugValueInspectorBody
+    private let rootExpression: String
+
+    private(set) var isPinned = true { didSet { pinBtn.isOn = isPinned; setNeedsLayout() } }
     private var windowFrame: CGRect
     private var dragMode: DragMode?
 
@@ -790,8 +975,8 @@ private final class DebugValueFloatingWindow: Widget {
         onValueEdited: @escaping () -> Void
     ) {
         self.windowFrame = initialFrame
-        let mono = FontRegistry.shared.renderer(for: .mono) ?? renderer
-        self.titleLabel = Label(mono, rootExpression, size: 12, role: .primary)
+        self.rootExpression = rootExpression
+        self.titleLabel = makeInspectorTitle(renderer)
         self.body = DebugValueInspectorBody(
             renderer: renderer,
             variable: variable,
@@ -802,34 +987,23 @@ private final class DebugValueFloatingWindow: Widget {
             onContextMenu: onContextMenu,
             onValueEdited: onValueEdited
         )
-        self.pinBtn = ButtonWidget(textRenderer: renderer)
-        self.pinBtn.label = "Pinned"
-        self.pinBtn.fontSize = 11
-        self.closeBtn = IconButton(.close, side: 20, iconSize: 10, accessibility: "Close Window") {}
+        self.pinBtn = IconButton(.plus, glyph: "pin", side: 24, iconSize: 14, accessibility: "Keep After Stepping") {}
+        self.closeBtn = IconButton(.close, side: 24, iconSize: 12, accessibility: "Close Window") {}
         super.init()
 
-        border.isHitTestVisible = false
-        border.cornerRadius = 7
-        headerBg.isHitTestVisible = false
-        titleLabel.isHitTestVisible = false
-        resizeGrip.isHitTestVisible = false
-        resizeGrip.cornerRadius = 2
-
-        addChild(border)
-        addChild(card)
-        card.addChild(headerBg)
-        card.addChild(titleLabel)
-        card.addChild(pinBtn)
-        card.addChild(closeBtn)
-        card.addChild(body)
-        card.addChild(resizeGrip)
-
-        pinBtn.onPress = { [weak self] in
-            guard let self else { return }
-            self.isPinned.toggle()
-            self.pinBtn.label = self.isPinned ? "Pinned" : "Pin"
-            self.setNeedsLayout()
+        chrome.install(in: self)
+        for grip in [gripH, gripV] {
+            grip.isHitTestVisible = false
+            addChild(grip)
         }
+        addChild(titleLabel)
+        addChild(body.modeTabs)
+        addChild(pinBtn)
+        addChild(closeBtn)
+        addChild(body)
+        pinBtn.isOn = true
+
+        pinBtn.onPress = { [weak self] in self?.isPinned.toggle() }
         closeBtn.onPress = { [weak self] in
             guard let self else { return }
             onClose(self)
@@ -846,31 +1020,41 @@ private final class DebugValueFloatingWindow: Widget {
         }
     }
 
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
     override func hitTest(_ point: CGPoint) -> Widget? {
         guard windowFrame.contains(point) else { return nil }
-        return super.hitTest(point)
+        // Header and resize corner belong to the window itself; buttons in the header win first.
+        if let hit = super.hitTest(point), hit !== self { return hit }
+        return self
+    }
+
+    private func isResizeCorner(_ local: CGPoint) -> Bool {
+        local.x >= windowFrame.maxX - 16 && local.y >= windowFrame.maxY - 16
+    }
+
+    private func isHeader(_ local: CGPoint) -> Bool {
+        local.y <= windowFrame.minY + Self.headerHeight
     }
 
     override func cursor(at localPoint: CGPoint) -> UICursor? {
-        let localInCard = CGPoint(x: localPoint.x - windowFrame.minX, y: localPoint.y - windowFrame.minY)
-        if localInCard.x >= windowFrame.width - 14 && localInCard.y >= windowFrame.height - 14 {
-            return .resizeHorizontal
-        }
-        if localInCard.y <= 28 {
-            return .grab
-        }
+        if isResizeCorner(localPoint) { return .resizeHorizontal }
+        if isHeader(localPoint) { return dragMode == nil ? .grab : .grabbing }
         return nil
     }
 
     override func pointerDown(_ event: PointerEvent) -> Bool {
         guard event.button == .primary else { return false }
-        let localInCard = CGPoint(x: event.position.x - windowFrame.minX, y: event.position.y - windowFrame.minY)
-        if localInCard.x >= windowFrame.width - 14 && localInCard.y >= windowFrame.height - 14 {
+        if isResizeCorner(event.position) {
             dragMode = .resize(startPoint: event.position, startSize: windowFrame.size)
             return true
         }
-        if localInCard.y <= 28 {
-            dragMode = .move(startOffset: localInCard)
+        if isHeader(event.position) {
+            dragMode = .move(startOffset: CGPoint(x: event.position.x - windowFrame.minX,
+                                                  y: event.position.y - windowFrame.minY))
             return true
         }
         return false
@@ -883,13 +1067,12 @@ private final class DebugValueFloatingWindow: Widget {
             let nx = max(0, min(bounds.width - windowFrame.width, event.position.x - offset.x))
             let ny = max(0, min(bounds.height - windowFrame.height, event.position.y - offset.y))
             windowFrame.origin = CGPoint(x: nx.rounded(), y: ny.rounded())
-            setNeedsLayout()
         case .resize(let startPt, let startSize):
-            let nw = max(280, min(bounds.width - windowFrame.minX, startSize.width + (event.position.x - startPt.x)))
-            let nh = max(200, min(bounds.height - windowFrame.minY, startSize.height + (event.position.y - startPt.y)))
+            let nw = max(300, min(bounds.width - windowFrame.minX, startSize.width + (event.position.x - startPt.x)))
+            let nh = max(160, min(bounds.height - windowFrame.minY, startSize.height + (event.position.y - startPt.y)))
             windowFrame.size = CGSize(width: nw.rounded(), height: nh.rounded())
-            setNeedsLayout()
         }
+        setNeedsLayout()
         return true
     }
 
@@ -903,33 +1086,29 @@ private final class DebugValueFloatingWindow: Widget {
         let clampedX = max(4, min(windowFrame.minX, max(4, bounds.width - windowFrame.width - 4)))
         let clampedY = max(4, min(windowFrame.minY, max(4, bounds.height - windowFrame.height - 4)))
         windowFrame.origin = CGPoint(x: clampedX, y: clampedY)
+        let c = windowFrame
+        let headerH = Self.headerHeight
+        chrome.layout(card: c, headerHeight: headerH, highlighted: isPinned, theme: theme)
 
-        border.frame = windowFrame.insetBy(dx: -1, dy: -1)
-        border.color = isPinned ? theme.accent : theme.dividerColor
-        card.frame = windowFrame
-
-        let w = windowFrame.width
-        let h = windowFrame.height
-        let headerH: CGFloat = 28
-        headerBg.frame = CGRect(x: 0, y: 0, width: w, height: headerH)
-        headerBg.color = theme.controlFill
-
-        let palette = ChillPalette.of(theme)
-        pinBtn.normalColor = isPinned ? palette.accent : theme.controlFill
-        pinBtn.textColor = isPinned ? SIMD4(1, 1, 1, 1) : theme.textPrimary
-        let pinSize = pinBtn.sizeThatFits(CGSize(width: 70, height: 22))
-        titleLabel.frame = CGRect(x: 10, y: 0, width: max(40, w - pinSize.width - 42), height: headerH)
-        titleLabel.layout()
-        pinBtn.frame = CGRect(x: w - pinSize.width - 28, y: 3, width: pinSize.width, height: 22)
-        pinBtn.layout()
-        closeBtn.frame = CGRect(x: w - 24, y: 4, width: 20, height: 20)
+        closeBtn.frame = CGRect(x: c.maxX - 30, y: c.minY + 5, width: 24, height: 24)
         closeBtn.layout()
+        pinBtn.frame = CGRect(x: c.maxX - 56, y: c.minY + 5, width: 24, height: 24)
+        pinBtn.layout()
+        let tabsW = body.modeTabs.sizeThatFits(.zero).width
+        body.modeTabs.frame = CGRect(x: c.maxX - 64 - tabsW, y: c.minY + 6, width: tabsW, height: 22)
+        body.modeTabs.layout()
+        titleLabel.spans = inspectorTitleSpans(expression: rootExpression, type: body.rootVariable.type, theme: theme)
+        titleLabel.frame = CGRect(x: c.minX + 12, y: c.minY, width: max(40, c.width - tabsW - 90), height: headerH)
+        titleLabel.layout()
 
-        body.frame = CGRect(x: 0, y: headerH, width: w, height: max(0, h - headerH - 6))
+        body.frame = CGRect(x: c.minX + 1, y: c.minY + headerH + 1, width: c.width - 2, height: max(0, c.height - headerH - 10))
         body.layout()
 
-        resizeGrip.frame = CGRect(x: w - 10, y: h - 10, width: 8, height: 8)
-        resizeGrip.color = theme.dividerColor
-        card.layout()
+        // Two short bars forming the resize corner.
+        let grip = ChillPalette.of(theme).textMuted
+        gripH.frame = CGRect(x: c.maxX - 12, y: c.maxY - 5, width: 8, height: 1.5)
+        gripV.frame = CGRect(x: c.maxX - 5, y: c.maxY - 12, width: 1.5, height: 8)
+        gripH.color = grip
+        gripV.color = grip
     }
 }

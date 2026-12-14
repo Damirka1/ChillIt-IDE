@@ -135,6 +135,54 @@ public enum DebugValueInspector {
         return "\(parent).\(name)"
     }
 
+    /// How a debugger value reads, for coloring it like source code.
+    public enum ValueKind: Equatable, Sendable {
+        case string, number, keyword, object, other
+    }
+
+    public static func valueKind(_ value: String) -> ValueKind {
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        guard let first = trimmed.first else { return .other }
+        if first == "\"" || first == "'" || trimmed.hasPrefix("@\"") || trimmed.hasPrefix("$\"") { return .string }
+        if ["null", "nil", "None", "true", "false", "True", "False", "nullptr", "undefined"].contains(trimmed) { return .keyword }
+        if parseInteger(trimmed) != nil || Double(trimmed) != nil { return .number }
+        if first == "{" || first == "[" || first == "(" { return .object }
+        return .other
+    }
+
+    /// The type without namespaces, keeping generic arguments readable:
+    /// `System.Collections.Generic.List<SapSigur.Item>` becomes `List<Item>`.
+    public static func shortTypeName(_ type: String) -> String {
+        var result = ""
+        var segment = ""
+        func flush() { result += segment; segment = "" }
+        for ch in type {
+            switch ch {
+            case ".":
+                segment = ""
+            case "<", ">", ",", "[", "]", "(", ")", " ":
+                flush()
+                result.append(ch)
+            default:
+                segment.append(ch)
+            }
+        }
+        flush()
+        return result
+    }
+
+    /// The value as shown in a tree row: object summaries such as `{SapSigur.ZsigurPernr}`
+    /// lose their namespace, and very long values are cut (the Text view shows them whole).
+    public static func displayValue(_ value: String, limit: Int = 240) -> String {
+        var shown = value
+        if shown.hasPrefix("{"), shown.hasSuffix("}"), !shown.contains(" "), shown.count > 2 {
+            shown = "{" + shortTypeName(String(shown.dropFirst().dropLast())) + "}"
+        }
+        shown = shown.replacingOccurrences(of: "\r\n", with: "⏎").replacingOccurrences(of: "\n", with: "⏎")
+        if shown.count > limit { shown = String(shown.prefix(limit)) + "…" }
+        return shown
+    }
+
     /// Determines which display modes are relevant for a value.
     public static func availableModes(value: String, type: String?, hasChildren: Bool) -> [DebugValueViewMode] {
         var modes: [DebugValueViewMode] = [.tree, .text]

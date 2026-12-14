@@ -1459,6 +1459,8 @@ final class IconButton: Widget {
         }
     }
     var onPress: () -> Void
+    /// Toggle buttons (e.g. a pin) show their on state with the accent color.
+    var isOn = false { didSet { if isOn != oldValue { setNeedsLayout() } } }
 
     private let background = RectangleWidget()
     private let assetIcon: AssetIcon?
@@ -1521,10 +1523,12 @@ final class IconButton: Widget {
             var c = theme.controlFillHover
             c.w *= hoverAmount
             background.color = c
+        } else if isOn {
+            background.color = SIMD4(theme.accent.x, theme.accent.y, theme.accent.z, 0.14)
         } else {
             background.color = .zero
         }
-        let fg = hovered || pressed ? theme.textPrimary : theme.textSecondary
+        let fg = isOn ? theme.accent : (hovered || pressed ? theme.textPrimary : theme.textSecondary)
         if let assetIcon {
             assetIcon.color = fg
             let size = assetIcon.sizeThatFits(bounds.size)

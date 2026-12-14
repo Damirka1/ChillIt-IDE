@@ -5,6 +5,24 @@ import Testing
 
 @Suite("DebugValueInspectorTests")
 struct DebugValueInspectorTests {
+    @Test func formatsValuesAndTypesForRows() {
+        #expect(DebugValueInspector.shortTypeName("SapSigur.ZsigurPernr") == "ZsigurPernr")
+        #expect(DebugValueInspector.shortTypeName("System.Collections.Generic.List<SapSigur.Item>") == "List<Item>")
+        #expect(DebugValueInspector.shortTypeName("System.Collections.Generic.Dictionary<string, App.Models.User[]>")
+            == "Dictionary<string, User[]>")
+        #expect(DebugValueInspector.shortTypeName("int") == "int")
+        #expect(DebugValueInspector.displayValue("{SapSigur.ZsigurPernr}") == "{ZsigurPernr}")
+        #expect(DebugValueInspector.displayValue("{Count = 3}") == "{Count = 3}")
+        #expect(DebugValueInspector.displayValue("\"a\nb\"") == "\"a⏎b\"")
+        #expect(DebugValueInspector.displayValue(String(repeating: "x", count: 300)).count == 241)
+        #expect(DebugValueInspector.valueKind("\"70114103\"") == .string)
+        #expect(DebugValueInspector.valueKind("42") == .number)
+        #expect(DebugValueInspector.valueKind("-1.5") == .number)
+        #expect(DebugValueInspector.valueKind("null") == .keyword)
+        #expect(DebugValueInspector.valueKind("{ZsigurPernr}") == .object)
+        #expect(DebugValueInspector.valueKind("Monday") == .other)
+    }
+
     @Test func extractsIdentifiersChainsAndIndexedExpressions() {
         let line = "    var name = res.Items[3].Name + count;"
         // Hover on `res`
