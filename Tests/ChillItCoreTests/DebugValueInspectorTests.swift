@@ -104,9 +104,9 @@ struct DebugValueInspectorTests {
             }
         }
         """
-        try csproj.write(to: dir.appendingPathComponent("App.csproj"), atomically: true, encoding: .utf8)
+        try csproj.write(to: dir.appendingPathComponent("App.csproj"), atomically: false, encoding: .utf8)
         let programURL = dir.appendingPathComponent("Program.cs")
-        try program.write(to: programURL, atomically: true, encoding: .utf8)
+        try program.write(to: programURL, atomically: false, encoding: .utf8)
 
         let build = try ProcessRunner.run("dotnet", ["build", "-c", "Debug"], in: dir)
         try #require(build.succeeded)

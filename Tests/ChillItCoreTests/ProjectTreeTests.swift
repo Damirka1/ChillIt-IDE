@@ -66,10 +66,10 @@ struct ProjectTreeTests {
         try FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: qaDir, withIntermediateDirectories: true)
         try "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>".write(
-            to: appDir.appendingPathComponent("TimeKeeping.csproj"), atomically: true, encoding: .utf8
+            to: appDir.appendingPathComponent("TimeKeeping.csproj"), atomically: false, encoding: .utf8
         )
         try "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"xunit\" Version=\"2.9.0\" /></ItemGroup></Project>".write(
-            to: qaDir.appendingPathComponent("QualityCheck.csproj"), atomically: true, encoding: .utf8
+            to: qaDir.appendingPathComponent("QualityCheck.csproj"), atomically: false, encoding: .utf8
         )
         let index = ProjectTreeIndex(.build(root: root))
         #expect(index.projectInfo(for: "TimeKeeping") == DiscoveredProject(path: "TimeKeeping", kind: .csharp, isTest: false))

@@ -69,7 +69,7 @@ struct GitInlineDiffTests {
         let git = try GitClient.initializeRepository(at: dir)
         let file = dir.appendingPathComponent("code.txt")
         let base = "a\nb\nc\nd\ne\nf\n"
-        try base.write(to: file, atomically: true, encoding: .utf8)
+        try base.write(to: file, atomically: false, encoding: .utf8)
         try git.stage(["code.txt"])
         _ = try ProcessRunner.run("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "init"], in: dir)
 

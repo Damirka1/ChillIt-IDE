@@ -98,7 +98,7 @@ struct LocalHistoryTests {
         }
 
         let file = project.appendingPathComponent("ephemeral.swift")
-        try "let important = 42\n".write(to: file, atomically: true, encoding: .utf8)
+        try "let important = 42\n".write(to: file, atomically: false, encoding: .utf8)
 
         let data = try #require(LocalHistoryStore.readSnapshotData(at: file, maxFileBytes: 1024 * 1024))
         // Immediately delete before recording.
