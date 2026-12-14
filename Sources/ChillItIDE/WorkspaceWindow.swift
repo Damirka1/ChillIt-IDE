@@ -589,8 +589,28 @@ final class WorkspaceWindow {
         let lineCommands: [(String, String, KeyChord, () -> Void)] = [
             ("commentLine", "Comment with Line Comment", KeyChord(.character("/"), modifiers: .primary),
              { [weak self] in self?.toggleLineComment() }),
-            ("duplicateLine", "Duplicate Line or Selection", KeyChord(.character("d"), modifiers: .primary),
+            ("duplicateLine", "Duplicate Line or Selection", KeyChord(.character("d"), modifiers: [.primary, .shift]),
              { [weak self] in self?.applyLineEdit { LineEditing.duplicate($0, range: $1) } }),
+            ("addNextOccurrence", "Add Next Occurrence", KeyChord(.character("d"), modifiers: .primary),
+             { [weak self] in
+                 guard let self, self.settings.multiCursorEnabled, let id = self.displayedID else { return }
+                 self.documents[id]?.editor.addNextOccurrence()
+             }),
+            ("selectAllOccurrences", "Select All Occurrences", KeyChord(.character("l"), modifiers: [.primary, .shift]),
+             { [weak self] in
+                 guard let self, self.settings.multiCursorEnabled, let id = self.displayedID else { return }
+                 self.documents[id]?.editor.selectAllOccurrences()
+             }),
+            ("addCursorAbove", "Add Cursor Above", KeyChord(.up, modifiers: [.control, .alt]),
+             { [weak self] in
+                 guard let self, self.settings.multiCursorEnabled, let id = self.displayedID else { return }
+                 self.documents[id]?.editor.addCursorAbove()
+             }),
+            ("addCursorBelow", "Add Cursor Below", KeyChord(.down, modifiers: [.control, .alt]),
+             { [weak self] in
+                 guard let self, self.settings.multiCursorEnabled, let id = self.displayedID else { return }
+                 self.documents[id]?.editor.addCursorBelow()
+             }),
             ("deleteLine", "Delete Line", KeyChord(.backspace, modifiers: .primary),
              { [weak self] in self?.applyLineEdit { LineEditing.delete($0, range: $1) } }),
             ("moveLineUp", "Move Line Up", KeyChord(.up, modifiers: [.alt, .shift]),
@@ -664,10 +684,10 @@ final class WorkspaceWindow {
         shortcuts.register(id: "findPrevious", title: "Find Previous", shortcut: KeyChord(.f3, modifiers: .shift)) {
             [weak self] in self?.findBar.findPrevious()
         }
-        shortcuts.register(id: "nextGitChange", title: "Next Git Change", shortcut: KeyChord(.down, modifiers: [.control, .alt])) {
+        shortcuts.register(id: "nextGitChange", title: "Next Git Change", shortcut: KeyChord(.down, modifiers: [.control, .alt, .shift])) {
             [weak self] in self?.gitEditor.navigateChange(forward: true)
         }
-        shortcuts.register(id: "prevGitChange", title: "Previous Git Change", shortcut: KeyChord(.up, modifiers: [.control, .alt])) {
+        shortcuts.register(id: "prevGitChange", title: "Previous Git Change", shortcut: KeyChord(.up, modifiers: [.control, .alt, .shift])) {
             [weak self] in self?.gitEditor.navigateChange(forward: false)
         }
         shortcuts.register(id: "sidebar", title: "Toggle Sidebar", shortcut: KeyChord(.character("b"), modifiers: .primary)) {
@@ -2111,6 +2131,7 @@ final class WorkspaceWindow {
         editor.autoClosingPairs = settings.autoCloseBrackets ? rules.pairs : [:]
         editor.indentAfter = settings.smartIndent ? rules.indentAfter : []
         editor.smartHome = settings.smartHome
+        editor.multiCursorEnabled = settings.multiCursorEnabled
         editor.fontSize = Float(settings.fontSize)
         editor.lineHeight = CGFloat(settings.lineHeight)
         editor.tabSpaces = settings.tabWidth
