@@ -89,12 +89,17 @@ public enum DebugValueInspector {
                 while left >= 0 && depth > 0 {
                     if chars[left] == "]" { depth += 1 }
                     else if chars[left] == "[" { depth -= 1 }
+                    // A call inside an index would run on hover.
+                    else if chars[left] == "(" || chars[left] == ")" { return nil }
                     left -= 1
                 }
                 guard depth == 0 else { return hoveredIdent }
                 while left >= 0 && (chars[left] == " " || chars[left] == "\t") { left -= 1 }
             }
 
+            // `GetUser().Name`: the receiver is a call result, and evaluating the bare member
+            // would show an unrelated variable with the same name.
+            if left >= 0 && (chars[left] == ")" || chars[left] == "\"") { return nil }
             guard left >= 0 && isIdentChar(chars[left]) else { break }
             while left > 0 && isIdentChar(chars[left - 1]) {
                 left -= 1

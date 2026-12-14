@@ -22,6 +22,12 @@ struct DebugValueInspectorTests {
         let cpp = "return node->children[0]->value;"
         #expect(DebugValueInspector.expression(in: cpp, at: 27, language: .cpp) == "node->children[0]->value")
         #expect(DebugValueInspector.expression(in: cpp, at: 2, language: .cpp) == nil)
+
+        // Members of call results and indices with calls are not evaluated on hover.
+        let call = "var n = GetUser().Name + items[GetIndex()].Id;"
+        #expect(DebugValueInspector.expression(in: call, at: 19, language: .csharp) == nil)
+        #expect(DebugValueInspector.expression(in: call, at: 43, language: .csharp) == nil)
+        #expect(DebugValueInspector.expression(in: call, at: 26, language: .csharp) == "items")
     }
 
     @Test func ignoresCommentsAndStringLiterals() {
