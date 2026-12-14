@@ -474,6 +474,8 @@ final class SettingsOverlay: Widget {
         toggle("Inlay hints: types", "Show inferred type hints from the language server", \.showTypeInlayHints)
         toggle("Inlay hints: parameters", "Show parameter name hints at call sites", \.showParameterInlayHints)
         toggle("Sticky scroll", "Pin enclosing class, function and block headers at the top", \.stickyScroll)
+        toggle("Git gutter markers", "Show added, modified and deleted bars in the gutter", \.showGitGutterMarkers)
+        toggle("Inline Git blame", "Show last commit author and summary after the current line", \.showInlineGitBlame)
         section("Highlighting")
         toggle("Rainbow brackets", "Color brackets by nesting depth", \.rainbowBrackets)
         toggle("Matching brackets", "Highlight both ends of the pair at the caret", \.highlightBracketPair)

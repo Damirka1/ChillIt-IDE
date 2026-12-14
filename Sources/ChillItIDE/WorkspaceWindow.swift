@@ -100,6 +100,8 @@ final class WorkspaceWindow {
     private let inlayHints = InlayHintsController()
     private let stickyScroll = StickyScrollController()
     private let testGutter = TestGutterController()
+    private let gitEditor = GitEditorController()
+    private var gitHunkPopup: GitHunkPopup?
     private let editorHighlights = EditorHighlights()
     private let debugInline = DebugInlinePresenter()
     /// Latest diagnostics per lowercased display path.
@@ -380,6 +382,22 @@ final class WorkspaceWindow {
         runStripeButton.onPress = { [weak self] in self?.showBottomTool(.run) }
         debugStripeButton.onPress = { [weak self] in self?.showBottomTool(.debug) }
         gitLogStripeButton.onPress = { [weak self] in self?.showBottomTool(.git) }
+        gitEditor.onOpenCommitInLog = { [weak self] hash in
+            guard let self else { return }
+            self.showBottomTool(.git)
+            self.status.setMessage("Git commit \(String(hash.prefix(7)))")
+        }
+        gitEditor.onStageHunk = { [weak self] hunk, relPath, root in
+            let patch = GitInlineDiff.stagePatch(for: hunk, path: relPath)
+            self?.io.git(root, action: "Staged hunk in \(relPath)") { git in
+                try git.stagePatch(patch)
+            }
+            self?.dismissGitHunkPopup()
+            self?.gitEditor.invalidate()
+        }
+        gitEditor.onShowHunkPopup = { [weak self] hunk, point in
+            self?.presentGitHunkPopup(hunk, at: point)
+        }
         testsStripeButton.onPress = { [weak self] in self?.showBottomTool(.tests) }
         packagesStripeButton.onPress = { [weak self] in self?.showBottomTool(.packages) }
         notificationsStripeButton.onPress = { [weak self] in self?.showRightTool(.notifications) }
@@ -615,6 +633,12 @@ final class WorkspaceWindow {
         shortcuts.register(id: "findPrevious", title: "Find Previous", shortcut: KeyChord(.f3, modifiers: .shift)) {
             [weak self] in self?.findBar.findPrevious()
         }
+        shortcuts.register(id: "nextGitChange", title: "Next Git Change", shortcut: KeyChord(.down, modifiers: [.control, .alt])) {
+            [weak self] in self?.gitEditor.navigateChange(forward: true)
+        }
+        shortcuts.register(id: "prevGitChange", title: "Previous Git Change", shortcut: KeyChord(.up, modifiers: [.control, .alt])) {
+            [weak self] in self?.gitEditor.navigateChange(forward: false)
+        }
         shortcuts.register(id: "sidebar", title: "Toggle Sidebar", shortcut: KeyChord(.character("b"), modifiers: .primary)) {
             [weak self] in self?.toggleSidebar()
         }
@@ -655,6 +679,10 @@ final class WorkspaceWindow {
                 }
                 if self?.newProjectOverlay != nil {
                     self?.dismissNewProject()
+                    return true
+                }
+                if self?.gitHunkPopup != nil {
+                    self?.dismissGitHunkPopup()
                     return true
                 }
                 if self?.localHistoryOverlay != nil {
@@ -820,6 +848,14 @@ final class WorkspaceWindow {
             language: source.map { SourceLanguage(fileName: $0.saved.url.lastPathComponent) } ?? .plainText,
             enabled: settings.showTestGutterIcons,
             renderer: renderer
+        )
+        gitEditor.update(
+            editor: source?.editor,
+            url: source?.saved.url,
+            repoRoot: gitSnapshot?.root,
+            settings: settings,
+            debugInlineActive: debugInline.isActive,
+            wake: { [weak context] in context?.wakeFromBackground() }
         )
         if refocusEditor {
             refocusEditor = false
@@ -2260,6 +2296,37 @@ final class WorkspaceWindow {
         }
     }
 
+    private func presentGitHunkPopup(_ hunk: GitHunkChange, at point: CGPoint) {
+        dismissGitHunkPopup()
+        let popup = GitHunkPopup(renderer: renderer, hunk: hunk, anchor: point)
+        popup.onRollback = { [weak self] in
+            self?.gitEditor.rollback(hunk)
+            self?.dismissGitHunkPopup()
+        }
+        popup.onStage = { [weak self] in
+            self?.gitEditor.stage(hunk)
+        }
+        popup.onPrev = { [weak self] in
+            self?.dismissGitHunkPopup()
+            self?.gitEditor.navigateChange(forward: false)
+        }
+        popup.onNext = { [weak self] in
+            self?.dismissGitHunkPopup()
+            self?.gitEditor.navigateChange(forward: true)
+        }
+        popup.onDismiss = { [weak self] in self?.dismissGitHunkPopup() }
+        gitHunkPopup = popup
+        root.addChild(popup)
+        root.setNeedsLayout()
+    }
+
+    private func dismissGitHunkPopup() {
+        guard let popup = gitHunkPopup else { return }
+        popup.removeFromParent()
+        gitHunkPopup = nil
+        root.setNeedsLayout()
+    }
+
     // MARK: - Chrome
 
     private func toggleBottomPanel() {
@@ -2408,6 +2475,7 @@ final class WorkspaceWindow {
         switch result {
         case .success(let snapshot):
             gitSnapshot = snapshot
+            gitEditor.invalidate()
             var statuses: [String: GitFileStatus.Kind] = [:]
             if let snapshot {
                 branchWidget.branch = snapshot.branch
@@ -2759,6 +2827,10 @@ final class WorkspaceWindow {
                 if let self, let id = self.displayedID, let url = self.documents[id]?.saved.url {
                     self.presentLocalHistory(for: url, isFolder: false)
                 }
+            },
+            .action(icon: .gitBranch, title: gitEditor.isAnnotating ? "Hide Git Blame" : "Annotate with Git Blame",
+                    enabled: gitSnapshot != nil && displayedID.flatMap { documents[$0] } != nil) { [weak self] in
+                self?.gitEditor.toggleAnnotate()
             }
         ])
     }

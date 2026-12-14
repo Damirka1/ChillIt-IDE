@@ -390,6 +390,124 @@ public struct GitClient: Sendable {
         try commit(message: message, paths: paths)
         try push()
     }
+
+    /// Reads the file content at a git revision (e.g. `"HEAD"` or `""` for the index).
+    public func fileContent(at revision: String = "HEAD", path: String) throws -> String {
+        let normalized = path.replacingOccurrences(of: "\\", with: "/")
+        return try git(["show", "\(revision):\(normalized)"])
+    }
+
+    /// Stages a unified diff patch into the Git index via `git apply --cached`.
+    public func stagePatch(_ patch: String) throws {
+        let output = try ProcessRunner.run(
+            "git",
+            ["-c", "core.quotepath=off", "apply", "--cached", "--unidiff-zero", "-"],
+            in: root,
+            input: Data(patch.utf8)
+        )
+        guard output.succeeded else {
+            let message = output.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw GitError(message: message.isEmpty ? "git apply --cached failed" : message)
+        }
+    }
+
+    /// Runs `git blame --porcelain` on `path` and returns per-line blame metadata (0-based line keys).
+    public func blame(path: String) throws -> [Int: GitBlameLine] {
+        let normalized = path.replacingOccurrences(of: "\\", with: "/")
+        let raw = try git(["blame", "--porcelain", "--", normalized])
+        return GitBlameLine.parsePorcelain(raw)
+    }
+}
+
+/// Blame metadata for a single line of a tracked file.
+public struct GitBlameLine: Sendable, Equatable {
+    public let line: Int
+    public let hash: String
+    public let author: String
+    public let date: Date
+    public let summary: String
+
+    public var isUncommitted: Bool {
+        hash.allSatisfy { $0 == "0" }
+    }
+
+    public init(line: Int, hash: String, author: String, date: Date, summary: String) {
+        self.line = line
+        self.hash = hash
+        self.author = author
+        self.date = date
+        self.summary = summary
+    }
+
+    /// Parses `git blame --porcelain` output into a `[zeroBasedLine: GitBlameLine]` dictionary.
+    public static func parsePorcelain(_ raw: String) -> [Int: GitBlameLine] {
+        var result: [Int: GitBlameLine] = [:]
+        var commitMeta: [String: (author: String, date: Date, summary: String)] = [:]
+        var currentHash: String?
+        var currentLine: Int?
+        var author = ""
+        var timestamp: TimeInterval = 0
+        var summary = ""
+
+        let lines = raw.replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+        for sub in lines {
+            let line = String(sub)
+            if line.hasPrefix("\t") {
+                if let hash = currentHash, let lineNum = currentLine {
+                    if let cached = commitMeta[hash] {
+                        result[lineNum] = GitBlameLine(
+                            line: lineNum, hash: hash,
+                            author: cached.author, date: cached.date, summary: cached.summary
+                        )
+                    } else {
+                        let meta = (author: author, date: Date(timeIntervalSince1970: timestamp), summary: summary)
+                        commitMeta[hash] = meta
+                        result[lineNum] = GitBlameLine(
+                            line: lineNum, hash: hash,
+                            author: meta.author, date: meta.date, summary: meta.summary
+                        )
+                    }
+                }
+                currentHash = nil
+                currentLine = nil
+                continue
+            }
+            if currentHash == nil {
+                let parts = line.split(separator: " ")
+                if parts.count >= 3, parts[0].count == 40, let finalLine = Int(parts[2]), finalLine > 0 {
+                    currentHash = String(parts[0])
+                    currentLine = finalLine - 1
+                    author = ""
+                    timestamp = 0
+                    summary = ""
+                }
+            } else if line.hasPrefix("author ") {
+                author = String(line.dropFirst("author ".count))
+            } else if line.hasPrefix("author-time ") {
+                timestamp = TimeInterval(line.dropFirst("author-time ".count)) ?? 0
+            } else if line.hasPrefix("summary ") {
+                summary = String(line.dropFirst("summary ".count))
+            }
+        }
+        return result
+    }
+
+    /// Formats a compact relative age string (e.g. "just now", "3 days ago", "2 months ago").
+    public static func relativeDate(from date: Date, to now: Date = Date()) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        if seconds < 60 { return "just now" }
+        let minutes = seconds / 60
+        if minutes < 60 { return minutes == 1 ? "1 min ago" : "\(minutes) mins ago" }
+        let hours = minutes / 60
+        if hours < 24 { return hours == 1 ? "1 hour ago" : "\(hours) hours ago" }
+        let days = hours / 24
+        if days < 30 { return days == 1 ? "1 day ago" : "\(days) days ago" }
+        let months = days / 30
+        if months < 12 { return months == 1 ? "1 month ago" : "\(months) months ago" }
+        let years = days / 365
+        return years == 1 ? "1 year ago" : "\(years) years ago"
+    }
 }
 
 /// Everything the UI shows about a repository, read in one background pass.

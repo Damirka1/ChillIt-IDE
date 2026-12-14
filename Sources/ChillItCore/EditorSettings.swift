@@ -67,6 +67,10 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var showParameterInlayHints = true
     /// Pin enclosing scope headers at the top of the editor while scrolling.
     public var stickyScroll = true
+    /// Show Git added/modified/deleted change bars in the gutter and overview ruler.
+    public var showGitGutterMarkers = true
+    /// Show inline Git blame (author, relative date, commit subject) after the current line.
+    public var showInlineGitBlame = true
     public var rainbowBrackets = true
     public var highlightBracketPair = true
     public var highlightOccurrences = true
@@ -196,6 +200,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         showTypeInlayHints = value(.showTypeInlayHints, d.showTypeInlayHints)
         showParameterInlayHints = value(.showParameterInlayHints, d.showParameterInlayHints)
         stickyScroll = value(.stickyScroll, d.stickyScroll)
+        showGitGutterMarkers = value(.showGitGutterMarkers, d.showGitGutterMarkers)
+        showInlineGitBlame = value(.showInlineGitBlame, d.showInlineGitBlame)
         rainbowBrackets = value(.rainbowBrackets, d.rainbowBrackets)
         highlightBracketPair = value(.highlightBracketPair, d.highlightBracketPair)
         highlightOccurrences = value(.highlightOccurrences, d.highlightOccurrences)
@@ -238,7 +244,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case syntaxColors
         case rainbowBrackets, highlightBracketPair, highlightOccurrences, highlightTasks
         case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave, wrapLines
-        case lineSpacing, showLineNumbers, showUsageCounts, showTypeInlayHints, showParameterInlayHints, stickyScroll, highlightCurrentLine, showInlineProblems, tabOverflow
+        case lineSpacing, showLineNumbers, showUsageCounts, showTypeInlayHints, showParameterInlayHints, stickyScroll, showGitGutterMarkers, showInlineGitBlame, highlightCurrentLine, showInlineProblems, tabOverflow
         case autoCloseBrackets, smartIndent, smartHome
         case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, localHistoryEnabled, localHistoryRetentionDays, localHistoryMaxFileMB, excludedFolders
         case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart, showInlineDebugValues, showTestGutterIcons
@@ -265,6 +271,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(showTypeInlayHints, forKey: .showTypeInlayHints)
         try c.encode(showParameterInlayHints, forKey: .showParameterInlayHints)
         try c.encode(stickyScroll, forKey: .stickyScroll)
+        try c.encode(showGitGutterMarkers, forKey: .showGitGutterMarkers)
+        try c.encode(showInlineGitBlame, forKey: .showInlineGitBlame)
         try c.encode(rainbowBrackets, forKey: .rainbowBrackets)
         try c.encode(highlightBracketPair, forKey: .highlightBracketPair)
         try c.encode(highlightOccurrences, forKey: .highlightOccurrences)
