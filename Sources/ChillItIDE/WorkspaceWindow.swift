@@ -79,7 +79,13 @@ final class WorkspaceWindow {
     private var monitorTarget: MonitorTarget?
     private var monitorRequest = UUID()
     private var bottomHost: BottomHost!
-    private let sidebarTitle: Label
+    private let treePicker: Picker
+    private let treeMessage: Label
+    private var treeView: ProjectTreeView = .workspace
+    private var treeOptions: [ProjectTreeView] = []
+    private var treeIndex: ProjectTreeIndex?
+    private var treeDirectory: URL?
+    private var creatingEntry: URL?
     private let browser: TreeViewWidget
     private let tabs: EditorTabBar
     private let status: ChillStatusBar
@@ -228,7 +234,10 @@ final class WorkspaceWindow {
         rightPanel = RightToolPanel(renderer: renderer)
         commitStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-commit", accessibility: "Commit", isActive: false) {}
         commitPane = CommitPane(renderer: renderer)
-        sidebarTitle = Label(renderer, "Project", size: 13, role: .primary)
+        treePicker = Picker(textRenderer: renderer, label: "", items: ["Project"])
+        treePicker.accessibilityLabel = "Project view"
+        treeMessage = Label(renderer, "", size: 12, role: .muted)
+        treeMessage.isHitTestVisible = false
         browser = TreeViewWidget(textRenderer: renderer, rowHeight: 24)
         tabs = EditorTabBar(textRenderer: renderer)
         status = ChillStatusBar(renderer: renderer)
@@ -249,7 +258,7 @@ final class WorkspaceWindow {
         browser.fontSize = 13
         ChillIcons.shared.style(browser)
 
-        let up = IconButton(.arrowUp, side: 24, iconSize: 14, accessibility: "Open parent folder") {}
+        let up = IconButton(.arrowUp, side: 24, iconSize: 14, accessibility: "Return to workspace or open parent folder") {}
         #if os(Windows)
         let windowControls = WindowCaptionButtons(
             onMinimize: { [weak context] in context?.minimizeWindow() },
@@ -275,17 +284,16 @@ final class WorkspaceWindow {
         )
         self.topBar = topBar
 
-        let title = sidebarTitle
-        let titleChevron = AssetIcon(.glyph("chevron-down"), size: 12, fallbackSymbol: .chevronDown)
-        titleChevron.color = ChillPalette.of(appearance).textSecondary
+        let picker = treePicker
         let sidebarHeader = HStackWidget(alignment: .center, spacing: 4) {
-            title
-            titleChevron
-            SpacerWidget()
+            picker.frame(maxWidth: .infinity)
             up
         }
+        let treeContent = ZStackWidget()
+        treeContent.addChild(browser.frame(maxWidth: .infinity, maxHeight: .infinity))
+        treeContent.addChild(treeMessage)
         let sidebarContent = Pane(header: sidebarHeader.padding(horizontal: 12, vertical: 0),
-                                  headerHeight: 38, content: browser)
+                                  headerHeight: 38, content: treeContent)
         let host = SidebarHost(project: sidebarContent, commit: commitPane)
         let sidebarIsland = Island(host, cornerRadius: 10)
         findBar = FindReplaceBar(renderer: renderer)
@@ -426,7 +434,15 @@ final class WorkspaceWindow {
         terminalPane.terminal.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
         bottomPanel.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         searchButton.onPress = { [weak self] in self?.presentSearchEverywhere() }
-        up.onPress = { [weak self] in self?.openParent() }
+        up.onPress = { [weak self] in
+            guard let self else { return }
+            if self.treeView != .workspace { self.selectTreeView(.workspace) }
+            else { self.openParent() }
+        }
+        treePicker.onChange = { [weak self] index in
+            guard let self, self.treeOptions.indices.contains(index) else { return }
+            self.selectTreeView(self.treeOptions[index])
+        }
         browser.onActivate = { [weak self] id in
             guard let self, let url = id.base as? URL else { return }
             self.browser.isPanelFocused = true
@@ -795,6 +811,7 @@ final class WorkspaceWindow {
                     )
                 }
             case .listed(let url, let result, let asRoot):
+                if !asRoot, let folder, url != folder, WorkspacePaths.relative(url, to: folder) == nil { continue }
                 switch result {
                 case .success(let entries):
                     if asRoot {
@@ -805,6 +822,7 @@ final class WorkspaceWindow {
                     }
                     expandPendingFolders(in: entries)
                 case .failure(let error):
+                    if !asRoot && url == treeDirectory { selectTreeView(.workspace) }
                     bottomPanel.recordProblem(error.localizedDescription)
                     notifications.post(
                         kind: .error,
@@ -841,9 +859,15 @@ final class WorkspaceWindow {
                 guard productFolder == folder else { continue }
                 swiftProducts = products
                 refreshRunConfigurations()
-            case .indexed(let index, let targets):
+            case .indexed(let index, let targets, let tree):
                 guard index.root == folder else { continue }
                 fileIndex = index
+                treeIndex = tree
+                updateTreePicker()
+                if treeView.usesIndex {
+                    rebuildTree()
+                    if index.isTruncated { status.setMessage("Project view limited to the first \(index.entries.count) indexed files") }
+                }
                 testsPane.setTargets(targets)
                 let projects = index.entries.filter { $0.name.hasSuffix(".csproj") }.map(\.url)
                 packagesPane.setProjects(projects, relativeTo: index.root, visible: bottomVisible && bottomHost.tool == .packages)
@@ -1312,6 +1336,11 @@ final class WorkspaceWindow {
         }
         if workspaceChanged {
             fileIndex = nil
+            treeIndex = nil
+            treeView = .workspace
+            treeDirectory = nil
+            pendingExpanded.removeAll()
+            browser.selectedIDs = []
             testsPane.workspaceChanged()
             packagesPane.workspaceChanged()
             reindex(url)
@@ -1335,7 +1364,8 @@ final class WorkspaceWindow {
         projectWidget.projectName = name
         topBar.projectName = name
         runToolbarGroup.targetName = name
-        sidebarTitle.string = name
+        updateTreePicker()
+        if !workspaceChanged { selectTreeView(treeView) }
         let branch = WorkspaceGit.branch(containing: url) ?? ""
         branchWidget.branch = branch
         gitSnapshot = nil
@@ -1415,6 +1445,7 @@ final class WorkspaceWindow {
             activeFile: displayedID.flatMap { documents[$0]?.saved.url ?? pdfPanes[$0]?.url }.map(WorkspacePaths.display),
             runConfiguration: selectedRunName,
             expandedFolders: expanded,
+            treeView: treeView,
             bottomPanelVisible: bottomVisible,
             bottomTool: Self.bottomToolName(bottomHost.tool))
         var store = ProjectStateStore.load(from: UserDefaults.standard.data(forKey: Self.projectsKey))
@@ -1504,6 +1535,7 @@ final class WorkspaceWindow {
             refreshRunConfigurations()
         }
         pendingExpanded = Set(state.expandedFolders.map { Self.sessionPath(URL(fileURLWithPath: $0)) })
+        selectTreeView(state.treeView)
         if let entries = folderEntries[project] { expandPendingFolders(in: entries) }
         if let name = state.bottomTool, let tool = Self.bottomTool(named: name) {
             bottomHost.tool = tool
@@ -1532,22 +1564,52 @@ final class WorkspaceWindow {
         rebuildTree()
     }
 
+    private func updateTreePicker() {
+        guard let folder else { return }
+        treeOptions = [.workspace, .allFiles, .sources, .tests]
+        treeOptions += (treeIndex?.projects ?? []).map(ProjectTreeView.project)
+        if !treeOptions.contains(treeView) { treeOptions.append(treeView) }
+        treePicker.replaceItems(treeOptions.map { $0.title(workspace: folder.lastPathComponent) },
+                                selectedIndex: treeOptions.firstIndex(of: treeView) ?? 0)
+    }
+
+    private func selectTreeView(_ view: ProjectTreeView) {
+        guard let folder else { return }
+        let directory = view.directory(in: folder)
+        treeView = directory == nil ? .workspace : view
+        treeDirectory = directory == folder ? nil : directory
+        browser.selectedIDs = []
+        updateTreePicker()
+        if let treeDirectory, folderEntries[treeDirectory] == nil {
+            io.list(treeDirectory, asRoot: false)
+            root.requestAnimationTick()
+        }
+        rebuildTree()
+        markSessionDirty()
+    }
+
     private func rebuildTree() {
-        guard let folder, let entries = folderEntries[folder] else {
+        guard let directory = treeDirectory ?? folder, let entries = folderEntries[directory] else {
             browser.nodes = []
+            treeMessage.string = folder == nil ? "" : "Loading…"
             return
         }
         browser.nodes = nodes(for: entries)
+        treeMessage.string = ""
+        if browser.nodes.isEmpty {
+            if treeView.usesIndex && treeIndex == nil { treeMessage.string = "Indexing…" }
+            else if treeView == .tests { treeMessage.string = "No tests in the index" }
+            else if treeView == .sources { treeMessage.string = "No sources in the index" }
+            else { treeMessage.string = "Empty folder" }
+        }
     }
 
-    /// Tool and VCS folders that only add noise to the project tree.
-    private static let hiddenFolders: Set<String> = [
-        ".git", ".build", ".swiftpm", ".vs", ".idea", ".gradle", "node_modules", "DerivedData", "__pycache__"
-    ]
-
     private func nodes(for entries: [WorkspaceEntry]) -> [TreeViewWidget.Node] {
+        guard let folder else { return [] }
         let isDark = appearance == .dark
-        return entries.filter { !($0.isDirectory && Self.hiddenFolders.contains($0.url.lastPathComponent)) }.map { entry in
+        return entries.filter { entry in
+            entry.url == creatingEntry || treeView.shows(entry, root: folder, index: treeIndex, excluded: settings.excludedFolders)
+        }.map { entry in
             let name = entry.url.lastPathComponent
             guard entry.isDirectory else {
                 let badge = ChillPalette.fileBadge(for: name)
@@ -1953,7 +2015,10 @@ final class WorkspaceWindow {
         if old.showInlineProblems != new.showInlineProblems { for id in documents.keys { applyMarkers(to: id) } }
         if old.showUsageCounts != new.showUsageCounts { usageLenses.reset() }
         if old.disabledLanguageServers != new.disabledLanguageServers { reattachLanguageServers() }
-        if old.excludedFolders != new.excludedFolders, let folder { reindex(folder) }
+        if old.excludedFolders != new.excludedFolders, let folder {
+            reindex(folder)
+            if case .project = treeView { rebuildTree() }
+        }
         updateToolPanelVisibility()
         if let id = displayedID, let document = documents[id] { showStatus(for: document.saved) }
     }
@@ -2506,14 +2571,14 @@ final class WorkspaceWindow {
 
     /// Where New File/Folder go: the clicked folder, the clicked file's folder, or the project root.
     private func creationFolder(for id: AnyHashable?) -> URL? {
-        guard let folder else { return nil }
+        guard let folder = treeDirectory ?? folder else { return nil }
         guard let url = id?.base as? URL else { return folder }
         return isFolderURL(url) ? url : (listedParent(of: url) ?? folder)
     }
 
     private func reloadListing(_ directory: URL) {
-        if case .directory(_, let entries)? = try? WorkspaceFiles.open(directory) {
-            if directory == folder || folderEntries[directory] != nil || browser.isExpanded(AnyHashable(directory)) {
+        if case .directory(_, let entries)? = try? WorkspaceFiles.open(directory, includeHidden: true) {
+            if directory == folder || directory == treeDirectory || folderEntries[directory] != nil || browser.isExpanded(AnyHashable(directory)) {
                 folderEntries[directory] = entries
             }
         }
@@ -2552,6 +2617,11 @@ final class WorkspaceWindow {
             if !isFolderURL(url) {
                 items.insert(.action(icon: .code, title: "Open") { [weak self] in self?.open(url) }, at: 0)
                 items.insert(.separator, at: 1)
+            } else if let folder, let relative = WorkspacePaths.relative(url, to: folder) {
+                items.insert(.action(icon: .folderOpen, title: "Focus on Folder") { [weak self] in
+                    self?.selectTreeView(.project(relative))
+                }, at: 0)
+                items.insert(.separator, at: 1)
             }
             items += [
                 .separator,
@@ -2569,7 +2639,7 @@ final class WorkspaceWindow {
                 }
             ]
         }
-        let revealTarget = url ?? folder
+        let revealTarget = url ?? treeDirectory ?? folder
         items += [
             .separator,
             .action(icon: .folderOpen, title: Self.revealTitle) { [weak self] in
@@ -2589,8 +2659,9 @@ final class WorkspaceWindow {
     #endif
 
     private func refreshTree() {
+        if let folder, treeView.directory(in: folder) == nil { selectTreeView(.workspace) }
         for directory in Array(folderEntries.keys) { reloadListing(directory) }
-        if let folder { io.gitRefresh(folder) }
+        if let folder { io.gitRefresh(folder); reindex(folder) }
     }
 
     /// F2 renames and Delete deletes the selected tree item while the Project panel has focus.
@@ -2607,7 +2678,7 @@ final class WorkspaceWindow {
 
     private func createInTree(isFolder: Bool, near id: AnyHashable?) {
         guard let directory = creationFolder(for: id) else { return }
-        if directory != folder {
+        if directory != (treeDirectory ?? folder) {
             folderEntries[directory] = folderEntries[directory] ?? []
             browser.setExpanded(true, for: AnyHashable(directory))
         }
@@ -2621,6 +2692,7 @@ final class WorkspaceWindow {
             reportFileError("Could not create \(name)", error)
             return
         }
+        creatingEntry = directory.appendingPathComponent(name, isDirectory: isFolder)
         reloadListing(directory)
         guard let placed = folderEntries[directory]?.first(where: { $0.url.lastPathComponent == name })?.url else { return }
         browser.selectedID = AnyHashable(placed)
@@ -2630,12 +2702,14 @@ final class WorkspaceWindow {
             onCommit: { [weak self] newName in self?.finishCreate(placed, in: directory, newName: newName, isFolder: isFolder) },
             onCancel: { [weak self] in
                 // Escape abandons the new item.
+                self?.creatingEntry = nil
                 try? FileManager.default.removeItem(at: placed)
                 self?.reloadListing(directory)
             })
     }
 
     private func finishCreate(_ url: URL, in directory: URL, newName: String, isFolder: Bool) {
+        creatingEntry = nil
         let trimmed = newName.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty {
             try? FileManager.default.removeItem(at: url)
@@ -2652,6 +2726,7 @@ final class WorkspaceWindow {
         let placed = folderEntries[directory]?.first { $0.url.lastPathComponent == final.lastPathComponent }?.url ?? final
         browser.selectedID = AnyHashable(placed)
         io.gitRefresh(folder ?? directory)
+        if let folder { reindex(folder) }
         if !isFolder { open(placed) }
     }
 
@@ -2691,6 +2766,7 @@ final class WorkspaceWindow {
                         self.folderEntries = self.folderEntries.filter { !$0.key.path.hasPrefix(url.path) }
                     }
                     self.reloadListing(parent)
+                    if let folder = self.folder { self.reindex(folder) }
                     let placed = self.folderEntries[parent]?.first { $0.url.lastPathComponent == trimmed }?.url ?? renamed
                     self.browser.selectedID = AnyHashable(placed)
                     if !isFolder, !affected.isEmpty || wasDisplayed { self.open(placed) }
@@ -2732,7 +2808,7 @@ final class WorkspaceWindow {
         for id in affected { tabs.closeTab(id: id) }
         folderEntries = folderEntries.filter { $0.key != url && !$0.key.path.hasPrefix(url.path + "/") }
         reloadListing(parent)
-        if let folder { io.gitRefresh(folder) }
+        if let folder { io.gitRefresh(folder); reindex(folder) }
         bottomPanel.recordLog("Moved \(url.lastPathComponent) to the \(Self.trashName)")
     }
 

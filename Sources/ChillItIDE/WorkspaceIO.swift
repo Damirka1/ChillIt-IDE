@@ -9,7 +9,7 @@ final class WorkspaceIO: Sendable {
         /// A folder's entries for the project tree; `asRoot` makes it the workspace folder.
         case listed(URL, Result<[WorkspaceEntry], any Error>, asRoot: Bool)
         case saved(String, Result<WorkspaceDocument, any Error>)
-        case indexed(WorkspaceFileIndex, testTargets: [TestTarget])
+        case indexed(WorkspaceFileIndex, testTargets: [TestTarget], tree: ProjectTreeIndex)
         case tests(UUID, Result<TestRunReport, any Error>)
         case runExecutable(UUID, Result<URL, any Error>)
         /// The IDE process, and the launched program with all of its child processes.
@@ -96,8 +96,9 @@ final class WorkspaceIO: Sendable {
             }
             guard self.indexGeneration.load(ordering: .relaxed) == generation else { return }
             let targets = TestRunner.detect(in: index)
+            let tree = ProjectTreeIndex(index)
             guard self.indexGeneration.load(ordering: .relaxed) == generation else { return }
-            self.completions.withLock { $0.append(.indexed(index, testTargets: targets)) }
+            self.completions.withLock { $0.append(.indexed(index, testTargets: targets, tree: tree)) }
             wake()
         }
     }
@@ -196,7 +197,7 @@ final class WorkspaceIO: Sendable {
 
     func open(_ url: URL, request: Int) {
         queue.async {
-            let result = Result { try WorkspaceFiles.open(url) }
+            let result = Result { try WorkspaceFiles.open(url, includeHidden: true) }
             self.completions.withLock { $0.append(.opened(request, result)) }
         }
     }
@@ -306,7 +307,7 @@ final class WorkspaceIO: Sendable {
     func list(_ url: URL, asRoot: Bool) {
         queue.async {
             let result = Result { () throws -> [WorkspaceEntry] in
-                guard case .directory(_, let entries) = try WorkspaceFiles.open(url) else {
+                guard case .directory(_, let entries) = try WorkspaceFiles.open(url, includeHidden: true) else {
                     throw WorkspaceFileError.unsupportedItem
                 }
                 return entries

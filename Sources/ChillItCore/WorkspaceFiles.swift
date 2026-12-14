@@ -3,6 +3,7 @@ import Foundation
 public struct WorkspaceEntry: Sendable {
     public let url: URL
     public let isDirectory: Bool
+    public let isHidden: Bool
 }
 
 public struct WorkspaceDocument: Sendable {
@@ -87,19 +88,19 @@ public enum WorkspaceItem: Sendable {
 }
 
 public enum WorkspaceFiles {
-    public static func open(_ location: URL) throws -> WorkspaceItem {
+    public static func open(_ location: URL, includeHidden: Bool = false) throws -> WorkspaceItem {
         let url = location.standardizedFileURL.resolvingSymlinksInPath()
         let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
         if values.isDirectory == true {
-            let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+            let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey]
             let children = try FileManager.default.contentsOfDirectory(
-                at: url, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]
+                at: url, includingPropertiesForKeys: keys, options: includeHidden ? [] : [.skipsHiddenFiles]
             )
             let entries = children.compactMap { child -> WorkspaceEntry? in
                 guard let info = try? child.resourceValues(forKeys: Set(keys)),
                       info.isSymbolicLink != true,
                       info.isDirectory == true || info.isRegularFile == true else { return nil }
-                return WorkspaceEntry(url: child, isDirectory: info.isDirectory == true)
+                return WorkspaceEntry(url: child, isDirectory: info.isDirectory == true, isHidden: info.isHidden == true)
             }.sorted {
                 if $0.isDirectory != $1.isDirectory { return $0.isDirectory }
                 return $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending

@@ -8,22 +8,25 @@ public struct ProjectState: Codable, Equatable, Sendable {
     public var runConfiguration: String?
     /// Folders expanded in the project tree (absolute paths).
     public var expandedFolders: [String]
+    public var treeView: ProjectTreeView
     public var bottomPanelVisible: Bool
     /// Bottom tool window: "run", "debug", "terminal", "git", "tests", "packages", "problems".
     public var bottomTool: String?
 
     public init(openFiles: [WorkspaceSession.OpenFile] = [], activeFile: String? = nil, runConfiguration: String? = nil,
-                expandedFolders: [String] = [], bottomPanelVisible: Bool = false, bottomTool: String? = nil) {
+                expandedFolders: [String] = [], treeView: ProjectTreeView = .workspace,
+                bottomPanelVisible: Bool = false, bottomTool: String? = nil) {
         self.openFiles = openFiles
         self.activeFile = activeFile
         self.runConfiguration = runConfiguration
         self.expandedFolders = expandedFolders
+        self.treeView = treeView
         self.bottomPanelVisible = bottomPanelVisible
         self.bottomTool = bottomTool
     }
 
     private enum CodingKeys: String, CodingKey {
-        case openFiles, activeFile, runConfiguration, expandedFolders, bottomPanelVisible, bottomTool
+        case openFiles, activeFile, runConfiguration, expandedFolders, treeView, bottomPanelVisible, bottomTool
     }
 
     /// Tolerates fields added later.
@@ -33,6 +36,7 @@ public struct ProjectState: Codable, Equatable, Sendable {
         activeFile = try c.decodeIfPresent(String.self, forKey: .activeFile)
         runConfiguration = try c.decodeIfPresent(String.self, forKey: .runConfiguration)
         expandedFolders = try c.decodeIfPresent([String].self, forKey: .expandedFolders) ?? []
+        treeView = (try? c.decode(ProjectTreeView.self, forKey: .treeView)) ?? .workspace
         bottomPanelVisible = try c.decodeIfPresent(Bool.self, forKey: .bottomPanelVisible) ?? false
         bottomTool = try c.decodeIfPresent(String.self, forKey: .bottomTool)
     }
