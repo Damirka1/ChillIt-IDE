@@ -8,6 +8,61 @@ import Testing
 struct BundledToolsProbe {
     static let enabled = ProcessInfo.processInfo.environment["CHILLIT_TOOLS"] != nil
 
+    @Test(.enabled(if: enabled))
+    func csharpProjectReference() throws {
+        guard ProcessRunner.locate("dotnet") != nil else { return }
+        let command = try #require(Toolchain.csharpCommand())
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+            .appendingPathComponent(".build/Probe \(UUID())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func write(_ path: String, _ text: String) throws {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileIOGate.write(Data(text.utf8), to: url)
+        }
+        try write("Test.slnx", #"<Solution><Project Path="App/App.csproj"/><Project Path="Lib/Lib.csproj"/></Solution>"#)
+        for name in ["App", "Lib"] {
+            let reference = name == "App" ? #"<ItemGroup><ProjectReference Include="../Lib/Lib.csproj"/></ItemGroup>"# : ""
+            try write("\(name)/\(name).csproj", """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+                  \(reference)
+                </Project>
+                """)
+        }
+        let text = "using Data; public class Use(Context db) {}"
+        try write("App/Use.cs", text)
+        try write("Lib/Context.cs", "namespace Data; public class Context {}")
+        _ = try ProcessRunner.run("dotnet", ["restore", "Test.slnx"], in: root)
+        let file = root.appendingPathComponent("App/Use.cs")
+        let context = CSharpWorkspace.resolve(file: file, workspace: root)
+        let solution = try #require(context.solution)
+        let client = LanguageServerClient(name: "C#", command: command + ["--solution", solution], root: context.root)
+        let ready = DispatchSemaphore(value: 0)
+        client.onSemanticRefresh = { ready.signal() }
+        try client.start()
+        defer { client.stop() }
+        client.open(file, languageID: "csharp", text: text)
+        try #require(ready.wait(timeout: .now() + 60) == .success)
+        let finished = DispatchGroup()
+        let found = Mutex(false)
+        let tokens = Mutex<[SyntaxToken]>([])
+        finished.enter()
+        client.definition(file, line: 0, character: 31) { locations in
+            found.withLock { $0 = locations.contains { $0.url.lastPathComponent == "Context.cs" } }
+            finished.leave()
+        }
+        finished.enter()
+        client.semanticTokens(file, text: text) { map in
+            tokens.withLock { $0 = map?.tokens(for: text, language: .csharp) ?? [] }
+            finished.leave()
+        }
+        try #require(finished.wait(timeout: .now() + 60) == .success)
+        #expect(found.withLock { $0 })
+        #expect(tokens.withLock { $0.contains(SyntaxToken("db", .parameter)) })
+        #expect(tokens.withLock { $0.contains(SyntaxToken("Context", .type)) })
+    }
+
     @Test(.enabled(if: enabled), arguments: [
         ("main.ts", "const answer: number = 42;"),
         ("index.html", "<main>Hello</main>"),

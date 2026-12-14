@@ -94,7 +94,10 @@ struct ChillPalette {
         syntax: [
             .plain: hex(0x080808),
             .keyword: hex(0x0033B3),
-            .type: hex(0x080808),
+            .type: hex(0x167568), .interface: hex(0x427322), .structure: hex(0x007C80),
+            .namespace: hex(0x536580), .enumeration: hex(0x80560A), .constant: hex(0xA04919),
+            .parameter: hex(0x954B08), .variable: hex(0x20548E), .field: hex(0x7645A0),
+            .typeParameter: hex(0x796312), .event: hex(0xAA3366),
             .function: hex(0x00627A),
             .property: hex(0x871094),
             .string: hex(0x067D17),
@@ -147,7 +150,10 @@ struct ChillPalette {
         syntax: [
             .plain: hex(0xBCBEC4),
             .keyword: hex(0xCF8E6D),
-            .type: hex(0xBCBEC4),
+            .type: hex(0x59C7B6), .interface: hex(0xACCE80), .structure: hex(0x74D7CD),
+            .namespace: hex(0x9CAEC8), .enumeration: hex(0xE5C27B), .constant: hex(0xF4AF79),
+            .parameter: hex(0xE9A368), .variable: hex(0xA5C9E9), .field: hex(0xB69CE3),
+            .typeParameter: hex(0xDCCE85), .event: hex(0xED96BB),
             .function: hex(0x56A8F5),
             .property: hex(0xC77DBB),
             .string: hex(0x6AAB73),
@@ -273,12 +279,13 @@ struct ChillPalette {
 }
 
 enum ChillHighlighter {
-    static func make(for language: SourceLanguage) -> SyntaxHighlighter {
+    static func make(for language: SourceLanguage, semantic: SemanticHighlighting? = nil) -> SyntaxHighlighter {
         { line, theme in
             let palette = ChillPalette.of(theme)
             let colors = palette.syntaxColors(for: language)
             let fallback = colors[.plain] ?? theme.textPrimary
-            return SyntaxTokenizer.tokenize(line, language: language).map {
+            let tokens = semantic?.tokens(for: line, language: language) ?? SyntaxTokenizer.tokenize(line, language: language)
+            return tokens.map {
                 TextSpan($0.text, color: colors[$0.role] ?? fallback, underline: $0.underline)
             }
         }

@@ -213,7 +213,8 @@ final class NuGetPane: Widget {
             updateDetails()
         }
         updateControls()
-        return pending.action.mutatesProject
+        if case .success(.installed(_, .some)) = result { return true }
+        return false
     }
 
     private func showInstalled(refresh: Bool) {

@@ -4,6 +4,28 @@ import Synchronization
 import Testing
 
 struct LanguageServerTests {
+    @Test func csharpWorkspaceSelectsOnlyOwningSolution() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let app = root.appendingPathComponent("src/My App", isDirectory: true)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = app.appendingPathComponent("Employee.cs")
+        try Data().write(to: app.appendingPathComponent("App.csproj"))
+        func resolve() -> CSharpWorkspace { .resolve(file: file, workspace: root) }
+        try Data(#"<Project Path="Other.csproj" />"#.utf8).write(to: root.appendingPathComponent("Other.slnx"))
+        #expect(WorkspacePaths.display(resolve().root) == WorkspacePaths.display(app))
+        let xml = root.appendingPathComponent("Work.slnx")
+        try Data(#"<Solution><Project Path="src/My App/App.csproj" /></Solution>"#.utf8).write(to: xml)
+        #expect(resolve().solution == "Work.slnx")
+        #expect(WorkspacePaths.display(resolve().root) == WorkspacePaths.display(root))
+        #expect(CSharpWorkspace.resolve(file: file, workspace: app).solution == nil)
+        try Data(#"Project("id") = "App", "src\My App\App.csproj", "id""#.utf8)
+            .write(to: root.appendingPathComponent("Work.sln"))
+        #expect(resolve().solution == nil)
+        try FileManager.default.removeItem(at: xml)
+        #expect(resolve().solution == "Work.sln")
+    }
+
     @Test func tailwindCompanions() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -8,6 +8,7 @@ import Synchronization
 @MainActor
 final class LanguageServices {
     enum Event {
+        case semantic(String, SemanticHighlighting?)
         case diagnostics(URL, [LSPDiagnostic])
         case completion(request: Int, [LSPCompletionItem])
         case definition(request: Int, [LSPLocation])
@@ -25,7 +26,7 @@ final class LanguageServices {
         case commandFailed(LSPRequestError)
         /// An edit the server asked the editor to apply (`workspace/applyEdit`).
         case applyEdit(LSPWorkspaceEdit)
-        case serverStopped(String)
+        case serverLog(String)
     }
 
     /// Server events gathered from reader threads.
@@ -34,6 +35,8 @@ final class LanguageServices {
     }
 
     private enum SendableEvent: Sendable {
+        case refresh(ObjectIdentifier)
+        case semantic(String, UUID, SemanticHighlighting?)
         case diagnostics(URL, [LSPDiagnostic])
         case completion(Int, [LSPCompletionItem])
         case definition(Int, [LSPLocation])
@@ -48,7 +51,7 @@ final class LanguageServices {
         case resolvedAction(Int, LSPCodeAction)
         case commandFailed(LSPRequestError)
         case applyEdit(LSPWorkspaceEdit)
-        case stopped(String)
+        case log(String)
     }
 
     private struct Document {
@@ -58,10 +61,14 @@ final class LanguageServices {
         var companions: [LanguageServerClient] = []
         var text: String
         var changedAt: Date?
+        var semanticDirty = true
+        var semanticRequest: UUID?
+        var semanticAfter = Date.distantPast
     }
 
     /// Called once per language whose server is not installed.
     var onMissingServer: (LanguageServerCatalog.Entry) -> Void = { _ in }
+    var onLog: (String) -> Void = { _ in }
     /// Decides per LSP language id whether its server may run.
     var isEnabled: (String) -> Bool = { _ in true }
 
@@ -77,7 +84,10 @@ final class LanguageServices {
         self.wake = wake
     }
 
-    var hasPendingChanges: Bool { documents.values.contains { $0.changedAt != nil } }
+    var hasPendingChanges: Bool {
+        let now = Date()
+        return documents.values.contains { $0.changedAt != nil || $0.semanticAfter > now }
+    }
 
     /// Starts tracking a document; returns false when no server handles it.
     @discardableResult
@@ -85,7 +95,8 @@ final class LanguageServices {
         let language = SourceLanguage(fileName: url.lastPathComponent)
         guard let entry = LanguageServerCatalog.entry(for: language, fileName: url.lastPathComponent),
               isEnabled(entry.languageID) else { return false }
-        guard let client = client(for: entry, root: root) else { return false }
+        let context = language == .csharp ? CSharpWorkspace.resolve(file: url, workspace: root) : nil
+        guard let client = client(for: entry, root: context?.root ?? root, solution: context?.solution) else { return false }
         var companions: [LanguageServerClient] = []
         for extra in LanguageServerCatalog.companions(for: language, fileName: url.lastPathComponent, root: root) {
             guard let companion = self.client(for: extra, root: root, showsDiagnostics: false) else { continue }
@@ -101,6 +112,8 @@ final class LanguageServices {
         guard documents[id] != nil else { return }
         documents[id]?.text = text
         documents[id]?.changedAt = Date()
+        documents[id]?.semanticDirty = true
+        documents[id]?.semanticAfter = Date().addingTimeInterval(0.4)
     }
 
     func save(id: String) {
@@ -285,7 +298,7 @@ final class LanguageServices {
     }
 
     /// Sends debounced edits and returns events that arrived since the last call.
-    func drain() -> [Event] {
+    func drain(activeID: String?) -> [Event] {
         let now = Date()
         for (id, document) in documents {
             if let changedAt = document.changedAt, now.timeIntervalSince(changedAt) >= Self.changeDelay { flush(id) }
@@ -294,8 +307,32 @@ final class LanguageServices {
             defer { queue.removeAll() }
             return queue
         }
-        return events.map {
-            switch $0 {
+        defer {
+            if let activeID, let doc = documents[activeID], doc.semanticDirty, doc.semanticRequest == nil,
+               doc.changedAt == nil, doc.semanticAfter <= now, doc.client.supportsSemanticTokens {
+                let request = UUID()
+                documents[activeID]?.semanticDirty = false
+                documents[activeID]?.semanticRequest = request
+                doc.client.semanticTokens(doc.url, text: doc.text) { [inbox, wake] tokens in
+                    inbox.events.withLock { $0.append(.semantic(activeID, request, tokens)) }
+                    wake()
+                }
+            }
+        }
+        return events.compactMap { event -> Event? in
+            if case .refresh(let client) = event {
+                for (id, doc) in documents where ObjectIdentifier(doc.client) == client {
+                    documents[id]?.semanticDirty = true
+                }
+                return nil
+            }
+            if case .semantic(let id, let request, let tokens) = event {
+                guard documents[id]?.semanticRequest == request else { return nil }
+                documents[id]?.semanticRequest = nil
+                return documents[id]?.semanticDirty == false ? .semantic(id, tokens) : nil
+            }
+            return switch event {
+            case .refresh, .semantic: nil
             case .diagnostics(let url, let items): .diagnostics(url, items)
             case .completion(let request, let items): .completion(request: request, items)
             case .definition(let request, let locations): .definition(request: request, locations)
@@ -310,7 +347,7 @@ final class LanguageServices {
             case .resolvedAction(let request, let action): .resolvedAction(request: request, action)
             case .commandFailed(let error): .commandFailed(error)
             case .applyEdit(let edit): .applyEdit(edit)
-            case .stopped(let message): .serverStopped(message)
+            case .log(let message): .serverLog(message)
             }
         }
     }
@@ -322,14 +359,15 @@ final class LanguageServices {
     }
 
     private func client(for entry: LanguageServerCatalog.Entry, root: URL,
-                        showsDiagnostics: Bool = true) -> LanguageServerClient? {
-        let key = entry.name + "|" + WorkspacePaths.display(root).lowercased()
+                        showsDiagnostics: Bool = true, solution: String? = nil) -> LanguageServerClient? {
+        let key = entry.name + "|" + WorkspacePaths.display(root).lowercased() + "|" + (solution ?? "")
         if let existing = clients[key] { return existing }
         guard let command = LanguageServerCatalog.availableCommand(for: entry) else {
             if reportedMissing.insert(entry.name).inserted { onMissingServer(entry) }
             return nil
         }
-        let client = LanguageServerClient(name: entry.name, command: command, root: root)
+        let arguments = solution.map { ["--solution", $0] } ?? []
+        let client = LanguageServerClient(name: entry.name, command: command + arguments, root: root)
         // A companion's diagnostics would replace the main server's for the same file.
         if showsDiagnostics {
             client.onDiagnostics = { [inbox, wake] url, items in
@@ -342,13 +380,19 @@ final class LanguageServices {
             wake()
         }
         client.onExit = { [inbox, wake] message in
-            inbox.events.withLock { $0.append(.stopped(message)) }
+            inbox.events.withLock { $0.append(.log(message)) }
+            wake()
+        }
+        client.onServerMessage = client.onExit
+        client.onSemanticRefresh = { [inbox, wake, key = ObjectIdentifier(client)] in
+            inbox.events.withLock { $0.append(.refresh(key)) }
             wake()
         }
         do {
             try client.start()
+            onLog("Started \(entry.name) in \(WorkspacePaths.display(root))" + (solution.map { " (\($0))" } ?? ""))
         } catch {
-            inbox.events.withLock { $0.append(.stopped("\(entry.name): \(error.localizedDescription)")) }
+            inbox.events.withLock { $0.append(.log("\(entry.name): \(error.localizedDescription)")) }
             return nil
         }
         clients[key] = client

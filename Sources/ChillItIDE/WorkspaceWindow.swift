@@ -680,6 +680,7 @@ final class WorkspaceWindow {
         languageServices = LanguageServices(wake: { [weak context] in context?.wakeFromBackground() })
         languageServices.isEnabled = { [settings] in settings.languageServerEnabled($0) }
         for terminal in [terminalPane.terminal, runPane.terminal] { apply(settings, to: terminal) }
+        languageServices.onLog = { [weak self] in self?.bottomPanel.recordLog($0) }
         languageServices.onMissingServer = { [weak self] entry in
             self?.notifications.post(kind: .info, title: "\(entry.name) is not installed",
                                      message: "Code analysis and completion need it. \(entry.installHint)",
@@ -740,7 +741,7 @@ final class WorkspaceWindow {
             debugAfterSaving = nil
             beginDebugging(pending)
         }
-        for event in languageServices.drain() { handle(event) }
+        for event in languageServices.drain(activeID: displayedID) { handle(event) }
         if refocusEditor {
             refocusEditor = false
             if !(input.focusedWidget is TextField), !(input.focusedWidget is CodeEditorWidget), !(input.focusedWidget is TerminalView),
@@ -839,6 +840,7 @@ final class WorkspaceWindow {
                 rightPanel.updateMetrics(ide: ide, app: app)
             case .nuget(let id, let result):
                 if packagesPane.finish(id, result) {
+                    reloadCSharpAnalysis()
                     refreshGit()
                     checkOpenDocuments()
                 }
@@ -1840,6 +1842,7 @@ final class WorkspaceWindow {
         }
         for (id, document) in documents {
             languageServices.close(id: id)
+            document.editor.highlighter = ChillHighlighter.make(for: SourceLanguage(fileName: document.saved.url.lastPathComponent))
             analyzedDocuments.remove(id)
             if languageServices.open(id: id, url: document.saved.url, text: document.text,
                                      root: folder ?? document.saved.url.deletingLastPathComponent()) {
@@ -2988,6 +2991,26 @@ final class WorkspaceWindow {
 
     // MARK: - NuGet
 
+    private func reloadCSharpAnalysis() {
+        let files = documents.filter { $0.value.saved.url.pathExtension.lowercased() == "cs" }
+        guard !files.isEmpty else { return }
+        for id in files.keys {
+            languageServices.close(id: id)
+            analyzedDocuments.remove(id)
+        }
+        languageServices.stopUnused()
+        for (id, document) in files {
+            let url = document.saved.url
+            diagnosticsByPath[WorkspacePaths.display(url).lowercased()] = nil
+            if languageServices.open(id: id, url: url, text: document.text,
+                                     root: folder ?? url.deletingLastPathComponent()) {
+                analyzedDocuments.insert(id)
+            }
+            applyMarkers(to: id)
+        }
+        refreshProblems()
+    }
+
     private func runNuGet(_ action: WorkspaceIO.NuGetAction, project: URL) {
         guard let folder,
               WorkspacePaths.relative(project.resolvingSymlinksInPath(), to: folder.resolvingSymlinksInPath()) != nil else { return }
@@ -3041,6 +3064,10 @@ final class WorkspaceWindow {
 
     private func handle(_ event: LanguageServices.Event) {
         switch event {
+        case .semantic(let id, let tokens):
+            guard let doc = documents[id] else { return }
+            doc.editor.highlighter = ChillHighlighter.make(for: SourceLanguage(fileName: doc.saved.url.lastPathComponent),
+                                                           semantic: tokens)
         case .diagnostics(let url, let items):
             let key = WorkspacePaths.display(url).lowercased()
             if items.isEmpty { diagnosticsByPath[key] = nil } else { diagnosticsByPath[key] = (url, items) }
@@ -3117,7 +3144,7 @@ final class WorkspaceWindow {
                                actions: [.init(title: "Dismiss") {}])
         case .applyEdit(let edit):
             apply(edit, title: "Edit")
-        case .serverStopped(let message):
+        case .serverLog(let message):
             bottomPanel.recordLog(message)
         }
     }

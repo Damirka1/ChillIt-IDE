@@ -442,6 +442,8 @@ public final class LanguageServerClient: @unchecked Sendable {
     /// `workspace/applyEdit` from the server (usually after a command); the reply says it was applied.
     public var onApplyEdit: (@Sendable (LSPWorkspaceEdit) -> Void)?
     public var onExit: (@Sendable (String) -> Void)?
+    public var onServerMessage: (@Sendable (String) -> Void)?
+    public var onSemanticRefresh: (@Sendable () -> Void)?
 
     private let process = Process()
     /// Created with the process inside FileIOGate.
@@ -454,6 +456,7 @@ public final class LanguageServerClient: @unchecked Sendable {
         var nextID = 1
         var pending: [Int: @Sendable (JSONValue?, String?) -> Void] = [:]
         var initialized = false
+        var legend: (types: [String], modifiers: [String])?
         var queued: [Data] = []
         var versions: [String: Int] = [:]
         var decoder = LSPFrameDecoder()
@@ -501,6 +504,13 @@ public final class LanguageServerClient: @unchecked Sendable {
                     "completion": ["completionItem": ["snippetSupport": false]],
                     "definition": ["linkSupport": true],
                     "references": [:],
+                    "semanticTokens": [
+                        "requests": ["full": true],
+                        "tokenTypes": .array(SemanticHighlighting.roles.keys.sorted().map(JSONValue.string)),
+                        "tokenModifiers": ["readonly"], "formats": ["relative"],
+                        "overlappingTokenSupport": false, "multilineTokenSupport": false,
+                        "augmentsSyntaxTokens": true
+                    ],
                     "signatureHelp": ["signatureInformation": [
                         "documentationFormat": ["plaintext"],
                         "parameterInformation": ["labelOffsetSupport": true],
@@ -520,11 +530,18 @@ public final class LanguageServerClient: @unchecked Sendable {
                     "hover": ["contentFormat": ["plaintext"]]
                 ],
                 "workspace": ["configuration": true, "workspaceFolders": true, "applyEdit": true,
+                              "semanticTokens": ["refreshSupport": true],
                               "workspaceEdit": ["documentChanges": true]]
             ]
         ]
-        sendRequest("initialize", params, beforeInitialized: true) { [weak self] _ in
+        sendRequest("initialize", params, beforeInitialized: true) { [weak self] result in
             guard let self else { return }
+            let provider = result?["capabilities"]?["semanticTokensProvider"]
+            if let full = provider?["full"], full.boolValue == true || full["delta"] != nil || full == [:],
+               let legend = provider?["legend"], let types = legend["tokenTypes"]?.arrayValue {
+                let modifiers = legend["tokenModifiers"]?.arrayValue ?? []
+                self.state.withLock { $0.legend = (types.map { $0.stringValue ?? "" }, modifiers.map { $0.stringValue ?? "" }) }
+            }
             self.sendNotification("initialized", [:], beforeInitialized: true)
             let queued = self.state.withLock { state -> [Data] in
                 state.initialized = true
@@ -532,6 +549,7 @@ public final class LanguageServerClient: @unchecked Sendable {
                 return state.queued
             }
             for message in queued { self.write(message) }
+            if self.supportsSemanticTokens { self.onSemanticRefresh?() }
         }
     }
 
@@ -681,6 +699,16 @@ public final class LanguageServerClient: @unchecked Sendable {
         }
     }
 
+    public var supportsSemanticTokens: Bool { state.withLock { $0.legend != nil && $0.initialized } }
+
+    public func semanticTokens(_ url: URL, text: String, completion: @escaping @Sendable (SemanticHighlighting?) -> Void) {
+        guard let legend = state.withLock({ $0.legend }) else { completion(nil); return }
+        sendRequest("textDocument/semanticTokens/full", ["textDocument": ["uri": .string(LSPText.uri(for: url))]]) { result in
+            guard let data = result?["data"]?.arrayValue else { completion(nil); return }
+            completion(SemanticHighlighting(text: text, data: data, types: legend.types, modifiers: legend.modifiers))
+        }
+    }
+
     public func documentSymbols(_ url: URL, completion: @escaping @Sendable ([LSPSymbol]) -> Void) {
         sendRequest("textDocument/documentSymbol", ["textDocument": ["uri": .string(LSPText.uri(for: url))]]) { result in
             completion(LSPSymbol.parse(result))
@@ -766,6 +794,9 @@ public final class LanguageServerClient: @unchecked Sendable {
             if let id = message["id"] {
                 // A request from the server: answer what we can so it does not wait.
                 switch method {
+                case "workspace/semanticTokens/refresh":
+                    respond(id: id, result: .null)
+                    onSemanticRefresh?()
                 case "workspace/workspaceFolders":
                     respond(id: id, result: [["uri": .string(LSPText.uri(for: root)), "name": .string(root.lastPathComponent)]])
                 case "workspace/configuration":
@@ -780,6 +811,13 @@ public final class LanguageServerClient: @unchecked Sendable {
                     }
                 default:
                     respond(id: id, result: .null)
+                }
+            } else if method == "window/showMessage" || method == "window/logMessage",
+                      let params = message["params"], let body = params["message"]?.stringValue,
+                      method == "window/showMessage" || (params["type"]?.intValue ?? 4) <= 3 {
+                onServerMessage?("\(name): \(body)")
+                if body.hasPrefix("csharp-ls: Finished loading solution") && supportsSemanticTokens {
+                    onSemanticRefresh?()
                 }
             } else if method == "textDocument/publishDiagnostics",
                       let uri = message["params"]?["uri"]?.stringValue, let url = LSPText.url(forURI: uri) {
