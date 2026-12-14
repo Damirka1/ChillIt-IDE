@@ -124,6 +124,8 @@ final class WorkspaceWindow {
     private var searchOverlay: QuickSearchOverlay?
     /// Usages of a CodeLens declaration, opened under the link.
     private var usagesPopup: UsagesPopup?
+    /// Settings of one breakpoint, opened next to its gutter dot.
+    private var breakpointPopup: BreakpointPopup?
     private var fileIndex: WorkspaceFileIndex?
     private var quickFileResults: [WorkspaceFileIndex.Entry] = []
     private var textResults: [TextSearchHit] = []
@@ -755,6 +757,10 @@ final class WorkspaceWindow {
                 return true
             }
             if event.phase == .down, let self, self.handleTreeKey(event) {
+                return true
+            }
+            if event.phase == .down, event.key == .escape, let self, let popup = self.breakpointPopup {
+                popup.finish()
                 return true
             }
             if event.phase == .down, let self, let popup = self.usagesPopup {
@@ -3313,30 +3319,52 @@ final class WorkspaceWindow {
 
     private func editorBreakpoints(for url: URL) -> [Int: EditorBreakpoint] {
         let lines = breakpointsByPath[Self.debugSourceKey(url)]?.lines ?? [:]
-        return lines.mapValues { EditorBreakpoint(isConditional: $0.condition != nil) }
+        return lines.mapValues { EditorBreakpoint(isConditional: $0.hasSettings, isEnabled: $0.isEnabled) }
     }
 
     private func toggleBreakpoint(url: URL, line: Int, askCondition: Bool) {
         let key = Self.debugSourceKey(url)
         if askCondition {
-            let current = breakpointsByPath[key]?.lines[line]?.condition ?? ""
-            let overlay = TextPromptOverlay(
-                renderer: renderer, title: "Breakpoint condition", placeholder: "i == 3",
-                hint: "Line \(line + 1) · the program stops only when this is true · Enter to set",
-                onSubmit: { [weak self] condition in
-                    self?.dismissPrompt()
-                    self?.setBreakpoint(url: url, line: line, breakpoint: SourceBreakpoint(line: line, condition: condition))
-                },
-                onDismiss: { [weak self] in self?.dismissPrompt() })
-            overlay.field.text = current
-            promptOverlay = overlay
-            root.addChild(overlay)
-            root.setNeedsLayout()
-            input.becomeFirstResponder(overlay.field)
+            presentBreakpointPopup(url: url, line: line)
             return
         }
         let exists = breakpointsByPath[key]?.lines[line] != nil
         setBreakpoint(url: url, line: line, breakpoint: exists ? nil : SourceBreakpoint(line: line))
+    }
+
+    private func presentBreakpointPopup(url: URL, line: Int) {
+        dismissBreakpointPopup()
+        let key = Self.debugSourceKey(url)
+        let existing = breakpointsByPath[key]?.lines[line]
+        // Right-clicking an empty line creates the breakpoint being configured.
+        if existing == nil { setBreakpoint(url: url, line: line, breakpoint: SourceBreakpoint(line: line)) }
+        let breakpoint = existing ?? SourceBreakpoint(line: line)
+        var anchor = CGPoint(x: 40, y: 120)
+        if let editor = documents.values.first(where: { Self.debugSourceKey($0.saved.url) == key })?.editor {
+            let row = editor.caretRect(for: editor.characterIndex(for: CodePosition(line: line, column: 0)))
+            let origin = editor.absoluteFrame.origin
+            anchor = CGPoint(x: origin.x + 4, y: origin.y + row.maxY + 2)
+        }
+        let popup = BreakpointPopup(renderer: renderer, fileName: url.lastPathComponent, breakpoint: breakpoint,
+                                    anchor: anchor, palette: ChillPalette.of(appearance))
+        popup.onApply = { [weak self] edited in self?.setBreakpoint(url: url, line: line, breakpoint: edited) }
+        popup.onRemove = { [weak self] in
+            self?.setBreakpoint(url: url, line: line, breakpoint: nil)
+            self?.dismissBreakpointPopup()
+        }
+        popup.onDismiss = { [weak self] in self?.dismissBreakpointPopup() }
+        breakpointPopup = popup
+        root.addChild(popup)
+        root.setNeedsLayout()
+        input.becomeFirstResponder(popup.conditionField)
+    }
+
+    private func dismissBreakpointPopup() {
+        guard let popup = breakpointPopup else { return }
+        breakpointPopup = nil
+        popup.removeFromParent()
+        root.setNeedsLayout()
+        if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
     }
 
     private func setBreakpoint(url: URL, line: Int, breakpoint: SourceBreakpoint?) {

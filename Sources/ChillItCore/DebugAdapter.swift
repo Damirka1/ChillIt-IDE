@@ -11,10 +11,38 @@ public struct SourceBreakpoint: Sendable, Equatable, Hashable {
     /// Zero-based line.
     public var line: Int
     public var condition: String?
+    /// Stops on the matching hit only, e.g. `3` or `>= 10` (DAP `hitCondition`).
+    public var hitCondition: String?
+    /// A logpoint: prints this message (with `{expression}` parts) and does not stop.
+    public var logMessage: String?
+    /// A disabled breakpoint stays in the gutter but is not sent to the debugger.
+    public var isEnabled: Bool
 
-    public init(line: Int, condition: String? = nil) {
+    public init(line: Int, condition: String? = nil, hitCondition: String? = nil,
+                logMessage: String? = nil, isEnabled: Bool = true) {
+        func clean(_ value: String?) -> String? {
+            let trimmed = value?.trimmingCharacters(in: .whitespaces)
+            return trimmed?.isEmpty == false ? trimmed : nil
+        }
         self.line = line
-        self.condition = condition?.isEmpty == true ? nil : condition
+        self.condition = clean(condition)
+        self.hitCondition = clean(hitCondition)
+        self.logMessage = clean(logMessage)
+        self.isEnabled = isEnabled
+    }
+
+    /// Has a condition, hit count or log message: drawn with a mark in the gutter.
+    public var hasSettings: Bool { condition != nil || hitCondition != nil || logMessage != nil }
+
+    /// The `breakpoints` array of a DAP `setBreakpoints` request: enabled ones only.
+    public static func dapItems(_ breakpoints: [SourceBreakpoint]) -> [JSONValue] {
+        breakpoints.filter(\.isEnabled).sorted { $0.line < $1.line }.map { breakpoint in
+            var item: [String: JSONValue] = ["line": .number(Double(breakpoint.line + 1))]
+            if let condition = breakpoint.condition { item["condition"] = .string(condition) }
+            if let hit = breakpoint.hitCondition { item["hitCondition"] = .string(hit) }
+            if let message = breakpoint.logMessage { item["logMessage"] = .string(message) }
+            return .object(item)
+        }
     }
 }
 
@@ -390,17 +418,14 @@ public final class DebugSession: @unchecked Sendable {
     }
 
     private func sendBreakpoints(_ url: URL, _ breakpoints: [SourceBreakpoint]) {
-        let items: [JSONValue] = breakpoints.map { breakpoint in
-            var item: [String: JSONValue] = ["line": .number(Double(breakpoint.line + 1))]
-            if let condition = breakpoint.condition { item["condition"] = .string(condition) }
-            return .object(item)
-        }
+        let items = SourceBreakpoint.dapItems(breakpoints)
+        let enabled = breakpoints.filter(\.isEnabled).sorted { $0.line < $1.line }
         // PDB and other debug symbol paths are usually recorded with symlinks resolved.
         let path = breakpointPath(url)
         request("setBreakpoints", [
             "source": ["path": .string(path), "name": .string(url.lastPathComponent)],
             "breakpoints": .array(items),
-            "lines": .array(breakpoints.map { .number(Double($0.line + 1)) })
+            "lines": .array(enabled.map { .number(Double($0.line + 1)) })
         ]) { [weak self] ok, body in
             guard ok else { return }
             let verified = body?["breakpoints"]?.arrayValue?.compactMap { item -> Int? in
