@@ -30,7 +30,7 @@ struct BundledToolsProbe {
                 </Project>
                 """)
         }
-        let text = "using Data; public class Use(Context db) { public void Run() {} public void Start() { Run(); Run(); } }"
+        let text = "using Data; public class Use(Context db) { public void Run() {} public void Start() { Run(); Run(); } public System.DateTime Now; }"
         try write("App/Use.cs", text)
         try write("Lib/Context.cs", "namespace Data; public class Context {}")
         _ = try ProcessRunner.run("dotnet", ["restore", "Test.slnx"], in: root)
@@ -48,8 +48,10 @@ struct BundledToolsProbe {
         let found = Mutex(false)
         let tokens = Mutex<[SyntaxToken]>([])
         finished.enter()
-        client.definition(file, line: 0, character: 31) { locations in
-            found.withLock { $0 = locations.contains { $0.url.lastPathComponent == "Context.cs" } }
+        client.definitionTarget(file, line: 0, character: 31) { target in
+            if case .files(let locations) = target {
+                found.withLock { $0 = locations.contains { $0.url.lastPathComponent == "Context.cs" } }
+            }
             finished.leave()
         }
         finished.enter()
@@ -76,6 +78,32 @@ struct BundledToolsProbe {
         }
         try #require(counted.wait(timeout: .now() + 60) == .success)
         #expect(count.withLock { $0 } == 2)
+        let loaded = DispatchSemaphore(value: 0)
+        let metadata = Mutex<MetadataSource?>(nil)
+        let offset = try #require(text.range(of: "DateTime")?.lowerBound.utf16Offset(in: text))
+        client.definitionTarget(file, line: 0, character: offset + 1) { target in
+            if case .metadata(let source) = target { metadata.withLock { $0 = source } }
+            loaded.signal()
+        }
+        try #require(loaded.wait(timeout: .now() + 60) == .success)
+        let source = try #require(metadata.withLock { $0 })
+        #expect(source.symbol == "System.DateTime")
+        #expect(!source.assembly.isEmpty)
+        let lines = source.text.components(separatedBy: "\n")
+        try #require(lines.indices.contains(source.range.startLine))
+        let declaration = lines[source.range.startLine] as NSString
+        let selection = NSRange(location: source.range.startCharacter, length: source.range.endCharacter - source.range.startCharacter)
+        try #require(NSMaxRange(selection) <= declaration.length)
+        #expect(declaration.substring(with: selection) == "DateTime")
+        let row = try #require(lines.firstIndex { $0.contains("public TimeSpan TimeOfDay") })
+        let column = (lines[row] as NSString).range(of: "TimeSpan").location
+        let nested = Mutex<String?>(nil)
+        client.definitionTarget(uri: source.uri, line: row, character: column + 1) { target in
+            if case .metadata(let type) = target { nested.withLock { $0 = type.symbol } }
+            loaded.signal()
+        }
+        try #require(loaded.wait(timeout: .now() + 60) == .success)
+        #expect(nested.withLock { $0 } == "System.TimeSpan")
     }
 
     @Test(.enabled(if: enabled), arguments: [

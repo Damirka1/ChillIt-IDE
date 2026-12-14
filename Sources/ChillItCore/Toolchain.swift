@@ -329,7 +329,8 @@ public enum Toolchain {
         guard let dll = frameworks.sorted().reversed().lazy
             .map({ tools.appendingPathComponent($0).appendingPathComponent("any/CSharpLanguageServer.dll") })
             .first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return nil }
-        return [WorkspacePaths.display(dotnet), "exec", "--roll-forward", "Major", WorkspacePaths.display(dll)]
+        return [WorkspacePaths.display(dotnet), "exec", "--roll-forward", "Major", WorkspacePaths.display(dll),
+                "--features", "metadata-uris"]
     }
 
     public static func kotlinServerCommand(in root: URL? = bundledRoot) -> [String]? {

@@ -170,6 +170,7 @@ final class WorkspaceWindow {
     private var folder: URL?
     private var folderEntries: [URL: [WorkspaceEntry]] = [:]
     private var pdfPanes: [String: PDFPane] = [:]
+    private var metadataPanes: [String: (editor: CodeEditorWidget, assembly: String, symbol: String)] = [:]
     private var markdownPanes: [String: MarkdownPane] = [:]
     private var documents: [String: OpenDocument] = [:]
     private var displayedID: String?
@@ -453,6 +454,7 @@ final class WorkspaceWindow {
         tabs.onClose = { [weak self] id in
             guard let self else { return }
             self.pdfPanes[id] = nil
+            self.metadataPanes[id] = nil
             self.markdownPanes[id] = nil
             self.documents.removeValue(forKey: id)
             self.languageServices.close(id: id)
@@ -1566,6 +1568,41 @@ final class WorkspaceWindow {
         folderEntries.values.contains { $0.contains { $0.url == url && $0.isDirectory } }
     }
 
+    private func showMetadata(_ source: MetadataSource) {
+        let id = source.uri
+        if let displayedID { languageServices.attachMetadata(id, from: displayedID) }
+        let editor: CodeEditorWidget
+        if let pane = metadataPanes[id] {
+            editor = pane.editor
+            if editor.text != source.text { editor.text = source.text }
+            tabs.selectTab(id: id)
+        } else {
+            editor = CodeEditorWidget(textRenderer: renderer, text: source.text)
+            editor.isEditable = false
+            editor.separatesGutter = false
+            editor.showGutterDivider = true
+            editor.backgroundCornerRadius = 0
+            editor.gutterWidth = 64
+            editor.lineNumberRightPadding = 20
+            editor.highlighter = ChillHighlighter.make(for: .csharp)
+            editor.onCursorChange = { [weak self] line, column in
+                guard let self, self.displayedID == id else { return }
+                self.updatePosition(line: line, column: column)
+            }
+            apply(settings, to: editor, fileName: "Metadata.cs")
+            metadataPanes[id] = (editor, source.assembly, source.symbol)
+            tabs.openTab(EditorTabItem(id: id, title: "\(source.symbol) [metadata]"))
+        }
+        let range = source.range
+        guard editor.lines.indices.contains(range.startLine) else { return }
+        let line = editor.lines[range.startLine]
+        let start = LSPText.column(ofUTF16Offset: range.startCharacter, in: line)
+        let end = range.startLine == range.endLine ? LSPText.column(ofUTF16Offset: range.endCharacter, in: line) : start
+        editor.select(from: CodePosition(line: range.startLine, column: start),
+                      to: CodePosition(line: range.startLine, column: end))
+        input.becomeFirstResponder(editor)
+    }
+
     private func showPDF(_ url: URL) {
         let id = url.path(percentEncoded: false)
         if pdfPanes[id] == nil {
@@ -1671,6 +1708,7 @@ final class WorkspaceWindow {
             save(previous)
         }
         usageLenses.reset()
+        definitionRequest = nil
         displayedID = id
         if let id {
             recentDocumentIDs.removeAll { $0 == id }
@@ -1684,7 +1722,19 @@ final class WorkspaceWindow {
         editorPane.documentToolbar = id.flatMap { markdownPanes[$0]?.modeControl }
         editorPane.setNeedsLayout()
         editorArea.removeAllChildren()
-        if let id, let pdf = pdfPanes[id] {
+        if let id, let pane = metadataPanes[id] {
+            editorArea.addChild(pane.editor.frame(maxWidth: .infinity, maxHeight: .infinity))
+            findBar.dismiss()
+            findBar.attach(pane.editor)
+            editorPane.showInspectionCheck = false
+            dismissCompletion()
+            browser.isPanelFocused = false
+            input.becomeFirstResponder(pane.editor)
+            status.setBreadcrumbs(["External Libraries", pane.assembly, pane.symbol])
+            status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "C# · Read-only")
+            status.setMessage("Decompiled from \(pane.assembly)")
+            updatePosition(line: pane.editor.cursorLine, column: pane.editor.cursorColumn)
+        } else if let id, let pdf = pdfPanes[id] {
             editorArea.addChild(pdf.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(nil)
             findBar.dismiss()
@@ -1752,6 +1802,7 @@ final class WorkspaceWindow {
 
     private func updateTitle() {
         var parts: [String] = []
+        if let id = displayedID, let pane = metadataPanes[id] { parts.append("\(pane.symbol) [metadata]") }
         if let id = displayedID, let url = documents[id]?.saved.url ?? pdfPanes[id]?.url { parts.append(url.lastPathComponent) }
         if let folder, folder.lastPathComponent != "ChillIt IDE" { parts.append(folder.lastPathComponent) }
         parts.append("ChillIt IDE")
@@ -1801,7 +1852,8 @@ final class WorkspaceWindow {
     // MARK: - Find
 
     private func openFind(replace: Bool) {
-        guard let id = displayedID, documents[id] != nil else { return }
+        guard let id = displayedID, documents[id] != nil || metadataPanes[id] != nil else { return }
+        let replace = replace && metadataPanes[id] == nil
         findBar.open(replace: replace)
         editorPane.setNeedsLayout()
         input.becomeFirstResponder(replace && !findBar.findField.text.isEmpty ? findBar.replaceField : findBar.findField)
@@ -1811,7 +1863,9 @@ final class WorkspaceWindow {
     private func closeFind() {
         findBar.dismiss()
         editorPane.setNeedsLayout()
-        if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
+        if let id = displayedID, let editor = documents[id]?.editor ?? metadataPanes[id]?.editor {
+            input.becomeFirstResponder(editor)
+        }
     }
 
     // MARK: - Settings
@@ -1872,6 +1926,7 @@ final class WorkspaceWindow {
         guard new != settings else { return }
         let old = settings
         settings = new
+        for pane in metadataPanes.values { apply(new, to: pane.editor, fileName: "Metadata.cs") }
         Preferences.set(new.encoded(), forKey: Self.settingsKey)
         for document in documents.values { apply(new, to: document.editor, fileName: document.saved.url.lastPathComponent) }
         for terminal in allTerminals + [runPane.terminal] { apply(new, to: terminal) }
@@ -3097,12 +3152,16 @@ final class WorkspaceWindow {
             guard request == completionRequest else { return }
             completionItems = items
             refilterCompletion()
-        case .definition(let request, let locations):
+        case .definition(let request, let target):
             guard request == definitionRequest else { return }
             definitionRequest = nil
-            guard let location = locations.first else {
-                status.setMessage("No declaration found")
-                return
+            let location: LSPLocation
+            switch target {
+            case .metadata(let source): return showMetadata(source)
+            case .unavailable(let message): return status.setMessage(message)
+            case .files(let locations):
+                guard let first = locations.first else { return status.setMessage("No declaration found") }
+                location = first
             }
             // LSP columns are UTF-16: convert with the line when the file is open.
             var column = location.character
@@ -3781,7 +3840,7 @@ final class WorkspaceWindow {
     }
 
     private func goToDefinition() {
-        guard let id = displayedID, let editor = documents[id]?.editor else { return }
+        guard let id = displayedID, let editor = documents[id]?.editor ?? metadataPanes[id]?.editor else { return }
         let line = editor.cursorLine
         definitionRequest = languageServices.definition(id: id, line: line, column: editor.cursorColumn,
                                                         lineText: editor.lines[line])
@@ -3943,6 +4002,8 @@ final class WorkspaceWindow {
                 fileName = doc.saved.url.lastPathComponent
             } else if let diff = diffViews[items[i].id] {
                 fileName = diff.path.split(separator: "/").last.map(String.init) ?? diff.path
+            } else if metadataPanes[items[i].id] != nil {
+                fileName = "Metadata.cs"
             } else {
                 fileName = items[i].title
             }

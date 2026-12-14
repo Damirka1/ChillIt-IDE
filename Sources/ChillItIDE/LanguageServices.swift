@@ -13,7 +13,7 @@ final class LanguageServices {
         case semantic(String, SemanticHighlighting?)
         case diagnostics(URL, [LSPDiagnostic])
         case completion(request: Int, [LSPCompletionItem])
-        case definition(request: Int, [LSPLocation])
+        case definition(request: Int, DefinitionTarget)
         case references(request: Int, [LSPLocation])
         /// nil when the server cannot format the document.
         case formatting(request: Int, [LSPTextEdit]?)
@@ -42,7 +42,7 @@ final class LanguageServices {
         case semantic(String, UUID, SemanticHighlighting?)
         case diagnostics(URL, [LSPDiagnostic])
         case completion(Int, [LSPCompletionItem])
-        case definition(Int, [LSPLocation])
+        case definition(Int, DefinitionTarget)
         case references(Int, [LSPLocation])
         case formatting(Int, [LSPTextEdit]?)
         case rename(Int, Result<LSPWorkspaceEdit, LSPRequestError>)
@@ -78,6 +78,9 @@ final class LanguageServices {
     private let wake: @Sendable () -> Void
     private let inbox = Inbox()
     private var clients: [String: LanguageServerClient] = [:]
+    // Metadata belongs to the server that produced it. Never send didOpen,
+    // didSave or didClose for these server-managed virtual documents.
+    private var metadataOwners: [String: String] = [:]
     private var documents: [String: Document] = [:]
     private var reportedMissing: Set<String> = []
     private var nextRequest = 0
@@ -126,6 +129,7 @@ final class LanguageServices {
     }
 
     func close(id: String) {
+        metadataOwners[id] = nil
         guard let document = documents.removeValue(forKey: id) else { return }
         for client in [document.client] + document.companions { client.close(document.url) }
     }
@@ -172,14 +176,24 @@ final class LanguageServices {
         return request
     }
 
+    func attachMetadata(_ uri: String, from id: String) {
+        if let client = documents[id]?.client {
+            metadataOwners[uri] = clients.first { $0.value === client }?.key
+        } else {
+            metadataOwners[uri] = metadataOwners[id]
+        }
+    }
+
     func definition(id: String, line: Int, column: Int, lineText: String) -> Int? {
-        guard let document = documents[id] else { return nil }
+        let document = documents[id]
+        guard let client = document?.client ?? metadataOwners[id].flatMap({ clients[$0] }) else { return nil }
+        let uri = document.map { LSPText.uri(for: $0.url) } ?? id
         flush(id)
         nextRequest += 1
         let request = nextRequest
-        document.client.definition(document.url, line: line, character: LSPText.utf16Offset(ofColumn: column, in: lineText)) {
-            [inbox, wake] locations in
-            inbox.events.withLock { $0.append(.definition(request, locations)) }
+        client.definitionTarget(uri: uri, line: line, character: LSPText.utf16Offset(ofColumn: column, in: lineText)) {
+            [inbox, wake] target in
+            inbox.events.withLock { $0.append(.definition(request, target)) }
             wake()
         }
         return request
@@ -353,7 +367,7 @@ final class LanguageServices {
             case .usageCount(let request, let locations): .usageCount(request, locations)
             case .diagnostics(let url, let items): .diagnostics(url, items)
             case .completion(let request, let items): .completion(request: request, items)
-            case .definition(let request, let locations): .definition(request: request, locations)
+            case .definition(let request, let target): .definition(request: request, target)
             case .references(let request, let locations): .references(request: request, locations)
             case .formatting(let request, let edits): .formatting(request: request, edits)
             case .rename(let request, let result): .rename(request: request, result)

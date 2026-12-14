@@ -233,14 +233,14 @@ final class FindReplaceBar: Widget {
     }
 
     private func replaceCurrent() {
-        guard let editor, !query.isEmpty else { return }
+        guard let editor, editor.isEditable, !query.isEmpty else { return }
         if editor.replaceCurrentMatch(query: query, with: replaceField.text, caseSensitive: matchCase.isOn) {
             refresh(selectNearest: true)
         }
     }
 
     private func replaceEverything() {
-        guard let editor, !query.isEmpty else { return }
+        guard let editor, editor.isEditable, !query.isEmpty else { return }
         let count = editor.replaceAll(query: query, with: replaceField.text, caseSensitive: matchCase.isOn)
         refresh(selectNearest: false)
         countLabel.string = count == 1 ? "1 replaced" : "\(count) replaced"

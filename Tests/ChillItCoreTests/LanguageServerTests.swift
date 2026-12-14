@@ -4,6 +4,25 @@ import Synchronization
 import Testing
 
 struct LanguageServerTests {
+    @Test func metadataLinksPreserveEscapesAndPreferNameRange() throws {
+        let name: JSONValue = ["start": ["line": 1, "character": 6], "end": ["line": 1, "character": 9]]
+        let item: JSONValue = [
+            "targetUri": "csharp:/D:/My App/Lib%20A/decompiled/Foo.cs",
+            "targetSelectionRange": name,
+            "targetRange": ["start": ["line": 0, "character": 0], "end": ["line": 3, "character": 0]]
+        ]
+        let target = try #require(MetadataSource.Target(item))
+        #expect(target.uri == "csharp:/D:/My%20App/Lib%20A/decompiled/Foo.cs")
+        #expect(target.range.startLine == 1)
+        #expect(LSPLocation.parse(item) == nil)
+        #expect(MetadataSource.Target(["uri": "https://example.org/Foo.cs", "range": name]) == nil)
+        #expect(MetadataSource(target: target, response: .null) == nil)
+        let source = try #require(MetadataSource(target: target, response: [
+            "source": "// Foo\r\nclass Foo {}", "assemblyName": "Lib", "symbolName": "Foo"
+        ]))
+        #expect(source.text == "// Foo\nclass Foo {}")
+    }
+
     @Test func usageCountsExcludeDeclarationAndDuplicateLocations() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("My File.cs")
         let uri = LSPText.uri(for: file)
@@ -82,6 +101,9 @@ struct LanguageServerTests {
         let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("My Project/main.swift")
         let uri = LSPText.uri(for: url)
         #expect(uri.hasPrefix("file:///"))
+        #if os(Windows)
+        #expect(!uri.hasPrefix("file:///" + String(WorkspacePaths.display(url).prefix(1)) + "%3A"))
+        #endif
         #expect(uri.contains("My%20Project/main.swift"))
         #expect(LSPText.url(forURI: uri).map(WorkspacePaths.display) == WorkspacePaths.display(url))
     }

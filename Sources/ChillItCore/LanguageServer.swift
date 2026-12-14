@@ -81,7 +81,11 @@ public enum LSPText {
 
     public static func uri(for url: URL) -> String {
         let path = WorkspacePaths.display(url)
-        let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
+        // Preserve the drive separator. csharp-ls derives virtual document
+        // keys from the workspace URI, including its exact drive spelling.
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.insert(charactersIn: ":")
+        let encoded = path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path
         return encoded.hasPrefix("/") ? "file://" + encoded : "file:///" + encoded
     }
 
@@ -611,8 +615,12 @@ public final class LanguageServerClient: @unchecked Sendable {
     // MARK: Requests
 
     private func position(_ url: URL, _ line: Int, _ character: Int, adding extra: [String: JSONValue] = [:]) -> JSONValue {
+        position(uri: LSPText.uri(for: url), line, character, adding: extra)
+    }
+
+    private func position(uri: String, _ line: Int, _ character: Int, adding extra: [String: JSONValue] = [:]) -> JSONValue {
         var params: [String: JSONValue] = [
-            "textDocument": ["uri": .string(LSPText.uri(for: url))],
+            "textDocument": ["uri": .string(uri)],
             "position": ["line": .number(Double(line)), "character": .number(Double(character))]
         ]
         params.merge(extra) { _, new in new }
@@ -629,12 +637,32 @@ public final class LanguageServerClient: @unchecked Sendable {
 
     public func definition(_ url: URL, line: Int, character: Int,
                            completion: @escaping @Sendable ([LSPLocation]) -> Void) {
-        sendRequest("textDocument/definition", position(url, line, character)) { result in
-            guard let result else { return completion([]) }
-            if let array = result.arrayValue {
-                completion(array.compactMap(LSPLocation.parse))
-            } else {
-                completion([LSPLocation.parse(result)].compactMap { $0 })
+        definitionTarget(url, line: line, character: character) { target in
+            if case .files(let files) = target { completion(files) } else { completion([]) }
+        }
+    }
+
+    public func definitionTarget(_ url: URL, line: Int, character: Int,
+                                 completion: @escaping @Sendable (DefinitionTarget) -> Void) {
+        definitionTarget(uri: LSPText.uri(for: url), line: line, character: character, completion: completion)
+    }
+
+    public func definitionTarget(uri: String, line: Int, character: Int,
+                                 completion: @escaping @Sendable (DefinitionTarget) -> Void) {
+        sendRequestWithError("textDocument/definition", position(uri: uri, line, character)) { [weak self] result, error in
+            if let error { return completion(.unavailable(error)) }
+            let items = result?.arrayValue ?? [result ?? .null]
+            let files = items.compactMap(LSPLocation.parse)
+            if !files.isEmpty { return completion(.files(files)) }
+            guard let self, let target = items.lazy.compactMap(MetadataSource.Target.init).first else {
+                return completion(.unavailable("No declaration found"))
+            }
+            let params: JSONValue = ["textDocument": ["uri": .string(target.uri)]]
+            self.sendRequestWithError("csharp/metadata", params) { response, error in
+                guard let source = MetadataSource(target: target, response: response) else {
+                    return completion(.unavailable(error ?? "Could not load C# metadata from the language server"))
+                }
+                completion(.metadata(source))
             }
         }
     }
