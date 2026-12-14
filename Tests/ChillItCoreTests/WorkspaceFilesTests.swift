@@ -112,3 +112,27 @@ struct WorkspaceFilesTests {
         return document
     }
 }
+
+struct LineEndingScanTests {
+    private func ending(_ text: String) -> String? {
+        WorkspaceDocument.lineEnding(of: Data(text.utf8)[...])
+    }
+
+    @Test func detectsTheSameEndingsAsCharacterNewlines() {
+        #expect(ending("") == "\n")
+        #expect(ending("no newline") == "\n")
+        #expect(ending("a\nb\n") == "\n")
+        #expect(ending("a\r\nb\r\n") == "\r\n")
+        #expect(ending("привет\r\nмир") == "\r\n")
+        #expect(ending("a\nb\r\n") == nil)
+        #expect(ending("a\rb") == nil)
+        #expect(ending("a\r") == nil)
+        #expect(ending("a\u{0B}b") == nil)
+        #expect(ending("a\u{0C}b") == nil)
+        #expect(ending("a\u{85}b") == nil)
+        #expect(ending("a\u{2028}b") == nil)
+        #expect(ending("a\u{2029}b") == nil)
+        // Other characters sharing those continuation bytes are not newlines.
+        #expect(ending("…™ ¨ \u{20A8}") == "\n")
+    }
+}

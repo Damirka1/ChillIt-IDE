@@ -578,6 +578,9 @@ public final class LanguageServerClient: @unchecked Sendable {
     private var output: Pipe!
     private let state = Mutex(State())
     private let writeLock = NSLock()
+    /// Encodes and writes every message in order, off the caller's thread: a didOpen carries the
+    /// whole file, and writing to a server that is busy reading blocks.
+    private let sendQueue = DispatchQueue(label: "ChillIt.LanguageServer.send", qos: .userInitiated)
 
     private struct State {
         var nextID = 1
@@ -683,16 +686,21 @@ public final class LanguageServerClient: @unchecked Sendable {
                 let modifiers = legend["tokenModifiers"]?.arrayValue ?? []
                 self.state.withLock { $0.legend = (types.map { $0.stringValue ?? "" }, modifiers.map { $0.stringValue ?? "" }) }
             }
-            self.sendNotification("initialized", [:], beforeInitialized: true)
-            let queued = self.state.withLock { state -> [Data] in
-                state.initialized = true
+            self.state.withLock { state in
                 state.usageProviders = supportsUsages
                 state.inlayHintProvider = supportsInlayHints
                 state.selectionRangeProvider = supportsSelectionRange
-                defer { state.queued.removeAll() }
-                return state.queued
             }
-            for message in queued { self.write(message) }
+            self.sendNotification("initialized", [:], beforeInitialized: true)
+            // On the send queue, after "initialized" and before anything sent later.
+            self.sendQueue.async {
+                let queued = self.state.withLock { state -> [Data] in
+                    state.initialized = true
+                    defer { state.queued.removeAll() }
+                    return state.queued
+                }
+                for message in queued { self.write(message) }
+            }
             if self.supportsSemanticTokens || supportsUsages || supportsInlayHints { self.onSemanticRefresh?() }
         }
     }
@@ -980,26 +988,30 @@ public final class LanguageServerClient: @unchecked Sendable {
         }
         var message: [String: JSONValue] = ["jsonrpc": "2.0", "id": .number(Double(id)), "method": .string(method)]
         if let params { message["params"] = params }
-        enqueue(JSONValue.object(message).encoded(), beforeInitialized: beforeInitialized)
+        enqueue(.object(message), beforeInitialized: beforeInitialized)
     }
 
     private func sendNotification(_ method: String, _ params: JSONValue?, beforeInitialized: Bool = false) {
         var message: [String: JSONValue] = ["jsonrpc": "2.0", "method": .string(method)]
         if let params { message["params"] = params }
-        enqueue(JSONValue.object(message).encoded(), beforeInitialized: beforeInitialized)
+        enqueue(.object(message), beforeInitialized: beforeInitialized)
     }
 
     private func respond(id: JSONValue, result: JSONValue) {
-        write(JSONValue.object(["jsonrpc": "2.0", "id": id, "result": result]).encoded())
+        let message = JSONValue.object(["jsonrpc": "2.0", "id": id, "result": result])
+        sendQueue.async { self.write(message.encoded()) }
     }
 
-    private func enqueue(_ body: Data, beforeInitialized: Bool) {
-        let sendNow = state.withLock { state -> Bool in
-            if state.initialized || beforeInitialized { return true }
-            state.queued.append(body)
-            return false
+    private func enqueue(_ message: JSONValue, beforeInitialized: Bool) {
+        sendQueue.async {
+            let body = message.encoded()
+            let sendNow = self.state.withLock { state -> Bool in
+                if state.initialized || beforeInitialized { return true }
+                state.queued.append(body)
+                return false
+            }
+            if sendNow { self.write(body) }
         }
-        if sendNow { write(body) }
     }
 
     private func write(_ body: Data) {

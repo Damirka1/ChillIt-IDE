@@ -21,18 +21,45 @@ public struct WorkspaceDocument: Sendable {
             throw WorkspaceFileError.unsupportedText
         }
 
-        let lineEndings = Set(decoded.compactMap { character -> String? in
-            character.isNewline ? String(character) : nil
-        })
-        guard lineEndings.count <= 1, lineEndings.allSatisfy({ ["\n", "\r\n"].contains($0) }) else {
+        guard let lineEnding = Self.lineEnding(of: contents) else {
             throw WorkspaceFileError.unsupportedLineEndings
         }
 
         self.url = url
         self.original = original
         self.hasByteOrderMark = hasByteOrderMark
-        self.lineEnding = lineEndings.first ?? "\n"
-        self.text = decoded.replacingOccurrences(of: "\r\n", with: "\n")
+        self.lineEnding = lineEnding
+        self.text = lineEnding == "\r\n" ? decoded.replacingOccurrences(of: "\r\n", with: "\n") : decoded
+    }
+
+    /// The one line ending the UTF-8 bytes use ("\n" when there is none), or nil when they mix
+    /// endings or use another newline (lone CR, VT, FF, NEL, LS, PS: what `Character.isNewline`
+    /// accepts). Scans bytes instead of Characters, which took most of the time to open 5 MB.
+    public static func lineEnding(of bytes: Data.SubSequence) -> String? {
+        var sawLF = false, sawCRLF = false
+        var previous: UInt8 = 0
+        var index = bytes.startIndex
+        while index < bytes.endIndex {
+            let byte = bytes[index]
+            switch byte {
+            case 0x0A:
+                if previous == 0x0D { sawCRLF = true } else { sawLF = true }
+            case 0x0B, 0x0C:
+                return nil
+            case 0x85 where previous == 0xC2:                                    // NEL
+                return nil
+            case 0xA8, 0xA9:                                                     // LS, PS
+                if previous == 0x80, index - 2 >= bytes.startIndex, bytes[index - 2] == 0xE2 { return nil }
+            default:
+                break
+            }
+            // A CR must be followed by LF.
+            if previous == 0x0D && byte != 0x0A { return nil }
+            previous = byte
+            index += 1
+        }
+        if previous == 0x0D || (sawLF && sawCRLF) { return nil }
+        return sawCRLF ? "\r\n" : "\n"
     }
 
     /// "UTF-8" or "UTF-8 with BOM", for the status bar.
