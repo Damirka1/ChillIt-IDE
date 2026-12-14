@@ -102,6 +102,10 @@ final class LanguageServices {
         guard let entry = LanguageServerCatalog.entry(for: language, fileName: url.lastPathComponent),
               isEnabled(entry.languageID) else { return false }
         let context = language == .csharp ? CSharpWorkspace.resolve(file: url, workspace: root) : nil
+        if context?.hasProject == false {
+            onLog("C# syntax highlighting only for \(url.lastPathComponent). Open a folder containing its .csproj, .sln or .slnx for project analysis.")
+            return false
+        }
         guard let client = client(for: entry, root: context?.root ?? root, solution: context?.solution) else { return false }
         var companions: [LanguageServerClient] = []
         for extra in LanguageServerCatalog.companions(for: language, fileName: url.lastPathComponent, root: root) {

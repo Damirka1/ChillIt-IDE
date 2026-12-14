@@ -579,6 +579,12 @@ public final class LanguageServerClient: @unchecked Sendable {
         }
     }
 
+    /// For short-lived tool probes which must outlive the asynchronous shutdown.
+    func stopAndWait() {
+        stop()
+        process.waitUntilExit()
+    }
+
     // MARK: Documents (full text sync)
 
     public func open(_ url: URL, languageID: String, text: String) {
@@ -847,8 +853,11 @@ public final class LanguageServerClient: @unchecked Sendable {
                 case "workspace/workspaceFolders":
                     respond(id: id, result: [["uri": .string(LSPText.uri(for: root)), "name": .string(root.lastPathComponent)]])
                 case "workspace/configuration":
-                    let count = message["params"]?["items"]?.arrayValue?.count ?? 1
-                    respond(id: id, result: .array(Array(repeating: .null, count: count)))
+                    let items = message["params"]?["items"]?.arrayValue ?? [.null]
+                    // csharp-ls expects a settings object even when using defaults.
+                    respond(id: id, result: .array(items.map {
+                        $0["section"]?.stringValue == "csharp" ? .object([:]) : .null
+                    }))
                 case "workspace/applyEdit":
                     if let edit = LSPWorkspaceEdit.parse(message["params"]?["edit"]), let onApplyEdit {
                         onApplyEdit(edit)

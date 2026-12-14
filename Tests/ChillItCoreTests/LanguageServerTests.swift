@@ -42,7 +42,9 @@ struct LanguageServerTests {
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let file = app.appendingPathComponent("Employee.cs")
+        #expect(!CSharpWorkspace.resolve(file: file, workspace: root).hasProject)
         try Data().write(to: app.appendingPathComponent("App.csproj"))
+        #expect(CSharpWorkspace.resolve(file: file, workspace: root).hasProject)
         func resolve() -> CSharpWorkspace { .resolve(file: file, workspace: root) }
         try Data(#"<Project Path="Other.csproj" />"#.utf8).write(to: root.appendingPathComponent("Other.slnx"))
         #expect(WorkspacePaths.display(resolve().root) == WorkspacePaths.display(app))

@@ -41,7 +41,7 @@ struct BundledToolsProbe {
         let ready = DispatchSemaphore(value: 0)
         client.onSemanticRefresh = { ready.signal() }
         try client.start()
-        defer { client.stop() }
+        defer { client.stopAndWait() }
         client.open(file, languageID: "csharp", text: text)
         try #require(ready.wait(timeout: .now() + 60) == .success)
         let finished = DispatchGroup()
@@ -107,9 +107,12 @@ struct BundledToolsProbe {
     }
 
     @Test(.enabled(if: enabled), arguments: [
+        ("main.swift", "let answer = 42\n"),
+        ("main.js", "const answer = 42;"),
         ("main.ts", "const answer: number = 42;"),
         ("index.html", "<main>Hello</main>"),
         ("style.css", "main { color: red; }"),
+        ("style.scss", "$accent: red; main { color: $accent; }"),
         ("main.py", "print('hi')\n"),
         ("main.cpp", "int main() { return 0; }\n"),
         ("Main.java", "class Main { public static void main(String[] a) {} }\n"),
@@ -123,16 +126,22 @@ struct BundledToolsProbe {
         let url = root.appendingPathComponent(file)
         try FileIOGate.write(Data(text.utf8), to: url)
 
-        // csharp-ls runs on the user's .NET SDK, which is not bundled.
-        if file.hasSuffix(".cs") && ProcessRunner.locate("dotnet") == nil { return }
+        // csharp-ls requires a project even for a single source file.
+        if file.hasSuffix(".cs") {
+            guard ProcessRunner.locate("dotnet") != nil else { return }
+            let project = #"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>"#
+            try FileIOGate.write(Data(project.utf8), to: root.appendingPathComponent("Probe.csproj"))
+        }
+        if file.hasSuffix(".swift") && ProcessRunner.locate("sourcekit-lsp") == nil { return }
         let language = SourceLanguage(fileName: file)
         let entry = try #require(LanguageServerCatalog.entry(for: language, fileName: file))
         let command = try #require(LanguageServerCatalog.availableCommand(for: entry))
-        #expect(command.first?.contains("ChillIt") == true || command.contains { $0.contains("/Tools/") },
-                "\(entry.name) did not use the bundle: \(command)")
+        if language != .swift {
+            #expect(command.first?.contains("ChillIt") == true || command.contains { $0.contains("/Tools/") },
+                    "\(entry.name) did not use the bundle: \(command)")
+        }
 
         let client = LanguageServerClient(name: entry.name, command: command, root: root)
-        defer { client.stop() }
         let exit = Mutex<String?>(nil)
         let answered = DispatchSemaphore(value: 0)
         client.onExit = { message in
@@ -140,6 +149,7 @@ struct BundledToolsProbe {
             answered.signal()
         }
         try client.start()
+        defer { client.stopAndWait() }
         client.open(url, languageID: entry.languageID, text: text)
         client.hover(url, line: 0, character: 1) { _ in answered.signal() }
         #expect(answered.wait(timeout: .now() + 120) == .success, "\(entry.name) did not answer")
