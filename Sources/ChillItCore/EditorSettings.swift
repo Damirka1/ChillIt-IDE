@@ -85,6 +85,10 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var smartHome = true
     /// Enable structural expand/shrink selection (Ctrl+W / Option+Up).
     public var structuralSelectionEnabled = true
+    /// Show a diff preview dialog before applying multi-file refactorings and renames.
+    public var previewRefactorings = true
+    /// Apply single-file refactorings in the active editor without opening the preview dialog.
+    public var skipPreviewForSingleFileRefactoring = true
     /// Underline diagnostics in the editor; the Problems panel always lists them.
     public var showInlineProblems = true
 
@@ -214,6 +218,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         smartIndent = value(.smartIndent, d.smartIndent)
         smartHome = value(.smartHome, d.smartHome)
         structuralSelectionEnabled = value(.structuralSelectionEnabled, d.structuralSelectionEnabled)
+        previewRefactorings = value(.previewRefactorings, d.previewRefactorings)
+        skipPreviewForSingleFileRefactoring = value(.skipPreviewForSingleFileRefactoring, d.skipPreviewForSingleFileRefactoring)
         showInlineProblems = value(.showInlineProblems, d.showInlineProblems)
         autoSaveDelay = value(.autoSaveDelay, d.autoSaveDelay)
         trimTrailingWhitespace = value(.trimTrailingWhitespace, d.trimTrailingWhitespace)
@@ -248,7 +254,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case rainbowBrackets, highlightBracketPair, highlightOccurrences, highlightTasks
         case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave, wrapLines
         case lineSpacing, showLineNumbers, showUsageCounts, showTypeInlayHints, showParameterInlayHints, stickyScroll, showGitGutterMarkers, showInlineGitBlame, highlightCurrentLine, showInlineProblems, tabOverflow
-        case autoCloseBrackets, smartIndent, smartHome, structuralSelectionEnabled
+        case autoCloseBrackets, smartIndent, smartHome, structuralSelectionEnabled, previewRefactorings, skipPreviewForSingleFileRefactoring
         case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, localHistoryEnabled, localHistoryRetentionDays, localHistoryMaxFileMB, excludedFolders
         case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart, showInlineDebugValues, showTestGutterIcons
         case disabledLanguageServers
@@ -286,6 +292,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(smartIndent, forKey: .smartIndent)
         try c.encode(smartHome, forKey: .smartHome)
         try c.encode(structuralSelectionEnabled, forKey: .structuralSelectionEnabled)
+        try c.encode(previewRefactorings, forKey: .previewRefactorings)
+        try c.encode(skipPreviewForSingleFileRefactoring, forKey: .skipPreviewForSingleFileRefactoring)
         try c.encode(showInlineProblems, forKey: .showInlineProblems)
         try c.encode(autoSaveDelay, forKey: .autoSaveDelay)
         try c.encode(trimTrailingWhitespace, forKey: .trimTrailingWhitespace)

@@ -141,6 +141,8 @@ final class WorkspaceWindow {
     private let localHistory = LocalHistoryStore()
     private let localHistoryQueue = DispatchQueue(label: "ChillItIDE.localHistory", qos: .utility)
     private var localHistoryOverlay: LocalHistoryOverlay?
+    private var refactoringPreviewOverlay: RefactoringPreviewOverlay?
+    private var inlineRenamePopup: InlineRenamePopup?
     /// Last Settings category, so reopening returns to it.
     private var settingsCategory = 0
     private var keymap: [SettingsOverlay.Shortcut] = []
@@ -706,6 +708,14 @@ final class WorkspaceWindow {
                 }
                 if self?.newProjectOverlay != nil {
                     self?.dismissNewProject()
+                    return true
+                }
+                if self?.inlineRenamePopup != nil {
+                    self?.dismissInlineRename()
+                    return true
+                }
+                if self?.refactoringPreviewOverlay != nil {
+                    self?.dismissRefactoringPreview()
                     return true
                 }
                 if self?.gitHunkPopup != nil {
@@ -3852,12 +3862,24 @@ final class WorkspaceWindow {
 
     private func promptRenameSymbol() {
         guard let symbol = symbolAtCaret() else { return }
-        let overlay = TextPromptOverlay(
-            renderer: renderer, title: "Rename \(symbol.name)", placeholder: "New name",
-            hint: "Renames every usage the language server finds · Enter to rename",
+        dismissInlineRename()
+        dismissDropdown()
+        symbol.editor.select(
+            from: CodePosition(line: symbol.line, column: symbol.column),
+            to: CodePosition(line: symbol.line, column: symbol.column + symbol.name.count)
+        )
+        let caretIdx = symbol.editor.characterIndex(for: CodePosition(line: symbol.line, column: symbol.column))
+        let localRect = symbol.editor.caretRect(for: caretIdx)
+        let editorOrigin = symbol.editor.absoluteFrame.origin
+        let anchor = CGPoint(x: editorOrigin.x + localRect.minX, y: editorOrigin.y + localRect.minY)
+
+        let popup = InlineRenamePopup(
+            renderer: renderer,
+            symbolName: symbol.name,
+            anchor: anchor,
             onSubmit: { [weak self] newName in
                 guard let self else { return }
-                self.dismissPrompt()
+                self.dismissInlineRename()
                 guard newName != symbol.name else { return }
                 guard let request = self.languageServices.rename(id: symbol.id, line: symbol.line, column: symbol.column,
                                                                  lineText: symbol.editor.lines[symbol.line], newName: newName) else {
@@ -3868,13 +3890,29 @@ final class WorkspaceWindow {
                 self.status.setMessage("Renaming \(symbol.name)…")
                 self.root.requestAnimationTick()
             },
-            onDismiss: { [weak self] in self?.dismissPrompt() })
-        overlay.field.text = symbol.name
-        promptOverlay = overlay
-        root.addChild(overlay)
+            onDismiss: { [weak self] in self?.dismissInlineRename() }
+        )
+        inlineRenamePopup = popup
+        root.addChild(popup)
         root.setNeedsLayout()
-        input.becomeFirstResponder(overlay.field)
-        overlay.field.selectAll()
+        input.becomeFirstResponder(popup.field)
+        popup.field.selectAll()
+    }
+
+    private func dismissInlineRename() {
+        guard let popup = inlineRenamePopup else { return }
+        popup.removeFromParent()
+        inlineRenamePopup = nil
+        root.setNeedsLayout()
+        if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
+    }
+
+    private func dismissRefactoringPreview() {
+        guard let overlay = refactoringPreviewOverlay else { return }
+        overlay.removeFromParent()
+        refactoringPreviewOverlay = nil
+        root.setNeedsLayout()
+        if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
     }
 
     private func applyRename(_ result: Result<LSPWorkspaceEdit, LSPRequestError>, oldName: String, newName: String) {
@@ -3894,24 +3932,80 @@ final class WorkspaceWindow {
     /// Applies a workspace edit: open files change in their editors (undoable, unsaved);
     /// other files are rewritten on disk, keeping their encoding and line endings.
     private func apply(_ edit: LSPWorkspaceEdit, title: String) {
+        let currentURL = displayedID.flatMap { documents[$0]?.saved.url }
+        let skip = RefactoringPlan.shouldSkipPreview(
+            edit: edit,
+            currentFileURL: currentURL,
+            previewEnabled: settings.previewRefactorings,
+            skipSingleFile: settings.skipPreviewForSingleFileRefactoring
+        )
+        if skip {
+            commitWorkspaceEdit(edit, title: title)
+            return
+        }
+        var openTexts: [String: String] = [:]
+        for doc in documents.values {
+            openTexts[WorkspacePaths.display(doc.saved.url).lowercased()] = doc.text
+        }
+        let plan = RefactoringPlan.build(edit: edit, openTexts: openTexts)
+        guard !plan.isEmpty else { return }
+
+        dismissRefactoringPreview()
+        let overlay = RefactoringPreviewOverlay(renderer: renderer, title: title, changes: plan)
+        overlay.onCancel = { [weak self] in self?.dismissRefactoringPreview() }
+        overlay.onApply = { [weak self] filtered in
+            self?.dismissRefactoringPreview()
+            self?.commitWorkspaceEdit(filtered, title: title)
+        }
+        refactoringPreviewOverlay = overlay
+        root.addChild(overlay)
+        root.setNeedsLayout()
+        input.resignFirstResponder()
+    }
+
+    private func commitWorkspaceEdit(_ edit: LSPWorkspaceEdit, title: String) {
         var failures: [String] = []
+        let label = "Before \(title.lowercased())"
         for (url, edits) in edit.changes {
             let key = WorkspacePaths.display(url).lowercased()
             if let document = documents.values.first(where: { WorkspacePaths.display($0.saved.url).lowercased() == key }) {
+                recordLocalHistory(url: document.saved.url, text: document.text, label: label)
                 document.editor.replaceText(LSPTextEdit.apply(edits, to: document.text))
                 continue
             }
             do {
+                recordLocalHistoryFile(url: url, label: label)
                 guard case .document(let document) = try WorkspaceFiles.open(url) else { continue }
                 _ = try document.save(LSPTextEdit.apply(edits, to: document.text))
             } catch {
                 failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
+        var touchedFS = false
+        for op in edit.resourceOperations {
+            switch op {
+            case .rename(let old, _, _, _):
+                recordLocalHistoryFile(url: old, label: label)
+            case .delete(let url, _, _):
+                recordLocalHistoryFile(url: url, label: label, wasDeleted: true)
+            case .create:
+                break
+            }
+            do {
+                try RefactoringPlan.executeResourceOperation(op)
+                touchedFS = true
+            } catch {
+                failures.append("\(op.targetURL.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        if touchedFS {
+            if let folder { reindex(folder) }
+            refreshTree()
+        }
         if !failures.isEmpty || edit.unsupportedOperations > 0 {
             var lines = failures
             if edit.unsupportedOperations > 0 {
-                lines.append("\(edit.unsupportedOperations) file operations (create, rename or delete) were skipped.")
+                lines.append("\(edit.unsupportedOperations) unsupported file operations were skipped.")
             }
             notifications.post(kind: .warning, title: "\(title) was not applied everywhere",
                                message: lines.joined(separator: "\n"), actions: [.init(title: "Dismiss") {}])

@@ -469,6 +469,8 @@ final class SettingsOverlay: Widget {
         toggle("Auto-close brackets and quotes", "Typing ( [ { \" inserts the closer; typing the closer steps over it", \.autoCloseBrackets)
         toggle("Smart Home", "Home goes to the first non-blank character, then to the line start", \.smartHome)
         toggle("Structural selection", "Expand and shrink selection by syntax nodes (Ctrl+W / Option+Up)", \.structuralSelectionEnabled)
+        toggle("Preview refactorings", "Show affected files and diffs before applying Rename or Code Actions", \.previewRefactorings)
+        toggle("Skip preview for single-file edits", "Apply refactorings immediately when only the current file changes", \.skipPreviewForSingleFileRefactoring)
         section("Display")
         toggle("Line numbers", nil, \.showLineNumbers)
         toggle("CodeLens usage counts", "Show clickable references above types and functions", \.showUsageCounts)

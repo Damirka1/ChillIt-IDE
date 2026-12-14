@@ -464,21 +464,81 @@ public struct LSPTextEdit: Sendable, Equatable {
 /// Edits across files, from `changes` or `documentChanges` (file create/rename/delete
 /// operations are not supported and are reported in `unsupportedOperations`).
 public struct LSPWorkspaceEdit: Sendable, Equatable {
+    public enum ResourceOperation: Sendable, Equatable {
+        case create(URL, overwrite: Bool, ignoreIfExists: Bool)
+        case rename(old: URL, new: URL, overwrite: Bool, ignoreIfExists: Bool)
+        case delete(URL, recursive: Bool, ignoreIfNotExists: Bool)
+
+        public var targetURL: URL {
+            switch self {
+            case .create(let url, _, _): url
+            case .rename(_, let new, _, _): new
+            case .delete(let url, _, _): url
+            }
+        }
+    }
+
     public var changes: [URL: [LSPTextEdit]]
+    public var resourceOperations: [ResourceOperation]
     public var unsupportedOperations: Int
 
-    public init(changes: [URL: [LSPTextEdit]] = [:], unsupportedOperations: Int = 0) {
+    public init(
+        changes: [URL: [LSPTextEdit]] = [:],
+        resourceOperations: [ResourceOperation] = [],
+        unsupportedOperations: Int = 0
+    ) {
         self.changes = changes
+        self.resourceOperations = resourceOperations
         self.unsupportedOperations = unsupportedOperations
     }
 
-    public var editCount: Int { changes.values.reduce(0) { $0 + $1.count } }
+    public var editCount: Int { changes.values.reduce(0) { $0 + $1.count } + resourceOperations.count }
 
-    static func parse(_ value: JSONValue?) -> LSPWorkspaceEdit? {
+    public static func parse(_ value: JSONValue?) -> LSPWorkspaceEdit? {
         guard let value, value != .null else { return nil }
         var result = LSPWorkspaceEdit()
         if let documentChanges = value["documentChanges"]?.arrayValue {
             for change in documentChanges {
+                if let kind = change["kind"]?.stringValue {
+                    let options = change["options"]
+                    switch kind {
+                    case "create":
+                        if let uri = change["uri"]?.stringValue, let url = LSPText.url(forURI: uri) {
+                            result.resourceOperations.append(.create(
+                                url,
+                                overwrite: options?["overwrite"]?.boolValue ?? false,
+                                ignoreIfExists: options?["ignoreIfExists"]?.boolValue ?? false
+                            ))
+                        } else {
+                            result.unsupportedOperations += 1
+                        }
+                    case "rename":
+                        if let oldURI = change["oldUri"]?.stringValue, let newURI = change["newUri"]?.stringValue,
+                           let oldURL = LSPText.url(forURI: oldURI), let newURL = LSPText.url(forURI: newURI) {
+                            result.resourceOperations.append(.rename(
+                                old: oldURL,
+                                new: newURL,
+                                overwrite: options?["overwrite"]?.boolValue ?? false,
+                                ignoreIfExists: options?["ignoreIfExists"]?.boolValue ?? false
+                            ))
+                        } else {
+                            result.unsupportedOperations += 1
+                        }
+                    case "delete":
+                        if let uri = change["uri"]?.stringValue, let url = LSPText.url(forURI: uri) {
+                            result.resourceOperations.append(.delete(
+                                url,
+                                recursive: options?["recursive"]?.boolValue ?? false,
+                                ignoreIfNotExists: options?["ignoreIfNotExists"]?.boolValue ?? false
+                            ))
+                        } else {
+                            result.unsupportedOperations += 1
+                        }
+                    default:
+                        result.unsupportedOperations += 1
+                    }
+                    continue
+                }
                 guard let uri = change["textDocument"]?["uri"]?.stringValue, let url = LSPText.url(forURI: uri),
                       let edits = change["edits"]?.arrayValue else {
                     result.unsupportedOperations += 1
@@ -604,7 +664,7 @@ public final class LanguageServerClient: @unchecked Sendable {
                 "workspace": ["configuration": true, "workspaceFolders": true, "applyEdit": true,
                               "semanticTokens": ["refreshSupport": true],
                               "inlayHint": ["refreshSupport": true],
-                              "workspaceEdit": ["documentChanges": true]]
+                              "workspaceEdit": ["documentChanges": true, "resourceOperations": ["create", "rename", "delete"]]]
             ]
         ]
         sendRequest("initialize", params, beforeInitialized: true) { [weak self] result in
