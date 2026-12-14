@@ -9,7 +9,7 @@ import Synchronization
 final class GitEditorController {
     private final class LoadJob: Sendable {
         let cancelled = Atomic(false)
-        let result = Mutex<(base: String?, headHash: String?, blame: [Int: GitBlameLine]?)?>(nil)
+        let result = Mutex<(base: String?, blameKey: String?, blame: [Int: GitBlameLine]?)?>(nil)
     }
 
     private final class DiffJob: Sendable {
@@ -29,7 +29,8 @@ final class GitEditorController {
     private var baseText: String?
     private var blameByLine: [Int: GitBlameLine] = [:]
     private var cachedBlameURL: URL?
-    private var cachedBlameHead: String?
+    /// HEAD plus the file's modification date: saving shifts lines, so blame must be recomputed.
+    private var cachedBlameKey: String?
     private var needsReload = false
     private(set) var hunks: [GitHunkChange] = []
     private var changedLines: Set<Int> = []
@@ -117,19 +118,22 @@ final class GitEditorController {
             loadJob = job
             let git = GitClient(root: repoRoot)
             let prevBlameURL = cachedBlameURL
-            let prevBlameHead = cachedBlameHead
+            let prevBlameKey = cachedBlameKey
             queue.async {
                 guard !job.cancelled.load(ordering: .relaxed) else { return }
                 let headHash = git.headCommitHash()
+                let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
+                    .contentModificationDate?.timeIntervalSince1970
+                let blameKey = headHash.map { head in "\(head)|\(modified ?? 0)" }
                 let base = (try? git.fileContent(at: "HEAD", path: relative))
                 let blame: [Int: GitBlameLine]?
-                if wantBlame && (prevBlameURL != url || prevBlameHead != headHash || headHash == nil) {
+                if wantBlame && (prevBlameURL != url || prevBlameKey != blameKey || blameKey == nil) {
                     blame = (try? git.blame(path: relative)) ?? [:]
                 } else {
                     blame = nil
                 }
                 guard !job.cancelled.load(ordering: .relaxed) else { return }
-                job.result.withLock { $0 = (base, headHash, blame) }
+                job.result.withLock { $0 = (base, blameKey, blame) }
                 wake()
             }
         }
@@ -140,7 +144,7 @@ final class GitEditorController {
             if let freshBlame = loaded.blame {
                 blameByLine = freshBlame
                 cachedBlameURL = url
-                cachedBlameHead = loaded.headHash
+                cachedBlameKey = loaded.blameKey
             }
             scheduleDiff(editor: editor, delay: 0, wake: wake)
             applyAnnotateGutter()
