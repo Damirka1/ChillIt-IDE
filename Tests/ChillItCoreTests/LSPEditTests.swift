@@ -44,10 +44,11 @@ struct LSPEditTests {
         {"documentChanges": [
           {"textDocument": {"uri": "file:///tmp/b.swift", "version": 3}, "edits": [
             {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 3}}, "newText": "new"}]},
-          {"kind": "rename", "oldUri": "file:///tmp/b.swift", "newUri": "file:///tmp/c.swift"}]}
+          {"kind": "rename", "oldUri": "file:///tmp/b.swift", "newUri": "file:///tmp/c.swift"},
+          {"kind": "customUnsupported"}]}
         """.utf8)))
         let documents = try #require(LSPWorkspaceEdit.parse(documentChanges))
-        #expect(documents.editCount == 1 && documents.unsupportedOperations == 1)
+        #expect(documents.editCount == 2 && documents.resourceOperations.count == 1 && documents.unsupportedOperations == 1)
         #expect(LSPWorkspaceEdit.parse(.null) == nil)
     }
 }

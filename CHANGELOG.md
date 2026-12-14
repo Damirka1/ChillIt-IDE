@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0 — Unreleased
+
+### Added
+
+- Inline variable values while debugging: live DAP local values shown at the end of visible source lines with changed-value highlights and truncation.
+- LSP inlay hints for inferred types and parameter names with full inline column mapping and separate type/parameter toggles.
+- Sticky scroll header pinning up to 5 enclosing scopes (types, functions, blocks) at the top of the editor via LSP `documentSymbol` with a syntax-based fallback and click-to-jump navigation.
+- Run and debug tests directly from gutter icons (`▶`, `✓`, `✗`) with inline failure summaries and assertion markers below failed test lines.
+- Local History: content-addressed SHA-256 snapshot store outside the project with automatic snapshots on save, external edits, rename, delete, git rollback, Replace All, and refactorings, plus file/folder history browser, diff viewer, revert, and deleted-file restore.
+- Git in editor: live gutter diff bars and overview ruler marks without saving, hunk popup with Rollback and Stage Hunk, delayed inline git blame on the active line, full-gutter Annotate mode, and Next/Previous change navigation.
+- Structural selection (`Ctrl+W` / `Ctrl+Shift+W`, macOS `⌥↑` / `⌥↓`) using LSP `textDocument/selectionRange` with a syntax fallback across words, expressions, strings, arguments, brackets, lines, and blocks.
+- Refactoring preview dialog for Rename and Code Actions with per-file checkboxes, side-by-side diffs, file create/rename/delete operations, pre-apply Local History snapshots, and inline rename popup.
+- Paged large-file and log viewer mode above a configurable size threshold (default 20 MB) with background sparse line indexing, LRU page cache, Tail auto-follow, streaming substring/regex line filtering preserving original line numbers, log level highlighting (`ERROR`/`WARN`/`INFO`/`DEBUG`), and a 1 GB benchmark mode (`-bench.largeFile`).
+- Multi-cursor editing (`Alt+Click`, `Ctrl+D`/`⌘D` add next occurrence, `Ctrl+Shift+L`/`⌘⇧L` select all occurrences, `Ctrl+Alt+Up/Down` column cursors, `Esc` collapse) with single-undo batch edits, overlap merging, and line-per-cursor paste.
+
 ## 0.4.0 — 2026-12-14
 
 ### Added
