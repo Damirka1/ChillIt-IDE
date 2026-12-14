@@ -22,6 +22,18 @@ final class RunToolbarGroup: Widget {
         }
     }
 
+    /// A program started with Run (not Debug) is alive: the Run button restarts it.
+    var showsRerun: Bool = false {
+        didSet {
+            guard showsRerun != oldValue else { return }
+            if showsRerun {
+                runButton.setGlyph("restart", fallback: .refresh, accessibility: "Rerun (Shift+F10)")
+            } else {
+                runButton.setGlyph("run", fallback: .play, accessibility: "Run (Shift+F10)")
+            }
+        }
+    }
+
     var onSelectConfig: () -> Void = {}
     var onRun: () -> Void = {}
     var onDebug: () -> Void = {}
@@ -170,7 +182,7 @@ private final class TintedGlyphButton: Widget {
     var onPress: () -> Void = {}
     private let tintRole: TintRole
     private let background = RectangleWidget()
-    private let icon: AssetIcon
+    private var icon: AssetIcon
     private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var pressed = false { didSet { setNeedsLayout() } }
     private var hoverAmount: Float = 0
@@ -188,6 +200,15 @@ private final class TintedGlyphButton: Widget {
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: 28, height: 28) }
+
+    func setGlyph(_ glyph: String, fallback: IconSymbol, accessibility: String) {
+        icon.removeFromParent()
+        icon = AssetIcon(.glyph(glyph), size: 16, fallbackSymbol: fallback)
+        icon.isHitTestVisible = false
+        addChild(icon)
+        accessibilityLabel = accessibility
+        setNeedsLayout()
+    }
 
     override func environmentDidChange() {
         super.environmentDidChange()

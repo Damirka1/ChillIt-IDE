@@ -957,6 +957,7 @@ final class WorkspaceWindow {
             enabled: settings.showInlineDebugValues
         )
         debugValueInspector.tick()
+        runToolbarGroup.showsRerun = runPane.isRunning && !debugController.isActive
         if debugValueInspector.needsTick { root.requestAnimationTick() }
         testGutter.update(
             editor: source?.editor,
