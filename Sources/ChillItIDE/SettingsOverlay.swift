@@ -502,6 +502,7 @@ final class SettingsOverlay: Widget {
     private var buttons: [SettingsCategoryButton] = []
     private(set) var selectedCategory = 0
     private(set) var aiCategoryIndex: Int?
+    private(set) var openProjectCategoryIndex = 0
     private var appearProgress: Float = 0
     private var pendingScrollToEnd = false
 
@@ -521,6 +522,7 @@ final class SettingsOverlay: Widget {
          onAppearance: @escaping (Appearance) -> Void,
          onSettings: @escaping (EditorSettings) -> Void,
          sdks: SDKSettings, onSDKs: @escaping (SDKSettings) -> Void,
+         onOpenProjectChange: @escaping (OPProfile?) -> Void,
          shortcuts: [Shortcut] = [], category: Int = 0,
          onRebuild: @escaping (_ scrollToEnd: Bool) -> Void = { _ in },
          onShowMenu: @escaping (_ anchor: CGPoint, _ anchorTop: CGFloat, _ width: CGFloat, _ items: [DropdownMenuOverlay.Item]) -> Void = { _, _, _, _ in },
@@ -919,6 +921,40 @@ final class SettingsOverlay: Widget {
                     })
             }
         }
+
+        page("OpenProject")
+        openProjectCategoryIndex = pages.count - 1
+        section("Connection")
+        func connectionField(_ title: String, _ value: String, _ example: String) -> PathField {
+            let field = PathField(renderer, value: value, placeholder: example, accessibility: title) { _ in }
+            row(title, nil, field)
+            return field
+        }
+        let saved = OpenProjectConnection.saved
+        let server = connectionField("OpenProject URL", saved?.server.absoluteString ?? "", "https://projects.example.org")
+        let issuer = connectionField("Keycloak issuer", saved?.issuer.absoluteString ?? "", "https://sso.example.org/realms/team")
+        let client = connectionField("Public client ID", saved?.client ?? "", "Desktop client ID")
+        section("Keycloak device sign-in")
+        row("Authorization", "Derived from issuer", Label(renderer, "Device flow · HTTPS", size: 12, role: .secondary))
+        row("Token storage", "Never saved to disk", Label(renderer, "Memory only", size: 12, role: .secondary))
+        let feedback = Label(renderer, "", size: 12, role: .accent)
+        row("Save connection", "Changes sign you out", PrimaryButton(renderer, title: "Save") {
+            guard let profile = try? OPProfile(issuer: issuer.text, server: server.text,
+                client: client.text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                feedback.string = "Check URLs, realm and client ID"
+                return
+            }
+            onOpenProjectChange(profile)
+            feedback.string = "Saved locally"
+        })
+        row("Remove connection", "Signs out and clears addresses", TextButton(renderer, "Forget") {
+            onOpenProjectChange(nil)
+            server.text = ""
+            issuer.text = ""
+            client.text = ""
+            feedback.string = "Connection removed"
+        })
+        row("Status", nil, feedback)
 
         // Keymap
         if !shortcuts.isEmpty {

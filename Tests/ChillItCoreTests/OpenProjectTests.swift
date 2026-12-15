@@ -28,7 +28,7 @@ private final class ProjectStub: URLProtocol {
             #expect(url.host == "projects.example")
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token")
             switch url.path {
-            case "/op/api/v3/users/me": data = ["name":"Tester"]
+            case "/op/api/v3/users/me": data = ["name":"Tester", "id":73]
             case "/op/api/v3/projects": data = ["total":1,"_embedded":["elements":[["id":1,"name":"Demo"]]]]
             case "/op/api/v3/work_packages/42/form", "/op/api/v3/work_packages/form":
                 data = ["_embedded":["validationErrors":[:],"schema":["subject":["writable":true],"priority":["writable":false]]]]
@@ -58,6 +58,14 @@ struct OpenProjectTests {
     }
 
     @Test func trustedAddressesOnly() throws {
+        let custom = try OPProfile(issuer: "https://login.example/auth/realms/engineering/",
+                                   server: "https://tracker.example:8443/projects/", client: "desktop.custom")
+        #expect(custom.issuer.absoluteString == "https://login.example/auth/realms/engineering")
+        #expect(custom.server.absoluteString == "https://tracker.example:8443/projects")
+        #expect(custom.client == "desktop.custom")
+        #expect(throws: OPError.address) {
+            try OPProfile(issuer: "https://login.example/auth/realms/engineering", server: "https://tracker.example", client: "")
+        }
         for bad in ["http://example.org", "https://user@example.org", "https://example.org?x=y", "https://example.org/#a", "https://example.org/../bad"] {
             #expect(throws: OPError.address) { try OPProfile(issuer: "https://sso.example/realms/test", server: bad, client: "chillit-ide") }
         }
@@ -100,6 +108,7 @@ struct OpenProjectTests {
             #expect(url.absoluteString == "https://sso.example/realms/company/device")
         }
         #expect(user == "Tester")
+        #expect(await client.currentUserID == 73)
         let projects = try await client.projects()
         #expect(projects == [OPChoice(1, "Demo")])
         let task = try await client.task(42)

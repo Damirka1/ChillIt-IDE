@@ -49,6 +49,7 @@ final class WorkspaceWindow {
     private let aiStripeButton: ToolStripeButton
     private let openProjectButton = ToolStripeButton(.check, glyph: "check", accessibility: "OpenProject") {}
     private let openProject: OpenProjectOverlay
+    private let accountButton: OpenProjectAccountButton
     private let terminalPane: TerminalPane
     /// One terminal per project (keyed by `sessionPath`); the hidden ones keep running.
     private var projectTerminals: [String: TerminalView] = [:]
@@ -243,6 +244,7 @@ final class WorkspaceWindow {
 
     init(context: AlloyAppContext, renderer: TextRenderer, appearance: Appearance) {
         openProject = OpenProjectOverlay(renderer)
+        accountButton = OpenProjectAccountButton(renderer)
         Toolchain.configure(SDKSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.sdkSettingsKey)))
         Toolchain.loadLoginShellPath()
         self.context = context
@@ -318,7 +320,7 @@ final class WorkspaceWindow {
         let topBar = TopBar(
             leadingInset: topBarLeadingInset,
             leading: [menuButton, projectWidget, branchWidget],
-            trailing: [runToolbarGroup, searchButton],
+            trailing: [runToolbarGroup, searchButton, accountButton],
             captionButtons: windowControls
         )
         self.topBar = topBar
@@ -450,6 +452,8 @@ final class WorkspaceWindow {
             if self?.openProject.parent != nil { self?.input.resignFirstResponder() }
         }
         openProject.open = { [weak self] in self?.input.platform.openURL($0) }
+        openProject.onAccountChange = { [weak self] in self?.accountButton.name = $0 }
+        accountButton.onPress = { [weak self] in self?.showOpenProjectAccount() }
         openProject.consent = { [weak self] in self?.rightPanel.aiPane.openProjectAgent = $0 }
         openProject.close = { [weak self] in
             self?.input.resignFirstResponder()
@@ -1481,6 +1485,34 @@ final class WorkspaceWindow {
         root.setNeedsLayout()
     }
 
+    private func showOpenProjectAccount() {
+        guard !openProject.account.isEmpty else { openProjectButton.onPress(); return }
+        let frame = accountButton.absoluteFrame
+        let width: CGFloat = 295
+        var items: [DropdownMenuOverlay.Item] = [
+            .action(badgeProject: openProject.account, title: openProject.account, shortcut: "Profile ↗", enabled: openProject.profileURL != nil) { [weak self] in
+                if let url = self?.openProject.profileURL { self?.input.platform.openURL(url) }
+            },
+            .action(title: openProject.serverName, enabled: false) {},
+            .separator,
+            .action(icon: .check, title: "My tasks", enabled: openProject.canShowMine) { [weak self] in
+                self?.openProject.showMine()
+                self?.openProjectButton.onPress()
+            },
+            .action(icon: .folder, title: "OpenProject") { [weak self] in self?.openProjectButton.onPress() }
+        ]
+        if let project = openProject.aiProject {
+            items.append(.action(icon: .code, title: "Disable AI · " + project) { [weak self] in self?.openProject.revokeAI() })
+        }
+        items.append(.separator)
+        items.append(.action(title: "Connection settings…") { [weak self] in
+            self?.presentSettings()
+            if let panel = self?.settingsOverlay { panel.select(panel.openProjectCategoryIndex) }
+        })
+        items.append(.action(title: "Sign out of OpenProject") { [weak self] in self?.openProject.disconnect() })
+        presentDropdown(anchor: CGPoint(x: frame.maxX - width, y: frame.maxY + 5), width: width, items: items)
+    }
+
     private func presentSearchEverywhere(_ mode: QuickSearchOverlay.Mode = .files) {
         dismissDropdown()
         if let existing = searchOverlay {
@@ -2509,6 +2541,7 @@ final class WorkspaceWindow {
             onSettings: { [weak self] in self?.updateSettings($0) },
             sdks: Toolchain.sdks,
             onSDKs: { [weak self] in self?.updateSDKs($0) },
+            onOpenProjectChange: { [weak self] in self?.openProject.configure($0) },
             shortcuts: keymap, category: settingsCategory,
             onRebuild: { [weak self] scrollToEnd in self?.rebuildSettings(scrollToEnd: scrollToEnd) },
             onShowMenu: { [weak self] anchor, top, width, items in

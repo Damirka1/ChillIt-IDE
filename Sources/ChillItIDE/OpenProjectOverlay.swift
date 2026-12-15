@@ -2,9 +2,25 @@ import AlloyApp
 import ChillItCore
 import Foundation
 
+enum OpenProjectConnection {
+    static var saved: OPProfile? {
+        let defaults = UserDefaults.standard
+        guard let issuer = defaults.string(forKey: "op.issuer"),
+              let server = defaults.string(forKey: "op.server"),
+              let client = defaults.string(forKey: "op.client") else { return nil }
+        return try? OPProfile(issuer: issuer, server: server, client: client)
+    }
+
+    static func persist(_ profile: OPProfile?) {
+        Preferences.set(profile?.issuer.absoluteString, forKey: "op.issuer")
+        Preferences.set(profile?.server.absoluteString, forKey: "op.server")
+        Preferences.set(profile?.client, forKey: "op.client")
+    }
+}
+
 private enum OPEvent: Sendable {
     case verify(String, URL)
-    case connected(String, [OPChoice])
+    case connected(String, Int?, [OPChoice])
     case page(OPPage)
     case editor(OPDraft)
     case saved(Int)
@@ -40,7 +56,21 @@ final class OpenProjectOverlay: Widget {
     private var agent: OpenProjectAgent?
     private var projects: [OPChoice] = []
     private var project: OPChoice?
-    private var account = ""
+    var onAccountChange: (String) -> Void = { _ in }
+    private(set) var account = "" { didSet { onAccountChange(account) } }
+    var serverName: String { client?.profile.server.host ?? "" }
+    private(set) var profileURL: URL?
+    var canShowMine: Bool { !busy && draft == nil && !account.isEmpty }
+    var aiProject: String? { agent?.active == true ? agent?.project.name : nil }
+
+    func showMine() {
+        guard canShowMine else { return }
+        project = nil
+        state = "mine"
+        search.text = ""
+        saved = nil
+        reload(1)
+    }
     private var deviceCode = ""
     private var page: OPPage?
     private var offset = 1
@@ -73,9 +103,7 @@ final class OpenProjectOverlay: Widget {
         search = TextField(textRenderer: renderer, placeholder: "Subject or #ID")
         status = Label(renderer, "", size: 12, role: .accent)
         super.init()
-        issuer.text = UserDefaults.standard.string(forKey: "op.issuer") ?? ""
-        server.text = UserDefaults.standard.string(forKey: "op.server") ?? ""
-        clientID.text = UserDefaults.standard.string(forKey: "op.client") ?? "chillit-ide"
+        fillConnection(OpenProjectConnection.saved)
         search.onSubmit = { [weak self] _ in self?.reload(1) }
         for item in [scrim, card, line] {
             item.isHitTestVisible = false
@@ -113,13 +141,12 @@ final class OpenProjectOverlay: Widget {
             saving = false
             status.string = ""
             switch event {
-            case let .connected(name, list):
+            case let .connected(name, id, list):
+                profileURL = id.flatMap { client?.profile.server.appendingPathComponent("users/\($0)") }
                 account = name
                 projects = list
                 deviceCode = ""
-                UserDefaults.standard.set(issuer.text, forKey: "op.issuer")
-                UserDefaults.standard.set(server.text, forKey: "op.server")
-                UserDefaults.standard.set(clientID.text, forKey: "op.client")
+                if let client { OpenProjectConnection.persist(client.profile) }
                 reload(1)
             case .page(let value): page = value
             case .editor(let value): edit(value)
@@ -169,16 +196,20 @@ final class OpenProjectOverlay: Widget {
         }
     }
 
-    private func disconnect() {
+    func disconnect() {
         job?.cancel()
         inbox = OPInbox()
         if let client { Task.detached { await client.disconnect() } }
         revokeAI()
         client = nil
         account = ""
+        profileURL = nil
         deviceCode = ""
         projects = []
         project = nil
+        state = "all"
+        sort = "updatedAt"
+        offset = 1
         page = nil
         saved = nil
         draft = nil
@@ -196,6 +227,20 @@ final class OpenProjectOverlay: Widget {
         render()
     }
 
+    private func fillConnection(_ profile: OPProfile?) {
+        issuer.text = profile?.issuer.absoluteString ?? ""
+        server.text = profile?.server.absoluteString ?? ""
+        clientID.text = profile?.client ?? ""
+    }
+
+    func configure(_ profile: OPProfile?) {
+        if let old = client?.profile, let profile,
+           old.server == profile.server && old.issuer == profile.issuer && old.client == profile.client { return }
+        disconnect()
+        fillConnection(profile)
+        OpenProjectConnection.persist(profile)
+    }
+
     private func connect() {
         do {
             let profile = try OPProfile(issuer: issuer.text, server: server.text, client: clientID.text)
@@ -203,7 +248,7 @@ final class OpenProjectOverlay: Widget {
             client = api
             run { post in
                 let name = try await api.login { post(.verify($0, $1)) }
-                return .connected(name, try await api.projects())
+                return .connected(name, await api.currentUserID, try await api.projects())
             }
         } catch { status.string = OPError.address.rawValue }
     }
@@ -293,7 +338,7 @@ final class OpenProjectOverlay: Widget {
         }
 
         caption("OpenProject", 22, 16, 137, .primary, 17)
-        caption(account.isEmpty ? "Keycloak" : account + "   /   " + (client?.profile.server.host ?? ""), 161, 17, w - 310)
+        caption(account.isEmpty ? "Keycloak" : account + "   /   " + serverName, 161, 17, w - 365)
         if !saving && draft == nil {
             button("Close", w - 92, 12, 72) { panel in
                 if panel.account.isEmpty { panel.disconnect() }
@@ -454,23 +499,35 @@ final class OpenProjectOverlay: Widget {
         }
         if let page {
             if page.items.isEmpty { caption("No tasks match this view.", side, 166, w - side - 32) }
-            let labels = page.items.map { item in
-                ("#\(item.id)    " + item.subject, [item.project.name, item.links["status"]?.name,
-                  item.links["assignee"]?.name ?? "Unassigned", item.due].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "     ·     "))
+            let wide = w - side >= 660
+            let right = w - 20
+            if wide && !page.items.isEmpty {
+                caption("TASK", side + 10, 155, 130, .secondary, 11)
+                caption("STATUS", right - 365, 155, 110, .secondary, 11)
+                caption("ASSIGNEE", right - 245, 155, 130, .secondary, 11)
+                caption("DUE DATE", right - 103, 155, 100, .secondary, 11)
             }
-            list(side, 155, w - side - 20, h - 254, labels) { panel, i in
-                let id = page.items[i].id
-                panel.run { _ in
-                    let task = try await api.task(id)
-                    return .editor((try? await api.prepare(OPDraft(task))) ?? OPDraft(task))
+            let rows = VirtualListWidget(itemCount: page.items.count, rowHeight: 44, rowSpacing: 2) { [weak self] i in
+                let task = page.items[i]
+                let info = [task.links["status"]?.name ?? "—", task.links["assignee"]?.name ?? "Unassigned", task.due.isEmpty ? "—" : task.due]
+                let detail = wide ? task.project.name : info.joined(separator: "   ·   ")
+                guard let self else { return Widget() }
+                return OPRow(self.renderer, ("#\(task.id)    " + task.subject, detail), false, columns: wide ? info : []) { [weak self] in
+                    self?.run { _ in
+                        let task = try await api.task(task.id)
+                        return .editor((try? await api.prepare(OPDraft(task))) ?? OPDraft(task))
+                    }
                 }
             }
+            let y: CGFloat = wide ? 182 : 155
+            place(rows, side, y, right - side, h - y - 99)
             caption("\(page.total) tasks    /    Page \(offset)", side, h - 77, w - side - 208)
             if offset > 1 { button("Previous", w - 201, h - 82, 92) { $0.reload($0.offset - 1) } }
             if offset * page.size < page.total { button("Next", w - 101, h - 82, 80) { $0.reload($0.offset + 1) } }
         }
         if status.string.isEmpty {
-            status.string = agent?.active == true ? "AI access   ·   " + (agent?.project.name ?? "") : "Select a project to create tasks or enable AI."
+            status.string = agent?.active == true ? "AI access   ·   " + (agent?.project.name ?? "") :
+                (project == nil ? "Select a project to create tasks or enable AI." : "AI access is off for this project.")
         }
     }
 }
@@ -479,13 +536,15 @@ private final class OPRow: Widget {
     private let background = RectangleWidget()
     private let title: Label
     private let subtitle: Label
+    private let columns: [Label]
     private let selected: Bool
     private let action: () -> Void
     private var hover = false
 
-    init(_ renderer: TextRenderer, _ text: (String, String), _ selected: Bool, _ action: @escaping () -> Void) {
-        title = Label(renderer, text.0, size: 13, role: selected ? .accent : .primary)
-        subtitle = Label(renderer, text.1, size: 11, role: .muted)
+    init(_ renderer: TextRenderer, _ text: (String, String), _ selected: Bool, columns values: [String] = [], _ action: @escaping () -> Void) {
+        title = Label(renderer, text.0, size: 13, role: .primary)
+        subtitle = Label(renderer, text.1, size: 11, role: .secondary)
+        columns = values.enumerated().map { Label(renderer, $0.element, size: 12, role: $0.offset == 0 ? .accent : .primary) }
         self.selected = selected
         self.action = action
         super.init()
@@ -493,14 +552,22 @@ private final class OPRow: Widget {
         cursor = .pointingHand
         accessibilityLabel = text.0
         for w in [background, title, subtitle] as [Widget] { w.isHitTestVisible = false; addChild(w) }
+        for label in columns { label.isHitTestVisible = false; label.clipsToBounds = true; addChild(label) }
+        title.clipsToBounds = true
+        subtitle.clipsToBounds = true
     }
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
         background.frame = bounds
         background.cornerRadius = 6
         background.color = selected ? palette.selectionActive : (hover ? palette.hover : .zero)
-        title.frame = CGRect(x: 10, y: 3, width: bounds.width - 18, height: 19)
-        subtitle.frame = CGRect(x: 10, y: 23, width: bounds.width - 18, height: 17)
+        let width = bounds.width - (columns.isEmpty ? 18 : 385)
+        title.frame = CGRect(x: 10, y: 3, width: width, height: 19)
+        subtitle.frame = CGRect(x: 10, y: 23, width: width, height: 17)
+        for (label, position) in zip(columns, [(365, 112), (245, 132), (103, 96)]) {
+            label.frame = CGRect(x: bounds.width - CGFloat(position.0), y: 10, width: CGFloat(position.1), height: 24)
+            label.layout()
+        }
         title.layout()
         subtitle.layout()
     }

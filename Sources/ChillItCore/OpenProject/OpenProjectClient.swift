@@ -56,7 +56,7 @@ public actor OpenProjectClient {
     private var expiry = Date.distantPast
     private var renewal: Task<Void, Error>?
     private var closed = false
-    private(set) var currentUserID: Int?
+    public private(set) var currentUserID: Int?
 
     public init(_ profile: OPProfile, configuration: URLSessionConfiguration = .ephemeral) {
         self.profile = profile
