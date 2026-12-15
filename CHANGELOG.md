@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.1 — 2026-12-15
+
+### Added
+
+- Self-hosted AI server from `.env`: the Qwen and Gemma profiles read `LLM_URL` and `LLM_API`, add `/v1` when missing, and pick the server model whose context length matches (128K Qwen, 256K Gemma). The local Qwen profile is the default.
+- AI chat shows how long the server has been reading the prompt, the latest thoughts while a reasoning model thinks, and renders headings, lists, bold and inline code.
+- AI chat context setting: code around the cursor (24 or 64 KB) or the whole file; a "Thinking in chat" switch for reasoning models.
+- Apply in AI chat shows the change as a diff before applying it (undoable, with a Local History snapshot).
+
+### Fixed
+
+- AI answers stream on Windows instead of appearing only when complete.
+- Chat answers start several times sooner: the code around the cursor is sent instead of the start of the file (an 86 KB file took 12 s before the first token).
+- Inline completion and Ctrl+K edits ask reasoning models to answer directly, so completions no longer come back empty after the token budget is spent on thinking.
+- A busy AI server (HTTP 429/503) is retried before streaming starts; completions skip the request quietly.
+- Inserted, applied and Ctrl+K code is re-indented to its target, and whole-line replacements keep their line break.
+- Shortcut hints use the platform's keys (Ctrl+K, Ctrl+Enter, Alt+Right on Windows) and name Enter, Tab and Backspace in words outside macOS.
+
+### Downloads
+
+- Windows x64 installer and portable ZIP.
+- macOS Apple Silicon DMG.
+
 ## 0.5.0 — 2026-12-14
 
 ### Added
@@ -20,6 +43,17 @@
 - Paged large-file and log viewer mode above a configurable size threshold (default 20 MB) with background sparse line indexing, LRU page cache, Tail auto-follow, streaming substring/regex line filtering preserving original line numbers, log level highlighting (`ERROR`/`WARN`/`INFO`/`DEBUG`), and a 1 GB benchmark mode (`-bench.largeFile`).
 - Semantic minimap showing cached syntax-colored code strips, LSP/syntax section headings (`MARK:`/`#region`, types, functions), Git diff ticks, diagnostic markers, and interactive click-and-drag viewport scrolling.
 - Multi-cursor editing (`Alt+Click`, `Alt+J` add next occurrence, `Ctrl+Shift+L`/`⌘⇧L` select all occurrences, `Ctrl+Alt+Up/Down` column cursors, `Esc` collapse) with single-undo batch edits, overlap merging, macOS native text input support, and line-per-cursor paste.
+- CodeLens usages open in a popup next to the link, with the author of the last change to the declaration ("You, uncommitted" for local edits); the lens sits on the bottom of its row.
+- Breakpoint settings popup next to the gutter dot: enabled, condition, hit count, and log message (logpoints); disabled breakpoints are rings and conditional ones show a question mark.
+- Ctrl+wheel (Cmd+wheel on macOS) over the editor changes the font size.
+- Run turns into Rerun while a program runs, and Stop prints "Process stopped by user" in the console.
+- Long dropdown menus (branches, run configurations) scroll.
+
+### Performance
+
+- Typing in a 5 MB file: about 18 ms per key instead of about 4 s; minimap sections, gutter test detection, and the git diff no longer scan the file on the main thread, and the editor no longer joins the document on every edit.
+- Opening a 5 MB file: about 250 ms instead of 5-6 s (byte-level line scanning, language server messages sent off the main thread).
+- Startup no longer waits up to 3 s for a console when one is already attached.
 
 ## 0.4.0 — 2026-12-14
 
