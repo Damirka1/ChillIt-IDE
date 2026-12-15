@@ -75,6 +75,7 @@ struct AIFileCandidate: Equatable {
 /// Right-panel AI Assistant with model switching, context awareness, high-FPS streaming
 /// (throttled for 70-90+ tok/s models), and one-click Copy / Insert / Replace code actions.
 final class AIPane: Widget {
+    var openProjectAgent: OpenProjectAgent?
     var onSelectProfile: (String) -> Void = { _ in }
     var onToggleFileContext: (Bool) -> Void = { _ in }
     var onOpenSettings: () -> Void = {}
@@ -494,6 +495,7 @@ final class AIPane: Widget {
             discoverImages = true
         }
         guard let runner = agentRunner else { return }
+        runner.toolbox.openProject = openProjectAgent
         let questions = agentQuestions
         runner.toolbox.askUser = { _, _ in await questions.wait() }
 

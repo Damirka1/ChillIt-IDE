@@ -47,6 +47,8 @@ final class WorkspaceWindow {
     private let structureStripeButton: ToolStripeButton
     private let monitoringStripeButton: ToolStripeButton
     private let aiStripeButton: ToolStripeButton
+    private let openProjectButton = ToolStripeButton(.check, glyph: "check", accessibility: "OpenProject") {}
+    private let openProject: OpenProjectOverlay
     private let terminalPane: TerminalPane
     /// One terminal per project (keyed by `sessionPath`); the hidden ones keep running.
     private var projectTerminals: [String: TerminalView] = [:]
@@ -240,6 +242,7 @@ final class WorkspaceWindow {
     private var newProjectOverlay: NewProjectOverlay?
 
     init(context: AlloyAppContext, renderer: TextRenderer, appearance: Appearance) {
+        openProject = OpenProjectOverlay(renderer)
         Toolchain.configure(SDKSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.sdkSettingsKey)))
         Toolchain.loadLoginShellPath()
         self.context = context
@@ -373,7 +376,7 @@ final class WorkspaceWindow {
                      terminalStripeButton, problemsStripeButton]
         )
         self.rightStripe = ToolStripe(
-            top: [aiStripeButton, notificationsStripeButton, structureStripeButton, monitoringStripeButton]
+            top: [aiStripeButton, openProjectButton, notificationsStripeButton, structureStripeButton, monitoringStripeButton]
         )
         let body = WorkspaceBody(leftStripe: leftStripe, rightStripe: rightStripe, content: verticalSplit)
 
@@ -442,6 +445,25 @@ final class WorkspaceWindow {
         aiStripeButton.onPress = { [weak self] in self?.showRightTool(.ai) }
         rightPanel.onCollapse = { [weak self] in self?.setRightPanel(visible: false) }
         configureAI(context: context)
+        openProject.wake = { [weak context] in context?.wakeFromBackground() }
+        openProject.resetFocus = { [weak self] in
+            if self?.openProject.parent != nil { self?.input.resignFirstResponder() }
+        }
+        openProject.open = { [weak self] in self?.input.platform.openURL($0) }
+        openProject.consent = { [weak self] in self?.rightPanel.aiPane.openProjectAgent = $0 }
+        openProject.close = { [weak self] in
+            self?.input.resignFirstResponder()
+            self?.openProject.removeFromParent()
+            self?.openProjectButton.isActive = false
+            self?.root.setNeedsLayout()
+        }
+        openProjectButton.onPress = { [weak self] in
+            guard let self, self.openProject.parent == nil else { return }
+            self.openProjectButton.isActive = true
+            self.root.addChild(self.openProject)
+            self.openProject.refreshView()
+            self.root.setNeedsLayout()
+        }
         runPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         debugPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         gitLogPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
@@ -777,6 +799,10 @@ final class WorkspaceWindow {
             }
         }
         input.globalKeyInterceptor = { [weak self] event in
+            if let panel = self?.openProject, panel.parent != nil {
+                if event.phase == .down && event.key == .escape { panel.escape(); return true }
+                return false
+            }
             if event.phase == .down, let self, self.documentationPopup != nil,
                ![.shift, .control, .option, .command].contains(event.key) {
                 self.dismissDocumentation()
@@ -876,7 +902,9 @@ final class WorkspaceWindow {
         if UserDefaults.standard.string(forKey: "workspace.sidebar") == "commit" {
             showSidebarTool(.commit)
         }
-        if let rightToolArg = UserDefaults.standard.string(forKey: "workspace.rightTool"),
+        if UserDefaults.standard.string(forKey: "workspace.rightTool") == "openproject" {
+            openProjectButton.onPress()
+        } else if let rightToolArg = UserDefaults.standard.string(forKey: "workspace.rightTool"),
            let tool = RightToolPanel.Tool(rawValue: rightToolArg) {
             showRightTool(tool)
         }
@@ -1010,6 +1038,7 @@ final class WorkspaceWindow {
             renderer: renderer
         )
         rightPanel.aiPane.tick()
+        openProject.tick()
         aiInlineEditOverlay?.tick()
         stickyScroll.update(
             id: displayedID,
@@ -1619,6 +1648,7 @@ final class WorkspaceWindow {
     }
 
     private func showFolder(_ url: URL, entries: [WorkspaceEntry]) {
+        if folder != url { openProject.revokeAI() }
         let workspaceChanged = folder != url
         let previous = workspaceChanged ? folder : nil
         if let previous {

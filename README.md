@@ -40,6 +40,8 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 
 ## Features
 
+**OpenProject** supports Keycloak device sign-in, project search and task editing. Use the checkmark below AI Assistant to connect. You can grant the agent temporary access to one project and review its drafts before saving. See the [Keycloak setup guide (Russian)](docs/OpenProject-Keycloak.ru.md).
+
 **Editor and workspace**
 - Project tree with context menu, inline rename, and deletion to the Trash / Recycle Bin.
 - Drag in the editor to select text, or drag across line numbers to select whole lines. The editor context menu includes Cut, Copy, Paste, Select All, Find, and Comment Line.

@@ -2,6 +2,7 @@ import Foundation
 
 /// What a tool does to the world, which decides whether a mode or permission allows it.
 public enum AgentToolEffect: String, Sendable {
+    case openProjectDraft
     /// Reads the project or the conversation; never changes anything.
     case read
     /// Changes project files.

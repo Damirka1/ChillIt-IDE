@@ -15,7 +15,7 @@ public struct AgentPermissions: Sendable, Equatable {
     public func allows(_ effect: AgentToolEffect) -> Bool {
         switch effect {
         case .read, .userInteraction: return true
-        case .fileWrite: return mode == .changes
+        case .fileWrite, .openProjectDraft: return mode == .changes
         case .process: return mode == .changes && allowProcesses
         case .network: return allowNetwork
         }
@@ -41,6 +41,11 @@ public final class AgentToolbox: @unchecked Sendable {
         set { lock.locked { imageService = newValue; cachedSpecs = nil } }
     }
     private var imageService: AgentImageService?
+    private var projectAgent: OpenProjectAgent?
+    public var openProject: OpenProjectAgent? {
+        get { lock.withLock { projectAgent } }
+        set { lock.withLock { projectAgent = newValue } }
+    }
     private var cachedSpecs: [AgentToolSpec]?
     /// Answers ask_user; nil answers that no one can be asked.
     public var askUser: (@Sendable (String, [String]) async -> String)?
@@ -79,10 +84,11 @@ public final class AgentToolbox: @unchecked Sendable {
     // MARK: - Specs
 
     public var specs: [AgentToolSpec] {
-        if let cached = lock.locked({ cachedSpecs }) { return cached }
+        let extra = openProject?.active == true ? OpenProjectAgent.specs : []
+        if let cached = lock.locked({ cachedSpecs }) { return cached + extra }
         let made = makeSpecs()
         lock.locked { cachedSpecs = made }
-        return made
+        return made + extra
     }
 
     private func makeSpecs() -> [AgentToolSpec] {
@@ -218,6 +224,9 @@ public final class AgentToolbox: @unchecked Sendable {
     private func run(_ name: String, _ args: AgentArguments) async throws -> AgentToolResult {
         let root = workspace.root
         switch name {
+        case "op_search", "op_form", "op_draft":
+            guard let agent = openProject else { throw OPError.consent }
+            return try await agent.run(name, args)
         case "list_files":
             return try project.listFiles(path: args.string("path", default: "."), glob: args.optionalString("glob"),
                                          limit: args.int("limit", 200), cursor: args.optionalString("cursor"), workspace: workspace)
