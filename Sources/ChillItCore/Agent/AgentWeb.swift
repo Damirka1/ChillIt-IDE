@@ -187,10 +187,10 @@ public final class AgentWeb: @unchecked Sendable {
     static func resolve(_ host: String) -> [[UInt8]] {
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
-        #if os(Windows)
-        hints.ai_socktype = Int32(SOCK_STREAM)
-        #else
+        #if canImport(Glibc)
         hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+        #else
+        hints.ai_socktype = Int32(SOCK_STREAM)
         #endif
         var list: UnsafeMutablePointer<addrinfo>?
         guard getaddrinfo(host, nil, &hints, &list) == 0, let first = list else { return [] }
