@@ -157,9 +157,9 @@ If a tool is not bundled, ChillIt looks it up on `PATH`. These variables overrid
 
 ## Build and run
 
-Use Swift 6.3 or later.
+Use Swift 6.4 or later. Development and releases use 6.4.3 (`.swift-version`); on Windows it also fixes processes that kept each other's pipes open.
 
-- **macOS**: macOS 26 or later on Apple Silicon and Xcode with a Swift 6.3+ toolchain.
+- **macOS**: macOS 26 or later on Apple Silicon and Xcode with a Swift 6.4+ toolchain.
 - **Windows**: Visual Studio 2022 Build Tools with the C++ workload and Windows SDK, plus the LunarG Vulkan SDK. Set `VULKAN_SDK` to the SDK location and use a graphics driver that supports Vulkan.
 
 ChillIt depends on a local copy of AlloyUI on the `dev` branch. `Package.swift` looks for it in `ALLOYUI_PATH`, then `../AlloyUI`, then `../Mobile/IOS/AlloyUI`.

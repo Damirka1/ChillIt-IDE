@@ -157,9 +157,9 @@ swift Scripts/fetch-tools.swift
 
 ## Сборка и запуск
 
-Нужен Swift 6.3 или новее.
+Нужен Swift 6.4 или новее. Разработка и релизы идут на 6.4.3 (`.swift-version`); на Windows в ней также исправлены процессы, которые держали открытыми чужие каналы.
 
-- **macOS**: macOS 26 или новее на Apple Silicon и Xcode с инструментарием Swift 6.3+.
+- **macOS**: macOS 26 или новее на Apple Silicon и Xcode с инструментарием Swift 6.4+.
 - **Windows**: Visual Studio 2022 Build Tools с компонентами C++ и Windows SDK, а также LunarG Vulkan SDK. Укажите путь к нему в `VULKAN_SDK` и используйте графический драйвер с поддержкой Vulkan.
 
 ChillIt использует локальную копию AlloyUI из ветки `dev`. `Package.swift` ищет её в `ALLOYUI_PATH`, затем в `../AlloyUI`, затем в `../Mobile/IOS/AlloyUI`.
