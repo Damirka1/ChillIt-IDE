@@ -429,6 +429,17 @@ final class CommitPane: Widget {
     var onCommit: (String, [String]) -> Void = { _, _ in }
     var onCommitAndPush: (String, [String]) -> Void = { _, _ in }
     var onInitRepository: () -> Void = {}
+    /// Write the message with AI (or stop): the text typed so far and the selected files.
+    var onWriteMessage: (String, [String]) -> Void = { _, _ in }
+    var isWriting = false {
+        didSet {
+            guard isWriting != oldValue else { return }
+            writeButton.title = isWriting ? "Stop" : "Write with AI"
+            messageField.isEnabled = !isWriting
+            updateButton()
+            setNeedsLayout()
+        }
+    }
     var onRefresh: () -> Void = {}
 
     let messageField: TextField
@@ -445,6 +456,7 @@ final class CommitPane: Widget {
     private let messageBg = RectangleWidget()
     private let commitButton: PrimaryButton
     private let commitAndPushButton: TextButton
+    private let writeButton: TextButton
     private let hintLabel: Label
     private var changes: [GitFileStatus] = []
     private var excluded: Set<String> = []
@@ -466,6 +478,7 @@ final class CommitPane: Widget {
         messageField = TextField(textRenderer: renderer, placeholder: "Commit message…")
         commitButton = PrimaryButton(renderer, title: "Commit") {}
         commitAndPushButton = TextButton(renderer, "Commit & Push") {}
+        writeButton = TextButton(renderer, "Write with AI") {}
         hintLabel = Label(renderer, "Click file for diff", size: 11, role: .muted)
         super.init()
         clipsToBounds = true
@@ -483,7 +496,7 @@ final class CommitPane: Widget {
         messageBg.isHitTestVisible = false
         hintLabel.isHitTestVisible = false
         for w in [title, refresh, groupHeader, list, emptyIcon, emptyLabel, initRepoButton, divider,
-                  messageBorder, messageBg, messageField, commitButton, commitAndPushButton, hintLabel] as [Widget] {
+                  messageBorder, messageBg, messageField, commitButton, commitAndPushButton, writeButton, hintLabel] as [Widget] {
             addChild(w)
         }
         refresh.onPress = { [weak self] in self?.onRefresh() }
@@ -492,6 +505,10 @@ final class CommitPane: Widget {
         commitButton.onPress = { [weak self] in
             guard let self else { return }
             self.onCommit(self.messageField.text, self.selectedPaths)
+        }
+        writeButton.onPress = { [weak self] in
+            guard let self else { return }
+            self.onWriteMessage(self.messageField.text, self.selectedPaths)
         }
         commitAndPushButton.onPress = { [weak self] in
             guard let self else { return }
@@ -548,8 +565,10 @@ final class CommitPane: Widget {
     private func updateButton() {
         let count = selectedPaths.count
         commitButton.title = count == 0 ? "Commit" : "Commit \(count) file\(count == 1 ? "" : "s")"
-        commitButton.isEnabled = isRepository && count > 0
-        commitAndPushButton.isEnabled = isRepository && count > 0
+        commitButton.isEnabled = isRepository && count > 0 && !isWriting
+        commitAndPushButton.isEnabled = commitButton.isEnabled
+        writeButton.isEnabled = isRepository && count > 0
+        writeButton.opacity = writeButton.isEnabled ? 1.0 : 0.42
         commitAndPushButton.opacity = commitAndPushButton.isEnabled ? 1.0 : 0.42
     }
 
@@ -577,7 +596,7 @@ final class CommitPane: Widget {
             groupHeader.frame = .zero
         }
 
-        let footer: CGFloat = 148
+        let footer: CGFloat = 176
         let listTop = header + groupH + (groupH > 0 ? 2 : 0)
         let listHeight = max(0, bounds.height - listTop - footer)
         list.frame = CGRect(x: 6, y: listTop, width: max(0, bounds.width - 12), height: listHeight)
@@ -608,7 +627,10 @@ final class CommitPane: Widget {
         divider.layout()
 
         // Framed commit message editor (JetBrains New UI style: clean island surface, accent border on focus)
-        let msgCard = CGRect(x: 10, y: footerTop + 10, width: max(0, bounds.width - 20), height: 84)
+        let writeSize = writeButton.sizeThatFits(.zero)
+        writeButton.frame = CGRect(x: bounds.width - 10 - writeSize.width, y: footerTop + 6, width: writeSize.width, height: 26)
+        writeButton.layout()
+        let msgCard = CGRect(x: 10, y: footerTop + 38, width: max(0, bounds.width - 20), height: 84)
         let borderThickness: CGFloat = messageFocused ? 1.5 : 1.0
         messageBorder.frame = msgCard
         messageBorder.cornerRadius = 6
@@ -619,7 +641,7 @@ final class CommitPane: Widget {
         messageField.frame = msgCard.insetBy(dx: 2, dy: 2)
         messageField.layout()
 
-        let buttonY = footerTop + 104
+        let buttonY = footerTop + 132
         let buttonSize = commitButton.sizeThatFits(.zero)
         commitButton.frame = CGRect(x: 10, y: buttonY, width: buttonSize.width, height: 28)
         commitButton.layout()

@@ -222,7 +222,7 @@ final class WorkspaceWindow {
     private var languageServersNeedRestart = false
     private let aiKeys = AIKeyVault(store: SystemSecretStore.aiKeys)
     private var legacyAIKeys = false
-    private var settings = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey))
+    var settings = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey))
     /// Documents edited since their last save, with the time of the last edit (auto save after delay).
     private var pendingAutoSave: [String: Date] = [:]
     private var welcome: WelcomeView!
@@ -262,6 +262,7 @@ final class WorkspaceWindow {
     private(set) var gitSnapshot: GitSnapshot?
     /// Work on a task that starts when its branch is checked out.
     private var startingWork: (action: String, plan: OPWorkPlan)?
+    private var messageWriter: CommitMessageWriter?
     /// Status per lowercased display path, for files and the folders that contain them.
     private var gitStatusByPath: [String: GitFileStatus.Kind] = [:]
     /// Visual diff tabs, keyed by tab id ("diff:<path>").
@@ -438,6 +439,7 @@ final class WorkspaceWindow {
         commitPane.onFileMenu = { [weak self] change, point in self?.presentCommitFileMenu(change, at: point) }
         commitPane.onCommit = { [weak self] message, paths in self?.commit(message: message, paths: paths, pushAfter: false) }
         commitPane.onCommitAndPush = { [weak self] message, paths in self?.commit(message: message, paths: paths, pushAfter: true) }
+        commitPane.onWriteMessage = { [weak self] draft, paths in self?.writeCommitMessage(draft: draft, paths: paths) }
         commitPane.onInitRepository = { [weak self] in self?.initializeGitRepository() }
         bottomHost = bottom
         problemsStripeButton.onPress = { [weak self] in self?.showBottomTool(.problems) }
@@ -1142,6 +1144,7 @@ final class WorkspaceWindow {
         rightPanel.aiPane.tick()
         rightPanel.androidPane.tick()
         logcatPane.tick()
+        tickCommitMessage()
         openProject.tick()
         aiInlineEditOverlay?.tick()
         stickyScroll.update(
@@ -3282,6 +3285,56 @@ final class WorkspaceWindow {
         setRightPanel(visible: true)
         updateRightStripe()
         updateMonitoring()
+    }
+
+    // MARK: Commit message by AI
+
+    private func writeCommitMessage(draft: String, paths: [String]) {
+        if let writer = messageWriter {
+            writer.task?.cancel()
+            finishCommitMessage(writer.draft)
+            return
+        }
+        guard let root = gitSnapshot?.root, !paths.isEmpty else { return }
+        guard settings.ai.enabled else {
+            notifications.post(kind: .warning, title: "AI Assistant", message: "AI Assistant is disabled in Settings")
+            return
+        }
+        let profile = settings.ai.activeChatProfile
+        let buffer = AIStreamBuffer(), run = buffer.reset()
+        let writer = CommitMessageWriter(draft: draft, buffer: buffer)
+        let wake: @Sendable () -> Void = { [weak context] in context?.wakeFromBackground() }
+        messageWriter = writer
+        commitPane.isWriting = true
+        writer.task = Task.detached {
+            let messages = CommitMessagePrompt.messages(git: GitClient(root: root), paths: paths, draft: draft)
+            guard !Task.isCancelled else { return }
+            let stream = AIClient.shared.streamChat(profile: profile, messages: messages, thinking: false) { event in
+                buffer.append(event, generation: run)
+                wake()
+            }
+            await withTaskCancellationHandler { await stream.value } onCancel: { stream.cancel() }
+        }
+    }
+
+    private func tickCommitMessage() {
+        guard let writer = messageWriter, let part = writer.buffer.drainIfReady(forceIntervalReached: true) else { return }
+        writer.text += part.content
+        let text = CommitMessagePrompt.clean(writer.text)
+        if !text.isEmpty { commitPane.messageField.text = text }
+        guard part.finished else { return }
+        if part.error != nil || text.isEmpty {
+            notifications.post(kind: .warning, title: "The commit message was not written", message: part.error ?? "The AI returned no text.")
+            finishCommitMessage(writer.draft)
+        } else {
+            finishCommitMessage(text)
+        }
+    }
+
+    private func finishCommitMessage(_ text: String) {
+        messageWriter = nil
+        commitPane.isWriting = false
+        commitPane.messageField.text = text
     }
 
     /// Shows the AI chat; unlike its button, never hides it.
@@ -6190,5 +6243,17 @@ private final class AndroidRunInbox: Sendable {
             defer { state.events = [] }
             return state.events
         }
+    }
+}
+
+/// A commit message being written: what stood in the field before, and the text so far.
+private final class CommitMessageWriter {
+    let draft: String
+    let buffer: AIStreamBuffer
+    var text = ""
+    var task: Task<Void, Never>?
+    init(draft: String, buffer: AIStreamBuffer) {
+        self.draft = draft
+        self.buffer = buffer
     }
 }

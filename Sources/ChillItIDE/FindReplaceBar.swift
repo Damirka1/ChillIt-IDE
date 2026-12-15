@@ -56,6 +56,10 @@ final class TextToggle: Widget {
 /// Secondary button: island fill with a 1 px border, next to `PrimaryButton` or on its own.
 final class TextButton: Widget {
     var onPress: () -> Void
+    var title: String {
+        get { label.string }
+        set { label.string = newValue; accessibilityLabel = newValue; setNeedsLayout() }
+    }
     private let label: Label
     private let border = RectangleWidget()
     private let background = RectangleWidget()
