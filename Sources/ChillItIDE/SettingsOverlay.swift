@@ -870,8 +870,8 @@ final class SettingsOverlay: Widget {
                         }
                     }
                 })
-            row("API Key / $ENV", "Literal key, $DEEPSEEK_KEY (from .env), or blank for local servers",
-                PathField(renderer, value: profile.apiKey, placeholder: "$DEEPSEEK_KEY or blank",
+            row("API key", "Kept in \(SystemSecretStore.name). Blank for local servers; $NAME reads an environment variable",
+                PathField(renderer, value: profile.apiKey, placeholder: "sk-… or blank",
                           accessibility: "\(profile.name) API key") { value in
                     update { s in
                         if let i = s.ai.profiles.firstIndex(where: { $0.id == pid }) {
@@ -925,23 +925,26 @@ final class SettingsOverlay: Widget {
         page("OpenProject")
         openProjectCategoryIndex = pages.count - 1
         section("Connection")
-        func connectionField(_ title: String, _ value: String, _ example: String) -> PathField {
+        func connectionField(_ title: String, _ value: String, _ example: String, _ detail: String? = nil) -> PathField {
             let field = PathField(renderer, value: value, placeholder: example, accessibility: title) { _ in }
-            row(title, nil, field)
+            row(title, detail, field)
             return field
         }
         let saved = OpenProjectConnection.saved
+        var usesKeycloak = saved?.issuer != nil
+        row("Sign in with", "Your administrator sets up one of them",
+            ChoiceControl(renderer, options: ["OpenProject", "Keycloak"], selectedIndex: usesKeycloak ? 1 : 0) { usesKeycloak = $0 == 1 })
         let server = connectionField("OpenProject URL", saved?.server.absoluteString ?? "", "https://projects.example.org")
-        let issuer = connectionField("Keycloak issuer", saved?.issuer.absoluteString ?? "", "https://sso.example.org/realms/team")
+        let issuer = connectionField("Keycloak issuer", saved?.issuer?.absoluteString ?? "", "https://sso.example.org/realms/team", "Only for Keycloak")
         let client = connectionField("Public client ID", saved?.client ?? "", "Desktop client ID")
-        section("Keycloak device sign-in")
-        row("Authorization", "Derived from issuer", Label(renderer, "Device flow · HTTPS", size: 12, role: .secondary))
-        row("Token storage", "Never saved to disk", Label(renderer, "Memory only", size: 12, role: .secondary))
+        section("Sign-in")
+        row("Redirect URI", "Register it in OpenProject; not used with Keycloak", Label(renderer, OPProfile.redirectURI, size: 12, role: .secondary))
+        row("Token storage", "Keeps you signed in; signing out removes it", Label(renderer, SystemSecretStore.name, size: 12, role: .secondary))
         let feedback = Label(renderer, "", size: 12, role: .accent)
         row("Save connection", "Changes sign you out", PrimaryButton(renderer, title: "Save") {
-            guard let profile = try? OPProfile(issuer: issuer.text, server: server.text,
+            guard let profile = try? OPProfile(issuer: usesKeycloak ? issuer.text : nil, server: server.text,
                 client: client.text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-                feedback.string = "Check URLs, realm and client ID"
+                feedback.string = usesKeycloak ? "Check URLs, realm and client ID" : "Check the URL and client ID"
                 return
             }
             onOpenProjectChange(profile)

@@ -15,13 +15,13 @@ extension LiveLLMTests {
         return root
     }
 
-    private func profile(_ id: String) -> AIModelProfile { AIModelProfile.defaults.first { $0.id == id }! }
+    private func profile(_ id: String) -> AIModelProfile { Self.profile(id) }
 
     private func runAgent(_ profileID: String, files: [String: String], request: String, permissions: AgentPermissions,
                           images: Bool = false) async throws -> (AgentTurnResult, URL, [String]) {
         let root = try project(files)
-        let config = AgentConfiguration(profile: profile(profileID), env: Self.env, thinking: true, maxRounds: 16)
-        let imageService = images ? await AgentImageService.discover(profile: config.profile, env: Self.env) : nil
+        let config = AgentConfiguration(profile: profile(profileID), thinking: true, maxRounds: 16)
+        let imageService = images ? await AgentImageService.discover(profile: config.profile) : nil
         let toolbox = AgentToolbox(root: root, images: imageService)
         let runner = AgentRunner(toolbox: toolbox, configuration: config)
         let log = Mutex<[String]>([])

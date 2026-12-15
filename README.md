@@ -56,7 +56,7 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 
 ## Features
 
-**OpenProject** supports Keycloak device sign-in, project search and task editing. Use the checkmark below AI Assistant to connect. You can grant the agent temporary access to one project and review its drafts before saving. See the [Keycloak setup guide (Russian)](docs/OpenProject-Keycloak.ru.md).
+**OpenProject** supports browser sign-in through OpenProject itself or Keycloak device sign-in, project search and task editing. Use the checkmark below AI Assistant to connect. You can grant the agent temporary access to one project and review its drafts before saving. See the setup guides in Russian: [OpenProject sign-in](docs/OpenProject-OAuth.ru.md), [Keycloak](docs/OpenProject-Keycloak.ru.md).
 
 **Editor and workspace**
 - Project tree with context menu, inline rename, and deletion to the Trash / Recycle Bin.
@@ -99,7 +99,7 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 - Chat panel (`Ctrl+Shift+I`) about the open file or selection. Answers stream with the model's thinking and Markdown; code blocks have Copy, Insert and Apply, and Apply shows a diff first.
 - Inline completions as ghost text: `Tab` accepts, `Alt+Right` takes the next word, `Alt+\` asks right away.
 - `Ctrl+K` edits the selection from a prompt, with a preview before it is applied.
-- A self-hosted server is read from `.env` (`LLM_URL`, `LLM_API`) in the project or next to the app; the model is picked by its context length. Settings → AI has profiles, the context size sent with chat, and a thinking switch.
+- Server addresses and API keys are set in Settings → AI. Keys are kept in the macOS Keychain or Windows Credential Manager, not in the settings file. For a self-hosted server the model is picked by its context length. The same page has profiles, the context size sent with chat, and a thinking switch.
 
 **Run and debug**
 - Run configurations are detected for Swift packages, Python and Node.js scripts, .NET, CMake, Gradle, Xcode projects, and scripts in workspace `package.json` files. The **Run/Debug Configurations** dialog lets you choose the npm script and package manager or use lock-file detection. Custom configurations are stored in `.chillit/run-configurations.json`.

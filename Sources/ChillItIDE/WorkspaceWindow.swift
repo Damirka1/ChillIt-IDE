@@ -203,6 +203,8 @@ final class WorkspaceWindow {
     private var codeActionsRequest: (request: Int, id: String, anchor: CGPoint)?
     private var resolveRequest: (request: Int, id: String)?
     private var languageServersNeedRestart = false
+    private let aiKeys = AIKeyVault(store: SystemSecretStore.aiKeys)
+    private var legacyAIKeys = false
     private var settings = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey))
     /// Documents edited since their last save, with the time of the last edit (auto save after delay).
     private var pendingAutoSave: [String: Date] = [:]
@@ -1046,7 +1048,7 @@ final class WorkspaceWindow {
     private var capturePreviewPending: Bool = {
         let defaults = UserDefaults.standard
         return defaults.string(forKey: "capture.path") != nil
-            && ["previewList", "previewTask", "previewConflict"].contains { defaults.bool(forKey: $0) }
+            && ["previewList", "previewTask", "previewConflict", "previewSignIn"].contains { defaults.bool(forKey: $0) }
     }()
     #endif
 
@@ -1063,6 +1065,7 @@ final class WorkspaceWindow {
         for terminal in allTerminals { terminal.drain() }
         runPane.terminal.drain()
         for event in debugController.drain() { handle(event) }
+        drainAIKeys()
         if let pending = runAfterSaving, saving.isEmpty {
             runAfterSaving = nil
             start(pending)
@@ -1541,6 +1544,44 @@ final class WorkspaceWindow {
         } else {
             let iconTex = ChillIcons.shared.uiGlyph("check")
             tabs.openTab(EditorTabItem(id: id, title: "OpenProject", icon: .check, iconTexture: iconTex))
+        }
+    }
+
+    /// Reads what the system's secret store holds: the OpenProject sign-in and the AI keys.
+    func restoreSecrets() {
+        guard !Preferences.isReadOnly else { return }
+        openProject.restoreSession()
+        let profiles = settings.ai.profiles
+        legacyAIKeys = profiles.contains(where: \.hasLiteralKey)
+        aiKeys.load(profiles.filter(\.apiKey.isEmpty).map(\.id),
+                    legacy: Dictionary(profiles.filter(\.hasLiteralKey).map { ($0.id, $0.apiKey) }) { $1 },
+                    done: openProject.wake)
+    }
+
+    private func drainAIKeys() {
+        if let loaded = aiKeys.takeLoaded() {
+            for i in settings.ai.profiles.indices where settings.ai.profiles[i].apiKey.isEmpty {
+                settings.ai.profiles[i].apiKey = loaded.keys[settings.ai.profiles[i].id] ?? ""
+            }
+            // Saving again drops the keys an earlier version left in the settings file.
+            if legacyAIKeys, loaded.migrated { Preferences.set(settings.encoded(), forKey: Self.settingsKey) }
+            rightPanel.aiPane.syncSettings(settings.ai)
+            rebuildSettings(scrollToEnd: false)
+        }
+        if aiKeys.takeFailure() {
+            notifications.post(kind: .warning, title: "AI key not saved",
+                               message: "\(SystemSecretStore.name) refused it. The key works until ChillIt closes.")
+        }
+    }
+
+    private func storeAIKeys(_ old: AISettings, _ new: AISettings) {
+        guard !Preferences.isReadOnly else { return }
+        func keys(_ ai: AISettings) -> [String: String] {
+            Dictionary(ai.profiles.filter(\.hasLiteralKey).map { ($0.id, $0.apiKey) }) { $1 }
+        }
+        let before = keys(old), after = keys(new)
+        for id in Set(before.keys).union(after.keys) where before[id] != after[id] {
+            aiKeys.set(after[id] ?? "", for: id, done: openProject.wake)
         }
     }
 
@@ -2520,6 +2561,7 @@ final class WorkspaceWindow {
         }
         for pane in metadataPanes.values { apply(new, to: pane.editor, fileName: "Metadata.cs") }
         if old.ai != new.ai {
+            storeAIKeys(old.ai, new.ai)
             rightPanel.aiPane.syncSettings(new.ai)
             if !new.ai.enabled || !new.ai.inlineCompletionEnabled {
                 aiCompletion.dismiss()
@@ -2657,7 +2699,6 @@ final class WorkspaceWindow {
         let wake: @Sendable () -> Void = { [weak context] in context?.wakeFromBackground() }
         let pane = rightPanel.aiPane
         pane.wake = wake
-        pane.envProvider = { [weak self] in self?.loadAIEnv() ?? [:] }
         pane.contextProvider = { [weak self] in self?.currentAIEditorContext() }
         pane.fileSearchProvider = { [weak self] query in
             guard let self else { return [] }
@@ -2750,7 +2791,6 @@ final class WorkspaceWindow {
         pane.syncSettings(settings.ai)
 
         aiCompletion.wake = wake
-        aiCompletion.envProvider = { [weak self] in self?.loadAIEnv() ?? [:] }
     }
 
     /// QA hook (CHILLIT_QA_DIR only): shows the AI panel in agent mode with programs allowed and sends `prompt`.
@@ -2779,24 +2819,6 @@ final class WorkspaceWindow {
         checkOpenDocuments()
         for directory in folders { reloadListing(directory) }
         refreshGit()
-    }
-
-    private func loadAIEnv() -> [String: String] {
-        var dirs: [URL] = []
-        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        dirs.append(cwd)
-        if let execDir = Bundle.main.executableURL?.deletingLastPathComponent() {
-            dirs.append(execDir)
-            // When running via `swift run` from `.build/arm64-apple-macosx/debug`, check package root too.
-            dirs.append(execDir.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent())
-        }
-        if let assetsRoot = ChillIcons.shared.assetsRoot {
-            dirs.append(assetsRoot.deletingLastPathComponent())
-        }
-        if let folder {
-            dirs.append(folder)
-        }
-        return DotEnvLoader.load(directories: dirs)
     }
 
     private func currentAIEditorContext() -> AIEditorContext? {
@@ -2914,7 +2936,6 @@ final class WorkspaceWindow {
         let overlay = AIInlineEditOverlay(
             renderer: renderer,
             profile: settings.ai.activeChatProfile,
-            env: loadAIEnv(),
             fileName: url.lastPathComponent,
             language: lang,
             lineRangeDescription: lineDesc,
@@ -3979,6 +4000,7 @@ final class WorkspaceWindow {
     func shutdown() {
         io.monitor(ide: nil, app: nil, id: UUID(), wake: {})
         if sessionDirtySince != nil { saveSession() }
+        aiKeys.flush()
         debugController.stop()
         runPane.terminal.stop()
         for terminal in allTerminals { terminal.stop() }

@@ -3,25 +3,28 @@ import Foundation
 import Synchronization
 import Testing
 
-/// Talks to the self-hosted server from the repository's `.env` (`LLM_URL`, `LLM_API`).
+/// Talks to the self-hosted server from the environment (`LLM_URL`, `LLM_API`).
 /// Skipped when it is not configured, e.g. on CI. One request at a time: the server limits
 /// concurrent requests.
 @Suite(.serialized)
 struct LiveLLMTests {
-    static let env: [String: String] = {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return DotEnvLoader.load(directories: [root])
-    }()
+    static let env = ProcessInfo.processInfo.environment
+    static func profile(_ id: String) -> AIModelProfile {
+        var profile = AIModelProfile.defaults.first { $0.id == id }!
+        profile.baseURL = "$LLM_URL"
+        profile.apiKey = "$LLM_API"
+        return profile
+    }
     static let configured = !(env["LLM_URL"] ?? "").isEmpty
 
-    private var qwen: AIModelProfile { AIModelProfile.defaults.first { $0.id == "qwen4-35b-a3b" }! }
+    private var qwen: AIModelProfile { Self.profile("qwen4-35b-a3b") }
 
     @Test(.enabled(if: LiveLLMTests.configured))
     func picksModelsByContextLength() async throws {
         let client = AIClient()
-        let qwenModel = try await client.resolveModelID(profile: qwen, env: Self.env)
-        let gemma = AIModelProfile.defaults.first { $0.id == "gemma4-27b-a4b" }!
-        let gemmaModel = try await client.resolveModelID(profile: gemma, env: Self.env)
+        let qwenModel = try await client.resolveModelID(profile: qwen)
+        let gemma = Self.profile("gemma4-27b-a4b")
+        let gemmaModel = try await client.resolveModelID(profile: gemma)
         #expect(!qwenModel.isEmpty)
         #expect(!gemmaModel.isEmpty)
         #expect(qwenModel != gemmaModel)
@@ -34,7 +37,6 @@ struct LiveLLMTests {
         let task = AIClient().streamChat(
             profile: qwen,
             messages: [AIChatMessage(role: .user, content: "Count from 1 to 40, one number per line, nothing else.")],
-            env: Self.env,
             maxTokens: 400,
             temperature: 0,
             thinking: false
@@ -73,7 +75,6 @@ struct LiveLLMTests {
             language: "swift",
             prefix: "func add(_ a: Int, _ b: Int) -> Int {\n    ",
             suffix: "\n}\n",
-            env: Self.env,
             maxTokens: 64
         )
         #expect(text.contains("a + b") || text.contains("a+b"), "\(text)")
@@ -85,7 +86,6 @@ struct LiveLLMTests {
         let task = AIClient().streamChat(
             profile: qwen,
             messages: [AIChatMessage(role: .user, content: "Write a 500 word story.")],
-            env: Self.env,
             maxTokens: 1500,
             thinking: false
         ) { event in

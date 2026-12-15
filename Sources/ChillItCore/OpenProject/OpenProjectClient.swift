@@ -4,10 +4,13 @@ import FoundationNetworking
 #endif
 
 public enum OPError: String, LocalizedError {
-    case address = "Enter HTTPS addresses and a Keycloak issuer ending in /realms/<realm>."
+    case address = "Check the client ID and HTTPS addresses. Keycloak issuer: …/realms/<realm>."
     case response = "Unexpected response. Check the server addresses and configuration."
-    case login = "Sign in again. Check the realm, audience, api_v3 scope and account link."
-    case declined = "Login denied or device code expired."
+    case login = "Sign in again. Keycloak: check realm, audience, api_v3 scope and account link."
+    case declined = "Login denied or expired."
+    case oauth = "OpenProject rejected the sign-in. Check the client ID and redirect URI."
+    case confidential = "Turn off Confidential for this application in OpenProject, then sign in again."
+    case port = "Port 47821 is in use by another app. Close it and sign in again."
     case forbidden = "Access denied."
     case missing = "Item not found."
     case conflict = "Changed on server. Reopen the task and review your changes."
@@ -22,11 +25,15 @@ public enum OPError: String, LocalizedError {
 }
 
 public struct OPProfile: Sendable {
-    public let issuer: URL
+    /// Keycloak realm, or nil to sign in with OpenProject's own OAuth server.
+    public let issuer: URL?
     public let server: URL
     public let client: String
 
-    public init(issuer: String, server: String, client: String) throws {
+    /// What the administrator registers in OpenProject for the browser sign-in.
+    public static let redirectURI = OPLoopback.redirectURI
+
+    public init(issuer: String?, server: String, client: String) throws {
         func base(_ raw: String) throws -> URL {
             var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             while s.hasSuffix("/") { s.removeLast() }
@@ -35,12 +42,15 @@ public struct OPProfile: Sendable {
                   u.user == nil, u.password == nil, u.query == nil, u.fragment == nil else { throw OPError.address }
             return u
         }
-        self.issuer = try base(issuer)
+        self.issuer = try issuer.map(base)
         self.server = try base(server)
-        guard self.issuer.deletingLastPathComponent().lastPathComponent == "realms",
+        guard self.issuer.map({ $0.deletingLastPathComponent().lastPathComponent == "realms" }) ?? true,
               client.range(of: #"^[a-zA-Z0-9._-]{1,128}$"#, options: .regularExpression) != nil else { throw OPError.address }
         self.client = client
     }
+
+    /// Names the stored token. Another server, realm or client never gets this one.
+    public var account: String { [server.absoluteString, issuer?.absoluteString ?? "", client].joined(separator: "|") }
 }
 
 private final class OPRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
@@ -62,8 +72,12 @@ public actor OpenProjectClient {
     /// Names of users seen in activities, by ID.
     var userNames: [Int: String] = [:]
 
-    public init(_ profile: OPProfile, configuration: URLSessionConfiguration = .ephemeral) {
+    private let store: SecretStore?
+
+    /// With a `store` the sign-in survives a restart: see `resume()`.
+    public init(_ profile: OPProfile, store: SecretStore? = nil, configuration: URLSessionConfiguration = .ephemeral) {
         self.profile = profile
+        self.store = store
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
@@ -79,6 +93,7 @@ public actor OpenProjectClient {
         let old = refresh
         refresh = ""
         access = ""
+        store?.delete(profile.account)
         http.invalidateAndCancel()
         if !old.isEmpty {
             let session = URLSession(configuration: .ephemeral, delegate: OPRedirectPolicy(), delegateQueue: nil)
@@ -88,7 +103,8 @@ public actor OpenProjectClient {
     }
 
     private func form(_ path: String, _ fields: [String: String]) -> URLRequest {
-        var request = URLRequest(url: profile.issuer.appendingPathComponent("protocol/openid-connect/" + path))
+        let base = profile.issuer?.appendingPathComponent("protocol/openid-connect") ?? profile.server.appendingPathComponent("oauth")
+        var request = URLRequest(url: base.appendingPathComponent(path))
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
@@ -116,13 +132,87 @@ public actor OpenProjectClient {
         guard let value = token["access_token"]?.stringValue, !value.isEmpty,
               let life = token["expires_in"]?.intValue, life > 0 else { throw OPError.login }
         access = value
-        refresh = token["refresh_token"]?.stringValue ?? refresh
+        if let next = token["refresh_token"]?.stringValue, !next.isEmpty, next != refresh {
+            refresh = next
+            store?.save(next, profile.account)
+        }
         expiry = Date().addingTimeInterval(Double(life - min(30, life / 4)))
     }
 
-    public func login(show: @Sendable (String, URL) -> Void) async throws -> String {
+    /// Signs in and returns the user's name. `show` gets the page to open and, for Keycloak, the code to enter there.
+    public func login(show: @Sendable (String?, URL) -> Void) async throws -> String {
+        if let issuer = profile.issuer {
+            try await deviceLogin(issuer, show: show)
+        } else {
+            try await browserLogin(show: show)
+        }
+        return try await identify()
+    }
+
+    /// Continues the stored sign-in and returns the user's name, or nil when nothing is stored.
+    /// `OPError.login` means the server no longer accepts it; after other errors it can be tried again.
+    public func resume() async throws -> String? {
+        guard let token = store?.load(profile.account), !token.isEmpty else { return nil }
+        refresh = token
+        try await renew()
+        return try await identify()
+    }
+
+    private func identify() async throws -> String {
+        let me = try await api("users/me")
+        guard let name = me["name"]?.stringValue else { throw OPError.response }
+        currentUserID = me["id"]?.intValue
+        return name
+    }
+
+    /// Authorization code with PKCE: OpenProject's page sends the browser back to a local port.
+    private func browserLogin(show: @Sendable (String?, URL) -> Void) async throws {
+        let loopback = try await OPLoopback.open()
+        let verifier = Self.randomToken(), state = Self.randomToken()
+        guard var parts = URLComponents(url: profile.server.appendingPathComponent("oauth/authorize"), resolvingAgainstBaseURL: false) else {
+            throw OPError.address
+        }
+        parts.queryItems = [
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "client_id", value: profile.client),
+            URLQueryItem(name: "redirect_uri", value: OPLoopback.redirectURI),
+            URLQueryItem(name: "scope", value: "api_v3"),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "code_challenge", value: Self.challenge(verifier)),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "prompt", value: "consent")
+        ]
+        guard let page = parts.url else { throw OPError.address }
+        show(nil, page)
+        let code = try await loopback.code(state: state, timeout: 600)
+        let (status, token) = try await exchange(form("token", [
+            "grant_type": "authorization_code", "code": code,
+            "redirect_uri": OPLoopback.redirectURI, "code_verifier": verifier
+        ]))
+        // The sign-in page already accepted the client ID, so this means the server also wants a secret.
+        if token["error"]?.stringValue == "invalid_client" { throw OPError.confidential }
+        guard status == 200 else { throw OPError.oauth }
+        try accept(token)
+    }
+
+    /// 64 characters from the system's secure generator.
+    private static func randomToken() -> String {
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+        var generator = SystemRandomNumberGenerator()
+        return String((0..<64).map { _ in alphabet.randomElement(using: &generator)! })
+    }
+
+    /// PKCE S256: base64url(SHA-256(verifier)) without padding.
+    static func challenge(_ verifier: String) -> String {
+        let hex = Array(LocalHistoryStore.sha256Hex(Data(verifier.utf8)))
+        let digest = stride(from: 0, to: hex.count, by: 2).compactMap { UInt8(String(hex[$0...($0 + 1)]), radix: 16) }
+        return Data(digest).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    private func deviceLogin(_ issuer: URL, show: @Sendable (String?, URL) -> Void) async throws {
         let (status, device) = try await exchange(form("auth/device", ["scope": "openid api_v3"]))
-        let verify = profile.issuer.appendingPathComponent("device")
+        let verify = issuer.appendingPathComponent("device")
         guard status == 200, let code = device["device_code"]?.stringValue,
               let user = device["user_code"]?.stringValue, !user.isEmpty,
               device["verification_uri"]?.stringValue == verify.absoluteString,
@@ -139,10 +229,7 @@ public actor OpenProjectClient {
             ]))
             if status == 200 {
                 try accept(token)
-                let me = try await api("users/me")
-                guard let name = me["name"]?.stringValue else { throw OPError.response }
-                currentUserID = me["id"]?.intValue
-                return name
+                return
             }
             switch token["error"]?.stringValue {
             case "authorization_pending": continue
@@ -155,9 +242,21 @@ public actor OpenProjectClient {
 
     private func renew() async throws {
         guard !refresh.isEmpty else { throw OPError.login }
-        let (status, token) = try await exchange(form("token", ["grant_type": "refresh_token", "refresh_token": refresh]))
-        guard status == 200 else { throw OPError.login }
-        try accept(token)
+        while true {
+            let used = refresh
+            let (status, token) = try await exchange(form("token", ["grant_type": "refresh_token", "refresh_token": used]))
+            if status == 200 { return try accept(token) }
+            // Rate limits and the like say nothing about the token.
+            guard status == 400 || status == 401 else { throw status == 429 ? OPError.busy : OPError.response }
+            // Each token works once. Another window of the IDE may have used it and stored the next one.
+            if let stored = store?.load(profile.account), !stored.isEmpty, stored != used {
+                refresh = stored
+                continue
+            }
+            refresh = ""
+            store?.delete(profile.account)
+            throw OPError.login
+        }
     }
 
     func api(_ path: String, query: [String: String] = [:], method: String = "GET",

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- OpenProject sign-in in the browser through OpenProject's own OAuth server, without Keycloak.
+- The OpenProject sign-in survives a restart: the refresh token is kept in the macOS Keychain or Windows Credential Manager.
+
+### Changed
+
+- AI API keys entered in Settings are kept in the macOS Keychain or Windows Credential Manager. Keys saved by earlier versions move there at the first launch.
+
+### Removed
+
+- AI keys and addresses are no longer read from `.env` files. Enter them in Settings → AI.
+
 ## 0.5.1 — 2026-12-15
 
 ### Added

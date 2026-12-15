@@ -176,14 +176,13 @@ public final class AIClient: @unchecked Sendable {
 
     /// Tests connectivity and fetches available models from `<baseURL>/models`.
     public func fetchModels(
-        profile: AIModelProfile,
-        env: [String: String] = [:]
+        profile: AIModelProfile
     ) async throws -> (models: [AIModelInfo], latencyMs: Int) {
-        let url = try endpointURL(baseURL: profile.resolvedBaseURL(env: env), path: "models")
+        let url = try endpointURL(baseURL: profile.resolvedBaseURL(), path: "models")
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 15
-        applyAuthHeaders(&request, profile: profile, env: env)
+        applyAuthHeaders(&request, profile: profile)
 
         let started = ContinuousClock.now
         let (data, response) = try await performData(for: request)
@@ -214,7 +213,6 @@ public final class AIClient: @unchecked Sendable {
     public func streamChat(
         profile: AIModelProfile,
         messages: [AIChatMessage],
-        env: [String: String] = [:],
         maxTokens: Int? = nil,
         temperature: Double? = nil,
         stop: [String]? = nil,
@@ -226,7 +224,6 @@ public final class AIClient: @unchecked Sendable {
                 let request = try await self.makeChatRequest(
                     profile: profile,
                     messages: messages,
-                    env: env,
                     stream: true,
                     maxTokens: maxTokens ?? profile.maxOutputTokens,
                     temperature: temperature ?? profile.temperature,
@@ -263,7 +260,6 @@ public final class AIClient: @unchecked Sendable {
         language: String,
         prefix: String,
         suffix: String,
-        env: [String: String] = [:],
         maxTokens: Int = 128
     ) async throws -> String {
         let messages = AIContextBuilder.buildInlineCompletionMessages(
@@ -277,7 +273,6 @@ public final class AIClient: @unchecked Sendable {
         var request = try await makeChatRequest(
             profile: profile,
             messages: messages,
-            env: env,
             stream: false,
             maxTokens: maxTokens,
             temperature: 0.05,
@@ -306,8 +301,8 @@ public final class AIClient: @unchecked Sendable {
         return url
     }
 
-    func applyAuthHeaders(_ request: inout URLRequest, profile: AIModelProfile, env: [String: String]) {
-        let key = profile.resolvedAPIKey(env: env)
+    func applyAuthHeaders(_ request: inout URLRequest, profile: AIModelProfile) {
+        let key = profile.resolvedAPIKey()
         if !key.isEmpty {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
@@ -317,12 +312,12 @@ public final class AIClient: @unchecked Sendable {
 
     /// The profile's model, or for a profile without one the server model whose context length
     /// matches the profile (else the first chat model). Cached per server and context size.
-    public func resolveModelID(profile: AIModelProfile, env: [String: String] = [:]) async throws -> String {
+    public func resolveModelID(profile: AIModelProfile) async throws -> String {
         if !profile.modelID.isEmpty { return profile.modelID }
-        let base = profile.resolvedBaseURL(env: env)
+        let base = profile.resolvedBaseURL()
         let key = "\(base)#\(profile.contextWindow)"
         if let cached = resolvedModels.withLock({ $0[key] }) { return cached }
-        let models = try await fetchModels(profile: profile, env: env).models
+        let models = try await fetchModels(profile: profile).models
         guard let chosen = Self.pickModel(models, contextWindow: profile.contextWindow) else {
             throw AIClientError("The server at \(base) lists no models. Set a model ID in Settings → AI.")
         }
@@ -341,18 +336,17 @@ public final class AIClient: @unchecked Sendable {
     private func makeChatRequest(
         profile: AIModelProfile,
         messages: [AIChatMessage],
-        env: [String: String],
         stream: Bool,
         maxTokens: Int,
         temperature: Double,
         stop: [String]?,
         thinking: Bool = true
     ) async throws -> URLRequest {
-        let url = try endpointURL(baseURL: profile.resolvedBaseURL(env: env), path: "chat/completions")
-        let modelID = try await resolveModelID(profile: profile, env: env)
+        let url = try endpointURL(baseURL: profile.resolvedBaseURL(), path: "chat/completions")
+        let modelID = try await resolveModelID(profile: profile)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        applyAuthHeaders(&request, profile: profile, env: env)
+        applyAuthHeaders(&request, profile: profile)
         if stream {
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         }
@@ -372,7 +366,7 @@ public final class AIClient: @unchecked Sendable {
         }
         // Qwen-style reasoning switch understood by vLLM and llama.cpp chat templates; models
         // without it ignore the variable. Hosted APIs get no server-specific fields.
-        if !profile.isHostedAPI(env: env) {
+        if !profile.isHostedAPI() {
             body["chat_template_kwargs"] = ["enable_thinking": thinking]
         }
 

@@ -9,6 +9,16 @@ private final class ProjectStub: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
+    /// URLSession hands the body to a protocol as a stream.
+    private static func body(_ request: URLRequest) -> String {
+        if let data = request.httpBody { return String(decoding: data, as: UTF8.self) }
+        guard let stream = request.httpBodyStream else { return "" }
+        stream.open()
+        defer { stream.close() }
+        var bytes = [UInt8](repeating: 0, count: 4096)
+        let count = stream.read(&bytes, maxLength: bytes.count)
+        return String(decoding: bytes.prefix(max(0, count)), as: UTF8.self)
+    }
     override func startLoading() {
         let url = request.url!
         let data: JSONValue
@@ -24,11 +34,30 @@ private final class ProjectStub: URLProtocol {
                 data = ["access_token":"test-token","refresh_token":"test-refresh","expires_in":300]
             default: data = [:]
             }
+        } else if url.path.hasPrefix("/locked/oauth/") {
+            // A confidential application: the token endpoint wants a client secret.
+            status = 401
+            data = ["error":"invalid_client"]
+        } else if url.path.hasPrefix("/rotating/oauth/") {
+            // Accepts only the latest refresh token, as OpenProject does.
+            if url.lastPathComponent == "token" {
+                let good = Self.body(request).contains("refresh_token=current")
+                status = good ? 200 : 400
+                data = good ? ["access_token":"test-token","refresh_token":"next","expires_in":7200] : ["error":"invalid_grant"]
+            } else { data = [:] }
+        } else if url.path.hasPrefix("/down/") {
+            status = 503
+            data = [:]
+        } else if url.path.hasPrefix("/op/oauth/") {
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            #expect(request.httpMethod == "POST")
+            data = url.lastPathComponent == "token"
+                ? ["access_token":"test-token","refresh_token":"test-refresh","expires_in":7200] : [:]
         } else {
             #expect(url.host == "projects.example")
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token")
             switch url.path {
-            case "/op/api/v3/users/me": data = ["name":"Tester", "id":73]
+            case "/op/api/v3/users/me", "/rotating/api/v3/users/me": data = ["name":"Tester", "id":73]
             case "/op/api/v3/projects": data = ["total":1,"_embedded":["elements":[["id":1,"name":"Demo"]]]]
             case "/op/api/v3/work_packages/42/form", "/op/api/v3/work_packages/form":
                 data = ["_embedded":["validationErrors":[:],"schema":["subject":["writable":true],"priority":["writable":false]]]]
@@ -60,7 +89,7 @@ struct OpenProjectTests {
     @Test func trustedAddressesOnly() throws {
         let custom = try OPProfile(issuer: "https://login.example/auth/realms/engineering/",
                                    server: "https://tracker.example:8443/projects/", client: "desktop.custom")
-        #expect(custom.issuer.absoluteString == "https://login.example/auth/realms/engineering")
+        #expect(custom.issuer?.absoluteString == "https://login.example/auth/realms/engineering")
         #expect(custom.server.absoluteString == "https://tracker.example:8443/projects")
         #expect(custom.client == "desktop.custom")
         #expect(throws: OPError.address) {
@@ -76,6 +105,90 @@ struct OpenProjectTests {
         await #expect(throws: OPError.response) {
             try await client.login { _, _ in Issue.record("Unexpected URL") }
         }
+    }
+
+    @Test func signInThroughOpenProject() async throws {
+        let profile = try OPProfile(issuer: nil, server: "https://projects.example/op", client: "public-app")
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ProjectStub.self]
+        let client = OpenProjectClient(profile, configuration: config)
+        let user = try await client.login { code, url in
+            #expect(code == nil)
+            let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+            let query = Dictionary(uniqueKeysWithValues: parts.queryItems!.map { ($0.name, $0.value ?? "") })
+            #expect(parts.path == "/op/oauth/authorize")
+            #expect(query["client_id"] == "public-app")
+            #expect(query["scope"] == "api_v3")
+            #expect(query["code_challenge_method"] == "S256")
+            #expect(query["code_challenge"]?.count == 43)
+            // The browser: a stray request, a forged redirect, then the real one.
+            Task {
+                for path in ["/favicon.ico", "/callback?code=bad&state=forged", "/callback?code=good&state=\(query["state"]!)"] {
+                    let target = URL(string: "http://127.0.0.1:47821" + path)!
+                    let reply = try await URLSession.shared.data(from: target)
+                    #expect((reply.1 as? HTTPURLResponse)?.statusCode == (path.contains("good") ? 200 : 404))
+                }
+            }
+        }
+        #expect(user == "Tester")
+        #expect(try await client.projects() == [OPChoice(1, "Demo")])
+        await client.disconnect()
+
+        let locked = OpenProjectClient(try OPProfile(issuer: nil, server: "https://projects.example/locked", client: "secret-app"), configuration: config)
+        await #expect(throws: OPError.confidential) {
+            try await locked.login { _, url in
+                let state = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "state" }!.value!
+                Task { try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:47821/callback?code=good&state=" + state)!) }
+            }
+        }
+
+        // Cancelling frees the port for the next attempt.
+        let first = try await OPLoopback.open()
+        let waiting = Task { try await first.code(state: "x", timeout: 30) }
+        waiting.cancel()
+        await #expect(throws: CancellationError.self) { try await waiting.value }
+    }
+
+    @Test func signInSurvivesARestart() async throws {
+        func client(_ path: String, _ store: SecretStore) throws -> OpenProjectClient {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [ProjectStub.self]
+            return OpenProjectClient(try OPProfile(issuer: nil, server: "https://projects.example/" + path, client: "app"), store: store, configuration: config)
+        }
+        let store = MemorySecretStore()
+        let first = try client("rotating", store)
+        let account = first.profile.account
+        #expect(try await first.resume() == nil)
+
+        // Each refresh token works once, so the next one replaces it in the store.
+        store.save("current", account)
+        #expect(try await first.resume() == "Tester")
+        #expect(store.load(account) == "next")
+        await first.disconnect()
+        #expect(store.load(account) == nil)
+
+        // A refused token is forgotten.
+        store.save("revoked", account)
+        let refused = try client("rotating", store)
+        await #expect(throws: OPError.login) { try await refused.resume() }
+        #expect(store.load(account) == nil)
+
+        // A server that is down keeps it for the next try.
+        let down = try client("down", store)
+        store.save("kept", down.profile.account)
+        await #expect(throws: OPError.response) { try await down.resume() }
+        #expect(store.load(down.profile.account) == "kept")
+    }
+
+    @Test func loopbackAcceptsOnlyItsOwnRedirect() {
+        #expect(OPLoopback.parse("GET /callback?code=a%2Bb&state=s HTTP/1.1", state: "s") == .code("a+b"))
+        #expect(OPLoopback.parse("GET /callback?error=access_denied&state=s HTTP/1.1", state: "s") == .denied)
+        for bad in ["GET /callback?code=a&state=t HTTP/1.1", "GET /callback?code=a HTTP/1.1", "POST /callback?code=a&state=s HTTP/1.1",
+                    "GET /other?code=a&state=s HTTP/1.1", "GET /callback?code=a&state=s&state=t HTTP/1.1", ""] {
+            #expect(OPLoopback.parse(bad, state: "s") == .other)
+        }
+        // RFC 7636, appendix B.
+        #expect(OpenProjectClient.challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
     }
 
     @Test func filtersPreserveClosedTasks() {

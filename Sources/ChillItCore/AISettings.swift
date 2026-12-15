@@ -13,6 +13,7 @@ public struct AIModelProfile: Codable, Equatable, Identifiable, Sendable {
     public var modelID: String
     /// Literal API key or an environment-variable reference prefixed with `$` (e.g. `$DEEPSEEK_KEY`).
     /// Empty is allowed for local/LAN inference servers without authentication.
+    /// A literal key lives in the system's secret store (`AIKeyVault`) and is never encoded.
     public var apiKey: String
     /// Total model context window in tokens (e.g. 131_072 for 128K, 262_144 for 256K, 1_048_576 for 1M).
     public var contextWindow: Int
@@ -41,6 +42,20 @@ public struct AIModelProfile: Codable, Equatable, Identifiable, Sendable {
         self.temperature = temperature
     }
 
+    public var hasLiteralKey: Bool { !apiKey.isEmpty && !apiKey.hasPrefix("$") }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(baseURL, forKey: .baseURL)
+        try c.encode(modelID, forKey: .modelID)
+        try c.encode(hasLiteralKey ? "" : apiKey, forKey: .apiKey)
+        try c.encode(contextWindow, forKey: .contextWindow)
+        try c.encode(maxOutputTokens, forKey: .maxOutputTokens)
+        try c.encode(temperature, forKey: .temperature)
+    }
+
     public mutating func normalize() {
         id = id.trimmingCharacters(in: .whitespacesAndNewlines)
         if id.isEmpty { id = UUID().uuidString }
@@ -64,13 +79,13 @@ public struct AIModelProfile: Codable, Equatable, Identifiable, Sendable {
         return "\(contextWindow / 1024)K"
     }
 
-    /// The base URL with a `$VAR` reference resolved from `env` or the process environment, and
+    /// The base URL with a `$VAR` reference resolved from the process environment, and
     /// `/v1` added when the URL has no path (vLLM, llama.cpp and most servers serve the API there).
-    public func resolvedBaseURL(env: [String: String] = [:]) -> String {
+    public func resolvedBaseURL() -> String {
         var value = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.hasPrefix("$") {
             let name = String(value.dropFirst())
-            value = env[name] ?? ProcessInfo.processInfo.environment[name] ?? ""
+            value = ProcessInfo.processInfo.environment[name] ?? ""
             value = value.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         while value.hasSuffix("/") { value.removeLast() }
@@ -82,27 +97,24 @@ public struct AIModelProfile: Codable, Equatable, Identifiable, Sendable {
 
     /// Hosted APIs (DeepSeek, OpenAI, …) reject or ignore server-specific fields such as
     /// `chat_template_kwargs`; self-hosted servers (vLLM, llama.cpp) understand them.
-    public func isHostedAPI(env: [String: String] = [:]) -> Bool {
-        let host = URL(string: resolvedBaseURL(env: env))?.host?.lowercased() ?? ""
+    public func isHostedAPI() -> Bool {
+        let host = URL(string: resolvedBaseURL())?.host?.lowercased() ?? ""
         return ["deepseek.com", "openai.com", "anthropic.com", "googleapis.com", "openrouter.ai", "mistral.ai", "groq.com"]
             .contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
     /// Resolves the effective API key from either a literal value or a `$VAR` reference
-    /// looked up in process environment and `.env` files.
-    public func resolvedAPIKey(env: [String: String] = [:]) -> String {
+    /// looked up in the process environment.
+    public func resolvedAPIKey() -> String {
         let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("$") {
             let varName = String(trimmed.dropFirst())
-            if let value = env[varName], !value.isEmpty { return value }
             if let value = ProcessInfo.processInfo.environment[varName], !value.isEmpty { return value }
             return ""
         }
         if !trimmed.isEmpty { return trimmed }
         // Auto-resolve DEEPSEEK_KEY for DeepSeek endpoints when the key field is left blank.
         if baseURL.lowercased().contains("deepseek.com") {
-            if let value = env["DEEPSEEK_KEY"], !value.isEmpty { return value }
-            if let value = env["DEEPSEEK_API_KEY"], !value.isEmpty { return value }
             if let value = ProcessInfo.processInfo.environment["DEEPSEEK_KEY"], !value.isEmpty { return value }
             if let value = ProcessInfo.processInfo.environment["DEEPSEEK_API_KEY"], !value.isEmpty { return value }
         }
@@ -116,19 +128,17 @@ public struct AIModelProfile: Codable, Equatable, Identifiable, Sendable {
             name: "DeepSeek V4.1 Flash",
             baseURL: "https://api.deepseek.com/v1",
             modelID: "deepseek-flash",
-            apiKey: "$DEEPSEEK_KEY",
             contextWindow: 1_048_576,
             maxOutputTokens: 8192,
             temperature: 0.2
         ),
-        // Self-hosted server from `.env`: `LLM_URL` and `LLM_API`. The model is picked from the
+        // Self-hosted server: its address and key are set in Settings. The model is picked from the
         // server's list by context length (128K Qwen, 256K Gemma) unless a model ID is set.
         AIModelProfile(
             id: "qwen4-35b-a3b",
             name: "Qwen 4 35B A3B (Work)",
-            baseURL: "$LLM_URL",
+            baseURL: "",
             modelID: "",
-            apiKey: "$LLM_API",
             contextWindow: 131_072,
             maxOutputTokens: 4096,
             temperature: 0.2
@@ -136,9 +146,8 @@ public struct AIModelProfile: Codable, Equatable, Identifiable, Sendable {
         AIModelProfile(
             id: "gemma4-27b-a4b",
             name: "Gemma 4 27B A4B (Work)",
-            baseURL: "$LLM_URL",
+            baseURL: "",
             modelID: "",
-            apiKey: "$LLM_API",
             contextWindow: 262_144,
             maxOutputTokens: 4096,
             temperature: 0.2
@@ -166,7 +175,7 @@ public struct AISettings: Codable, Equatable, Sendable {
     /// Code from the active file sent with a chat message, around the cursor or selection. The
     /// server reads it all before answering, so a whole large file delays the first token.
     public var fileContextKB: Int = 24
-    /// The self-hosted Qwen profile: fast MoE for completions, configured from `.env`.
+    /// The self-hosted Qwen profile: fast MoE for completions.
     public var activeChatProfileID: String = "qwen4-35b-a3b"
     public var activeCompletionProfileID: String = "qwen4-35b-a3b"
     public var profiles: [AIModelProfile] = AIModelProfile.defaults
@@ -253,46 +262,5 @@ public struct AISettings: Codable, Equatable, Sendable {
         agentAllowNetwork = value(.agentAllowNetwork, d.agentAllowNetwork)
         agentPlanOnly = value(.agentPlanOnly, d.agentPlanOnly)
         normalize()
-    }
-}
-
-/// Lightweight `.env` file parser so API keys (like `DEEPSEEK_KEY`) can be loaded from
-/// workspace or IDE root directories without storing secrets inside preferences JSON.
-public enum DotEnvLoader {
-    /// Parses `KEY=VALUE` lines (ignoring `#` comments and optional single/double quotes).
-    public static func parse(_ text: String) -> [String: String] {
-        var result: [String: String] = [:]
-        for rawLine in text.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.isEmpty || line.hasPrefix("#") { continue }
-            let stripped = line.hasPrefix("export ") ? String(line.dropFirst(7)).trimmingCharacters(in: .whitespaces) : line
-            guard let eq = stripped.firstIndex(of: "=") else { continue }
-            let key = stripped[..<eq].trimmingCharacters(in: .whitespaces)
-            guard !key.isEmpty else { continue }
-            var value = stripped[stripped.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-            if value.count >= 2,
-               (value.hasPrefix("\"") && value.hasSuffix("\"")) || (value.hasPrefix("'") && value.hasSuffix("'")) {
-                value = String(value.dropFirst().dropLast())
-            }
-            result[key] = value
-        }
-        return result
-    }
-
-    /// Loads and merges `.env` files from the provided directories (later directories override earlier ones).
-    public static func load(directories: [URL]) -> [String: String] {
-        var merged: [String: String] = [:]
-        var visited: Set<String> = []
-        for dir in directories {
-            let envURL = dir.appendingPathComponent(".env").standardizedFileURL
-            let path = WorkspacePaths.display(envURL)
-            guard visited.insert(path).inserted else { continue }
-            guard let data = try? Data(contentsOf: envURL),
-                  let text = String(data: data, encoding: .utf8) else { continue }
-            for (k, v) in parse(text) {
-                merged[k] = v
-            }
-        }
-        return merged
     }
 }

@@ -13,7 +13,6 @@ final class AIInlineEditOverlay: Widget {
     private let renderer: TextRenderer
     private let monoRenderer: TextRenderer
     private let profile: AIModelProfile
-    private let env: [String: String]
     private let fileName: String
     private let language: String
     private let selectedCode: String
@@ -56,7 +55,6 @@ final class AIInlineEditOverlay: Widget {
     init(
         renderer: TextRenderer,
         profile: AIModelProfile,
-        env: [String: String],
         fileName: String,
         language: String,
         lineRangeDescription: String,
@@ -68,7 +66,6 @@ final class AIInlineEditOverlay: Widget {
         self.renderer = renderer
         self.monoRenderer = FontRegistry.shared.renderer(for: .mono) ?? renderer
         self.profile = profile
-        self.env = env
         self.fileName = fileName
         self.language = language
         self.selectedCode = selectedCode
@@ -243,7 +240,6 @@ final class AIInlineEditOverlay: Widget {
         streamTask = AIClient.shared.streamChat(
             profile: profile,
             messages: messages,
-            env: env,
             maxTokens: min(profile.maxOutputTokens, 4096),
             temperature: 0.1,
             // The edit itself is wanted, not a reasoning preamble before it.

@@ -173,20 +173,19 @@ extension AIClient {
         profile: AIModelProfile,
         messages: [AgentMessage],
         tools: [JSONValue],
-        env: [String: String] = [:],
         maxTokens: Int,
         sampling: AgentSampling,
         thinking: Bool,
         parallelToolCalls: Bool? = nil,
         onEvent: @escaping @Sendable (AgentModelEvent) -> Void
     ) async throws -> AgentModelReply {
-        let url = try endpointURL(baseURL: profile.resolvedBaseURL(env: env), path: "chat/completions")
-        let modelID = try await resolveModelID(profile: profile, env: env)
-        let hosted = profile.isHostedAPI(env: env)
+        let url = try endpointURL(baseURL: profile.resolvedBaseURL(), path: "chat/completions")
+        let modelID = try await resolveModelID(profile: profile)
+        let hosted = profile.isHostedAPI()
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 300
-        applyAuthHeaders(&request, profile: profile, env: env)
+        applyAuthHeaders(&request, profile: profile)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         // Reasoning goes back only for the current turn (after the last user message), where Qwen-style templates use it.
         let lastUser = messages.lastIndex { $0.role == .user } ?? -1

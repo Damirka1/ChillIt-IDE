@@ -28,7 +28,6 @@ final class AIInlineCompletionController {
         }
     }
 
-    var envProvider: () -> [String: String] = { [:] }
     var wake: @Sendable () -> Void = {}
 
     private weak var activeEditor: CodeEditorWidget?
@@ -196,9 +195,8 @@ final class AIInlineCompletionController {
         }
 
         let profile = settings.ai.activeCompletionProfile
-        let env = envProvider()
         // Skip silently if DeepSeek cloud profile has no API key yet.
-        if profile.baseURL.lowercased().contains("deepseek.com") && profile.resolvedAPIKey(env: env).isEmpty {
+        if profile.baseURL.lowercased().contains("deepseek.com") && profile.resolvedAPIKey().isEmpty {
             return
         }
 
@@ -221,7 +219,6 @@ final class AIInlineCompletionController {
                     language: language.rawValue,
                     prefix: prefix,
                     suffix: suffix,
-                    env: env,
                     maxTokens: maxTokens
                 )
                 try Task.checkCancellation()

@@ -35,29 +35,53 @@ struct AIIntegrationTests {
         #expect(settings.profiles[2].contextBadge == "256K")
     }
 
-    @Test func dotEnvParsingAndKeyResolution() {
-        let env = DotEnvLoader.parse("""
-        # Comment line
-        DEEPSEEK_KEY=sk-test-12345
-        export CUSTOM_KEY="quoted-value"
-        SINGLE='single-quoted'
-        EMPTY=
-        """)
-        #expect(env["DEEPSEEK_KEY"] == "sk-test-12345")
-        #expect(env["CUSTOM_KEY"] == "quoted-value")
-        #expect(env["SINGLE"] == "single-quoted")
-        #expect(env["EMPTY"] == "")
+    @Test func keyResolution() {
+        var profile = AIModelProfile.defaults[0]
+        profile.apiKey = "sk-literal"
+        #expect(profile.resolvedAPIKey() == "sk-literal")
+        profile.apiKey = "$CHILLIT_NO_SUCH_VARIABLE"
+        #expect(profile.resolvedAPIKey() == "")
+        profile.apiKey = "$PATH"
+        #expect(profile.resolvedAPIKey() == ProcessInfo.processInfo.environment["PATH"] ?? "")
+    }
 
-        let deepseek = AIModelProfile.defaults[0]
-        #expect(deepseek.resolvedAPIKey(env: env) == "sk-test-12345")
+    @Test func settingsFileNeverContainsLiteralKeys() {
+        var settings = EditorSettings()
+        settings.ai.profiles[0].apiKey = "sk-top-secret"
+        settings.ai.profiles[1].apiKey = "$WORK_KEY"
+        let data = settings.encoded()
+        #expect(!String(decoding: data, as: UTF8.self).contains("sk-top-secret"))
+        let restored = EditorSettings.load(from: data).ai.profiles
+        #expect(restored.count == 3)
+        #expect(restored[0].apiKey == "")
+        #expect(restored[1].apiKey == "$WORK_KEY")
+        // A file of an earlier version still has the key: it is read once and moved.
+        let old = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "$WORK_KEY", with: "sk-old")
+        #expect(EditorSettings.load(from: Data(old.utf8)).ai.profiles[1].hasLiteralKey)
+    }
 
-        var blankDeepSeek = deepseek
-        blankDeepSeek.apiKey = ""
-        #expect(blankDeepSeek.resolvedAPIKey(env: env) == "sk-test-12345")
+    @Test func keyVaultStoresMovesAndDeletes() async {
+        let store = MemorySecretStore(["a": "key-a"])
+        let vault = AIKeyVault(store: store)
+        await withCheckedContinuation { done in vault.load(["a", "b"], legacy: ["old": "key-old"]) { done.resume() } }
+        let loaded = vault.takeLoaded()
+        #expect(loaded?.keys == ["a": "key-a"])
+        #expect(loaded?.migrated == true)
+        #expect(store.load("old") == "key-old")
+        #expect(vault.takeLoaded() == nil)
 
-        var literal = deepseek
-        literal.apiKey = "sk-literal"
-        #expect(literal.resolvedAPIKey(env: env) == "sk-literal")
+        vault.set("k", for: "b") {}
+        vault.set("key-b", for: "b") {}
+        vault.set("", for: "a") {}
+        vault.flush()
+        #expect(store.load("b") == "key-b")
+        #expect(store.load("a") == nil)
+        #expect(!vault.takeFailure())
+
+        let refusing = AIKeyVault(store: MemorySecretStore(refuses: true))
+        await withCheckedContinuation { done in refusing.load([], legacy: ["old": "key-old"]) { done.resume() } }
+        #expect(refusing.takeLoaded()?.migrated == false)
+        #expect(refusing.takeFailure())
     }
 
     @Test func editorSettingsRoundTripsAISettings() {
@@ -210,13 +234,12 @@ struct AIIntegrationTests {
 
     @Test func liveDeepSeekAPIProbe() async throws {
         guard ProcessInfo.processInfo.environment["RUN_LIVE_AI_TEST"] == "1" else { return }
-        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        let env = DotEnvLoader.load(directories: [cwd])
+        // The key comes from DEEPSEEK_KEY.
         let profile = AIModelProfile.defaults[0]
-        #expect(!profile.resolvedAPIKey(env: env).isEmpty)
+        #expect(!profile.resolvedAPIKey().isEmpty)
 
         // 1. Model discovery
-        let (models, latencyMs) = try await AIClient.shared.fetchModels(profile: profile, env: env)
+        let (models, latencyMs) = try await AIClient.shared.fetchModels(profile: profile)
         #expect(!models.isEmpty)
         #expect(models.contains(where: { $0.id == "deepseek-flash" }))
         print("LIVE_PROBE models=\(models.map(\.id)) latencyMs=\(latencyMs)")
@@ -226,7 +249,6 @@ struct AIIntegrationTests {
         let task = AIClient.shared.streamChat(
             profile: profile,
             messages: [AIChatMessage(role: .user, content: "Reply with exactly: OK_CHILLIT")],
-            env: env,
             maxTokens: 64,
             temperature: 0.0
         ) { event in
@@ -245,7 +267,6 @@ struct AIIntegrationTests {
             language: "swift",
             prefix: "func add(_ a: Int, _ b: Int) -> Int {\n    return ",
             suffix: "\n}",
-            env: env,
             maxTokens: 32
         )
         #expect(!completion.isEmpty)

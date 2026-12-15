@@ -94,6 +94,7 @@ struct ChillItIDE {
                 } else {
                     workspace.restoreSession()
                 }
+                if capturePath == nil && benchmark == nil { workspace.restoreSecrets() }
                 StartupProfile.mark("project opened")
                 return workspace.root
             },

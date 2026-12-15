@@ -5,14 +5,15 @@ import Foundation
 enum OpenProjectConnection {
     static var saved: OPProfile? {
         let defaults = UserDefaults.standard
-        guard let issuer = defaults.string(forKey: "op.issuer"),
-              let server = defaults.string(forKey: "op.server"),
+        // No issuer means OpenProject's own sign-in.
+        let issuer = defaults.string(forKey: "op.issuer")
+        guard let server = defaults.string(forKey: "op.server"),
               let client = defaults.string(forKey: "op.client") else { return nil }
         return try? OPProfile(issuer: issuer, server: server, client: client)
     }
 
     static func persist(_ profile: OPProfile?) {
-        Preferences.set(profile?.issuer.absoluteString, forKey: "op.issuer")
+        Preferences.set(profile?.issuer?.absoluteString, forKey: "op.issuer")
         Preferences.set(profile?.server.absoluteString, forKey: "op.server")
         Preferences.set(profile?.client, forKey: "op.client")
     }
@@ -29,8 +30,9 @@ enum OpenProjectConnection {
 }
 
 private enum OPEvent: Sendable {
-    case verify(String, URL)
+    case verify(String?, URL)
     case connected(String, Int?, [OPChoice], OPFilterCatalog)
+    case notStored
     case page(OPPage)
     case editor(OPDraft)
     case extras(Int, OPTaskExtras)
@@ -128,6 +130,7 @@ final class OpenProjectOverlay: Widget {
         edit(proposal)
     }
 
+    private var usesKeycloak = false
     private var deviceCode = ""
     private var deviceURL: URL?
     private var copiedCode = false
@@ -166,6 +169,10 @@ final class OpenProjectOverlay: Widget {
     private var asking = false
     private var saved: Int?
     private var busy = false
+    /// The stored sign-in: being continued, or kept for another try because the server was out of reach.
+    private enum Restore { case idle, running, failed }
+    private var restore = Restore.idle
+    private let tokens = SystemSecretStore.openProject
     private var fetchingPage = false
     private var searchDeadline: Date?
     private weak var calendarPopup: DatePickerPopup?
@@ -182,7 +189,7 @@ final class OpenProjectOverlay: Widget {
         self.monoRenderer = FontRegistry.shared.renderer(for: .mono) ?? renderer
         issuer = TextField(textRenderer: renderer, placeholder: "https://sso.example.org/realms/company")
         server = TextField(textRenderer: renderer, placeholder: "https://projects.example.org")
-        clientID = TextField(textRenderer: renderer, placeholder: "chillit-ide")
+        clientID = TextField(textRenderer: renderer, placeholder: "Client ID from your administrator")
         projectFilter = TextField(textRenderer: renderer, placeholder: "Filter projects…")
         subject = TextField(textRenderer: renderer, placeholder: "Task subject")
         details = TextField(textRenderer: renderer, placeholder: "Add a description in Markdown…")
@@ -260,6 +267,7 @@ final class OpenProjectOverlay: Widget {
     private func run(_ action: @escaping @Sendable (@Sendable (OPEvent) -> Void) async throws -> OPEvent) {
         guard !busy else { return }
         busy = true
+        status.role = .accent
         status.string = saving ? "Validating and saving…" : "Loading…"
         let box = OPInbox()
         inbox = box
@@ -323,10 +331,10 @@ final class OpenProjectOverlay: Widget {
         if needsExtrasRefresh { render() }
         for event in inbox.take() {
             if case let .verify(code, url) = event {
-                deviceCode = code
+                deviceCode = code ?? ""
                 deviceURL = url
                 copiedCode = false
-                status.string = "Waiting for Keycloak…"
+                status.string = code == nil ? "Waiting for OpenProject…" : "Waiting for Keycloak…"
                 render()
                 open(url)
                 continue
@@ -338,6 +346,7 @@ final class OpenProjectOverlay: Widget {
             switch event {
             case let .connected(name, id, list, catalog):
                 profileURL = id.flatMap { client?.profile.server.appendingPathComponent("users/\($0)") }
+                restore = .idle
                 account = name
                 projects = list
                 filterCatalog = catalog
@@ -345,8 +354,13 @@ final class OpenProjectOverlay: Widget {
                 deviceCode = ""
         deviceURL = nil
         copiedCode = false
-                if let client { OpenProjectConnection.persist(client.profile) }
+                if let client {
+                    if let old = OpenProjectConnection.saved, old.account != client.profile.account { tokens.delete(old.account) }
+                    OpenProjectConnection.persist(client.profile)
+                }
                 reload(1)
+            case .notStored:
+                disconnect(forget: false)
             case .page(let value):
                 pageStale = false
                 page = value
@@ -376,7 +390,13 @@ final class OpenProjectOverlay: Widget {
                 reload(1)
             case .failed(let error):
                 if draft == nil { settlePlan(accepted: false) }
-                if account.isEmpty { disconnect() }
+                if account.isEmpty {
+                    // Only a refused token ends a stored sign-in; without a connection it waits for another try.
+                    let retry = restore == .running && error != .login
+                    disconnect(forget: !retry)
+                    if retry { restore = .failed }
+                    status.role = .danger
+                }
                 if error == .uncertain {
                     frozen = true
                     if reviewing { agent?.discard() }
@@ -466,7 +486,8 @@ final class OpenProjectOverlay: Widget {
         }
     }
 
-    func disconnect() {
+    /// `forget` signs out: the token is revoked and deleted. Otherwise the next launch can still use it.
+    func disconnect(forget: Bool = true) {
         fetchingPage = false
         searchDeadline = nil
         planningStore.invalidate()
@@ -476,7 +497,12 @@ final class OpenProjectOverlay: Widget {
         pendingPlan = nil
         job?.cancel()
         inbox = OPInbox()
-        if let client { Task.detached { await client.disconnect() } }
+        restore = .idle
+        if forget {
+            // Deleted here too, so that quitting right after signing out leaves nothing behind.
+            if let profile = client?.profile ?? OpenProjectConnection.saved { tokens.delete(profile.account) }
+            if let client { Task.detached { await client.disconnect() } }
+        }
         revokeAI()
         client = nil
         account = ""
@@ -525,31 +551,45 @@ final class OpenProjectOverlay: Widget {
     }
 
     private func fillConnection(_ profile: OPProfile?) {
-        issuer.text = profile?.issuer.absoluteString ?? ""
+        usesKeycloak = profile?.issuer != nil
+        issuer.text = profile?.issuer?.absoluteString ?? ""
         server.text = profile?.server.absoluteString ?? ""
         clientID.text = profile?.client ?? ""
     }
 
     func configure(_ profile: OPProfile?) {
-        if let old = client?.profile, let profile,
-           old.server == profile.server && old.issuer == profile.issuer && old.client == profile.client { return }
+        if let old = client?.profile ?? OpenProjectConnection.saved, old.account == profile?.account { return }
         disconnect()
         fillConnection(profile)
         OpenProjectConnection.persist(profile)
     }
 
+    /// Continues the sign-in stored by the previous launch.
+    func restoreSession() {
+        guard account.isEmpty, !busy, !Preferences.isReadOnly, let profile = OpenProjectConnection.saved else { return }
+        let api = OpenProjectClient(profile, store: tokens)
+        client = api
+        restore = .running
+        run { _ in
+            guard let name = try await api.resume() else { return .notStored }
+            return try await Self.connected(api, name)
+        }
+    }
+
+    private nonisolated static func connected(_ api: OpenProjectClient, _ name: String) async throws -> OPEvent {
+        async let projs = api.projects()
+        async let catalog = api.filterCatalog()
+        return .connected(name, await api.currentUserID, try await projs, await catalog)
+    }
+
     private func connect() {
         do {
-            let profile = try OPProfile(issuer: issuer.text, server: server.text, client: clientID.text)
-            let api = OpenProjectClient(profile)
+            let profile = try OPProfile(issuer: usesKeycloak ? issuer.text : nil, server: server.text,
+                                        client: clientID.text.trimmingCharacters(in: .whitespacesAndNewlines))
+            let api = OpenProjectClient(profile, store: tokens)
             client = api
-            run { post in
-                let name = try await api.login { post(.verify($0, $1)) }
-                async let projs = api.projects()
-                async let catalog = api.filterCatalog()
-                return .connected(name, await api.currentUserID, try await projs, await catalog)
-            }
-        } catch { status.string = OPError.address.rawValue; render() }
+            run { post in try await Self.connected(api, try await api.login { post(.verify($0, $1)) }) }
+        } catch { status.role = .danger; status.string = OPError.address.rawValue; render() }
     }
 
     private func reload(_ number: Int) {
@@ -935,14 +975,30 @@ final class OpenProjectOverlay: Widget {
         // MARK: - Sign-in Screen
         if account.isEmpty {
             let cardW = min(540, max(300, w - 40))
-            let cardH: CGFloat = busy ? 310 : 380
+            let cardH: CGFloat = restore != .idle ? 150 : busy ? (usesKeycloak ? 310 : 190) : (usesKeycloak ? 416 : 370)
             let cx = ((w - cardW) / 2).rounded()
             let cy = max(24, ((h - cardH) / 2).rounded())
             block(cx, cy, cardW, cardH, palette.border, 12)
             block(cx + 1, cy + 1, cardW - 2, cardH - 2, palette.islandAlt, 11)
             caption("Connect OpenProject", cx + 24, cy + 22, cardW - 48, .primary, 17, bold: true)
-            caption("Sign in with your corporate Keycloak account via Device Authorization.", cx + 24, cy + 48, cardW - 48, .secondary, 12)
-            if busy {
+            if restore != .idle {
+                let failed = restore == .failed
+                caption(failed ? "You are still signed in, but the server could not be reached." : "Continuing your previous sign-in…",
+                        cx + 24, cy + 48, cardW - 48, .secondary, 12)
+                if failed { button("Try again", cx + 24, cy + 92, 110, true) { $0.restoreSession() } }
+                button(failed ? "Sign in again" : "Cancel", cx + (failed ? 144 : 24), cy + 92, 120) { $0.disconnect(forget: false) }
+                place(status, cx + 24, cy + cardH + 10, cardW - 48, 22)
+                return
+            }
+            caption(usesKeycloak ? "Sign in with your corporate Keycloak account via Device Authorization."
+                        : "Sign in on your OpenProject page. The browser returns you here.", cx + 24, cy + 48, cardW - 48, .secondary, 12)
+            if busy && !usesKeycloak {
+                caption("Allow access for ChillIt IDE in the browser window.", cx + 24, cy + 84, cardW - 48, .primary, 13)
+                button("Cancel sign-in", cx + 24, cy + 130, 132) { $0.disconnect() }
+                if let url = deviceURL {
+                    button("Open page again ↗", cx + 166, cy + 130, 152) { $0.open(url) }
+                }
+            } else if busy {
                 caption("Enter only the code shown here on your Keycloak page:", cx + 24, cy + 92, cardW - 48, .primary, 13)
                 let codeText = deviceCode.isEmpty ? "…" : deviceCode
                 let codeLabel = Label(monoRenderer, codeText, size: 22, role: .accent)
@@ -960,20 +1016,37 @@ final class OpenProjectOverlay: Widget {
                 }
                 if copiedCode { copyBtn.iconTint = palette.success }
                 place(copyBtn, cx + 24 + codeW + 8, cy + 125, 34, 34)
-                caption(client?.profile.issuer.absoluteString ?? "", cx + 24, cy + 176, cardW - 48, .secondary, 11)
+                caption(client?.profile.issuer?.absoluteString ?? "", cx + 24, cy + 176, cardW - 48, .secondary, 11)
                 caption("Never approve a code someone else sent you.", cx + 24, cy + 200, cardW - 48, .muted, 11)
                 button("Cancel sign-in", cx + 24, cy + 242, 132) { $0.disconnect() }
                 if let url = deviceURL {
                     button("Open Keycloak ↗", cx + 166, cy + 242, 152) { $0.open(url) }
                 }
             } else {
-                for (i, pair) in [("Keycloak issuer", issuer), ("OpenProject URL", server), ("Public client ID", clientID)].enumerated() {
-                    let y = cy + 84 + CGFloat(i * 64)
+                chip("OpenProject", cx + 24, cy + 80, 110, active: !usesKeycloak) { $0.usesKeycloak = false; $0.render() }
+                chip("Keycloak", cx + 142, cy + 80, 96, active: usesKeycloak) { $0.usesKeycloak = true; $0.render() }
+                let fields = (usesKeycloak ? [("Keycloak issuer", issuer)] : []) + [("OpenProject URL", server), ("Public client ID", clientID)]
+                for (i, pair) in fields.enumerated() {
+                    let y = cy + 120 + CGFloat(i * 64)
                     caption(pair.0, cx + 24, y, cardW - 48, .secondary, 12)
                     place(pair.1, cx + 24, y + 22, cardW - 48, 32)
                 }
-                caption("Use trusted company addresses only. OpenProject receives your access token.", cx + 24, cy + 282, cardW - 48, .muted, 11)
-                button("Sign in with Keycloak", cx + 24, cy + 316, 190, true, height: 32) { $0.connect() }
+                if usesKeycloak {
+                    caption("Use trusted company addresses only. OpenProject receives your access token.", cx + 24, cy + 318, cardW - 48, .muted, 11)
+                    button("Sign in with Keycloak", cx + 24, cy + 352, 190, true, height: 32) { $0.connect() }
+                } else {
+                    caption("Redirect URI to register in OpenProject:", cx + 24, cy + 252, cardW - 48, .muted, 11)
+                    caption(OPProfile.redirectURI, cx + 24, cy + 270, cardW - 90, .secondary, 12)
+                    let copy = IconButton(.file, glyph: copiedCode ? "check" : "copy", side: 28, iconSize: 14, accessibility: "Copy redirect URI") { [weak self] in
+                        guard let self else { return }
+                        self.onCopy(OPProfile.redirectURI)
+                        self.copiedCode = true
+                        self.render()
+                    }
+                    if copiedCode { copy.iconTint = palette.success }
+                    place(copy, cx + cardW - 52, cy + 264, 28, 28)
+                    button("Sign in with OpenProject", cx + 24, cy + 310, 200, true, height: 32) { $0.connect() }
+                }
             }
             place(status, cx + 24, cy + cardH + 10, cardW - 48, 22)
             return

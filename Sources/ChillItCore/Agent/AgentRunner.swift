@@ -42,7 +42,6 @@ public struct AgentTurnResult: Sendable {
 /// Settings of one conversation with the agent.
 public struct AgentConfiguration: Sendable {
     public var profile: AIModelProfile
-    public var env: [String: String]
     public var thinking: Bool
     public var maxRounds: Int
     /// Refuse file changes until update_plan made a plan.
@@ -50,10 +49,9 @@ public struct AgentConfiguration: Sendable {
     /// nil resolves the profile from the model id.
     public var agentProfile: AgentProfile?
 
-    public init(profile: AIModelProfile, env: [String: String] = [:], thinking: Bool = true, maxRounds: Int = 24,
+    public init(profile: AIModelProfile, thinking: Bool = true, maxRounds: Int = 24,
                 requirePlan: Bool = false, agentProfile: AgentProfile? = nil) {
         self.profile = profile
-        self.env = env
         self.thinking = thinking
         self.maxRounds = maxRounds
         self.requirePlan = requirePlan
@@ -104,7 +102,7 @@ public final class AgentRunner: @unchecked Sendable {
     public func run(_ request: String, permissions: AgentPermissions, onEvent: @escaping @Sendable (AgentEvent) -> Void) async -> AgentTurnResult {
         toolbox.startRun()
         defer { toolbox.finishRun() }
-        let modelID = (try? await client.resolveModelID(profile: configuration.profile, env: configuration.env)) ?? configuration.profile.modelID
+        let modelID = (try? await client.resolveModelID(profile: configuration.profile)) ?? configuration.profile.modelID
         let profile = configuration.agentProfile ?? AgentProfile.resolve(modelID: modelID, displayName: configuration.profile.name)
         let sampling = AgentProfile.recommendedSampling(modelID: modelID, displayName: configuration.profile.name)
             ?? AgentSampling(temperature: configuration.profile.temperature)
@@ -143,7 +141,7 @@ public final class AgentRunner: @unchecked Sendable {
             do {
                 reply = try await client.agentReply(
                     profile: configuration.profile, messages: [system] + transcript,
-                    tools: toolsOff ? [] : offered.map(\.requestJSON), env: configuration.env,
+                    tools: toolsOff ? [] : offered.map(\.requestJSON),
                     maxTokens: profile.replyTokens(thinking: thinking), sampling: sampling, thinking: thinking,
                     parallelToolCalls: profile.parallelToolCalls
                 ) { event in

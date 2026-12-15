@@ -16,12 +16,12 @@
 | OpenProjectReconciliationScheduler.kt | Отдельное состояние для записи с неизвестным результатом и последующую сверку |
 | OpenProjectClientTest.kt, OpenProjectTaskQueryTest.kt, OpenProjectActionServiceTest.kt | Сценарии для тестов Swift с обезличенными ответами |
 
-**Единственный способ входа — корпоративный Keycloak.** Повторяем принцип USER_BEARER из OpenProjectClient.kt. IDE получает пользовательский access token у заданного realm и передаёт его напрямую в OpenProject. Все доступные пользователю проекты определяются правами OpenProject.
+**Два способа входа: через [сам OpenProject](OpenProject-OAuth.ru.md) и через корпоративный Keycloak.** Ниже описан второй. Повторяем принцип USER_BEARER из OpenProjectClient.kt. IDE получает пользовательский access token у заданного realm и передаёт его напрямую в OpenProject. Все доступные пользователю проекты определяются правами OpenProject.
 
 1. Публичный OIDC-клиент chillit-ide с включённым Device Authorization Grant. Стандартный поток и прямой ввод пароля отключены. Redirect URI, секрет и локальный порт не нужны.
 2. Настроить audience mapper для ID клиента OpenProject и scope api_v3. По [требованиям OpenProject](https://www.openproject.org/docs/api/introduction/) провайдер OIDC должен иметь jwks_uri, подпись JWT — RSA, iss должен совпадать с issuer, aud включать клиент OpenProject, sub должен быть связан с пользователем OpenProject. При необходимости сначала выполнить вход в веб-интерфейс через Keycloak.
 3. IDE получает одноразовый код, открывает issuer/device в системном браузере и опрашивает token endpoint с учётом interval, slow_down и срока действия. Пользователь вводит только код своей IDE. После входа проверяем пользователя через users/me.
-4. Оба токена живут в памяти. Параллельные запросы используют одно обновление. При выходе очищаем сессию, пытаемся отозвать refresh token и отменяем разрешение ИИ.
+4. Access token живёт в памяти, refresh token — в Keychain или Windows Credential Manager. Параллельные запросы используют одно обновление. При выходе очищаем сессию, пытаемся отозвать refresh token и отменяем разрешение ИИ.
 
 ## Текущее состояние
 

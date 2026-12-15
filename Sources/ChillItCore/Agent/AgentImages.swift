@@ -28,10 +28,10 @@ public struct AgentImageService: Sendable {
     }
 
     /// The server's image model from its catalog, or nil when it has none.
-    public static func discover(profile: AIModelProfile, env: [String: String], client: AIClient = .shared) async -> AgentImageService? {
-        guard let models = try? await client.fetchModels(profile: profile, env: env).models,
+    public static func discover(profile: AIModelProfile, client: AIClient = .shared) async -> AgentImageService? {
+        guard let models = try? await client.fetchModels(profile: profile).models,
               let image = models.first(where: { $0.capabilities.contains("image_generation") }) else { return nil }
-        return AgentImageService(baseURL: profile.resolvedBaseURL(env: env), apiKey: profile.resolvedAPIKey(env: env), model: image.id,
+        return AgentImageService(baseURL: profile.resolvedBaseURL(), apiKey: profile.resolvedAPIKey(), model: image.id,
                                  supportsEditing: image.capabilities.contains("image_editing"))
     }
 

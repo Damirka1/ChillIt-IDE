@@ -90,7 +90,6 @@ final class AIPane: Widget {
     var onInsertCode: (String) -> Void = { _ in }
     var onReplaceSelection: (String) -> Void = { _ in }
     var contextProvider: () -> AIEditorContext? = { nil }
-    var envProvider: () -> [String: String] = { [:] }
     var fileSearchProvider: (_ query: String) -> [AIFileCandidate] = { _ in [] }
     var fileContentProvider: (_ url: URL) -> String? = { try? String(contentsOf: $0, encoding: .utf8) }
     var onFocusComposer: () -> Void = {}
@@ -494,8 +493,7 @@ final class AIPane: Widget {
             return
         }
         let profile = aiSettings.activeChatProfile
-        let env = envProvider()
-        let configuration = AgentConfiguration(profile: profile, env: env, thinking: aiSettings.chatThinking)
+        let configuration = AgentConfiguration(profile: profile, thinking: aiSettings.chatThinking)
         let discoverImages: Bool
         if let runner = agentRunner, agentRoot == root {
             runner.configuration = configuration
@@ -534,7 +532,7 @@ final class AIPane: Widget {
         let permissions = agentPermissions
         agentTask = Task.detached(priority: .userInitiated) { [agentInput] in
             if discoverImages, runner.toolbox.images == nil {
-                runner.toolbox.images = await AgentImageService.discover(profile: profile, env: env)
+                runner.toolbox.images = await AgentImageService.discover(profile: profile)
             }
             let result = await runner.run(agentInput, permissions: permissions) { event in
                 buffer.append(event, generation: gen)
@@ -647,9 +645,9 @@ final class AIPane: Widget {
         modelPill.title = profile.name
         thinkingPill.isActiveTint = settings.chatThinking
         thinkingPill.title = settings.chatThinking ? "Thinking" : "No thinking"
-        let hasKey = !profile.resolvedAPIKey(env: envProvider()).isEmpty || !profile.baseURL.contains("deepseek.com")
+        let hasKey = !profile.resolvedAPIKey().isEmpty || !profile.baseURL.contains("deepseek.com")
         if connectionOK == nil {
-            connectionStatusText = hasKey ? "" : "API key missing (set in Settings or .env)"
+            connectionStatusText = hasKey ? "" : "API key missing (set it in Settings)"
 
         }
         statusBanner.string = connectionStatusText
@@ -774,7 +772,6 @@ final class AIPane: Widget {
 
     func testConnection() {
         let profile = aiSettings.activeChatProfile
-        let env = envProvider()
         connectionStatusText = "Testing \(profile.name)…"
         statusBanner.string = connectionStatusText
         setNeedsLayout()
@@ -785,7 +782,7 @@ final class AIPane: Widget {
         pendingTestBox = box
         Task.detached(priority: .userInitiated) {
             do {
-                let result = try await AIClient.shared.fetchModels(profile: profile, env: env)
+                let result = try await AIClient.shared.fetchModels(profile: profile)
                 let names = result.models.prefix(3).map(\.id).joined(separator: ", ")
                 let summary = result.models.isEmpty
                     ? "Connected (\(result.latencyMs) ms)"
@@ -830,7 +827,6 @@ final class AIPane: Widget {
         }
 
         let profile = aiSettings.activeChatProfile
-        let env = envProvider()
         let ctx = contextProvider()
         let attachedPayloads: [AIAttachedFile] = files.compactMap { file in
             guard let content = fileContentProvider(file.url) else { return nil }
@@ -865,7 +861,7 @@ final class AIPane: Widget {
 
         let buffer = streamBuffer
         let wake = self.wake
-        streamTask = AIClient.shared.streamChat(profile: profile, messages: messages, env: env,
+        streamTask = AIClient.shared.streamChat(profile: profile, messages: messages,
                                                 thinking: aiSettings.chatThinking) { event in
             buffer.append(event, generation: gen)
             wake()
