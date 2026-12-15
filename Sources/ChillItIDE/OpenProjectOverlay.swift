@@ -50,6 +50,8 @@ private final class OPInbox: @unchecked Sendable {
 }
 
 final class OpenProjectOverlay: Widget {
+    /// Inner corner radius of the editor island the panel sits in.
+    static let islandRadius: Float = 7
     var close: () -> Void = {}
     var open: (URL) -> Void = { _ in }
     var onCopy: (String) -> Void = { _ in }
@@ -135,10 +137,25 @@ final class OpenProjectOverlay: Widget {
     private var offset = 1
     private var state = "all"
     private var sort = "updatedAt"
-    private var workspaceView = OPWorkspaceView.table
-    private var planningPositions: [OPWorkspaceView: CGPoint] = [:]
+    private var workspaceView = OPWorkspaceView(rawValue: UserDefaults.standard.string(forKey: "op.view") ?? "") ?? .table
+    private let planningStore = OPPlanningStore()
+    private lazy var board = makeBoard()
+    private lazy var gantt = makeGantt()
+    /// A board move or timeline change waiting for the user to confirm it in the editor.
+    private enum PendingPlan { case move(Int), reschedule(Int) }
+    private var pendingPlan: PendingPlan?
+    private var pageStale = false
+    private var planningSelection: Int?
+    private var timelineDeadline: Date?
+    private var allowedStatuses: [Int: Set<Int>] = [:]
+    private let allowedInbox = OPAllowedInbox()
     private var groupByProject = false
-    private var draft: OPDraft?
+    private var draft: OPDraft? {
+        didSet {
+            // The editor closed without a save: an unconfirmed move slides back.
+            if draft == nil, oldValue != nil { settlePlan(accepted: false) }
+        }
+    }
     private var conflict: OPConflict?
     private var conflictUseLocal = Set<String>()
     private var inspectorOffset = CGPoint.zero
@@ -214,8 +231,17 @@ final class OpenProjectOverlay: Widget {
                 expandedProjects = [1, 2]
                 groupByProject = UserDefaults.standard.bool(forKey: "previewGrouped")
                 workspaceView = OPWorkspaceView(rawValue: UserDefaults.standard.string(forKey: "previewView") ?? "") ?? .table
+                if let demo = try? OPDraft.samplePlanningForCapture() {
+                    let sample = OPPlanningStore.sample(demo.tasks, dependencies: demo.dependencies)
+                    planningStore.fetch = sample.0
+                    planningStore.relations = sample.1
+                    previewPlanning = true
+                    previewDrag = UserDefaults.standard.string(forKey: "previewDrag")
+                }
                 page = sample.page
-                filterCatalog = OPFilterCatalog(statuses: sample.page.items.compactMap { $0.links["status"] }.sorted { $0.id < $1.id },
+                let demoStatuses = [OPChoice(1, "New"), OPChoice(2, "In progress"), OPChoice(3, "In review"),
+                                    OPChoice(5, "On hold"), OPChoice(4, "Closed")]
+                filterCatalog = OPFilterCatalog(statuses: previewPlanning ? demoStatuses : sample.page.items.compactMap { $0.links["status"] }.sorted { $0.id < $1.id },
                                                 types: sample.page.items.compactMap { $0.links["type"] },
                                                 priorities: sample.page.items.compactMap { $0.links["priority"] })
                 lastUpdatedAt = Date()
@@ -251,6 +277,7 @@ final class OpenProjectOverlay: Widget {
             searchDeadline = nil
             if draft == nil && !account.isEmpty { reload(1) }
         }
+        tickPlanning()
         #if DEBUG
         if previewSubjectEdit, let handler = resolvedInputHandler, let root = handler.rootWidget,
            subject.parent != nil, subject.absoluteFrame.width > 0 {
@@ -321,7 +348,7 @@ final class OpenProjectOverlay: Widget {
                 if let client { OpenProjectConnection.persist(client.profile) }
                 reload(1)
             case .page(let value):
-                planningPositions.removeAll()
+                pageStale = false
                 page = value
                 lastUpdatedAt = Date()
                 if let sel = selectedRowIndex, sel >= value.items.count { selectedRowIndex = value.items.isEmpty ? nil : value.items.count - 1 }
@@ -338,6 +365,9 @@ final class OpenProjectOverlay: Widget {
                 status.string = summary.isEmpty ? OPError.invalid.rawValue : summary
             case .saved(let id):
                 if reviewing { agent?.discard() }
+                settlePlan(accepted: true)
+                planningStore.invalidate()
+                allowedStatuses.removeAll()
                 draft = nil
                 conflict = nil
                 reviewing = false
@@ -345,6 +375,7 @@ final class OpenProjectOverlay: Widget {
                 saved = id
                 reload(1)
             case .failed(let error):
+                if draft == nil { settlePlan(accepted: false) }
                 if account.isEmpty { disconnect() }
                 if error == .uncertain {
                     frozen = true
@@ -378,6 +409,7 @@ final class OpenProjectOverlay: Widget {
         if event.key != .escape, let focused = resolvedInputHandler?.focusedWidget,
            focused === search || focused === projectFilter { return false }
         if event.key == .escape {
+            if draft == nil && conflict == nil && workspaceView != .table && cancelPlanningDrag() { return true }
             escape()
             return true
         }
@@ -387,7 +419,7 @@ final class OpenProjectOverlay: Widget {
                 return true
             }
         }
-        if !account.isEmpty && draft == nil && conflict == nil && !asking && !busy,
+        if !account.isEmpty && draft == nil && conflict == nil && !asking && !busy && workspaceView == .table,
            let items = page?.items, !items.isEmpty {
             if event.key == .down {
                 selectedRowIndex = min(items.count - 1, (selectedRowIndex ?? -1) + 1)
@@ -437,6 +469,11 @@ final class OpenProjectOverlay: Widget {
     func disconnect() {
         fetchingPage = false
         searchDeadline = nil
+        planningStore.invalidate()
+        planningStore.fetch = nil
+        planningStore.relations = nil
+        allowedStatuses.removeAll()
+        pendingPlan = nil
         job?.cancel()
         inbox = OPInbox()
         if let client { Task.detached { await client.disconnect() } }
@@ -516,6 +553,15 @@ final class OpenProjectOverlay: Widget {
     }
 
     private func reload(_ number: Int) {
+        if workspaceView != .table {
+            // The board and the timeline load their own data; the table page waits until shown.
+            pageStale = true
+            searchDeadline = nil
+            if number == 1 { offset = 1 }
+            refreshPlanning()
+            render()
+            return
+        }
         if fetchingPage { job?.cancel(); busy = false }
         guard let client, !busy else { return }
         fetchingPage = true
@@ -533,16 +579,33 @@ final class OpenProjectOverlay: Widget {
     }
 
     private func proposeMove(_ taskID: Int, to statusID: Int) {
-        guard let api = client, !busy else { return }
+        pendingPlan = .move(taskID)
+        guard let api = client, !busy else { settlePlan(accepted: false); return }
+        planningSelection = taskID
         run { _ in
+            // The current form decides: the workflow may have changed since the drag started.
             let task = try await api.task(taskID)
             var draft = try await api.prepare(OPDraft(task))
             guard draft.writable.contains("status"),
                   let next = draft.choices["status"]?.first(where: { $0.id == statusID }) else {
-                throw OPError.invalid
+                throw OPError.transition
             }
             draft.task.links["status"] = next
             return .editor(draft)
+        }
+    }
+
+    private func proposeReschedule(_ taskID: Int, start: Int?, due: Int?) {
+        pendingPlan = .reschedule(taskID)
+        guard let api = client, !busy else { settlePlan(accepted: false); return }
+        planningSelection = taskID
+        let startText = start.map(OPDay.iso) ?? "", dueText = due.map(OPDay.iso) ?? ""
+        run { _ in
+            let task = try await api.task(taskID)
+            var draft = try await api.prepare(OPDraft(task))
+            do { try draft.reschedule(start: startText, due: dueText) } catch { throw OPError.schedule }
+            // Ask the form again with the new dates, so its validation and derived values show up.
+            return .editor(try await api.prepare(draft))
         }
     }
 
@@ -782,6 +845,8 @@ final class OpenProjectOverlay: Widget {
         let palette = ChillPalette.of(theme)
         surface.frame = bounds
         surface.color = palette.island
+        // The panel fills the editor island down to its rounded bottom corners.
+        surface.cornerRadius = Self.islandRadius
         headerDivider.frame = account.isEmpty ? .zero : CGRect(x: 0, y: 48, width: bounds.width, height: 1)
         headerDivider.color = palette.border
         content.frame = bounds
@@ -798,6 +863,12 @@ final class OpenProjectOverlay: Widget {
 
     #if DEBUG
     private var previewExtras = false
+    private var previewPlanning = false
+    private var previewDrag: String?
+    private var previewStep = 0
+    private var previewSettle = 0
+    private var previewWaited = 0
+    private var previewPath: (CGPoint, CGPoint)?
     private var previewSubjectEdit = UserDefaults.standard.string(forKey: "capture.path") != nil &&
         UserDefaults.standard.bool(forKey: "previewSubjectEdit")
     private weak var previewDateField: DateTextField?
@@ -957,8 +1028,7 @@ final class OpenProjectOverlay: Widget {
         for view in OPWorkspaceView.allCases {
             let width: CGFloat = view == .kanban ? 80 : 64
             chip(view.rawValue, viewX, stackedViews ? 46 : 11, width, active: workspaceView == view) { panel in
-                panel.workspaceView = view
-                panel.render()
+                panel.switchView(to: view)
             }
             viewX += width + 5
         }
@@ -973,7 +1043,13 @@ final class OpenProjectOverlay: Widget {
                 self?.presentNewTaskProjectMenu(anchorWidget: anchor)
             }
         }
-        button("↻", w - 170, 9, 34) { $0.reload($0.offset) }
+        button("↻", w - 170, 9, 34) { panel in
+            if panel.workspaceView != .table {
+                panel.planningStore.invalidate()
+                panel.allowedStatuses.removeAll()
+            }
+            panel.reload(panel.offset)
+        }
 
         // MARK: - Sidebar Project Tree + Pixel-Aligned Task Table
         let showSidebar = w >= 680
@@ -982,7 +1058,11 @@ final class OpenProjectOverlay: Widget {
         let footerH: CGFloat = 42
 
         if showSidebar {
-            block(0, bodyTop, sideW, h - bodyTop, palette.islandAlt)
+            // Down to the island's bottom edge, rounding only the bottom-left corner.
+            let r = CGFloat(Self.islandRadius)
+            block(0, bodyTop, sideW, h - bodyTop - r, palette.islandAlt)
+            block(0, h - 2 * r, sideW, 2 * r, palette.islandAlt, Self.islandRadius)
+            block(r, h - 2 * r, sideW - r, 2 * r, palette.islandAlt)
             block(sideW, bodyTop, 1, h - bodyTop, palette.border)
             caption("PROJECTS", 14, bodyTop + 10, sideW - 28, .muted, 11, bold: true)
             place(projectFilter, 12, bodyTop + 32, sideW - 24, 28)
@@ -1122,7 +1202,12 @@ final class OpenProjectOverlay: Widget {
 
         // Horizontally & Vertically Scrollable Full-Column Table
         let tableTop = menuY + 36
-        if busy && page == nil {
+        if workspaceView != .table {
+            let view: Widget = workspaceView == .kanban ? board : gantt
+            place(view, mainX, tableTop, mainW, max(60, h - tableTop - footerH - 6))
+            refreshPlanning()
+            updatePlanningViews()
+        } else if busy && page == nil {
             caption("Loading tasks from OpenProject…", mainX + 4, tableTop + 12, mainW - 8, .secondary, 13)
         } else if let page {
             if page.items.isEmpty {
@@ -1135,24 +1220,6 @@ final class OpenProjectOverlay: Widget {
                         panel.reload(1)
                     }
                 }
-            } else if workspaceView != .table {
-                let view = OPPlanningView(font: renderer, bold: boldRenderer)
-                place(view, mainX, tableTop, mainW, max(60, h - tableTop - footerH - 6))
-                let selected = selectedRowIndex.flatMap { page.items.indices.contains($0) ? page.items[$0].id : nil }
-                let open: (Int) -> Void = { [weak self] id in
-                    self?.selectedRowIndex = page.items.firstIndex { $0.id == id }
-                    self?.openTask(id)
-                }
-                if workspaceView == .kanban {
-                    view.kanban(page.items, statuses: filterCatalog.statuses, selected: selected, open: open) { [weak self] id, next in
-                        self?.proposeMove(id, to: next)
-                    }
-                } else {
-                    view.gantt(page.items, selected: selected, open: open)
-                }
-                let mode = workspaceView
-                view.restorePosition(planningPositions[mode] ?? .zero)
-                view.onScroll = { [weak self] point in self?.planningPositions[mode] = point }
             } else {
                 let entries = OPTaskGrouping.entries(from: page.items, grouped: groupByProject)
                 var taskIndexForEntry: [Int: Int] = [:]
@@ -1178,7 +1245,9 @@ final class OpenProjectOverlay: Widget {
         // Footer bar
         block(showSidebar ? sideW + 1 : 0, h - footerH, showSidebar ? w - sideW - 1 : w, 1, palette.border)
         var footerText = ""
-        if let page {
+        if workspaceView != .table {
+            footerText = planningFooter()
+        } else if let page {
             let start = page.items.isEmpty ? 0 : (offset - 1) * page.size + 1
             let end = min(page.total, start + page.items.count - 1)
             footerText = page.items.isEmpty ? "0 tasks" : "\(start)–\(end) of \(page.total)   ·   Page \(offset)"
@@ -1194,7 +1263,7 @@ final class OpenProjectOverlay: Widget {
         } else {
             caption(footerText, mainX, h - 31, max(120, mainW - 210), .secondary, 12)
         }
-        if let page {
+        if let page, workspaceView == .table {
             if offset > 1 { button("Previous", w - 188, h - 35, 86, height: 28) { $0.reload($0.offset - 1) } }
             if offset * page.size < page.total { button("Next", w - 94, h - 35, 78, height: 28) { $0.reload($0.offset + 1) } }
         }
@@ -1717,3 +1786,289 @@ private final class OPInspectorBody: Widget {
     var height: CGFloat = 0
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: proposed.width, height: height) }
 }
+
+/// Statuses the workflow allows per task, answered off the UI thread.
+private final class OPAllowedInbox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [(Int, Set<Int>)] = []
+    func put(_ id: Int, _ set: Set<Int>) { lock.withLock { items.append((id, set)) } }
+    func take() -> [(Int, Set<Int>)] { lock.withLock { defer { items.removeAll() }; return items } }
+}
+
+// MARK: - Board and timeline
+
+extension OpenProjectOverlay {
+    private var planningQuery: OPTaskQuery {
+        OPTaskQuery(projects: Array(selectedProjectIDs), text: search.text, state: state,
+                    typeID: selectedType?.id, statusID: selectedStatus?.id, priorityID: selectedPriority?.id, sort: sort)
+    }
+
+    /// Lanes follow the server's statuses; Open / Closed keep the matching lanes only.
+    private var boardStatuses: [OPChoice] {
+        var list = filterCatalog.statuses
+        if list.isEmpty {
+            var seen = Set<Int>()
+            list = (page?.items ?? []).compactMap { $0.links["status"] }.filter { seen.insert($0.id).inserted }
+        }
+        if let only = selectedStatus { return list.filter { $0.id == only.id }.isEmpty ? [only] : list.filter { $0.id == only.id } }
+        func closed(_ s: OPChoice) -> Bool {
+            let n = s.name.lowercased()
+            return ["closed", "done", "resolved", "rejected", "закрыт", "выполн", "готов", "решен", "отклон"].contains { n.contains($0) }
+        }
+        switch state {
+        case "open", "overdue": return list.filter { !closed($0) }
+        case "closed": return list.filter(closed)
+        default: return list
+        }
+    }
+
+    fileprivate func makeBoard() -> OPKanbanBoard {
+        let view = OPKanbanBoard(font: renderer, bold: boldRenderer)
+        view.onOpen = { [weak self] id in
+            self?.planningSelection = id
+            self?.openTask(id)
+        }
+        view.onMove = { [weak self] id, status in self?.proposeMove(id, to: status) }
+        view.onDragStart = { [weak self] id in self?.loadAllowedStatuses(id) }
+        view.onLoadMore = { [weak self] status in
+            self?.planningStore.loadMore(status: status)
+            self?.updatePlanningViews()
+        }
+        view.onRetry = { [weak self] status in
+            self?.planningStore.retryLane(status)
+            self?.updatePlanningViews()
+        }
+        return view
+    }
+
+    fileprivate func makeGantt() -> OPGanttChart {
+        let view = OPGanttChart(font: renderer, bold: boldRenderer)
+        view.onOpen = { [weak self] id in
+            self?.planningSelection = id
+            self?.openTask(id)
+        }
+        view.onReschedule = { [weak self] id, start, due in self?.proposeReschedule(id, start: start, due: due) }
+        view.onVisibleRange = { [weak self] range in
+            guard let self, self.workspaceView == .gantt else { return }
+            if let covered = self.planningStore.covered, covered.contains(range.lowerBound), covered.contains(range.upperBound) { return }
+            if self.planningStore.covered == nil && !self.planningStore.timelineLoading {
+                self.planningStore.showTimeline(self.planningQuery, visible: range)
+                return
+            }
+            // Wait until scrolling pauses before asking the server for more days.
+            self.timelineDeadline = Date().addingTimeInterval(0.3)
+            let wake = self.wake
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(320)) { wake() }
+        }
+        return view
+    }
+
+    fileprivate func switchView(to view: OPWorkspaceView) {
+        guard view != workspaceView else { return }
+        if board.isInteracting || gantt.isInteracting { return }
+        workspaceView = view
+        Preferences.set(view.rawValue, forKey: "op.view")
+        if view == .table && (pageStale || page == nil) {
+            reload(offset)
+        } else {
+            refreshPlanning()
+            render()
+        }
+    }
+
+    fileprivate func refreshPlanning() {
+        if planningStore.fetch == nil, let api = client {
+            planningStore.fetch = { query in try await api.tasks(query) }
+            planningStore.relations = { ids in try await api.dependencies(among: ids) }
+        }
+        planningStore.wake = wake
+        switch workspaceView {
+        case .kanban: planningStore.showBoard(planningQuery, statuses: boardStatuses)
+        case .gantt:
+            // Before its first layout the chart does not know its visible days yet.
+            if gantt.bounds.width > 0 { planningStore.showTimeline(planningQuery, visible: gantt.visibleDays) }
+        case .table: break
+        }
+    }
+
+    /// Feeds the store's data to the visible planning view without rebuilding the panel.
+    fileprivate func updatePlanningViews() {
+        switch workspaceView {
+        case .kanban:
+            let lanes = boardStatuses.compactMap { status in
+                planningStore.lanes[status.id].map {
+                    OPKanbanBoard.LaneData(status: status, tasks: $0.tasks, total: $0.total, loading: $0.loading, failed: $0.failed)
+                }
+            }
+            board.update(lanes: lanes, selected: planningSelection, revision: planningStore.boardRevision, size: board.bounds.size)
+        case .gantt:
+            var tasks = Array(planningStore.timeline.values)
+            let scheduled = Set(tasks.map(\.id))
+            tasks += planningStore.unscheduled.filter { !scheduled.contains($0.id) }
+            gantt.update(tasks: tasks, dependencies: planningStore.dependencies, revision: planningStore.timelineRevision,
+                         selected: planningSelection, status: ganttStatus())
+        case .table: break
+        }
+    }
+
+    private func ganttStatus() -> String {
+        if let error = planningStore.timelineError { return error }
+        if planningStore.timelineLoading { return "Loading tasks for these dates…" }
+        if planningStore.truncated { return "Showing the first \(OPPlanningStore.rangePageSize * OPPlanningStore.rangePageLimit) tasks per range. Narrow the filters to see the rest." }
+        return ""
+    }
+
+    fileprivate func planningFooter() -> String {
+        switch workspaceView {
+        case .kanban:
+            let lanes = boardStatuses.compactMap { planningStore.lanes[$0.id] }
+            if lanes.contains(where: { $0.loading && $0.tasks.isEmpty }) { return "Loading the board…" }
+            let shown = lanes.reduce(0) { $0 + $1.tasks.count }, total = lanes.reduce(0) { $0 + $1.total }
+            return "\(shown) of \(total) tasks on the board   ·   \(OPPlanningStore.lanePageSize) per status, load more at the end of a lane"
+        case .gantt:
+            let scheduled = planningStore.timeline.count
+            var text = "\(scheduled) scheduled task\(scheduled == 1 ? "" : "s") loaded"
+            if let covered = planningStore.covered { text += " for \(OPDay.display(covered.lowerBound)) – \(OPDay.display(covered.upperBound))" }
+            if planningStore.unscheduledTotal > 0 { text += "   ·   \(planningStore.unscheduledTotal) unscheduled" }
+            return text + "   ·   Ctrl + wheel to zoom"
+        case .table: return ""
+        }
+    }
+
+    fileprivate func tickPlanning() {
+        let changes = planningStore.drain()
+        for (id, set) in allowedInbox.take() {
+            allowedStatuses[id] = set
+            board.setAllowed(set, for: id)
+        }
+        if let deadline = timelineDeadline, deadline <= Date() {
+            timelineDeadline = nil
+            if workspaceView == .gantt { planningStore.showTimeline(planningQuery, visible: gantt.visibleDays) }
+            updatePlanningViews()
+        }
+        if (changes.board && workspaceView == .kanban) || (changes.timeline && workspaceView == .gantt) {
+            // Only the footer and the view change: no need to rebuild the whole panel.
+            if draft == nil && conflict == nil && !account.isEmpty { render() }
+        }
+        #if DEBUG
+        runPreviewDrag()
+        #endif
+    }
+
+    /// Asks the task's edit form which statuses the workflow allows, once per drag target task.
+    fileprivate func loadAllowedStatuses(_ id: Int) {
+        if let known = allowedStatuses[id] { board.setAllowed(known, for: id); return }
+        let inbox = allowedInbox, wake = self.wake
+        #if DEBUG
+        if previewPlanning {
+            // Demo workflow: New → In progress / On hold, In review → Closed, …
+            let flow: [Int: Set<Int>] = [1: [1, 2, 5], 2: [1, 2, 3, 5], 3: [2, 3, 4], 5: [1, 2, 5], 4: [3, 4]]
+            let status = planningStore.lanes.first { $0.value.tasks.contains { $0.id == id } }?.key ?? 0
+            let allowed = flow[status] ?? []
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(150)) { inbox.put(id, allowed); wake() }
+            return
+        }
+        #endif
+        guard let api = client,
+              let task = planningStore.lanes.values.lazy.compactMap({ $0.tasks.first { $0.id == id } }).first else { return }
+        Task.detached {
+            // One form request with the task as loaded; the drop checks the fresh form again.
+            guard let draft = try? await api.prepare(OPDraft(task)) else { return }
+            let allowed = draft.writable.contains("status") ? Set(draft.choices["status"]?.map(\.id) ?? []) : []
+            inbox.put(id, allowed)
+            wake()
+        }
+    }
+
+    fileprivate func cancelPlanningDrag() -> Bool {
+        workspaceView == .kanban ? board.cancelDrag() : gantt.cancelInteraction()
+    }
+
+    /// Resolves a pending move: accepted after a save, otherwise the card or bar goes back.
+    fileprivate func settlePlan(accepted: Bool) {
+        guard let plan = pendingPlan else { return }
+        pendingPlan = nil
+        switch (plan, accepted) {
+        case (.move, true): board.acceptPending()
+        case (.move, false): board.revertPending()
+        case (.reschedule, true): gantt.acceptPending()
+        case (.reschedule, false): gantt.revertPending()
+        }
+    }
+}
+
+#if DEBUG
+// MARK: - Screenshot scripts
+
+extension OpenProjectOverlay {
+    /// Holds the screenshot until demo data has loaded and a scripted drag has settled.
+    var previewInProgress: Bool {
+        guard previewPlanning, workspaceView != .table else { return false }
+        return planningStore.isLoading || timelineDeadline != nil || previewDrag != nil || previewSettle > 0
+    }
+
+    /// `-previewDrag kanban | blocked | gantt | hover` drives real pointer events
+    /// through the input handler and keeps the button held for the screenshot.
+    fileprivate func runPreviewDrag() {
+        if previewSettle > 0 { previewSettle -= 1 }
+        guard let mode = previewDrag, let handler = resolvedInputHandler, let root = handler.rootWidget,
+              !planningStore.isLoading else { return }
+        var points: (CGPoint, CGPoint)? = previewPath
+        if points == nil {
+        switch mode {
+        case "kanban": points = board.previewDragPoints(toLane: 1)
+        case "blocked": points = board.previewDragPoints(toLane: 4)
+        case "gantt": points = gantt.previewDragPoints(task: 2029, days: 3)
+        case "hover": points = gantt.previewDragPoints(task: 2003, days: 0)
+        default: points = nil
+        }
+        }
+        // Fixed at the first step: the bar or card moves under the pointer afterwards.
+        previewPath = points
+        guard let (from, to) = points else {
+            // Give up rather than hold the screenshot forever.
+            previewWaited += 1
+            if previewWaited > 300 { previewDrag = nil }
+            return
+        }
+        let steps = 14
+        if mode == "hover" {
+            handler.handleHover(at: from)
+            previewDrag = nil
+            previewSettle = 12
+            return
+        }
+        if previewStep == 0 {
+            handler.handleTouchesBegan(at: from, viewportSize: root.bounds.size)
+        } else if previewStep <= steps {
+            let t = CGFloat(previewStep) / CGFloat(steps)
+            handler.handleTouchesMoved(at: CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+        } else {
+            previewDrag = nil
+            previewSettle = 24
+        }
+        previewStep += 1
+    }
+}
+
+extension OPKanbanBoard {
+    /// Window points for dragging the first card of lane 0 into `toLane`.
+    func previewDragPoints(toLane: Int) -> (CGPoint, CGPoint)? {
+        guard let card = canvasCards.first(where: { $0.frame.minX < 20 }) else { return nil }
+        let a = card.absoluteFrame
+        let from = CGPoint(x: a.midX, y: a.minY + 40)
+        let lane = absoluteFrame.minX + CGFloat(toLane) * lanePitch + 40 - scrollOffset.x
+        return (from, CGPoint(x: lane + 60, y: from.y + 90))
+    }
+}
+
+extension OPGanttChart {
+    /// Window points for dragging `task`'s bar by `days` (or hovering it when 0).
+    func previewDragPoints(task: Int, days: Int) -> (CGPoint, CGPoint)? {
+        guard let center = barCenter(task) else { return nil }
+        let a = absoluteFrame.origin
+        let from = CGPoint(x: a.x + center.x, y: a.y + center.y)
+        return (from, CGPoint(x: from.x + CGFloat(days) * pixelsPerDay, y: from.y))
+    }
+}
+#endif

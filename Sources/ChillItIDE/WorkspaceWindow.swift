@@ -223,7 +223,12 @@ final class WorkspaceWindow {
     /// When the user last edited, and the revisions already compared against the saved text.
     private var lastEditAt = Date.distantPast
     private var cleanCheckedRevision: [String: UInt64] = [:]
-    var isBusy: Bool { opening || !saving.isEmpty || sessionDirtySince != nil || restoreRemaining > 0 }
+    var isBusy: Bool {
+        #if DEBUG
+        if openProject.previewInProgress { return true }
+        #endif
+        return opening || !saving.isEmpty || sessionDirtySince != nil || restoreRemaining > 0
+    }
     private var appearance: Appearance
     private var sidebarFraction: CGFloat = 0.24
     private var sidebarVisible = true
@@ -1036,7 +1041,22 @@ final class WorkspaceWindow {
         editor.replaceCharacters(in: caret..<caret, with: text, recordUndo: true)
     }
 
+    #if DEBUG
+    /// Screenshot runs with an OpenProject preview flag open the OpenProject tab once the session is restored.
+    private var capturePreviewPending: Bool = {
+        let defaults = UserDefaults.standard
+        return defaults.string(forKey: "capture.path") != nil
+            && ["previewList", "previewTask", "previewConflict"].contains { defaults.bool(forKey: $0) }
+    }()
+    #endif
+
     func update() {
+        #if DEBUG
+        if capturePreviewPending, !opening, restoreRemaining == 0 {
+            capturePreviewPending = false
+            openOpenProjectTab()
+        }
+        #endif
         for pane in pdfPanes.values where pane.update() { root.requestAnimationTick() }
         for pane in largeFilePanes.values where pane.update() { root.requestAnimationTick() }
         newProjectOverlay?.update()
@@ -2219,6 +2239,7 @@ final class WorkspaceWindow {
         editorPane.documentToolbar = id.flatMap { markdownPanes[$0]?.modeControl }
         editorPane.setNeedsLayout()
         editorArea.removeAllChildren()
+        editorPane.contentFillsBottom = id == Self.openProjectTabID
         openProjectButton.isActive = (id == Self.openProjectTabID)
         if id == Self.openProjectTabID {
             editorArea.addChild(openProject.frame(maxWidth: .infinity, maxHeight: .infinity))
@@ -5642,6 +5663,9 @@ private final class EditorPane: Widget {
         }
     }
     var showInspectionCheck = false { didSet { if showInspectionCheck != oldValue { setNeedsLayout() } } }
+    /// Full-bleed views (OpenProject) reach the island's bottom edge and round their own corners;
+    /// editors keep a small gap above the rounded corners.
+    var contentFillsBottom = false { didSet { if contentFillsBottom != oldValue { setNeedsLayout() } } }
     /// Problems in the shown file; zero shows the green check.
     var problemCounts = (errors: 0, warnings: 0) {
         didSet { if problemCounts != oldValue { updateCounts(); setNeedsLayout() } }
@@ -5696,7 +5720,7 @@ private final class EditorPane: Widget {
         findBar.frame = CGRect(x: 0, y: tabsBottom, width: bounds.width, height: findHeight)
         findBar.layout()
         let top = tabsBottom + findHeight
-        content.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top - 4))
+        content.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top - (contentFillsBottom ? 0 : 4)))
         content.layout()
         for w in [inspectionCheck, errorIcon, warningIcon, errorCount, warningCount] as [Widget] { w.frame = .zero }
         guard showInspectionCheck && bounds.width > 40 else { return }

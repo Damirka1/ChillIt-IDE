@@ -6,292 +6,556 @@ enum OPWorkspaceView: String, CaseIterable {
     case table = "Table", kanban = "Kanban", gantt = "Gantt"
 }
 
-private final class PlanningCanvas: Widget {
-    var extent = CGSize.zero
-    override func sizeThatFits(_ proposed: CGSize) -> CGSize { extent }
+// MARK: - Calendar days
+
+/// Days since 1970-01-01 in the proleptic Gregorian calendar. OpenProject dates are
+/// plain `yyyy-MM-dd` without a time zone, so plain arithmetic is exact and fast.
+enum OPDay {
+    static func from(year: Int, month: Int, day: Int) -> Int {
+        let y = month <= 2 ? year - 1 : year
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146097 + doe - 719468
+    }
+
+    static func civil(_ day: Int) -> (year: Int, month: Int, day: Int) {
+        let z = day + 719468
+        let era = (z >= 0 ? z : z - 146096) / 146097
+        let doe = z - era * 146097
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let d = doy - (153 * mp + 2) / 5 + 1
+        let m = mp < 10 ? mp + 3 : mp - 9
+        return (yoe + era * 400 + (m <= 2 ? 1 : 0), m, d)
+    }
+
+    static func parse(_ iso: String) -> Int? {
+        let parts = iso.prefix(10).split(separator: "-")
+        guard parts.count == 3, let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]),
+              (1...12).contains(m), (1...31).contains(d) else { return nil }
+        return from(year: y, month: m, day: d)
+    }
+
+    static func iso(_ day: Int) -> String {
+        let c = civil(day)
+        return String(format: "%04d-%02d-%02d", c.year, c.month, c.day)
+    }
+
+    /// The format the IDE shows everywhere: yyyy.MM.dd.
+    static func display(_ day: Int) -> String {
+        let c = civil(day)
+        return String(format: "%04d.%02d.%02d", c.year, c.month, c.day)
+    }
+
+    /// 0 = Monday … 6 = Sunday.
+    static func weekday(_ day: Int) -> Int { ((day + 3) % 7 + 7) % 7 }
+    static func isWeekend(_ day: Int) -> Bool { weekday(day) >= 5 }
+
+    static var today: Int {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        return from(year: c.year ?? 1970, month: c.month ?? 1, day: c.day ?? 1)
+    }
+
+    static func monthStart(_ day: Int) -> Int {
+        let c = civil(day)
+        return from(year: c.year, month: c.month, day: 1)
+    }
+
+    static func addMonths(_ day: Int, _ months: Int) -> Int {
+        let c = civil(day)
+        let total = c.year * 12 + (c.month - 1) + months
+        return from(year: Int(floor(Double(total) / 12)), month: ((total % 12) + 12) % 12 + 1, day: 1)
+    }
+
+    /// ISO 8601 week number.
+    static func isoWeek(_ day: Int) -> Int {
+        let thursday = day - weekday(day) + 3
+        let year = civil(thursday).year
+        return (thursday - from(year: year, month: 1, day: 1)) / 7 + 1
+    }
+
+    static let monthNames = ["January", "February", "March", "April", "May", "June", "July",
+                             "August", "September", "October", "November", "December"]
+    static let weekdayNames = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
 }
 
-private final class PlanningItem: Widget {
-    var open: () -> Void = {}
-    var drop: ((CGPoint) -> Void)?
-    private let highlight = RectangleWidget()
-    private var start = CGPoint.zero
-    private var origin = CGPoint.zero
-    private var moving = false
+/// Start and due day of a task, as the timeline draws it.
+struct OPSchedule: Equatable {
+    var start: Int?
+    var due: Int?
+    init(start: Int?, due: Int?) {
+        self.start = start
+        self.due = due
+    }
+    init(_ task: OPTask) {
+        start = OPDay.parse(task.scheduledStart)
+        due = OPDay.parse(task.scheduledDue)
+    }
+    var range: ClosedRange<Int>? {
+        guard let a = start ?? due, let b = due ?? start else { return nil }
+        return min(a, b)...max(a, b)
+    }
+}
 
-    override init() {
-        super.init()
-        cursor = .pointingHand
-        highlight.isHitTestVisible = false
-        highlight.zIndex = 2
-        highlight.cornerRadius = 7
-        highlight.color = .zero
-        addChild(highlight)
+// MARK: - Loading
+
+private enum OPPlanningEvent: Sendable {
+    case lane(generation: Int, status: Int, page: Int, OPPage)
+    case laneFailed(generation: Int, status: Int)
+    case range(generation: Int, covered: ClosedRange<Int>, tasks: [OPTask], truncated: Bool)
+    case unscheduled(generation: Int, OPPage)
+    case dependencies(generation: Int, ids: Set<Int>, [OPDependency])
+    case timelineFailed(generation: Int, String)
+}
+
+private final class OPPlanningInbox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var events: [OPPlanningEvent] = []
+    func put(_ event: OPPlanningEvent) { lock.withLock { events.append(event) } }
+    func take() -> [OPPlanningEvent] { lock.withLock { defer { events.removeAll() }; return events } }
+}
+
+/// Loads what the board and the timeline show, separately from the table page:
+/// the board pages each status lane, the timeline loads the visible date range
+/// plus a margin. Results are cached per filter set; changing the filters cancels
+/// requests still in flight and ignores their late answers.
+final class OPPlanningStore {
+    typealias Fetch = @Sendable (OPTaskQuery) async throws -> OPPage
+    typealias Relations = @Sendable ([Int]) async throws -> [OPDependency]
+    static let lanePageSize = 20
+    static let rangePageSize = 200
+    static let rangePageLimit = 5
+
+    var fetch: Fetch?
+    var relations: Relations?
+    var wake: @Sendable () -> Void = {}
+    private let inbox = OPPlanningInbox()
+
+    struct Lane {
+        var tasks: [OPTask] = []
+        var total = 0
+        var pages = 0
+        var loading = false
+        var failed = false
+        var hasMore: Bool { tasks.count < total }
     }
-    override func layoutSubviews() {
-        highlight.frame = bounds
-        super.layoutSubviews()
+
+    private(set) var lanes: [Int: Lane] = [:]
+    private(set) var boardRevision = 0
+    private var boardKey: OPTaskQuery?
+    private var boardGeneration = 0
+    private var boardJobs: [Task<Void, Never>] = []
+
+    private(set) var timeline: [Int: OPTask] = [:]
+    private(set) var unscheduled: [OPTask] = []
+    private(set) var unscheduledTotal = 0
+    private(set) var dependencies: [OPDependency] = []
+    private(set) var covered: ClosedRange<Int>?
+    private(set) var timelineLoading = false
+    private(set) var truncated = false
+    private(set) var timelineError: String?
+    private(set) var timelineRevision = 0
+    private var timelineKey: OPTaskQuery?
+    private var timelineGeneration = 0
+    private var timelineJobs: [Task<Void, Never>] = []
+    private var pendingVisible: ClosedRange<Int>?
+    private var relationIDs = Set<Int>()
+
+    var isLoading: Bool { timelineLoading || lanes.values.contains { $0.loading } }
+
+    /// Forget everything, e.g. after a save: the next show reloads.
+    func invalidate() {
+        cancelBoard()
+        cancelTimeline()
+        boardKey = nil
+        timelineKey = nil
+        lanes = [:]
+        timeline = [:]
+        unscheduled = []
+        dependencies = []
+        relationIDs = []
+        covered = nil
+        boardRevision += 1
+        timelineRevision += 1
     }
-    override var wantsHover: Bool { true }
-    override func hoverBegan() {
-        let c = theme.accent
-        highlight.color = SIMD4(c.x,c.y,c.z,0.08)
-    }
-    override func hoverEnded() { highlight.color = .zero }
-    override var preventsScrollSteal: Bool { drop != nil }
-    override func touchBegan(at point: CGPoint) -> Bool {
-        origin = frame.origin
-        start = point
-        return true
-    }
-    override func touchMoved(at point: CGPoint) -> Bool {
-        guard drop != nil else { return true }
-        let x = frame.minX + point.x - start.x
-        let y = frame.minY + point.y - start.y
-        if moving || abs(x-origin.x) + abs(y-origin.y) > 6 {
-            moving = true
-            zIndex = 10
-            frame.origin = CGPoint(x: x, y: y)
-            setNeedsLayout()
+
+    // MARK: Board
+
+    func showBoard(_ query: OPTaskQuery, statuses: [OPChoice]) {
+        let key = query.filterKey
+        let wanted = query.statusID.map { [$0] } ?? statuses.map(\.id)
+        if key == boardKey, wanted.allSatisfy({ lanes[$0] != nil }) { return }
+        if key != boardKey {
+            cancelBoard()
+            lanes = [:]
+            boardKey = key
+            boardRevision += 1
         }
-        return true
+        let missing = wanted.filter { lanes[$0] == nil }
+        for id in missing { lanes[id] = Lane(loading: true) }
+        load(lanes: missing, page: 1)
     }
-    override func touchCancelled() {
-        moving = false
-        zIndex = 0
-        frame.origin = origin
-        setNeedsLayout()
+
+    func loadMore(status: Int) {
+        guard let lane = lanes[status], lane.hasMore, !lane.loading, !lane.failed || lane.pages > 0 else { return }
+        lanes[status]?.loading = true
+        boardRevision += 1
+        load(lanes: [status], page: lane.pages + 1)
     }
-    override func touchEnded(at point: CGPoint) -> Bool {
-        if moving {
-            let target = CGPoint(x: frame.minX + point.x, y: frame.minY + point.y)
-            touchCancelled()
-            drop?(target)
-        } else if bounds.contains(point) { open() }
-        return true
+
+    func retryLane(_ status: Int) {
+        guard lanes[status]?.failed == true else { return }
+        lanes[status]?.failed = false
+        lanes[status]?.loading = true
+        boardRevision += 1
+        load(lanes: [status], page: (lanes[status]?.pages ?? 0) + 1)
+    }
+
+    private func load(lanes ids: [Int], page: Int) {
+        guard let fetch, let key = boardKey, !ids.isEmpty else { return }
+        let generation = boardGeneration, inbox = inbox, wake = wake
+        // At most four lane requests at a time, so a board with many statuses
+        // does not flood the server.
+        boardJobs.append(Task.detached {
+            await withTaskGroup(of: Void.self) { group in
+                var queue = ids[...]
+                func next() {
+                    guard let status = queue.popFirst() else { return }
+                    group.addTask {
+                        var query = key
+                        query.statusID = status
+                        query.page = page
+                        query.pageSize = OPPlanningStore.lanePageSize
+                        do {
+                            let result = try await fetch(query)
+                            guard !Task.isCancelled else { return }
+                            inbox.put(.lane(generation: generation, status: status, page: page, result))
+                        } catch {
+                            guard !Task.isCancelled else { return }
+                            inbox.put(.laneFailed(generation: generation, status: status))
+                        }
+                        wake()
+                    }
+                }
+                for _ in 0..<4 { next() }
+                while await group.next() != nil { next() }
+            }
+        })
+    }
+
+    private func cancelBoard() {
+        boardJobs.forEach { $0.cancel() }
+        boardJobs = []
+        boardGeneration += 1
+    }
+
+    /// Moves a task between lanes locally after the server accepted the change.
+    func replace(_ task: OPTask) {
+        for (id, lane) in lanes {
+            if let index = lane.tasks.firstIndex(where: { $0.id == task.id }) {
+                lanes[id]?.tasks.remove(at: index)
+                lanes[id]?.total = max(0, lane.total - 1)
+            }
+        }
+        if let status = task.links["status"]?.id, lanes[status] != nil {
+            lanes[status]?.tasks.insert(task, at: 0)
+            lanes[status]?.total += 1
+        }
+        if timeline[task.id] != nil { timeline[task.id] = task }
+        boardRevision += 1
+        timelineRevision += 1
+    }
+
+    // MARK: Timeline
+
+    /// Makes sure the tasks for `visible` days are loaded or loading.
+    func showTimeline(_ query: OPTaskQuery, visible: ClosedRange<Int>) {
+        let key = query.filterKey
+        if key != timelineKey {
+            cancelTimeline()
+            timelineKey = key
+            timeline = [:]
+            unscheduled = []
+            unscheduledTotal = 0
+            dependencies = []
+            relationIDs = []
+            covered = nil
+            truncated = false
+            timelineError = nil
+            timelineRevision += 1
+            loadUnscheduled()
+        }
+        if let covered, covered.contains(visible.lowerBound), covered.contains(visible.upperBound) { return }
+        guard !timelineLoading else { pendingVisible = visible; return }
+        let margin = max(30, (visible.upperBound - visible.lowerBound) / 2)
+        var from = visible.lowerBound - margin, to = visible.upperBound + margin
+        // Fetch only the side(s) not loaded yet.
+        var parts: [ClosedRange<Int>] = [from...to]
+        if let covered, covered.overlaps(from...to) || covered.upperBound + 1 == from || to + 1 == covered.lowerBound {
+            from = min(from, covered.lowerBound)
+            to = max(to, covered.upperBound)
+            parts = []
+            if from < covered.lowerBound { parts.append(from...(covered.lowerBound - 1)) }
+            if to > covered.upperBound { parts.append((covered.upperBound + 1)...to) }
+        }
+        guard let fetch, !parts.isEmpty else { return }
+        timelineLoading = true
+        timelineError = nil
+        let generation = timelineGeneration, inbox = inbox, wake = wake
+        let union = from...to
+        timelineJobs.append(Task.detached {
+            var found: [OPTask] = []
+            var cut = false
+            do {
+                for part in parts {
+                    var query = key
+                    query.datesFrom = OPDay.iso(part.lowerBound)
+                    query.datesTo = OPDay.iso(part.upperBound)
+                    query.pageSize = OPPlanningStore.rangePageSize
+                    query.sort = "id"
+                    for page in 1...OPPlanningStore.rangePageLimit {
+                        query.page = page
+                        let result = try await fetch(query)
+                        try Task.checkCancellation()
+                        found += result.items
+                        if found.count >= result.total || result.items.isEmpty { break }
+                        if page == OPPlanningStore.rangePageLimit { cut = true }
+                    }
+                }
+                inbox.put(.range(generation: generation, covered: union, tasks: found, truncated: cut))
+            } catch is CancellationError {
+                return
+            } catch {
+                inbox.put(.timelineFailed(generation: generation, (error as? OPError ?? .network).rawValue))
+            }
+            wake()
+        })
+    }
+
+    private func loadUnscheduled() {
+        guard let fetch, let key = timelineKey else { return }
+        let generation = timelineGeneration, inbox = inbox, wake = wake
+        timelineJobs.append(Task.detached {
+            var query = key
+            query.unscheduled = true
+            query.pageSize = 50
+            guard let page = try? await fetch(query), !Task.isCancelled else { return }
+            inbox.put(.unscheduled(generation: generation, page))
+            wake()
+        })
+    }
+
+    private func loadDependencies(for ids: Set<Int>) {
+        guard let relations, !ids.isEmpty else { return }
+        relationIDs.formUnion(ids)
+        let generation = timelineGeneration, inbox = inbox, wake = wake
+        timelineJobs.append(Task.detached {
+            guard let list = try? await relations(Array(ids)), !Task.isCancelled else { return }
+            inbox.put(.dependencies(generation: generation, ids: ids, list))
+            wake()
+        })
+    }
+
+    private func cancelTimeline() {
+        timelineJobs.forEach { $0.cancel() }
+        timelineJobs = []
+        timelineGeneration += 1
+        timelineLoading = false
+        pendingVisible = nil
+    }
+
+    // MARK: Results
+
+    /// Applies finished requests on the UI thread. Returns which views changed.
+    func drain() -> (board: Bool, timeline: Bool) {
+        var board = false, timelineChanged = false
+        for event in inbox.take() {
+            switch event {
+            case let .lane(generation, status, page, result):
+                guard generation == boardGeneration, var lane = lanes[status] else { continue }
+                let known = Set(lane.tasks.map(\.id))
+                lane.tasks += result.items.filter { !known.contains($0.id) }
+                lane.total = result.total
+                lane.pages = page
+                lane.loading = false
+                lane.failed = false
+                lanes[status] = lane
+                board = true
+            case let .laneFailed(generation, status):
+                guard generation == boardGeneration else { continue }
+                lanes[status]?.loading = false
+                lanes[status]?.failed = true
+                board = true
+            case let .range(generation, range, tasks, cut):
+                guard generation == timelineGeneration else { continue }
+                timelineLoading = false
+                covered = covered.map { min($0.lowerBound, range.lowerBound)...max($0.upperBound, range.upperBound) } ?? range
+                truncated = truncated || cut
+                var fresh = Set<Int>()
+                for task in tasks {
+                    if timeline[task.id] == nil { fresh.insert(task.id) }
+                    timeline[task.id] = task
+                }
+                loadDependencies(for: fresh.subtracting(relationIDs))
+                timelineChanged = true
+                if let pending = pendingVisible, let key = timelineKey {
+                    pendingVisible = nil
+                    showTimeline(key, visible: pending)
+                }
+            case let .unscheduled(generation, page):
+                guard generation == timelineGeneration else { continue }
+                unscheduled = page.items
+                unscheduledTotal = page.total
+                timelineChanged = true
+            case let .dependencies(generation, _, list):
+                guard generation == timelineGeneration else { continue }
+                let known = Set(dependencies.map(\.id))
+                dependencies += list.filter { !known.contains($0.id) }
+                timelineChanged = true
+            case let .timelineFailed(generation, message):
+                guard generation == timelineGeneration else { continue }
+                timelineLoading = false
+                timelineError = message
+                pendingVisible = nil
+                timelineChanged = true
+            }
+        }
+        if board { boardRevision += 1 }
+        if timelineChanged { timelineRevision += 1 }
+        return (board, timelineChanged)
     }
 }
 
-/// Both views share the same page, selection and editor as the task table.
-final class OPPlanningView: Widget {
-    private let header = ScrollViewWidget()
-    private let scroll = ScrollViewWidget()
-    private let strip = PlanningCanvas()
-    private let body = PlanningCanvas()
+#if DEBUG
+extension OPPlanningStore {
+    /// Screenshot mode: answers queries from the demo tasks the way the server would,
+    /// with a short delay, so loading and paging run the same code path.
+    static func sample(_ tasks: [OPTask], dependencies: [OPDependency]) -> (Fetch, Relations) {
+        let fetch: Fetch = { query in
+            try await Task.sleep(nanoseconds: 120_000_000)
+            let text = query.text.lowercased()
+            let rows = tasks.filter { task in
+                if !query.projects.isEmpty && !query.projects.contains(task.project.id) { return false }
+                if !text.isEmpty && !task.subject.lowercased().contains(text) && "#\(task.id)" != text && "\(task.id)" != text { return false }
+                if let id = query.statusID, task.links["status"]?.id != id { return false }
+                if let id = query.typeID, task.links["type"]?.id != id { return false }
+                if let id = query.priorityID, task.links["priority"]?.id != id { return false }
+                let schedule = OPSchedule(task)
+                if query.unscheduled { return schedule.range == nil }
+                if let from = query.datesFrom.flatMap(OPDay.parse), let to = query.datesTo.flatMap(OPDay.parse) {
+                    guard let range = schedule.range, range.overlaps(from...to) else { return false }
+                }
+                return true
+            }
+            let start = (query.page - 1) * query.pageSize
+            let slice = start < rows.count ? Array(rows[start..<min(rows.count, start + query.pageSize)]) : []
+            return OPPage(items: slice, total: rows.count, size: query.pageSize)
+        }
+        let relations: Relations = { ids in
+            let wanted = Set(ids)
+            return dependencies.filter { wanted.contains($0.from) || wanted.contains($0.to) }
+        }
+        return (fetch, relations)
+    }
+}
+#endif
+
+// MARK: - Widget pools
+
+/// Reuses rectangles across refreshes, so a timeline that redraws on every
+/// scroll or zoom frame moves existing widgets instead of allocating new ones.
+final class OPRectPool {
+    let layer = Widget()
+    private var items: [RectangleWidget] = []
+    private var used = 0
+
+    init() {
+        layer.isHitTestVisible = false
+        layer.clipsToBounds = false
+    }
+
+    func begin() { used = 0 }
+
+    @discardableResult
+    func add(_ frame: CGRect, _ color: SIMD4<Float>, radius: Float = 0, rotation: Float = 0) -> RectangleWidget {
+        if used == items.count {
+            let rect = RectangleWidget()
+            rect.isHitTestVisible = false
+            items.append(rect)
+            layer.addChild(rect)
+        }
+        let rect = items[used]
+        used += 1
+        rect.frame = frame
+        rect.color = color
+        rect.cornerRadius = radius
+        rect.rotation = rotation
+        return rect
+    }
+
+    func end() {
+        for i in used..<items.count where items[i].frame != .zero { items[i].frame = .zero }
+    }
+}
+
+/// Reuses labels and skips re-measuring when the text and width did not change.
+final class OPLabelPool {
+    enum Align { case left, center, right }
+    let layer = Widget()
     private let font: TextRenderer
     private let bold: TextRenderer
-    private let headerH: CGFloat = 44
-    var onScroll: ((CGPoint) -> Void)?
-
-    func restorePosition(_ offset: CGPoint) {
-        scroll.contentOffset = offset
-        layout()
-    }
+    private var items: [(label: TextWidget, key: String, width: CGFloat)] = []
+    private var used = 0
 
     init(font: TextRenderer, bold: TextRenderer) {
         self.font = font
         self.bold = bold
-        super.init()
-        header.axes = .horizontal
-        header.showsHorizontalIndicator = false
-        header.isHitTestVisible = false
-        header.setContent(strip)
-        scroll.axes = .both
-        scroll.setContent(body)
-        scroll.onContentOffsetChange = { [weak self] offset in
-            self?.header.contentOffset = CGPoint(x: offset.x, y: 0)
-            self?.onScroll?(offset)
+        layer.isHitTestVisible = false
+        layer.clipsToBounds = false
+    }
+
+    func begin() { used = 0 }
+
+    /// Places `text` in a `width`-wide box at (x, y); returns the drawn width.
+    @discardableResult
+    func add(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat, color: SIMD4<Float>, size: Float = 12,
+             strong: Bool = false, align: Align = .left) -> CGFloat {
+        guard width > 4, !text.isEmpty else { return 0 }
+        if used == items.count {
+            let label = TextWidget(textRenderer: font)
+            label.isHitTestVisible = false
+            label.clipsToBounds = true
+            items.append((label, "", 0))
+            layer.addChild(label)
         }
-        addChild(header)
-        addChild(scroll)
-    }
-
-    override func layoutSubviews() {
-        header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerH)
-        scroll.frame = CGRect(x: 0, y: headerH, width: bounds.width, height: max(0, bounds.height-headerH))
-        scroll.layout()
-        header.layout()
-    }
-
-    private func box(_ host: Widget, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat,
-                     _ color: SIMD4<Float>, _ radius: Float = 0) {
-        let view = RectangleWidget()
-        view.isHitTestVisible = false
-        view.frame = CGRect(x: x,y: y,width: w,height: h)
-        view.cornerRadius = radius
-        view.color = color
-        host.addChild(view)
-    }
-
-    private enum Alignment { case left, center, right }
-
-    private func text(_ host: Widget, _ value: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat,
-                      _ color: SIMD4<Float>, _ size: Float = 12, strong: Bool = false, wrap: Bool = false, alignment: Alignment = .left) {
-        let label = TextWidget(textRenderer: strong ? bold : font)
-        label.isHitTestVisible = false
-        label.fontSize = size
+        let label = items[used].label
+        let key = "\(strong ? 1 : 0)|\(size)|\(Int(width))|" + text
+        if items[used].key != key {
+            label.textRenderer = strong ? bold : font
+            label.fontSize = size
+            label.setString(text, truncatingTo: width)
+            items[used].key = key
+            items[used].width = min(width, ceil(label.width(of: label.string)))
+        }
+        let drawn = items[used].width
+        used += 1
         label.color = color
-        label.clipsToBounds = true
-        label.wrapsContent = wrap
-        label.frame = CGRect(x: x,y: y,width: max(1,w),height: wrap ? 38 : 20)
-        if wrap {
-            // Keep complete lines and leave space for the ellipsis on long subjects.
-            label.string = value
-            let limit = CGSize(width: max(1,w), height: .greatestFiniteMagnitude)
-            if label.layoutSize(limit).height > 38 {
-                var lo = 0, hi = value.count
-                while lo < hi {
-                    let mid = (lo + hi + 1) / 2
-                    label.string = String(value.prefix(mid)) + "…"
-                    if label.layoutSize(limit).height <= 38 { lo = mid } else { hi = mid - 1 }
-                }
-                label.string = String(value.prefix(lo)).trimmingCharacters(in: .whitespaces) + "…"
-            }
-        } else {
-            label.setString(value, truncatingTo: max(1,w))
-            if alignment != .left {
-                let width = min(w, ceil(label.width(of: label.string)))
-                let inset = alignment == .center ? ((w - width) / 2).rounded() : w - width
-                if alignment == .center { label.verticalAlign = .inkBounds }
-                label.frame = CGRect(x: x + inset, y: y, width: width, height: 20)
-            }
-        }
-        host.addChild(label)
+        let inset: CGFloat = align == .left ? 0 : align == .center ? ((width - drawn) / 2).rounded() : width - drawn
+        label.frame = CGRect(x: (x + inset).rounded(), y: y.rounded(), width: drawn + 2, height: CGFloat(size) + 8)
+        return drawn
     }
 
-    private func item(_ task: OPTask, _ frame: CGRect, _ open: @escaping (Int) -> Void) -> PlanningItem {
-        let row = PlanningItem()
-        row.frame = frame
-        row.accessibilityLabel = "#\(task.id) " + task.subject
-        row.open = { open(task.id) }
-        body.addChild(row)
-        return row
+    func measure(_ text: String, size: Float = 12, strong: Bool = false) -> CGFloat {
+        let renderer = strong ? bold : font
+        renderer.ensureGlyphs(for: text)
+        let base = renderer.pointSize
+        return renderer.measure(text).width * (base > 0 ? CGFloat(size) / base : 1)
     }
 
-    func kanban(_ tasks: [OPTask], statuses: [OPChoice], selected: Int?, open: @escaping (Int) -> Void,
-                move: @escaping (Int, Int) -> Void) {
-        let p = ChillPalette.of(theme)
-        var seen = Set<Int>()
-        let catalog = (statuses + tasks.map { $0.links["status"] ?? OPChoice(0,"No status") })
-            .filter { seen.insert($0.id).inserted }
-        let byStatus = Dictionary(grouping: tasks) { $0.links["status"]?.id ?? 0 }
-        let lanes = catalog.filter { byStatus[$0.id] != nil } + catalog.filter { byStatus[$0.id] == nil }
-        let pitch = min(344, max(220, floor((bounds.width+10)/CGFloat(max(1,lanes.count)))))
-        let laneW = pitch-10, cardW = laneW-12
-        let height = max(bounds.height-headerH-8, CGFloat(byStatus.values.map(\.count).max() ?? 0)*170+12)
-        strip.extent = CGSize(width: pitch*CGFloat(lanes.count)-10, height: headerH)
-        body.extent = CGSize(width: strip.extent.width,height: height)
-        for (i,status) in lanes.enumerated() {
-            let x = CGFloat(i)*pitch
-            let style = OPVisualStyle.statusBadge(for: status.name, theme: theme)
-            let group = byStatus[status.id] ?? []
-            box(strip,x,0,laneW,40,p.islandAlt,7)
-            box(strip,x+12,16,8,8,style.dot,4)
-            text(strip,status.name,x+28,10,laneW-74,p.text,13,strong: true)
-            box(strip,x+laneW-37,9,28,22,style.fill,8)
-            text(strip,String(group.count),x+laneW-37,10,28,style.text,12,strong: true,alignment: .center)
-            box(body,x,0,laneW,height,p.islandAlt,8)
-            if group.isEmpty { text(body,"No tasks on this page",x+16,20,laneW-32,p.textMuted) }
-            for (n,task) in group.enumerated() {
-                let row = item(task, CGRect(x:x+6,y:CGFloat(n)*170+6,width:cardW,height:162),open)
-                row.drop = { idPoint in
-                    guard idPoint.x >= 0, idPoint.y >= 0, idPoint.y < height else { return }
-                    let index = Int(idPoint.x/pitch)
-                    guard lanes.indices.contains(index), index != i, lanes[index].id > 0,
-                          idPoint.x.truncatingRemainder(dividingBy: pitch) < laneW else { return }
-                    move(task.id, lanes[index].id)
-                }
-                box(row,0,0,cardW,162,task.id == selected ? p.accent : p.border,8)
-                box(row,1,1,cardW-2,160,p.island,7)
-                let type = task.links["type"]?.name ?? "Task"
-                text(row,type.uppercased(),12,7,cardW-86,OPVisualStyle.typeDotColor(for:type,theme:theme),10,strong:true)
-                text(row,"#\(task.id)",cardW-70,7,58,p.textSecondary,11,alignment: .right)
-                text(row,task.subject,12,30,cardW-24,p.text,13,strong:true,wrap:true)
-                text(row,task.project.name,12,68,cardW-24,p.textSecondary,11)
-                let priority = task.links["priority"]?.name ?? "—"
-                text(row,priority,12,92,cardW-106,OPVisualStyle.priorityColor(for:priority,theme:theme),11,strong:true)
-                text(row,opDisplayDates(task.due),cardW-86,92,74,p.textSecondary,11,alignment: .right)
-                box(row,12,116,cardW-24,3,p.border,1)
-                if let percent = task.percentageDone, percent > 0 {
-                    box(row,12,116,(cardW-24)*CGFloat(min(100,percent))/100,3,style.dot,1)
-                }
-                let person = task.links["assignee"]?.name
-                box(row,12,129,22,22,person.map(opAvatarColor(for:)) ?? p.textMuted,11)
-                text(row,person.map(opInitials(for:)) ?? "–",12,130,22,p.onAccent,9,strong:true,alignment: .center)
-                text(row,person ?? "Unassigned",41,130,cardW-109,p.textSecondary,11)
-                if let points = task.storyPoints { text(row,"\(points) SP",cardW-62,130,50,p.text,11,strong:true,alignment: .right) }
-            }
-        }
-        layout()
-    }
-
-    func gantt(_ tasks: [OPTask], selected: Int?, open: @escaping (Int) -> Void) {
-        let p = ChillPalette.of(theme)
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = .current
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "en_US_POSIX")
-        fmt.calendar = cal
-        fmt.dateFormat = "yyyy-MM-dd"
-        let dates = tasks.map { (fmt.date(from:$0.startDate),fmt.date(from:$0.due)) }
-        let all = dates.flatMap { [$0.0,$0.1].compactMap { $0 } }
-        let today = cal.startOfDay(for: Date())
-        let first = all.min() ?? today
-        func day(_ date: Date) -> Int { cal.dateComponents([.day],from:first,to:date).day ?? 0 }
-        let count = max(14,day(all.max() ?? today)+1)
-        let left = min(332,max(220,(bounds.width*0.34).rounded()))
-        let step = max((bounds.width-left)/CGFloat(count),min(26,1260/CGFloat(count)))
-        let width = left+step*CGFloat(count)
-        let rowH: CGFloat = 54
-        let height = CGFloat(tasks.count)*rowH
-        strip.extent = CGSize(width:width,height:headerH)
-        body.extent = CGSize(width:width,height:height+10)
-        box(strip,0,0,width,headerH,p.islandAlt,6)
-        text(strip,"TASK  /  SCHEDULE",12,12,left-20,p.textSecondary,11,strong:true)
-        let interval = max(1,Int(ceil(76/step)))
-        fmt.dateFormat = "yyyy.MM.dd"
-        for n in stride(from:0,to:count,by:interval) {
-            guard let d = cal.date(byAdding:.day,value:n,to:first) else { continue }
-            let x = left + CGFloat(n)*step
-            box(body,x,0,1,height,p.border)
-            if width-x >= 65 { text(strip,fmt.string(from:d),x+5,12,74,p.textSecondary,11,strong:true) }
-        }
-        if step >= 12 {
-            for n in 0..<count {
-                if let d = cal.date(byAdding:.day,value:n,to:first),cal.isDateInWeekend(d) {
-                    box(body,left+CGFloat(n)*step,0,step,height,SIMD4(0.85,0.2,0.27,0.045))
-                }
-            }
-        }
-        for (i,task) in tasks.enumerated() {
-            let row = item(task,CGRect(x:0,y:CGFloat(i)*rowH,width:width,height:rowH),open)
-            if task.id == selected { box(row,0,0,width,rowH,SIMD4(0.25,0.5,1,0.07)) }
-            box(row,0,rowH-1,width,1,p.border)
-            text(row,"#\(task.id)  "+task.subject,10,5,left-22,p.text,12,strong:true)
-            let (start,end) = dates[i]
-            let range = [task.startDate,task.due].map { $0.isEmpty ? "—" : opDisplayDates($0) }
-            text(row,range.joined(separator:"  →  "),10,27,left-22,p.textSecondary,11)
-            guard let a = start ?? end, let b = end ?? start, a <= b else {
-                text(row,start == nil && end == nil ? "Unscheduled" : "Check dates",left+12,17,140,p.textMuted)
-                continue
-            }
-            let style = OPVisualStyle.statusBadge(for:task.links["status"]?.name ?? "",theme:theme)
-            let x = min(width-5, left + CGFloat(day(a))*step)
-            let span = min(width-x,max(5,CGFloat(day(b)-day(a)+1)*step))
-            let progress = max(0,min(100,task.percentageDone ?? 0))
-            box(row,x,15,span,24,style.fill,6)
-            box(row,x,15,span,3,style.dot,1)
-            if progress > 0 { box(row,x,36,span*CGFloat(progress)/100,3,style.dot,1) }
-            if span >= 50 {
-                let title = (task.links["status"]?.name ?? "") + (task.percentageDone == nil ? "" : "  ·  \(progress)%")
-                text(row,title,x+7,17,span-12,style.text,11,strong:true)
-            }
-        }
-        if (0..<count).contains(day(today)) {
-            let x = left+(CGFloat(day(today))+0.5)*step
-            box(body,x,0,2,height,p.accent,1)
-            box(strip,x-3,36,8,8,p.accent,4)
-        }
-        layout()
+    func end() {
+        for i in used..<items.count where items[i].label.frame != .zero { items[i].label.frame = .zero }
     }
 }

@@ -42,7 +42,18 @@ struct ChillItIDE {
         var window: WorkspaceWindow?
         let appearance = Appearance.saved
         let palette = ChillPalette.of(appearance)
-        let capturePath = UserDefaults.standard.string(forKey: "capture.path")
+        // `-previewInteractive YES` (debug builds) keeps the demo data of a capture run but stays open
+        // and draws on demand like a normal session, for profiling and manual checks.
+        #if DEBUG
+        let interactivePreview = UserDefaults.standard.bool(forKey: "previewInteractive")
+        #else
+        let interactivePreview = false
+        #endif
+        let capturePath = interactivePreview ? nil : UserDefaults.standard.string(forKey: "capture.path")
+        #if DEBUG
+        // Demo runs never change the user's saved settings (zoom, view, column widths).
+        if UserDefaults.standard.string(forKey: "capture.path") != nil { Preferences.isReadOnly = true }
+        #endif
         let captureScale = UserDefaults.standard.double(forKey: "capture.scale")
         let qaDir = ProcessInfo.processInfo.environment["CHILLIT_QA_DIR"]
         var idleFrames = 0
@@ -53,8 +64,8 @@ struct ChillItIDE {
         let result = AlloyApplication.run(
             configuration: .init(
                 title: "ChillIt IDE",
-                initialWidth: capturePath != nil && UserDefaults.standard.bool(forKey: "previewWide") ? 1580 : 1100,
-                initialHeight: capturePath != nil && UserDefaults.standard.bool(forKey: "previewWide") ? 900 : 740,
+                initialWidth: (capturePath != nil || interactivePreview) && UserDefaults.standard.bool(forKey: "previewWide") ? 1580 : 1100,
+                initialHeight: (capturePath != nil || interactivePreview) && UserDefaults.standard.bool(forKey: "previewWide") ? 900 : 740,
                 minimumWidth: 640,
                 darkTitleBar: appearance == .dark,
                 titleBar: .custom,
