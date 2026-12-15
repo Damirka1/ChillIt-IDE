@@ -219,15 +219,14 @@ final class AIPane: Widget {
         scroll.addChild(transcript)
 
         for w in [
-            modelPill, statusDot, newChatButton, testButton, editButton, settingsButton, topDivider,
-            contextPill, statusBanner, scroll,
-            composerBorder, composerBg, promptField, sendButton
+            statusDot, statusBanner, newChatButton, testButton, editButton, settingsButton, topDivider,
+            scroll,
+            composerBorder, composerBg, attachDivider, promptField, sendButton,
+            contextPill, modePill, modelPill, thinkingPill, planPill, processPill, webPill
         ] as [Widget] {
             addChild(w)
         }
         for btn in quickButtons { addChild(btn) }
-        for pill in [modePill, planPill, processPill, webPill, thinkingPill] { addChild(pill) }
-        addChild(attachDivider)
         modePill.onPress = { [weak self] in self?.showModeMenu() }
         thinkingPill.onPress = { [weak self] in
             guard let self else { return }
@@ -495,8 +494,9 @@ final class AIPane: Widget {
         thinkingPill.title = settings.chatThinking ? "Thinking" : "No thinking"
         let hasKey = !profile.resolvedAPIKey(env: envProvider()).isEmpty || !profile.baseURL.contains("deepseek.com")
         if connectionOK == nil {
+            let label = profile.modelID.isEmpty ? profile.name : profile.modelID
             connectionStatusText = hasKey
-                ? "\(profile.modelID) ready"
+                ? "\(label) ready"
                 : "API key missing (set in Settings or .env)"
         }
         statusBanner.string = connectionStatusText
@@ -884,7 +884,7 @@ final class AIPane: Widget {
             return placed
         }
         let attachPills: [AIActionPill] = agentMode ? [planPill, processPill, webPill] : [contextPill]
-        let toolPills: [AIActionPill] = [modePill, modelPill, thinkingPill]
+        let toolPills: [AIActionPill] = [modePill, thinkingPill, modelPill]
         let attached = flow(attachPills, width: inner)
         let tools = flow(toolPills, width: inner - 36)
         let attachH = (attached.map(\.1.maxY).max() ?? 0)
