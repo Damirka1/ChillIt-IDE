@@ -27,6 +27,9 @@ final class OPKanbanCard: Widget {
     static let height: CGFloat = 128
     let task: OPTask
     weak var board: OPKanbanBoard?
+    var lane = 0
+    /// Top edge without the lane's drop slot.
+    var homeY: CGFloat = 0
     private let hoverTint = RectangleWidget()
 
     init(task: OPTask) {
@@ -187,6 +190,7 @@ final class OPKanbanBoard: Widget {
     private let dragLayer = Widget()
     private let headerH: CGFloat = 44
     private let gap: CGFloat = 8
+    private var cardStep: CGFloat { OPKanbanCard.height + gap }
 
     private var lanes: [LaneData] = []
     private var pitch: CGFloat = 260
@@ -194,8 +198,11 @@ final class OPKanbanBoard: Widget {
     private var cardW: CGFloat { laneW - 12 }
     private var buildKey = ""
     private var selected: Int?
+    /// Cards on screen and a little around it; `showVisibleCards` makes and drops them while scrolling.
     private var cards: [Int: OPKanbanCard] = [:]
-    private var laneItems: [[(widget: Widget, y: CGFloat)]] = []
+    /// What follows the last card of a lane: "Load more", "Retry" or a note.
+    private var laneFoot: [(widget: Widget, y: CGFloat)?] = []
+    private var viewport = CGSize.zero
     private var laneShift: [TimedAnimation<CGFloat>] = []
     private var laneFill: [RectangleWidget] = []
     private var laneTint: [TimedAnimation<SIMD4<Float>>] = []
@@ -237,10 +244,13 @@ final class OPKanbanBoard: Widget {
         scroll.onContentOffsetChange = { [weak self] offset in
             self?.headerScroll.contentOffset = CGPoint(x: offset.x, y: 0)
             self?.headerScroll.setNeedsLayout()
+            self?.showVisibleCards()
         }
         dragLayer.isHitTestVisible = false
         dragLayer.clipsToBounds = false
         dragLayer.zIndex = 20
+        // Cards come and go below these.
+        placeholder.zIndex = 5
         blockedNote.isHitTestVisible = false
         blockedNote.zIndex = 10
         addChild(headerScroll)
@@ -252,6 +262,10 @@ final class OPKanbanBoard: Widget {
         headerScroll.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerH)
         scroll.frame = CGRect(x: 0, y: headerH, width: bounds.width, height: max(0, bounds.height - headerH))
         dragLayer.frame = bounds
+        if viewport != scroll.frame.size, !lanes.isEmpty {
+            viewport = scroll.frame.size
+            showVisibleCards()
+        }
         super.layoutSubviews()
     }
 
@@ -282,11 +296,12 @@ final class OPKanbanBoard: Widget {
         strip.removeAllChildren()
         canvas.removeAllChildren()
         cards = [:]
-        laneItems = []
+        laneFoot = []
         laneShift = []
         laneFill = []
         laneTint = []
         laneBase = p.islandAlt
+        viewport = CGSize(width: width, height: max(0, height - headerH))
         pitch = min(320, max(240, floor((width + 10) / CGFloat(max(1, lanes.count)))))
         let tallest = lanes.map { CGFloat($0.tasks.count) * (OPKanbanCard.height + gap) + 64 }.max() ?? 0
         let contentH = max(height - headerH - 4, tallest + OPKanbanCard.height + gap)
@@ -333,36 +348,25 @@ final class OPKanbanBoard: Widget {
             laneFill.append(rect(canvas, CGRect(x: x, y: 0, width: laneW, height: contentH), p.islandAlt, 8))
             laneTint.append(TimedAnimation(p.islandAlt))
             laneShift.append(TimedAnimation(0))
-            var items: [(Widget, CGFloat)] = []
-            for (n, task) in lane.tasks.enumerated() {
-                let card = OPKanbanCard(task: task)
-                card.board = self
-                let y = 8 + CGFloat(n) * (OPKanbanCard.height + gap)
-                card.frame = CGRect(x: x + 6, y: y, width: cardW, height: OPKanbanCard.height)
-                OPKanbanCard.populate(card, task: task, width: cardW, selected: task.id == selected, pending: false,
-                                      theme: theme, font: font, bold: bold)
-                canvas.addChild(card)
-                cards[task.id] = card
-                items.append((card, y))
-            }
+            var foot: (Widget, CGFloat)?
             let footY = 8 + CGFloat(lane.tasks.count) * (OPKanbanCard.height + gap)
             if lane.failed {
                 let retry = PrimaryButton(font, title: "Retry", style: .secondary) { [weak self] in self?.onRetry(lane.status.id) }
                 retry.frame = CGRect(x: x + 6, y: footY, width: cardW, height: 30)
                 canvas.addChild(retry)
-                items.append((retry, footY))
+                foot = (retry, footY)
             } else if lane.loading {
-                items.append((label(canvas, "Loading…", CGRect(x: x + 14, y: footY + 4, width: cardW - 16, height: 20), p.textMuted), footY + 4))
+                foot = (label(canvas, "Loading…", CGRect(x: x + 14, y: footY + 4, width: cardW - 16, height: 20), p.textMuted), footY + 4)
             } else if lane.tasks.count < lane.total {
                 let more = PrimaryButton(font, title: "Load \(min(OPPlanningStore.lanePageSize, lane.total - lane.tasks.count)) more",
                                          style: .secondary) { [weak self] in self?.onLoadMore(lane.status.id) }
                 more.frame = CGRect(x: x + 6, y: footY, width: cardW, height: 30)
                 canvas.addChild(more)
-                items.append((more, footY))
+                foot = (more, footY)
             } else if lane.tasks.isEmpty {
-                items.append((label(canvas, "No tasks", CGRect(x: x + 14, y: footY + 4, width: cardW - 16, height: 20), p.textMuted), footY + 4))
+                foot = (label(canvas, "No tasks", CGRect(x: x + 14, y: footY + 4, width: cardW - 16, height: 20), p.textMuted), footY + 4)
             }
-            laneItems.append(items)
+            laneFoot.append(foot)
         }
         placeholder.frame = .zero
         placeholderAlpha.set(0)
@@ -372,7 +376,50 @@ final class OPKanbanBoard: Widget {
         blockedNote.removeAllChildren()
         blockedNote.frame = .zero
         canvas.addChild(blockedNote)
+        showVisibleCards()
         layout()
+    }
+
+    /// Where a card of `lane` belongs on the canvas, without the lane's drop slot.
+    private func cardOrigin(lane: Int, index: Int) -> CGPoint {
+        CGPoint(x: CGFloat(lane) * pitch + 6, y: 8 + CGFloat(index) * cardStep)
+    }
+
+    /// Makes the cards that scrolled into view and drops the ones that left it, so a lane of
+    /// hundreds of tasks costs as much as the screenful it shows.
+    private func showVisibleCards() {
+        guard laneShift.count == lanes.count else { return }   // the lanes are being rebuilt
+        // Two cards of slack: fast scrolling and an opening drop slot never show a hole.
+        let top = scroll.contentOffset.y - 2 * cardStep, bottom = scroll.contentOffset.y + viewport.height + 2 * cardStep
+        let left = scroll.contentOffset.x - pitch, right = scroll.contentOffset.x + viewport.width
+        var visible = Set<Int>()
+        for (i, lane) in lanes.enumerated() {
+            let x = CGFloat(i) * pitch
+            guard x >= left, x <= right, !lane.tasks.isEmpty else { continue }
+            let first = max(0, Int(floor((top - 8) / cardStep)))
+            let last = min(lane.tasks.count - 1, Int(floor((bottom - 8) / cardStep)))
+            guard first <= last else { continue }
+            for n in first...last {
+                let task = lane.tasks[n]
+                visible.insert(task.id)
+                guard cards[task.id] == nil else { continue }
+                let card = OPKanbanCard(task: task)
+                card.board = self
+                let origin = cardOrigin(lane: i, index: n)
+                card.homeY = origin.y
+                card.lane = i
+                card.frame = CGRect(x: origin.x, y: (origin.y + laneShift[i].value).rounded(), width: cardW, height: OPKanbanCard.height)
+                OPKanbanCard.populate(card, task: task, width: cardW, selected: task.id == selected, pending: false,
+                                      theme: theme, font: font, bold: bold)
+                canvas.addChild(card)
+                cards[task.id] = card
+            }
+        }
+        // A pressed or faded card belongs to a drag in progress: it stays until the drag is over.
+        for (id, card) in cards where !visible.contains(id) && card.opacity == 1 && card !== drag?.card {
+            card.removeFromParent()
+            cards[id] = nil
+        }
     }
 
     // MARK: Allowed transitions
@@ -416,6 +463,7 @@ final class OPKanbanBoard: Widget {
         switch tracker.end() {
         case .pressed:
             drag = nil
+            showVisibleCards()
             onOpen(current.card.task.id)
         case .dragging:
             if let target = current.target, target != current.lane, isAllowed(target) != false {
@@ -574,7 +622,13 @@ final class OPKanbanBoard: Widget {
         liftMotion.animate(to: boardFrame(of: current.card).origin, duration: Motion.settle, easing: .easeOut)
         drag = nil
         closeSlots()
-        liftDone = { current.card.opacity = 1 }
+        liftDone = { [weak self] in self?.settle(current.card.task.id) }
+    }
+
+    /// The card is back in its lane: solid again, and gone if the board scrolled away from it.
+    private func settle(_ task: Int) {
+        cards[task]?.opacity = 1
+        showVisibleCards()
     }
 
     private func closeSlots() {
@@ -591,25 +645,25 @@ final class OPKanbanBoard: Widget {
     func revertPending() {
         guard let waiting = pending else { return }
         pending = nil
-        let card = cards[waiting.task]
         let from = boardFrame(of: waiting.card)
         waiting.card.removeFromParent()
         closeSlots()
-        guard let card else { return }
+        guard let lane = lanes.firstIndex(where: { $0.tasks.contains { $0.id == waiting.task } }),
+              let index = lanes[lane].tasks.firstIndex(where: { $0.id == waiting.task }) else { return }
         let holder = DragLiftContainer()
         holder.cornerRadius = 8
         let face = Widget()
         face.isHitTestVisible = false
         face.frame = CGRect(x: 0, y: 0, width: cardW, height: OPKanbanCard.height)
-        OPKanbanCard.populate(face, task: card.task, width: cardW, selected: false, pending: false,
+        OPKanbanCard.populate(face, task: lanes[lane].tasks[index], width: cardW, selected: false, pending: false,
                               theme: theme, font: font, bold: bold)
         holder.addChild(face)
         holder.frame = from
         dragLayer.addChild(holder)
         lift = holder
         liftMotion.set(from.origin)
-        liftMotion.animate(to: boardFrame(of: card).origin, duration: Motion.settle, easing: .easeOut)
-        liftDone = { card.opacity = 1 }
+        liftMotion.animate(to: canvasToBoard(cardOrigin(lane: lane, index: index)), duration: Motion.settle, easing: .easeOut)
+        liftDone = { [weak self] in self?.settle(waiting.task) }
     }
 
     /// The server accepted the move; fresh data replaces the board.
@@ -639,10 +693,12 @@ final class OPKanbanBoard: Widget {
         }
         for i in laneShift.indices where laneShift[i].tick(dt: dt) {
             let shift = laneShift[i].value
-            for item in laneItems[i] {
-                let y = (item.y + shift).rounded()
-                if item.widget.frame.minY != y { item.widget.frame.origin.y = y; moved = true }
+            func place(_ widget: Widget, _ home: CGFloat) {
+                let y = (home + shift).rounded()
+                if widget.frame.minY != y { widget.frame.origin.y = y; moved = true }
             }
+            for card in cards.values where card.lane == i { place(card, card.homeY) }
+            if let foot = laneFoot[i] { place(foot.widget, foot.y) }
         }
         for i in laneTint.indices where laneTint[i].tick(dt: dt) {
             laneFill[i].color = laneTint[i].value

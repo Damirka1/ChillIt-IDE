@@ -131,7 +131,7 @@ final class WorkspaceWindow {
     private let runToolbarGroup: RunToolbarGroup
     private let searchButton: IconButton
     private let captionButtons: WindowCaptionButtons?
-    private let notifications: NotificationStack
+    let notifications: NotificationStack
     private var searchOverlay: QuickSearchOverlay?
     /// Usages of a CodeLens declaration, opened under the link.
     private var usagesPopup: UsagesPopup?
@@ -291,7 +291,7 @@ final class WorkspaceWindow {
         tabs = EditorTabBar(textRenderer: renderer)
         status = ChillStatusBar(renderer: renderer)
         bottomPanel = BottomToolPanel(renderer: renderer) {}
-        notifications = NotificationStack(renderer: renderer)
+        notifications = NotificationStack(renderer: renderer, wake: { [weak context] in context?.wakeFromBackground() })
         runToolbarGroup = RunToolbarGroup(renderer: renderer, targetName: "ChillIt")
         #if os(macOS)
         searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (\(KeyHint.primary("o")))") {}
@@ -1368,10 +1368,10 @@ final class WorkspaceWindow {
         }
         updateMonitoring()
         flushDelayedAutoSaves()
-        if let since = sessionDirtySince, Date().timeIntervalSince(since) >= 1 {
+        if let since = sessionDirtySince, Date().timeIntervalSince(since) >= Self.sessionSaveDelay {
             saveSession()
         }
-        if opening || !saving.isEmpty || !pendingAutoSave.isEmpty || sessionDirtySince != nil
+        if opening || !saving.isEmpty || !pendingAutoSave.isEmpty
             || languageServices.hasPendingChanges || usageLenses.waiting {
             root.requestAnimationTick()
         }
@@ -1410,7 +1410,7 @@ final class WorkspaceWindow {
         }
     }
 
-    private func dismissDropdown() {
+    func dismissDropdown() {
         guard let overlay = dropdownOverlay else { return }
         overlay.removeFromParent()
         dropdownOverlay = nil
@@ -1420,7 +1420,7 @@ final class WorkspaceWindow {
         root.requestAnimationTick()
     }
 
-    private func toggleMainMenu() {
+    func toggleMainMenu() {
         if dropdownOverlay != nil {
             dismissDropdown()
             return
@@ -1498,7 +1498,7 @@ final class WorkspaceWindow {
         presentDropdown(anchor: anchor, width: 256, items: items)
     }
 
-    private func toggleProjectMenu() {
+    func toggleProjectMenu() {
         if dropdownOverlay != nil {
             dismissDropdown()
             return
@@ -1537,7 +1537,7 @@ final class WorkspaceWindow {
         root.setNeedsLayout()
     }
 
-    private func openOpenProjectTab() {
+    func openOpenProjectTab() {
         let id = Self.openProjectTabID
         if tabs.tabs.contains(where: { $0.id == id }) {
             tabs.selectTab(id: id)
@@ -1613,7 +1613,7 @@ final class WorkspaceWindow {
         presentDropdown(anchor: CGPoint(x: frame.maxX - width, y: frame.maxY + 5), width: width, items: items)
     }
 
-    private func presentSearchEverywhere(_ mode: QuickSearchOverlay.Mode = .files) {
+    func presentSearchEverywhere(_ mode: QuickSearchOverlay.Mode = .files) {
         dismissDropdown()
         if let existing = searchOverlay {
             existing.setMode(mode)
@@ -1770,7 +1770,7 @@ final class WorkspaceWindow {
         }
     }
 
-    private func dismissSearchEverywhere() {
+    func dismissSearchEverywhere() {
         guard let overlay = searchOverlay else { return }
         overlay.removeFromParent()
         searchOverlay = nil
@@ -2432,7 +2432,7 @@ final class WorkspaceWindow {
 
     // MARK: - Find
 
-    private func openFind(replace: Bool) {
+    func openFind(replace: Bool) {
         guard let id = displayedID, documents[id] != nil || metadataPanes[id] != nil else { return }
         let replace = replace && metadataPanes[id] == nil
         findBar.open(replace: replace)
@@ -2441,7 +2441,7 @@ final class WorkspaceWindow {
         findBar.findField.selectAll()
     }
 
-    private func closeFind() {
+    func closeFind() {
         findBar.dismiss()
         editorPane.setNeedsLayout()
         if let id = displayedID, let editor = documents[id]?.editor ?? metadataPanes[id]?.editor {
@@ -2643,7 +2643,7 @@ final class WorkspaceWindow {
         languageServersNeedRestart = true
     }
 
-    private func presentSettings() {
+    func presentSettings() {
         dismissDropdown()
         dismissSearchEverywhere()
         guard settingsOverlay == nil else { return }
@@ -2678,7 +2678,7 @@ final class WorkspaceWindow {
         if scrollToEnd { settingsOverlay?.scrollToEnd() }
     }
 
-    private func dismissSettings() {
+    func dismissSettings() {
         dismissDropdown()
         guard let overlay = settingsOverlay else { return }
         overlay.commitPendingColors()
@@ -3190,7 +3190,7 @@ final class WorkspaceWindow {
     }
 
     /// Shows a right tool window; clicking the active one hides the panel.
-    private func showRightTool(_ tool: RightToolPanel.Tool) {
+    func showRightTool(_ tool: RightToolPanel.Tool) {
         if rightVisible && rightPanel.tool == tool {
             setRightPanel(visible: false)
             return
@@ -3222,7 +3222,7 @@ final class WorkspaceWindow {
     }
 
     /// Shows a bottom tool; clicking the active one hides the panel.
-    private func showBottomTool(_ tool: BottomHost.Tool) {
+    func showBottomTool(_ tool: BottomHost.Tool) {
         if bottomVisible && bottomHost.tool == tool {
             setBottomPanel(visible: false)
             if let id = displayedID { documents[id].map { input.becomeFirstResponder($0.editor) } }
@@ -3313,7 +3313,7 @@ final class WorkspaceWindow {
         return ChillPalette.of(appearance).gitColor(kind)
     }
 
-    private func showSidebarTool(_ tool: SidebarHost.Tool) {
+    func showSidebarTool(_ tool: SidebarHost.Tool) {
         if sidebarVisible && sidebarHost.tool == tool {
             toggleSidebar()
         } else {
@@ -3970,7 +3970,7 @@ final class WorkspaceWindow {
 
     // MARK: - New Project
 
-    private func presentNewProject() {
+    func presentNewProject() {
         dismissDropdown()
         guard newProjectOverlay == nil else { return }
         let fallback = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Projects")
@@ -3990,7 +3990,7 @@ final class WorkspaceWindow {
         overlay.nameField.selectAll()
     }
 
-    private func dismissNewProject() {
+    func dismissNewProject() {
         newProjectOverlay?.removeFromParent()
         newProjectOverlay = nil
         root.setNeedsLayout()
@@ -4225,7 +4225,7 @@ final class WorkspaceWindow {
 
     /// Opens Run/Debug Configurations on the selected configuration; `adding` also opens the
     /// list of configuration types.
-    private func presentRunConfigurations(adding: Bool) {
+    func presentRunConfigurations(adding: Bool) {
         dismissDropdown()
         guard runConfigOverlay == nil, let folder else { return }
         let entries = fileIndex?.entries ?? []
@@ -4262,7 +4262,7 @@ final class WorkspaceWindow {
         }
     }
 
-    private func dismissRunConfigurationEditor() {
+    func dismissRunConfigurationEditor() {
         runConfigOverlay?.removeFromParent()
         runConfigOverlay = nil
         root.setNeedsLayout()
@@ -5267,8 +5267,18 @@ final class WorkspaceWindow {
 
     private func markSessionDirty() {
         guard restoreRemaining == 0 else { return }
-        if sessionDirtySince == nil { sessionDirtySince = Date() }
-        root.requestAnimationTick()
+        guard sessionDirtySince == nil else { return }
+        sessionDirtySince = Date()
+        wake(after: Self.sessionSaveDelay)
+    }
+
+    private static let sessionSaveDelay = 1.0
+
+    /// One frame after `seconds`, so a delay costs nothing while the window sleeps.
+    private func wake(after seconds: Double) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds + 0.02) { [weak context] in
+            context?.wakeFromBackground()
+        }
     }
 
     private func saveSession() {
@@ -5384,7 +5394,7 @@ final class WorkspaceWindow {
         updateTab(id)
     }
 
-    private func setAppearance(_ new: Appearance) {
+    func setAppearance(_ new: Appearance) {
         guard new != appearance else { return }
         appearance = new
         appearance.save()
@@ -5456,7 +5466,7 @@ final class WorkspaceWindow {
 }
 
 /// The left island: the Project tree or the Commit tool, one at a time.
-private final class SidebarHost: Widget {
+final class SidebarHost: Widget {
     enum Tool { case project, commit }
 
     var tool: Tool = .project { didSet { if tool != oldValue { setNeedsLayout() } } }

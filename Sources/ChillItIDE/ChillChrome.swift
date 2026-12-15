@@ -1251,7 +1251,7 @@ final class NotificationBalloon: Widget {
     }
 
     let autoDismissSeconds: Float?
-    var elapsed: Float = 0
+    let posted = Date()
     var appearProgress: Float = 0
     var onDismiss: () -> Void
 
@@ -1374,10 +1374,13 @@ final class NotificationBalloon: Widget {
 /// Bottom-right notification stack anchored above the status bar; transparent to hits outside balloons.
 final class NotificationStack: Widget {
     private let renderer: TextRenderer
+    private let wake: @Sendable () -> Void
     private var balloons: [NotificationBalloon] = []
 
-    init(renderer: TextRenderer) {
+    /// `wake` runs a frame when a balloon's time is up; the window sleeps until then.
+    init(renderer: TextRenderer, wake: @escaping @Sendable () -> Void) {
         self.renderer = renderer
+        self.wake = wake
         super.init()
         clipsToBounds = false
     }
@@ -1401,6 +1404,9 @@ final class NotificationStack: Widget {
         }
         addChild(balloon)
         setNeedsLayout()
+        if let limit = balloon.autoDismissSeconds {
+            DispatchQueue.global().asyncAfter(deadline: .now() + Double(limit) + 0.02) { [wake] in wake() }
+        }
     }
 
     private func dismiss(_ balloon: NotificationBalloon) {
@@ -1411,6 +1417,7 @@ final class NotificationStack: Widget {
 
     override func updateAnimation(dt: Float) {
         super.updateAnimation(dt: dt)
+        let now = Date()
         var expired: [NotificationBalloon] = []
         var needsRelayout = false
         for b in balloons {
@@ -1420,13 +1427,8 @@ final class NotificationStack: Widget {
                 needsRelayout = true
                 Widget.animationTickRequested = true
             }
-            if let limit = b.autoDismissSeconds {
-                b.elapsed += dt
-                if b.elapsed >= limit {
-                    expired.append(b)
-                } else {
-                    Widget.animationTickRequested = true
-                }
+            if let limit = b.autoDismissSeconds, now.timeIntervalSince(b.posted) >= Double(limit) {
+                expired.append(b)
             }
         }
         for b in expired { dismiss(b) }

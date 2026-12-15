@@ -190,7 +190,7 @@ struct ChillItIDE {
             fontDirectory: fonts.map(WorkspacePaths.display))
     }
 
-    private static func loadFontData(named name: String) -> Data? {
+    static func loadFontData(named name: String) -> Data? {
         guard let url = Bundle.chillItResources.url(forResource: name, withExtension: "ttf", subdirectory: "Fonts") else {
             return nil
         }
@@ -199,7 +199,7 @@ struct ChillItIDE {
 
     /// Registers IBM Plex Mono as `.mono` (used by `CodeEditorWidget`) and
     /// IBM Plex Sans SemiBold as `.custom("semibold")` for headings and alerts.
-    private static func registerFonts(device: any GfxDevice) {
+    static func registerFonts(device: any GfxDevice) {
         #if os(Windows)
         let italicPath = (ProcessInfo.processInfo.environment["SystemRoot"] ?? "C:\\Windows") + "/Fonts/segoeuii.ttf"
         #elseif os(macOS)

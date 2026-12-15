@@ -1,4 +1,4 @@
-// swift-tools-version: 6.3
+// swift-tools-version: 6.4
 import Foundation
 import PackageDescription
 
@@ -15,6 +15,16 @@ let alloyUIPath: String = {
     }
     return "../AlloyUI"
 }()
+
+// The window tests draw with Metal into memory, so they exist on macOS only.
+#if os(macOS)
+let windowTests: [Target] = [
+    .testTarget(name: "ChillItIDETests", dependencies: ["ChillItIDE", "ChillItCore",
+                                                        .product(name: "AlloyApp", package: "AlloyUI")])
+]
+#else
+let windowTests: [Target] = []
+#endif
 
 let package = Package(
     name: "ChillItIDE",
@@ -36,5 +46,5 @@ let package = Package(
             resources: [.copy("Resources/Fonts")]
         ),
         .testTarget(name: "ChillItCoreTests", dependencies: ["ChillItCore"])
-    ]
+    ] + windowTests
 )
