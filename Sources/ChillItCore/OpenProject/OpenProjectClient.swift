@@ -59,6 +59,8 @@ public actor OpenProjectClient {
     private var renewal: Task<Void, Error>?
     private var closed = false
     public private(set) var currentUserID: Int?
+    /// Names of users seen in activities, by ID.
+    var userNames: [Int: String] = [:]
 
     public init(_ profile: OPProfile, configuration: URLSessionConfiguration = .ephemeral) {
         self.profile = profile

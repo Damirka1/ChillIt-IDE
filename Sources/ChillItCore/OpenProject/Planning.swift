@@ -185,7 +185,7 @@ extension OPDraft {
     /// timeline always opens on current work. No network, no real data.
     public static func samplePlanningForCapture(today: Date = Date()) throws -> (tasks: [OPTask], dependencies: [OPDependency]) {
         var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = .current
+        cal.timeZone = LocalTimeZone.resolved
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.calendar = cal

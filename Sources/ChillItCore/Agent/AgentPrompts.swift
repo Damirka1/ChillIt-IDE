@@ -178,7 +178,7 @@ public enum AgentPrompts {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd (EEEE)"
-        return "Today is \(formatter.string(from: date)); user time zone \(TimeZone.current.identifier)."
+        return "Today is \(formatter.string(from: date)); user time zone \(LocalTimeZone.displayName)."
     }
 
     /// The user's OS and how commands start on it, so the model picks a working argv.

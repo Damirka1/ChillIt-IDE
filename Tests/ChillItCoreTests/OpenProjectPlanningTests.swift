@@ -111,3 +111,35 @@ struct OpenProjectPlanningTests {
         #expect(demo.dependencies.allSatisfy { ids.contains($0.from) && ids.contains($0.to) })
     }
 }
+
+struct OpenProjectActivityTests {
+    @Test func activityKeepsTheLinkedUserForNaming() throws {
+        let linked = try #require(OPActivity(["id": 1, "createdAt": "2026-12-02T05:04:00Z",
+                                              "details": [["raw": "Status set to New"]],
+                                              "_links": ["user": ["href": "/api/v3/users/7"]]]))
+        #expect(linked.author.isEmpty)
+        #expect(linked.authorID == 7)
+        let titled = try #require(OPActivity(["id": 2, "details": [["raw": "x"]],
+                                              "_links": ["user": ["href": "/api/v3/users/7", "title": "Damir"]]]))
+        #expect(titled.author == "Damir")
+        let system = try #require(OPActivity(["id": 3, "details": [["raw": "x"]]]))
+        #expect(system.author == "System")
+        #expect(system.authorID == nil)
+    }
+
+    @Test func activityTimesUseTheLocalZoneNotUTC() {
+        let shown = OPActivity.formatDate("2026-12-02T05:04:00Z")
+        let fmt = DateFormatter()
+        fmt.dateFormat = "dd.MM.yyyy HH:mm"
+        fmt.timeZone = LocalTimeZone.resolved
+        let date = ISO8601DateFormatter().date(from: "2026-12-02T05:04:00Z")!
+        #expect(shown == fmt.string(from: date))
+        #if os(Windows)
+        // Windows: the offset must match the C runtime's view of local time.
+        var t = time(nil)
+        var g = tm()
+        gmtime_s(&g, &t)
+        #expect(LocalTimeZone.resolved.secondsFromGMT() == Int(t) - Int(mktime(&g)))
+        #endif
+    }
+}

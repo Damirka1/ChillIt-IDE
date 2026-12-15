@@ -39,6 +39,8 @@ struct ChillItIDE {
         #if os(Windows)
         WindowsConsole.attachHiddenIfNeeded()
         #endif
+        // Foundation on Windows reports GMT as the local zone; dates would show hours off.
+        LocalTimeZone.install()
         var window: WorkspaceWindow?
         let appearance = Appearance.saved
         let palette = ChillPalette.of(appearance)

@@ -2,14 +2,17 @@ import Foundation
 
 public struct OPActivity: Sendable, Equatable {
     public let id: Int
-    public let author: String
+    public internal(set) var author: String
+    /// The user behind the change; activities often link the user without a title.
+    public let authorID: Int?
     public let createdAt: String
     public let comment: String
     public let details: [String]
 
-    public init(id: Int, author: String, createdAt: String, comment: String, details: [String]) {
+    public init(id: Int, author: String, authorID: Int? = nil, createdAt: String, comment: String, details: [String]) {
         self.id = id
         self.author = author
+        self.authorID = authorID
         self.createdAt = createdAt
         self.comment = comment
         self.details = details
@@ -17,7 +20,10 @@ public struct OPActivity: Sendable, Equatable {
 
     init?(_ json: JSONValue) {
         guard let id = json["id"]?.intValue else { return nil }
-        let author = json["_links"]?["user"]?["title"]?.stringValue ?? "System"
+        let user = json["_links"]?["user"]
+        let userID = user?["href"]?.stringValue?.split(separator: "/").last.flatMap { Int($0) }
+        // No linked user at all means OpenProject itself made the change.
+        let author = user?["title"]?.stringValue ?? (userID == nil ? "System" : "")
         let rawDate = json["createdAt"]?.stringValue ?? ""
         let formattedDate = Self.formatDate(rawDate)
         let comment = json["comment"]?["raw"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -28,7 +34,7 @@ public struct OPActivity: Sendable, Equatable {
             return clean.isEmpty ? nil : clean
         }
         guard !comment.isEmpty || !details.isEmpty else { return nil }
-        self.init(id: id, author: author, createdAt: formattedDate, comment: comment, details: details)
+        self.init(id: id, author: author, authorID: userID, createdAt: formattedDate, comment: comment, details: details)
     }
 
     static func stripHTML(_ html: String) -> String {
@@ -53,7 +59,7 @@ public struct OPActivity: Sendable, Equatable {
         if let date = parsed {
             let fmt = DateFormatter()
             fmt.dateFormat = "dd.MM.yyyy HH:mm"
-            fmt.timeZone = .current
+            fmt.timeZone = LocalTimeZone.resolved
             return fmt.string(from: date)
         }
         return raw.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: "Z", with: "")
@@ -147,7 +153,7 @@ extension OpenProjectClient {
         async let attResp = try? api("work_packages/\(id)/attachments")
         async let relResp = try? api("work_packages/\(id)/relations")
 
-        let acts = (await actResp)?["_embedded"]?["elements"]?.arrayValue?.compactMap(OPActivity.init) ?? []
+        let acts = await namingAuthors((await actResp)?["_embedded"]?["elements"]?.arrayValue?.compactMap(OPActivity.init) ?? [])
         let atts = (await attResp)?["_embedded"]?["elements"]?.arrayValue?.compactMap(OPAttachment.init) ?? []
 
         var rels: [OPRelation] = []
@@ -186,6 +192,24 @@ extension OpenProjectClient {
         let json = try await api("work_packages/\(taskID)/activities", method: "POST",
                                  payload: ["comment": ["raw": .string(trimmed)]], writing: true)
         guard let item = OPActivity(json) else { throw OPError.response }
-        return item
+        return await namingAuthors([item])[0]
+    }
+
+    /// Fills in author names the activity links only by ID: one request per user, cached
+    /// for the session. A user the account may not see shows as "User #id".
+    func namingAuthors(_ list: [OPActivity]) async -> [OPActivity] {
+        let missing = Set(list.filter { $0.author.isEmpty }.compactMap(\.authorID)).subtracting(userNames.keys)
+        await withTaskGroup(of: (Int, String?).self) { group in
+            for id in missing {
+                group.addTask { (id, try? await self.api("users/\(id)")["name"]?.stringValue) }
+            }
+            for await (id, name) in group { userNames[id] = name ?? "User #\(id)" }
+        }
+        return list.map { item in
+            guard item.author.isEmpty else { return item }
+            var named = item
+            named.author = item.authorID.flatMap { userNames[$0] } ?? "System"
+            return named
+        }
     }
 }

@@ -1258,7 +1258,7 @@ final class OpenProjectOverlay: Widget {
             if let ts = lastUpdatedAt {
                 let fmt = DateFormatter()
                 fmt.dateFormat = "HH:mm"
-                fmt.timeZone = .current
+                fmt.timeZone = LocalTimeZone.resolved
                 footerText += "   ·   Updated \(fmt.string(from: ts))"
             }
         }

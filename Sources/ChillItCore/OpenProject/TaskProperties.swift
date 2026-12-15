@@ -207,7 +207,7 @@ extension OPDraft {
             if let date = parsed {
                 let fmt = DateFormatter()
                 fmt.dateFormat = "yyyy-MM-dd HH:mm"
-                fmt.timeZone = .current
+                fmt.timeZone = LocalTimeZone.resolved
                 return fmt.string(from: date)
             }
             return raw.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: "Z", with: "")
