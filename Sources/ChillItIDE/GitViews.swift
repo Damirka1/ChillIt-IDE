@@ -151,11 +151,13 @@ final class PrimaryButton: Widget {
     }
 }
 
-/// Small modal asking for one line of text (e.g. a new branch name).
+/// Small modal asking for one line of text (e.g. a new branch name or an agent prompt).
 final class TextPromptOverlay: Widget {
     let field: TextField
     private let onSubmit: (String) -> Void
     private let onDismiss: () -> Void
+    private let anchor: CGPoint?
+    private let submitButton: IconButton?
     private let scrim = RectangleWidget()
     private let shadow = ShadowWidget()
     private let borderRect = RectangleWidget()
@@ -164,10 +166,13 @@ final class TextPromptOverlay: Widget {
     private let hint: Label
 
     init(renderer: TextRenderer, title: String, placeholder: String, hint: String,
+         anchor: CGPoint? = nil, submitIcon: IconSymbol? = nil,
          onSubmit: @escaping (String) -> Void, onDismiss: @escaping () -> Void) {
         field = TextField(textRenderer: renderer, placeholder: placeholder)
         self.title = Label(renderer, title, size: 14, role: .primary)
         self.hint = Label(renderer, hint, size: 12, role: .muted)
+        self.anchor = anchor
+        self.submitButton = submitIcon.map { IconButton($0, glyph: $0 == .play ? "run" : nil, side: 32, iconSize: 14, accessibility: title) {} }
         self.onSubmit = onSubmit
         self.onDismiss = onDismiss
         super.init()
@@ -175,16 +180,26 @@ final class TextPromptOverlay: Widget {
         field.fontSize = 13
         for w in [scrim, borderRect, cardBg, self.title, self.hint] as [Widget] { w.isHitTestVisible = false }
         for w in [scrim, shadow, borderRect, cardBg, self.title, field, self.hint] as [Widget] { addChild(w) }
-        field.onSubmit = { [weak self] text in
-            let trimmed = text.trimmingCharacters(in: .whitespaces)
+        if let submitButton { addChild(submitButton) }
+        let submit = { [weak self] in
+            guard let self else { return }
+            let trimmed = self.field.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return }
-            self?.onSubmit(trimmed)
+            self.onSubmit(trimmed)
         }
+        field.onSubmit = { _ in submit() }
+        submitButton?.onPress = submit
     }
 
     private var cardFrame: CGRect {
-        let width = min(420, max(280, bounds.width - 48))
-        return CGRect(x: ((bounds.width - width) / 2).rounded(), y: 90, width: width, height: 116)
+        let width = min(440, max(280, bounds.width - 48))
+        let height: CGFloat = 116
+        if let anchor {
+            let x = min(max(12, anchor.x), max(12, bounds.width - width - 12))
+            let y = min(max(12, anchor.y), max(12, bounds.height - height - 12))
+            return CGRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
+        }
+        return CGRect(x: ((bounds.width - width) / 2).rounded(), y: 90, width: width, height: height)
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
@@ -213,8 +228,13 @@ final class TextPromptOverlay: Widget {
         cardBg.color = palette.overlay
         title.frame = CGRect(x: card.minX + 18, y: card.minY + 14, width: card.width - 36, height: 22)
         title.layout()
-        field.frame = CGRect(x: card.minX + 18, y: card.minY + 44, width: card.width - 36, height: 32)
+        let btnSpace: CGFloat = submitButton == nil ? 0 : 38
+        field.frame = CGRect(x: card.minX + 18, y: card.minY + 44, width: max(40, card.width - 36 - btnSpace), height: 32)
         field.layout()
+        if let submitButton {
+            submitButton.frame = CGRect(x: card.maxX - 18 - 32, y: card.minY + 44, width: 32, height: 32)
+            submitButton.layout()
+        }
         hint.frame = CGRect(x: card.minX + 18, y: card.minY + 84, width: card.width - 36, height: 20)
         hint.layout()
     }

@@ -3444,6 +3444,31 @@ final class WorkspaceWindow {
         updateSettings(updated)
     }
 
+    private func presentAgentPrompt(prefill: String, location: String, at point: CGPoint) {
+        dismissDropdown()
+        dismissPrompt()
+        let title = location.isEmpty ? "Ask the agent" : "Ask the agent · \(location)"
+        let overlay = TextPromptOverlay(
+            renderer: renderer,
+            title: title,
+            placeholder: "Describe what to change…",
+            hint: "Enter to send to Agent · Esc to cancel",
+            anchor: point,
+            submitIcon: .play,
+            onSubmit: { [weak self] prompt in
+                guard let self else { return }
+                self.dismissPrompt()
+                let pane = self.openAIPane(agentMode: true)
+                pane.sendPrompt(prefill + prompt)
+            },
+            onDismiss: { [weak self] in self?.dismissPrompt() }
+        )
+        promptOverlay = overlay
+        root.addChild(overlay)
+        root.setNeedsLayout()
+        input.becomeFirstResponder(overlay.field)
+    }
+
     private func presentEditorMenu(_ editor: CodeEditorWidget, at point: CGPoint) {
         let hasSelection = editor.selectionRange != nil
         let editable = editor.isEditable
@@ -3466,19 +3491,24 @@ final class WorkspaceWindow {
             let relPath = displayedID.flatMap { documents[$0]?.saved.url }.map { url in
                 folder.flatMap { WorkspacePaths.relative(url, to: $0) } ?? url.lastPathComponent
             }
+            let fileName = displayedID.flatMap { documents[$0]?.saved.url.lastPathComponent }
             let agentPrefill: String
+            let agentLocation: String
             if let relPath {
                 if let sel = editor.selectionRange {
                     let startLine = sel.start.line + 1
                     let endLine = (sel.end.column == 0 && sel.end.line > sel.start.line) ? sel.end.line : sel.end.line + 1
-                    agentPrefill = startLine == endLine
-                        ? "In \(relPath) line \(startLine): "
-                        : "In \(relPath) lines \(startLine)–\(endLine): "
+                    let linesDesc = startLine == endLine ? "line \(startLine)" : "lines \(startLine)–\(endLine)"
+                    agentPrefill = "In \(relPath) \(linesDesc): "
+                    agentLocation = "\(fileName ?? relPath) (\(linesDesc))"
                 } else {
-                    agentPrefill = "In \(relPath) line \(editor.cursorLine + 1): "
+                    let lineDesc = "line \(editor.cursorLine + 1)"
+                    agentPrefill = "In \(relPath) \(lineDesc): "
+                    agentLocation = "\(fileName ?? relPath) (\(lineDesc))"
                 }
             } else {
                 agentPrefill = ""
+                agentLocation = ""
             }
             items += [
                 .separator,
@@ -3510,9 +3540,7 @@ final class WorkspaceWindow {
                 },
                 .action(icon: .play, title: "Ask the agent to change this…", enabled: folder != nil) { [weak self] in
                     guard let self else { return }
-                    let pane = self.openAIPane(agentMode: true)
-                    pane.focusComposer(prefill: agentPrefill)
-                    self.input.becomeFirstResponder(pane.promptField)
+                    self.presentAgentPrompt(prefill: agentPrefill, location: agentLocation, at: point)
                 }
             ]
         }
