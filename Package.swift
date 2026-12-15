@@ -36,7 +36,13 @@ let package = Package(
         .package(path: alloyUIPath)
     ],
     targets: [
-        .target(name: "ChillItCore"),
+        // The Windows video decoder; on other systems an empty shell.
+        .target(name: "CVideoDecoder", linkerSettings: [
+            .linkedLibrary("mfplat", .when(platforms: [.windows])),
+            .linkedLibrary("mfuuid", .when(platforms: [.windows])),
+            .linkedLibrary("ole32", .when(platforms: [.windows]))
+        ]),
+        .target(name: "ChillItCore", dependencies: ["CVideoDecoder"]),
         .executableTarget(
             name: "ChillItIDE",
             dependencies: [

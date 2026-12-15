@@ -6,6 +6,8 @@ public struct ProjectState: Codable, Equatable, Sendable {
     public var activeFile: String?
     /// Name of the selected run configuration.
     public var runConfiguration: String?
+    /// `AndroidDevice.id` of the device Android apps run on.
+    public var androidDevice: String?
     /// Folders expanded in the project tree (absolute paths).
     public var expandedFolders: [String]
     public var treeView: ProjectTreeView
@@ -15,7 +17,7 @@ public struct ProjectState: Codable, Equatable, Sendable {
 
     public init(openFiles: [WorkspaceSession.OpenFile] = [], activeFile: String? = nil, runConfiguration: String? = nil,
                 expandedFolders: [String] = [], treeView: ProjectTreeView = .workspace,
-                bottomPanelVisible: Bool = false, bottomTool: String? = nil) {
+                bottomPanelVisible: Bool = false, bottomTool: String? = nil, androidDevice: String? = nil) {
         self.openFiles = openFiles
         self.activeFile = activeFile
         self.runConfiguration = runConfiguration
@@ -23,10 +25,11 @@ public struct ProjectState: Codable, Equatable, Sendable {
         self.treeView = treeView
         self.bottomPanelVisible = bottomPanelVisible
         self.bottomTool = bottomTool
+        self.androidDevice = androidDevice
     }
 
     private enum CodingKeys: String, CodingKey {
-        case openFiles, activeFile, runConfiguration, expandedFolders, treeView, bottomPanelVisible, bottomTool
+        case openFiles, activeFile, runConfiguration, expandedFolders, treeView, bottomPanelVisible, bottomTool, androidDevice
     }
 
     /// Tolerates fields added later.
@@ -39,6 +42,7 @@ public struct ProjectState: Codable, Equatable, Sendable {
         treeView = (try? c.decode(ProjectTreeView.self, forKey: .treeView)) ?? .workspace
         bottomPanelVisible = try c.decodeIfPresent(Bool.self, forKey: .bottomPanelVisible) ?? false
         bottomTool = try c.decodeIfPresent(String.self, forKey: .bottomTool)
+        androidDevice = try c.decodeIfPresent(String.self, forKey: .androidDevice)
     }
 
     /// The state without files and folders that no longer exist.

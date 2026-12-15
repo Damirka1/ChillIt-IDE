@@ -494,7 +494,7 @@ final class TerminalPane: Widget {
 
 /// The bottom island: switches between Problems, Terminal, Build/Run, Debug, and Git Log.
 final class BottomHost: Widget {
-    enum Tool: Hashable { case problems, terminal, run, debug, git, tests, packages }
+    enum Tool: Hashable { case problems, terminal, run, debug, git, tests, packages, logcat }
 
     var tool: Tool = .problems { didSet { if tool != oldValue { setNeedsLayout() } } }
     private let panes: [Tool: Widget]

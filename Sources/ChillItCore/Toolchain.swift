@@ -13,13 +13,17 @@ public struct SDKSettings: Codable, Equatable, Sendable {
     public var cmake: String
     /// Swift or LLVM toolchain folder with swift, lldb-dap and sourcekit-lsp.
     public var swift: String
+    /// The Android SDK folder (the one with platform-tools).
+    public var android: String
 
-    public init(python: String = "", dotnet: String = "", jdk: String = "", cmake: String = "", swift: String = "") {
+    public init(python: String = "", dotnet: String = "", jdk: String = "", cmake: String = "", swift: String = "",
+                android: String = "") {
         self.python = python
         self.dotnet = dotnet
         self.jdk = jdk
         self.cmake = cmake
         self.swift = swift
+        self.android = android
     }
 
     public init(from decoder: any Decoder) throws {
@@ -27,7 +31,8 @@ public struct SDKSettings: Codable, Equatable, Sendable {
         func value(_ key: CodingKeys) -> String {
             ((try? c.decodeIfPresent(String.self, forKey: key)) ?? nil)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         }
-        self.init(python: value(.python), dotnet: value(.dotnet), jdk: value(.jdk), cmake: value(.cmake), swift: value(.swift))
+        self.init(python: value(.python), dotnet: value(.dotnet), jdk: value(.jdk), cmake: value(.cmake), swift: value(.swift),
+                  android: value(.android))
     }
 
     public static func load(from data: Data?) -> SDKSettings {

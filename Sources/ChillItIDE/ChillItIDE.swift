@@ -135,14 +135,14 @@ struct ChillItIDE {
                         ctx.requestQuit()
                     }
                 }
-            }
+            },
+            // Close shells, running programs, language servers, emulators and the debugger.
+            onTerminate: { MainActor.assumeIsolated { window?.shutdown() } }
         )
-        // Close shells, running programs, language servers and the debugger with the window.
-        window?.shutdown()
         if result != 0 { exit(result) }
     }
 
-    private static func visualCapture(_ context: AlloyAppContext, scaleOverride: CGFloat?) -> (width: Int, height: Int, bytes: [UInt8])? {
+    static func visualCapture(_ context: AlloyAppContext, scaleOverride: CGFloat?) -> (width: Int, height: Int, bytes: [UInt8])? {
         #if os(macOS)
         let renderer = context.renderer
         let session = context.session
@@ -230,7 +230,7 @@ struct ChillItIDE {
         }
     }
 
-    private static func writeBMP(width: Int, height: Int, bgra: [UInt8], to path: String) {
+    static func writeBMP(width: Int, height: Int, bgra: [UInt8], to path: String) {
         let pixelBytes = width * height * 4
         guard bgra.count >= pixelBytes else { return }
         let fileSize = UInt32(54 + pixelBytes)

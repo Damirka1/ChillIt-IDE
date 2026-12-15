@@ -3,7 +3,7 @@ import Foundation
 /// Something the Run button can start: a command line in a folder.
 public struct RunConfiguration: Sendable, Equatable, Hashable {
     public enum Kind: String, Sendable {
-        case swiftPackage, dotnet, gradle, cmake, python, swiftScript, xcodeBuild, xcodeRun, npm, node, custom
+        case swiftPackage, dotnet, gradle, cmake, python, swiftScript, xcodeBuild, xcodeRun, npm, node, android, custom
     }
 
     public let name: String
@@ -11,7 +11,7 @@ public struct RunConfiguration: Sendable, Equatable, Hashable {
     /// Program and arguments; the first element is looked up on PATH.
     public let command: [String]
     public let directory: URL
-    /// The script to run, or the active Gradle source used for debugger selection.
+    /// The script to run, the active Gradle source used for debugger selection, or the Android module's folder.
     public let file: URL?
     /// Optional environment variable overrides for this run configuration.
     public let environment: [String: String]
@@ -426,6 +426,14 @@ public enum RunConfigurations {
             }
         }
         return result
+    }
+
+    /// Puts Android apps among the detected configurations. When the folder is the Android project
+    /// itself they come first and replace `gradle run`, which such a project does not have.
+    public static func merge(android: [RunConfiguration], detected: [RunConfiguration], in folder: URL) -> [RunConfiguration] {
+        let root = folder.standardizedFileURL.path
+        guard android.contains(where: { $0.directory.standardizedFileURL.path == root }) else { return detected + android }
+        return android + detected.filter { !($0.kind == .gradle && $0.command.last == "run") }
     }
 
     static func javaCommand() -> String { Toolchain.javaCommand() }

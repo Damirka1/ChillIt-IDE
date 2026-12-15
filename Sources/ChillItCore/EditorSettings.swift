@@ -122,6 +122,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     // Run and debug
     public var saveBeforeRun = true
     public var clearRunConsole = true
+    /// Android devices are shown in the right panel, and emulators started by the IDE have no window.
+    public var showAndroidInIDE = true
     public var showDebugPanelOnStart = true
     /// Show paused variable values after the end of visible source lines while debugging.
     public var showInlineDebugValues = true
@@ -142,6 +144,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var showRunPanelButton = true
     public var showStructurePanelButton = true
     public var showMonitoringPanelButton = true
+    public var showAndroidPanelButton = true
     public var showNotificationsPanelButton = true
     public var showAIPanelButton = true
 
@@ -250,6 +253,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         terminalFontSize = value(.terminalFontSize, d.terminalFontSize)
         saveBeforeRun = value(.saveBeforeRun, d.saveBeforeRun)
         clearRunConsole = value(.clearRunConsole, d.clearRunConsole)
+        showAndroidInIDE = value(.showAndroidInIDE, d.showAndroidInIDE)
         showDebugPanelOnStart = value(.showDebugPanelOnStart, d.showDebugPanelOnStart)
         showInlineDebugValues = value(.showInlineDebugValues, d.showInlineDebugValues)
         showTestGutterIcons = value(.showTestGutterIcons, d.showTestGutterIcons)
@@ -263,6 +267,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         showRunPanelButton = value(.showRunPanelButton, d.showRunPanelButton)
         showStructurePanelButton = value(.showStructurePanelButton, d.showStructurePanelButton)
         showMonitoringPanelButton = value(.showMonitoringPanelButton, d.showMonitoringPanelButton)
+        showAndroidPanelButton = value(.showAndroidPanelButton, d.showAndroidPanelButton)
         showNotificationsPanelButton = value(.showNotificationsPanelButton, d.showNotificationsPanelButton)
         showAIPanelButton = value(.showAIPanelButton, d.showAIPanelButton)
         ai = value(.ai, d.ai)
@@ -276,12 +281,12 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case lineSpacing, showLineNumbers, showUsageCounts, showCodeAuthor, showTypeInlayHints, showParameterInlayHints, stickyScroll, showMinimap, showGitGutterMarkers, showInlineGitBlame, highlightCurrentLine, showInlineProblems, tabOverflow
         case autoCloseBrackets, smartIndent, smartHome, structuralSelectionEnabled, multiCursorEnabled, previewRefactorings, skipPreviewForSingleFileRefactoring
         case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, localHistoryEnabled, localHistoryRetentionDays, localHistoryMaxFileMB, largeFileModeEnabled, largeFileThresholdMB, excludedFolders
-        case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showDebugPanelOnStart, showInlineDebugValues, showTestGutterIcons
+        case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showAndroidInIDE, showDebugPanelOnStart, showInlineDebugValues, showTestGutterIcons
         case disabledLanguageServers
         case nugetPanel, gitPanels
         case showDebugPanelButton, showTestsPanelButton, showProblemsPanelButton
         case showTerminalPanelButton, showRunPanelButton
-        case showStructurePanelButton, showMonitoringPanelButton, showNotificationsPanelButton, showAIPanelButton
+        case showStructurePanelButton, showMonitoringPanelButton, showAndroidPanelButton, showNotificationsPanelButton, showAIPanelButton
         case ai
     }
 
@@ -332,6 +337,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(terminalFontSize, forKey: .terminalFontSize)
         try c.encode(saveBeforeRun, forKey: .saveBeforeRun)
         try c.encode(clearRunConsole, forKey: .clearRunConsole)
+        try c.encode(showAndroidInIDE, forKey: .showAndroidInIDE)
         try c.encode(showDebugPanelOnStart, forKey: .showDebugPanelOnStart)
         try c.encode(showInlineDebugValues, forKey: .showInlineDebugValues)
         try c.encode(showTestGutterIcons, forKey: .showTestGutterIcons)
@@ -345,6 +351,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(showRunPanelButton, forKey: .showRunPanelButton)
         try c.encode(showStructurePanelButton, forKey: .showStructurePanelButton)
         try c.encode(showMonitoringPanelButton, forKey: .showMonitoringPanelButton)
+        try c.encode(showAndroidPanelButton, forKey: .showAndroidPanelButton)
         try c.encode(showNotificationsPanelButton, forKey: .showNotificationsPanelButton)
         try c.encode(showAIPanelButton, forKey: .showAIPanelButton)
         try c.encode(ai, forKey: .ai)

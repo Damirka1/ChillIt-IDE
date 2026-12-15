@@ -4,6 +4,12 @@
 
 ### Added
 
+- Android apps run from the toolbar: the IDE finds the application modules of a Gradle project, builds the debug APK, starts the chosen emulator if it is off, installs and opens the app, and shows its log in the Run panel. The device is chosen next to the run configuration and remembered per project.
+- The **Android** panel on the right shows the screen of the emulator or of a phone connected over USB. The mouse touches, the wheel scrolls, the right button is Back, and the keyboard types English text. Buttons below it are Back, Home, recent apps, volume, rotation, and power. Nothing is installed on the device. The emulator starts without its own window and turns off with the IDE; a switch in **Settings → Run and Debug** brings the separate window back.
+- The device's screen opens in its own window with the button at the bottom right of the Android panel, and returns with the same button or when that window closes.
+- The **Files** tab of the Android panel browses the device and copies files and folders both ways. Files dropped from Finder or Explorer go to the open folder, or to the folder under the pointer; on macOS files can also be dragged out. An APK dropped on the device's screen is installed, other files go to Download.
+- The **Logcat** panel shows the device's log, by default only the lines of the project's app. Another app or all of Android can be chosen, lines are filtered by level and by text, `tag:Name` searches in tags, and `-word` hides lines.
+- **Settings → SDKs** has an Android SDK folder. An empty field uses `local.properties`, `ANDROID_HOME`, or the folder Android Studio installs to.
 - OpenProject sign-in in the browser through OpenProject's own OAuth server, without Keycloak.
 - The OpenProject sign-in survives a restart: the refresh token is kept in the macOS Keychain or Windows Credential Manager.
 
@@ -13,6 +19,10 @@
 - The OpenProject board creates only the cards around the visible part, so long lanes stay fast.
 - Building needs Swift 6.4 or later, releases are built with 6.4.3. Earlier versions could leave stale code after a change in AlloyUI, which crashed the app.
 - The window no longer redraws while it waits to save the session or to dismiss a notification.
+
+### Fixed
+
+- A remembered Xcode run configuration is selected again after a restart.
 
 ### Removed
 

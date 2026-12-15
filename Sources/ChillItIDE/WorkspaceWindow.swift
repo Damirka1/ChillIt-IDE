@@ -1,6 +1,7 @@
 import AlloyApp
 import ChillItCore
 import Foundation
+import Synchronization
 
 @MainActor
 final class WorkspaceWindow {
@@ -46,6 +47,9 @@ final class WorkspaceWindow {
     private let notificationsStripeButton: ToolStripeButton
     private let structureStripeButton: ToolStripeButton
     private let monitoringStripeButton: ToolStripeButton
+    private let androidStripeButton: ToolStripeButton
+    private let logcatStripeButton: ToolStripeButton
+    let logcatPane: LogcatPane
     private let aiStripeButton: ToolStripeButton
     private let openProjectButton = ToolStripeButton(.check, glyph: "check", accessibility: "OpenProject") {}
     private static let openProjectTabID = "openproject:workspace"
@@ -59,7 +63,7 @@ final class WorkspaceWindow {
         if !all.contains(where: { $0 === terminalPane.terminal }) { all.append(terminalPane.terminal) }
         return all
     }
-    private let runPane: RunPane
+    let runPane: RunPane
     private var runConfigurations: [RunConfiguration] = []
     private var customRunConfigurations: [CustomRunConfiguration] = []
     private var runConfigOverlay: RunConfigurationOverlay?
@@ -68,6 +72,19 @@ final class WorkspaceWindow {
     private var xcodeConfigurations: [RunConfiguration] = []
     /// A run waiting for pending saves to finish.
     private var runAfterSaving: RunConfiguration?
+    /// A remembered configuration that background detection (Xcode, Android, Swift products) has not found yet.
+    private var awaitedRunName: String?
+    private var androidConfigurations: [RunConfiguration] = []
+    /// nil until read, or without an Android SDK.
+    private var androidDevices: [AndroidDevice]?
+    private var androidDevicesRead = false
+    /// `AndroidDevice.id` chosen for this project.
+    private var androidDeviceID: String?
+    private var androidRun: AndroidRun?
+    private let androidEvents = AndroidRunInbox()
+    private var showsDeviceMenu = false
+    /// nil: under the toolbar's device button.
+    private var deviceMenuAnchor: CGPoint?
     private var debugAfterSaving: RunConfiguration?
     private var preparingRun: (id: UUID, configuration: RunConfiguration)?
     private let debugPane: DebugPane
@@ -79,7 +96,7 @@ final class WorkspaceWindow {
     private let gitLogPane: GitLogPane
     private let testsPane: TestRunnerPane
     private let packagesPane: NuGetPane
-    private let rightPanel: RightToolPanel
+    let rightPanel: RightToolPanel
     /// The launched program shown in Monitoring next to the IDE (nil: nothing runs).
     private struct MonitorTarget: Equatable {
         let app: UInt32?
@@ -128,7 +145,7 @@ final class WorkspaceWindow {
     private var definitionRequest: Int?
     /// Documents a language server analyzes; only these show the inspection widget.
     private var analyzedDocuments: Set<String> = []
-    private let runToolbarGroup: RunToolbarGroup
+    let runToolbarGroup: RunToolbarGroup
     private let searchButton: IconButton
     private let captionButtons: WindowCaptionButtons?
     let notifications: NotificationStack
@@ -273,6 +290,9 @@ final class WorkspaceWindow {
         notificationsStripeButton = ToolStripeButton(.info, glyph: "tool-notifications", accessibility: "Notifications", isActive: false) {}
         structureStripeButton = ToolStripeButton(.code, glyph: "tool-structure", accessibility: "Structure", isActive: false) {}
         monitoringStripeButton = ToolStripeButton(.refresh, glyph: "history", accessibility: "Monitoring", isActive: false) {}
+        logcatStripeButton = ToolStripeButton(.play, glyph: "tool-logcat", accessibility: "Logcat", isActive: false) {}
+        logcatPane = LogcatPane(renderer: renderer)
+        androidStripeButton = ToolStripeButton(.play, glyph: "tool-device", accessibility: "Android", isActive: false) {}
         aiStripeButton = ToolStripeButton(.code, glyph: "bulb", accessibility: "AI Assistant", isActive: false) {}
         terminalPane = TerminalPane(renderer: renderer)
         runPane = RunPane(renderer: renderer)
@@ -370,7 +390,8 @@ final class WorkspaceWindow {
             .debug: debugPane,
             .git: gitLogPane,
             .tests: testsPane,
-            .packages: packagesPane
+            .packages: packagesPane,
+            .logcat: logcatPane
         ])
         let bottomIsland = Island(bottom, cornerRadius: 10)
         verticalSplit = SplitViewWidget(axis: .vertical, fraction: 1.0, first: rightSplit, second: bottomIsland)
@@ -382,11 +403,11 @@ final class WorkspaceWindow {
 
         self.leftStripe = ToolStripe(
             top: [projectStripeButton, commitStripeButton],
-            bottom: [runStripeButton, debugStripeButton, testsStripeButton, packagesStripeButton, gitLogStripeButton,
+            bottom: [logcatStripeButton, runStripeButton, debugStripeButton, testsStripeButton, packagesStripeButton, gitLogStripeButton,
                      terminalStripeButton, problemsStripeButton]
         )
         self.rightStripe = ToolStripe(
-            top: [aiStripeButton, openProjectButton, notificationsStripeButton, structureStripeButton, monitoringStripeButton]
+            top: [aiStripeButton, openProjectButton, notificationsStripeButton, structureStripeButton, monitoringStripeButton, androidStripeButton]
         )
         let body = WorkspaceBody(leftStripe: leftStripe, rightStripe: rightStripe, content: verticalSplit)
 
@@ -452,6 +473,9 @@ final class WorkspaceWindow {
         notificationsStripeButton.onPress = { [weak self] in self?.showRightTool(.notifications) }
         structureStripeButton.onPress = { [weak self] in self?.showRightTool(.structure) }
         monitoringStripeButton.onPress = { [weak self] in self?.showRightTool(.monitoring) }
+        logcatStripeButton.onPress = { [weak self] in self?.showBottomTool(.logcat) }
+        androidStripeButton.onPress = { [weak self] in self?.showRightTool(.android) }
+        connectAndroidPane()
         aiStripeButton.onPress = { [weak self] in self?.showRightTool(.ai) }
         rightPanel.onCollapse = { [weak self] in self?.setRightPanel(visible: false) }
         configureAI(context: context)
@@ -530,6 +554,7 @@ final class WorkspaceWindow {
             self?.io.gitCommitDiff(root, id: id, commit: commit, file: file, wake: wakeGit)
         }
         runToolbarGroup.onSelectConfig = { [weak self] in self?.toggleRunMenu() }
+        runToolbarGroup.onSelectDevice = { [weak self] in self?.toggleDeviceMenu() }
         runToolbarGroup.onRun = { [weak self] in self?.runSelected() }
         runToolbarGroup.onStop = { [weak self] in
             guard let self else { return }
@@ -1064,6 +1089,7 @@ final class WorkspaceWindow {
         newProjectOverlay?.update()
         for terminal in allTerminals { terminal.drain() }
         runPane.terminal.drain()
+        drainAndroidRun()
         for event in debugController.drain() { handle(event) }
         drainAIKeys()
         if let pending = runAfterSaving, saving.isEmpty {
@@ -1094,6 +1120,8 @@ final class WorkspaceWindow {
             renderer: renderer
         )
         rightPanel.aiPane.tick()
+        rightPanel.androidPane.tick()
+        logcatPane.tick()
         openProject.tick()
         aiInlineEditOverlay?.tick()
         stickyScroll.update(
@@ -1240,6 +1268,7 @@ final class WorkspaceWindow {
                 let projects = index.entries.filter { $0.name.hasSuffix(".csproj") }.map(\.url)
                 packagesPane.setProjects(projects, relativeTo: index.root, visible: bottomVisible && bottomHost.tool == .packages)
                 io.readXcodeProjects(index, wake: { [weak context] in context?.wakeFromBackground() })
+                io.readAndroidProjects(index, wake: { [weak context] in context?.wakeFromBackground() })
                 refreshRunConfigurations()
                 if let overlay = searchOverlay { runQuickSearch(overlay.mode, overlay.field.text) }
             case .tests(let id, let result):
@@ -1260,6 +1289,17 @@ final class WorkspaceWindow {
                 xcodeConfigurations = configs
                 refreshRunConfigurations()
                 for error in errors { bottomPanel.recordProblem(error) }
+            case .androidProjects(let projectFolder, let configs):
+                guard projectFolder == folder else { continue }
+                androidConfigurations = configs
+                refreshRunConfigurations()
+                updateToolPanelVisibility()
+                if !configs.isEmpty { readAndroidDevices() }
+            case .androidDevices(let devices):
+                androidDevices = devices
+                androidDevicesRead = true
+                updateDevicePicker()
+                if showsDeviceMenu, dropdownOverlay != nil { presentDeviceMenu() }
             case .runExecutable(let id, let result):
                 guard let pending = preparingRun, pending.id == id else { continue }
                 preparingRun = nil
@@ -1414,6 +1454,7 @@ final class WorkspaceWindow {
         guard let overlay = dropdownOverlay else { return }
         overlay.removeFromParent()
         dropdownOverlay = nil
+        showsDeviceMenu = false
         root.setNeedsLayout()
         // Give the keyboard back to the editor on the next frame, after the tap ends.
         refocusEditor = true
@@ -1800,6 +1841,9 @@ final class WorkspaceWindow {
             reindex(url)
             swiftProducts = nil
             xcodeConfigurations = []
+            androidConfigurations = []
+            androidDeviceID = nil
+            awaitedRunName = nil
             io.readSwiftProducts(url)
             root.requestAnimationTick()
         }
@@ -1875,11 +1919,12 @@ final class WorkspaceWindow {
         case .git: "git"
         case .tests: "tests"
         case .packages: "packages"
+        case .logcat: "logcat"
         }
     }
 
     private static func bottomTool(named name: String) -> BottomHost.Tool? {
-        let all: [BottomHost.Tool] = [.problems, .terminal, .run, .debug, .git, .tests, .packages]
+        let all: [BottomHost.Tool] = [.problems, .terminal, .run, .debug, .git, .tests, .packages, .logcat]
         return all.first { bottomToolName($0) == name }
     }
 
@@ -1898,11 +1943,12 @@ final class WorkspaceWindow {
         let state = ProjectState(
             openFiles: openFilesForSession(),
             activeFile: displayedID.flatMap { documents[$0]?.saved.url ?? pdfPanes[$0]?.url }.map(WorkspacePaths.display),
-            runConfiguration: selectedRunName,
+            runConfiguration: awaitedRunName ?? selectedRunName,
             expandedFolders: expanded,
             treeView: treeView,
             bottomPanelVisible: bottomVisible,
-            bottomTool: Self.bottomToolName(bottomHost.tool))
+            bottomTool: Self.bottomToolName(bottomHost.tool),
+            androidDevice: androidDeviceID)
         var store = ProjectStateStore.load(from: UserDefaults.standard.data(forKey: Self.projectsKey))
         store.set(state, for: WorkspacePaths.display(project))
         Preferences.set(store.encoded(), forKey: Self.projectsKey)
@@ -1988,8 +2034,9 @@ final class WorkspaceWindow {
     private func restoreProjectState(for project: URL, reopeningFiles: Bool) {
         guard let state = ProjectStateStore.load(from: UserDefaults.standard.data(forKey: Self.projectsKey))
             .state(for: WorkspacePaths.display(project))?.existingOnly() else { return }
+        androidDeviceID = state.androidDevice
         if let run = state.runConfiguration {
-            selectedRunName = run
+            awaitedRunName = run
             refreshRunConfigurations()
         }
         pendingExpanded = Set(state.expandedFolders.map { Self.sessionPath(URL(fileURLWithPath: $0)) })
@@ -2603,6 +2650,10 @@ final class WorkspaceWindow {
         notificationsStripeButton.isHidden = !settings.showNotificationsPanelButton
         structureStripeButton.isHidden = !settings.showStructurePanelButton
         monitoringStripeButton.isHidden = !settings.showMonitoringPanelButton
+        let showAndroid = settings.showAndroidPanelButton && androidSDK != nil
+        androidStripeButton.isHidden = !showAndroid
+        logcatStripeButton.isHidden = !showAndroid || androidConfigurations.isEmpty
+        rightPanel.androidPane.hidesEmulator = settings.showAndroidInIDE
         aiStripeButton.isHidden = !settings.showAIPanelButton
 
         if sidebarVisible && sidebarHost.tool == .commit && !showGit {
@@ -2617,6 +2668,7 @@ final class WorkspaceWindow {
             case .tests: !settings.showTestsPanelButton
             case .terminal: !settings.showTerminalPanelButton
             case .problems: !settings.showProblemsPanelButton
+            case .logcat: !showAndroid
             }
             if currentHidden { setBottomPanel(visible: false) }
         }
@@ -2626,6 +2678,7 @@ final class WorkspaceWindow {
             case .notifications: !settings.showNotificationsPanelButton
             case .structure: !settings.showStructurePanelButton
             case .monitoring: !settings.showMonitoringPanelButton
+            case .android: !showAndroid
             }
             if currentHidden { setRightPanel(visible: false) }
         }
@@ -2639,6 +2692,8 @@ final class WorkspaceWindow {
         Toolchain.configure(sdks)
         Preferences.set(sdks.encoded(), forKey: Self.sdkSettingsKey)
         refreshRunConfigurations()
+        updateToolPanelVisibility()
+        readAndroidDevices()
         // Fields report every keystroke, so servers restart once Settings closes.
         languageServersNeedRestart = true
     }
@@ -3163,6 +3218,8 @@ final class WorkspaceWindow {
         gitLogStripeButton.isActive = bottomVisible && bottomHost.tool == .git
         testsStripeButton.isActive = bottomVisible && bottomHost.tool == .tests
         packagesStripeButton.isActive = bottomVisible && bottomHost.tool == .packages
+        logcatStripeButton.isActive = bottomVisible && bottomHost.tool == .logcat
+        showLogcat()
     }
 
     private func setRightPanel(visible: Bool) {
@@ -3187,6 +3244,8 @@ final class WorkspaceWindow {
         notificationsStripeButton.isActive = rightVisible && rightPanel.tool == .notifications
         structureStripeButton.isActive = rightVisible && rightPanel.tool == .structure
         monitoringStripeButton.isActive = rightVisible && rightPanel.tool == .monitoring
+        androidStripeButton.isActive = rightVisible && rightPanel.tool == .android
+        showAndroidPane()
     }
 
     /// Shows a right tool window; clicking the active one hides the panel.
@@ -4003,6 +4062,10 @@ final class WorkspaceWindow {
         aiKeys.flush()
         debugController.stop()
         runPane.terminal.stop()
+        androidRun?.stop(closingApp: false)
+        rightPanel.androidPane.shutdown()
+        logcatPane.shutdown()
+        AndroidEmulator.stopHidden()
         for terminal in allTerminals { terminal.stop() }
         languageServices.stopAll()
     }
@@ -4076,6 +4139,12 @@ final class WorkspaceWindow {
 
     private func startDebugging() {
         refreshRunConfigurations()
+        if selectedRunConfiguration?.kind == .android {
+            notifications.post(kind: .info, title: "Android apps can only be run for now",
+                               message: "Debugging them is not supported yet. Use Run (Shift+F10).",
+                               actions: [.init(title: "Dismiss") {}])
+            return
+        }
         guard let config = selectedRunConfiguration, DebugPreparation.supports(config) else {
             notifications.post(kind: .info, title: "Select a runnable configuration",
                                message: "Select a Python, Swift, CMake, .NET, Gradle or macOS Xcode application.",
@@ -4172,6 +4241,7 @@ final class WorkspaceWindow {
             customRunConfigurations = []
             runConfigurations = []
             runToolbarGroup.targetName = "Run"
+            updateDevicePicker()
             return
         }
         let active = displayedID.flatMap { documents[$0]?.saved.url ?? pdfPanes[$0]?.url }
@@ -4180,11 +4250,21 @@ final class WorkspaceWindow {
         let detected = RunConfigurations.detect(in: folder, activeFile: active, swiftExecutables: swiftProducts,
                                                 dotnetProjects: dotnetProjects,
                                                 packageManifests: fileIndex?.entries.filter { $0.name == "package.json" }.map(\.relativePath)) + xcodeConfigurations
-        runConfigurations = CustomRunConfigurations.merge(custom: customRunConfigurations, detected: detected, in: folder)
+        let all = RunConfigurations.merge(android: androidConfigurations, detected: detected, in: folder)
+        runConfigurations = CustomRunConfigurations.merge(custom: customRunConfigurations, detected: all, in: folder)
+        if let awaited = awaitedRunName, runConfigurations.contains(where: { $0.name == awaited }) { selectRun(awaited) }
         if selectedRunName == nil || !runConfigurations.contains(where: { $0.name == selectedRunName }) {
             selectedRunName = runConfigurations.first?.name
         }
         runToolbarGroup.targetName = selectedRunName ?? "No configuration"
+        updateDevicePicker()
+    }
+
+    private func selectRun(_ name: String) {
+        awaitedRunName = nil
+        selectedRunName = name
+        runToolbarGroup.targetName = name
+        updateDevicePicker()
     }
 
     private var selectedRunConfiguration: RunConfiguration? {
@@ -4199,8 +4279,7 @@ final class WorkspaceWindow {
         refreshRunConfigurations()
         var items: [DropdownMenuOverlay.Item] = runConfigurations.map { config in
             .action(icon: config.name == selectedRunName ? .check : .play, title: config.name) { [weak self] in
-                self?.selectedRunName = config.name
-                self?.runToolbarGroup.targetName = config.name
+                self?.selectRun(config.name)
             }
         }
         if items.isEmpty {
@@ -4244,8 +4323,7 @@ final class WorkspaceWindow {
         overlay.onRun = { [weak self] config in
             guard let self else { return }
             self.dismissRunConfigurationEditor()
-            self.selectedRunName = config.name
-            self.runToolbarGroup.targetName = config.name
+            self.selectRun(config.name)
             self.runSelected()
         }
         overlay.onDismiss = { [weak self] in self?.dismissRunConfigurationEditor() }
@@ -4282,7 +4360,7 @@ final class WorkspaceWindow {
     }
 
     /// Saves edited files, then runs the selected configuration.
-    private func runSelected() {
+    func runSelected() {
         refreshRunConfigurations()
         guard let config = selectedRunConfiguration else {
             notifications.post(kind: .info, title: "Nothing to run",
@@ -4299,10 +4377,15 @@ final class WorkspaceWindow {
         if debugController.isActive { stopDebugging() }
         if !bottomVisible || bottomHost.tool != .run { showBottomTool(.run) }
         preparingRun = nil
+        // The app itself stays open: installing the new build replaces it.
+        androidRun?.stop(closingApp: config.kind != .android)
+        androidRun = nil
         runPane.title = "Run: \(config.name)"
         runPane.isRunning = true
         runToolbarGroup.isRunning = true
-        if (config.kind == .cmake && DebugPreparation.supports(config)) || config.kind == .xcodeRun {
+        if config.kind == .android {
+            startAndroid(config)
+        } else if (config.kind == .cmake && DebugPreparation.supports(config)) || config.kind == .xcodeRun {
             runPane.terminal.clear()
             runPane.terminal.appendOutput("Building \(config.directory.lastPathComponent)…\n")
             let id = UUID()
@@ -4315,11 +4398,215 @@ final class WorkspaceWindow {
         bottomPanel.recordLog("Started \(config.commandLine)")
     }
 
-    private func stopRun() {
+    func stopRun() {
         preparingRun = nil
+        if let run = androidRun {
+            run.stop()
+            androidRun = nil
+            runPane.terminal.appendOutput("\n\u{1B}[90mStopped by user\u{1B}[0m\n")
+        }
         runPane.terminal.stop()
         runPane.isRunning = false
         runToolbarGroup.isRunning = false
+    }
+
+    // MARK: - Android
+
+    /// The Gradle project whose `local.properties` may name an SDK.
+    private var androidProject: URL? {
+        selectedRunConfiguration.flatMap { $0.kind == .android ? $0.directory : nil } ?? androidConfigurations.first?.directory
+    }
+
+    private var androidSDK: AndroidSDK? { AndroidSDK.locate(project: androidProject) }
+
+    private func connectAndroidPane() {
+        let pane = rightPanel.androidPane
+        pane.graphics = context.renderer.device
+        pane.wake = { [weak context] in context?.wakeFromBackground() }
+        pane.onSelectDevice = { [weak self] x, y in self?.toggleDeviceMenu(at: CGPoint(x: x, y: y)) }
+        pane.onDevicesChanged = { [weak self] in self?.readAndroidDevices() }
+        pane.onMessage = { [weak self] in self?.status.setMessage($0) }
+        pane.pickFile = { [weak self] in self?.context.pickFile() }
+        pane.pickFolder = { [weak self] in self?.context.pickFolder() }
+        if context.canOpenWindows { pane.openWindow = { [weak self] in self?.context.openWindow($0, $1) } }
+        logcatPane.wake = { [weak context] in context?.wakeFromBackground() }
+        logcatPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        logcatPane.onMenu = { [weak self] in self?.presentPaneMenu(at: $0, $1) }
+        pane.onMenu = { [weak self] in self?.presentPaneMenu(at: $0, $1) }
+        pane.onConfirm = { [weak self] title, message, action, handler in
+            self?.notifications.post(kind: .warning, title: title, message: message,
+                                     actions: [.init(title: action, handler: handler), .init(title: "Cancel") {}])
+        }
+        pane.onAskName = { [weak self] title, handler in
+            guard let self else { return }
+            let overlay = TextPromptOverlay(renderer: self.renderer, title: title, placeholder: "Folder name", hint: "Enter to create",
+                                            onSubmit: { [weak self] name in
+                                                self?.dismissPrompt()
+                                                handler(name)
+                                            }, onDismiss: { [weak self] in self?.dismissPrompt() })
+            self.promptOverlay = overlay
+            self.root.addChild(overlay)
+            self.root.setNeedsLayout()
+            self.input.becomeFirstResponder(overlay.field)
+        }
+    }
+
+    private func presentPaneMenu(at point: CGPoint, _ items: [DropdownMenuOverlay.Item]) {
+        let width = DropdownMenuOverlay.fittingWidth(renderer: renderer, items: items, minimum: 200, maximum: 420)
+        presentDropdown(anchor: CGPoint(x: max(8, min(point.x, root.bounds.width - width - 8)), y: point.y), width: width, items: items)
+    }
+
+    /// Tells Logcat whether it is visible: it wakes the window only then.
+    private func showLogcat() {
+        let isShown = bottomVisible && bottomHost.tool == .logcat
+        guard isShown != logcatPane.isShown else { return }
+        if isShown {
+            logcatPane.sdk = androidSDK
+            updateLogcat()
+            if !androidDevicesRead { readAndroidDevices() }
+        }
+        logcatPane.isShown = isShown
+    }
+
+    private func updateLogcat() {
+        let config = selectedRunConfiguration.flatMap { $0.kind == .android ? $0 : nil } ?? androidConfigurations.first
+        logcatPane.setConfiguration(config)
+        logcatPane.setDevice(selectedAndroidDevice)
+    }
+
+    /// Tells the Android panel whether it is visible: it reads the device's screen only then.
+    private func showAndroidPane() {
+        let pane = rightPanel.androidPane
+        let isShown = rightVisible && rightPanel.tool == .android
+        guard isShown != pane.isShown else { return }
+        if isShown {
+            pane.sdk = androidSDK
+            pane.setDevice(selectedAndroidDevice, isKnown: androidDevicesRead)
+            if !androidDevicesRead { readAndroidDevices() }
+        }
+        pane.isShown = isShown
+    }
+
+    private func readAndroidDevices() {
+        io.readAndroidDevices(project: androidProject, wake: { [weak context] in context?.wakeFromBackground() })
+    }
+
+    private var selectedAndroidDevice: AndroidDevice? {
+        AndroidDevice.choose(androidDeviceID, from: androidDevices ?? [])
+    }
+
+    private func updateDevicePicker() {
+        rightPanel.androidPane.setDevice(selectedAndroidDevice, isKnown: androidDevicesRead)
+        updateLogcat()
+        guard selectedRunConfiguration?.kind == .android else {
+            runToolbarGroup.device = nil
+            return
+        }
+        if let device = selectedAndroidDevice {
+            runToolbarGroup.device = (device.title, device.state == .ready)
+        } else {
+            runToolbarGroup.device = (androidDevicesRead ? "No devices" : "Devices…", false)
+        }
+    }
+
+    func toggleDeviceMenu(at anchor: CGPoint? = nil) {
+        if dropdownOverlay != nil {
+            dismissDropdown()
+            return
+        }
+        deviceMenuAnchor = anchor
+        presentDeviceMenu()
+        // Phones come and go: the open menu is filled again when the fresh list arrives.
+        readAndroidDevices()
+    }
+
+    private func presentDeviceMenu() {
+        let chosen = selectedAndroidDevice?.id
+        var items: [DropdownMenuOverlay.Item] = (androidDevices ?? []).map { device in
+            let note = switch device.state {
+            case .ready: "Connected"
+            case .off: "Starts with the app"
+            case .unauthorized: "Allow USB debugging"
+            case .offline: "Offline"
+            }
+            return .action(icon: device.id == chosen ? .check : .play, title: device.title, shortcut: note,
+                           enabled: device.isUsable || device.avd != nil) { [weak self] in
+                self?.androidDeviceID = device.id
+                self?.updateDevicePicker()
+                self?.markSessionDirty()
+            }
+        }
+        if !androidDevicesRead {
+            items.append(.action(icon: .info, title: "Looking for devices…", enabled: false) {})
+        } else if androidDevices == nil {
+            items.append(.action(icon: .warning, title: "Android SDK not found: open Settings → SDKs") { [weak self] in self?.presentSettings() })
+        } else if items.isEmpty {
+            items.append(.action(icon: .info, title: "Connect a phone or create a virtual device", enabled: false) {})
+        }
+        if androidSDK != nil {
+            items.append(.separator)
+            items.append(.action(title: "Show Logcat") { [weak self] in
+                guard let self, !(self.bottomVisible && self.bottomHost.tool == .logcat) else { return }
+                self.showBottomTool(.logcat)
+            })
+        }
+        if let device = selectedAndroidDevice, device.avd != nil, device.state == .ready, let sdk = androidSDK {
+            items.append(.action(icon: .stop, title: "Turn Off \(device.title)") { [weak self] in
+                self?.rightPanel.androidPane.disconnect()
+                DispatchQueue.global(qos: .userInitiated).async { AndroidEmulator.stop(device, sdk: sdk) }
+            })
+        }
+        let width = DropdownMenuOverlay.fittingWidth(renderer: renderer, items: items, minimum: 260,
+                                                     maximum: max(260, min(560, root.bounds.width - 16)))
+        let anchor = deviceMenuAnchor ?? CGPoint(x: runToolbarGroup.deviceMenuAnchor, y: topBar.absoluteFrame.maxY + 2)
+        presentDropdown(anchor: CGPoint(x: min(anchor.x, root.bounds.width - width - 8), y: anchor.y), width: width, items: items)
+        showsDeviceMenu = true
+    }
+
+    private func startAndroid(_ config: RunConfiguration) {
+        if settings.clearRunConsole { runPane.terminal.clear() } else { runPane.terminal.stop() }
+        let id = androidEvents.begin()
+        let inIDE = settings.showAndroidInIDE
+        if inIDE {
+            // A screen in its own window is there already.
+            if !rightPanel.androidPane.isDetached {
+                if !(rightVisible && rightPanel.tool == .android) { showRightTool(.android) }
+                rightPanel.androidPane.show(.screen)
+            }
+            rightPanel.androidPane.connect()
+        }
+        let run = AndroidRun(config, deviceID: selectedAndroidDevice?.id ?? androidDeviceID, hidesEmulator: inIDE) { [androidEvents, weak context] event in
+            androidEvents.post(event, from: id)
+            context?.wakeFromBackground()
+        }
+        androidRun = run
+        run.start()
+    }
+
+    private func drainAndroidRun() {
+        let events = androidEvents.take()
+        guard !events.isEmpty, androidRun != nil else { return }
+        var text = ""
+        for event in events {
+            switch event {
+            case .output(let part): text += part
+            case .launched(let app, let device):
+                status.setMessage("\(app) is running on \(device)")
+                logcatPane.appLaunched(app)
+                readAndroidDevices()
+            case .ended(let failure):
+                if let failure {
+                    text += "\n\u{1B}[31m\(failure)\u{1B}[0m\n"
+                    status.setMessage("Android run failed")
+                }
+                androidRun = nil
+                runPane.isRunning = false
+                runToolbarGroup.isRunning = false
+                bottomPanel.recordLog("\(runPane.title) \(failure == nil ? "ended" : "failed")")
+                readAndroidDevices()
+            }
+        }
+        if !text.isEmpty { runPane.terminal.appendOutput(text) }
     }
 
     // MARK: - NuGet
@@ -5407,6 +5694,7 @@ final class WorkspaceWindow {
         root.themeOverride = palette.widgetTheme
         context.renderer.clearColor = palette.clearColor
         context.setDarkTitleBar(appearance == .dark)
+        rightPanel.androidPane.updateTheme(palette, isDark: appearance == .dark)
         updateTreePicker()
         tabs.pillBorderColor = palette.tabSelectedBorder
         browser.inactiveSelectionColor = palette.selectionInactive
@@ -5796,5 +6084,28 @@ private final class WorkspaceFill: Widget {
     override func layoutSubviews() {
         content.frame = bounds
         content.layout()
+    }
+}
+
+/// Events of the current Android run, handed from its thread to the main thread.
+private final class AndroidRunInbox: Sendable {
+    private let state = Mutex<(run: UUID, events: [AndroidRun.Event])>((UUID(), []))
+
+    /// Starts a new run: events of earlier ones are dropped.
+    func begin() -> UUID {
+        let id = UUID()
+        state.withLock { $0 = (id, []) }
+        return id
+    }
+
+    func post(_ event: AndroidRun.Event, from run: UUID) {
+        state.withLock { if $0.run == run { $0.events.append(event) } }
+    }
+
+    func take() -> [AndroidRun.Event] {
+        state.withLock { state in
+            defer { state.events = [] }
+            return state.events
+        }
     }
 }

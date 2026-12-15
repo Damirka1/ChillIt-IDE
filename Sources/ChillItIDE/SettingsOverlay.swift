@@ -605,6 +605,7 @@ final class SettingsOverlay: Widget {
         toggle("Notifications", "Show Notifications button in the right stripe", \.showNotificationsPanelButton)
         toggle("Structure", "Show File Structure button in the right stripe", \.showStructurePanelButton)
         toggle("Monitoring", "Show Monitoring button in the right stripe", \.showMonitoringPanelButton)
+        toggle("Android", "Show Android button in the right stripe when the Android SDK is found", \.showAndroidPanelButton)
         toggle("AI Assistant", "Show AI Assistant button in the right stripe", \.showAIPanelButton)
 
         // Editor
@@ -716,6 +717,7 @@ final class SettingsOverlay: Widget {
         section("Before launch")
         toggle("Save files before run", "Save edited files before Run and Debug", \.saveBeforeRun)
         section("Output")
+        toggle("Android screen in the IDE", "Show the emulator or phone in the Android panel. Off: the emulator opens its own window", \.showAndroidInIDE)
         toggle("Clear Run console", "Clear output from the previous run", \.clearRunConsole)
         toggle("Show Debug panel", "Open the Debug panel when debugging starts", \.showDebugPanelOnStart)
         toggle("Inline debug values", "Show paused variable values after the end of visible lines", \.showInlineDebugValues)
@@ -753,9 +755,10 @@ final class SettingsOverlay: Widget {
         page("SDKs")
         var currentSDKs = sdks
         section("SDKs")
-        func sdkRow(_ title: String, _ detail: String, tool: String, _ keyPath: WritableKeyPath<SDKSettings, String>) {
-            let detected = ProcessRunner.locate(tool, environment: Toolchain.detectionEnvironment())
-            let placeholder = detected.map { "Auto · " + WorkspacePaths.display($0) } ?? "Not found on PATH"
+        func sdkRow(_ title: String, _ detail: String, tool: String, found: URL? = nil, missing: String = "Not found on PATH",
+                    _ keyPath: WritableKeyPath<SDKSettings, String>) {
+            let detected = found ?? ProcessRunner.locate(tool, environment: Toolchain.detectionEnvironment())
+            let placeholder = detected.map { "Auto · " + WorkspacePaths.display($0) } ?? missing
             var label: Label?
             func describe(_ value: String) -> String {
                 value.isEmpty || FileManager.default.fileExists(atPath: (value as NSString).expandingTildeInPath)
@@ -778,6 +781,8 @@ final class SettingsOverlay: Widget {
         sdkRow("JDK", "JDK home for Gradle builds", tool: "java", \.jdk)
         sdkRow("CMake", "cmake and ctest for C++", tool: "cmake", \.cmake)
         sdkRow("Swift / LLVM", "Folder with swift and lldb-dap", tool: "swift", \.swift)
+        sdkRow("Android SDK", "Folder with platform-tools and emulator", tool: "", found: AndroidSDK.locate(settings: SDKSettings())?.root,
+               missing: "Not found", \.android)
         section("Built-in tools")
         row("Language servers and debuggers", bundledRoot ?? "Run Scripts/fetch-tools.swift",
             Label(renderer, bundledRoot == nil ? "Not installed" : "Installed", size: 12,

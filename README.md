@@ -103,6 +103,9 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 
 **Run and debug**
 - Run configurations are detected for Swift packages, Python and Node.js scripts, .NET, CMake, Gradle, Xcode projects, and scripts in workspace `package.json` files. The **Run/Debug Configurations** dialog lets you choose the npm script and package manager or use lock-file detection. Custom configurations are stored in `.chillit/run-configurations.json`.
+- Android apps (Gradle with the Android Gradle Plugin) build, install, and start on a phone or an emulator chosen in the toolbar. The app's log goes to the Run panel. Requires the Android SDK; without a JDK in Settings or `JAVA_HOME`, the one in Android Studio is used.
+- The **Android** panel shows and controls the screen of an emulator or a phone with USB debugging on; the screen can be moved to its own window. The **Files** tab copies files to and from the device, also by drag and drop (out of the IDE only on macOS). Both go through adb, and nothing is installed on the device. Typing from the computer is limited to English letters, digits, and signs.
+- The **Logcat** panel shows the log of the project's app, of another app, or of the whole device, filtered by level and text (`tag:Name`, `-word`).
 - Debug a JavaScript file or an npm script with the bundled `vscode-js-debug` adapter. Debugging uses DAP with ordinary and conditional breakpoints, a call stack, variables, and a debug console.
 - While paused, values appear at the end of source lines; hover a variable or click its value to inspect it as a tree, text, JSON or hex, pin it in a window that follows each step, add it to Watches, or set a new value.
 - Breakpoint settings next to the gutter dot (right-click): condition, hit count, log message (logpoint), enable or disable.
@@ -136,7 +139,7 @@ Xcode projects (macOS only) list their schemes and targets, build through `xcode
 
 ### SDKs and bundled tools
 
-ChillIt does not ship SDKs. Choose them in **Settings → SDKs**: the Python interpreter, the .NET SDK, the JDK, CMake, and a Swift or LLVM toolchain. Every process the IDE starts (terminal, builds, tests, debugging, NuGet, language servers) puts the chosen SDKs first on `PATH` and gets `JAVA_HOME` and `DOTNET_ROOT`. An empty field means the SDK is looked up on `PATH`.
+ChillIt does not ship SDKs. Choose them in **Settings → SDKs**: the Python interpreter, the .NET SDK, the JDK, CMake, a Swift or LLVM toolchain, and the Android SDK. Every process the IDE starts (terminal, builds, tests, debugging, NuGet, language servers) puts the chosen SDKs first on `PATH` and gets `JAVA_HOME` and `DOTNET_ROOT`. An empty field means the SDK is looked up on `PATH`.
 
 The language servers and debug adapters are bundled, so nothing has to be installed separately: Pyright (with Node.js), clangd, csharp-ls, Eclipse JDT LS with the Java Debug Server, the Kotlin Language Server and Debug Adapter, debugpy, netcoredbg, TypeScript Language Server, the VS Code HTML and CSS language servers, Tailwind CSS Language Server, and `vscode-js-debug`. Node.js and npm are also bundled. The web project templates use npm from `PATH` when available and fall back to the bundled copy. JDT LS and the Kotlin tools run on bundled Temurin JREs (25 for JDT LS, 21 for the Kotlin tools), so projects can use any JDK version. SourceKit-LSP and `lldb-dap` come with the Swift toolchain or Xcode.
 
@@ -198,7 +201,7 @@ On Windows (with Visual Studio 2022 Build Tools, Windows SDK, and Vulkan SDK), t
 
 ## Roadmap
 
-- Android projects (Gradle with the Android Gradle Plugin) with launch and debugging on an emulator or a device, after 1.0.
+- Debugging of Android apps.
 - Benchmark results on Windows and on reference machines other than the one below.
 
 ## Performance targets

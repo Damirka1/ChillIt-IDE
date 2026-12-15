@@ -385,6 +385,61 @@
       }
     },
     {
+      "name": "device-back",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/device-back.svg",
+      "png": {
+        "1x": "Icons/png/device-back.png",
+        "1.5x": "Icons/png/device-back@1.5x.png",
+        "2x": "Icons/png/device-back@2x.png"
+      }
+    },
+    {
+      "name": "device-home",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/device-home.svg",
+      "png": {
+        "1x": "Icons/png/device-home.png",
+        "1.5x": "Icons/png/device-home@1.5x.png",
+        "2x": "Icons/png/device-home@2x.png"
+      }
+    },
+    {
+      "name": "device-overview",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/device-overview.svg",
+      "png": {
+        "1x": "Icons/png/device-overview.png",
+        "1.5x": "Icons/png/device-overview@1.5x.png",
+        "2x": "Icons/png/device-overview@2x.png"
+      }
+    },
+    {
+      "name": "device-power",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/device-power.svg",
+      "png": {
+        "1x": "Icons/png/device-power.png",
+        "1.5x": "Icons/png/device-power@1.5x.png",
+        "2x": "Icons/png/device-power@2x.png"
+      }
+    },
+    {
+      "name": "device-rotate",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/device-rotate.svg",
+      "png": {
+        "1x": "Icons/png/device-rotate.png",
+        "1.5x": "Icons/png/device-rotate@1.5x.png",
+        "2x": "Icons/png/device-rotate@2x.png"
+      }
+    },
+    {
       "name": "diff",
       "type": "template",
       "baseSize": 16,
@@ -1219,6 +1274,50 @@
       }
     },
     {
+      "name": "window-attach",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/window-attach.svg",
+      "png": {
+        "1x": "Icons/png/window-attach.png",
+        "1.5x": "Icons/png/window-attach@1.5x.png",
+        "2x": "Icons/png/window-attach@2x.png"
+      }
+    },
+    {
+      "name": "window-detach",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/window-detach.svg",
+      "png": {
+        "1x": "Icons/png/window-detach.png",
+        "1.5x": "Icons/png/window-detach@1.5x.png",
+        "2x": "Icons/png/window-detach@2x.png"
+      }
+    },
+    {
+      "name": "tool-device",
+      "type": "template",
+      "baseSize": 20,
+      "svg": "Icons/svg/tool-device.svg",
+      "png": {
+        "1x": "Icons/png/tool-device.png",
+        "1.5x": "Icons/png/tool-device@1.5x.png",
+        "2x": "Icons/png/tool-device@2x.png"
+      }
+    },
+    {
+      "name": "tool-logcat",
+      "type": "template",
+      "baseSize": 20,
+      "svg": "Icons/svg/tool-logcat.svg",
+      "png": {
+        "1x": "Icons/png/tool-logcat.png",
+        "1.5x": "Icons/png/tool-logcat@1.5x.png",
+        "2x": "Icons/png/tool-logcat@2x.png"
+      }
+    },
+    {
       "name": "tool-git-log",
       "type": "template",
       "baseSize": 20,
@@ -1304,6 +1403,28 @@
         "1x": "Icons/png/trash.png",
         "1.5x": "Icons/png/trash@1.5x.png",
         "2x": "Icons/png/trash@2x.png"
+      }
+    },
+    {
+      "name": "volume-down",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/volume-down.svg",
+      "png": {
+        "1x": "Icons/png/volume-down.png",
+        "1.5x": "Icons/png/volume-down@1.5x.png",
+        "2x": "Icons/png/volume-down@2x.png"
+      }
+    },
+    {
+      "name": "volume-up",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/volume-up.svg",
+      "png": {
+        "1x": "Icons/png/volume-up.png",
+        "1.5x": "Icons/png/volume-up@1.5x.png",
+        "2x": "Icons/png/volume-up@2x.png"
       }
     },
     {

@@ -16,6 +16,9 @@ final class WorkspaceIO: Sendable {
         case metrics(UUID, ProcessMetrics?, ProcessTreeMetrics?)
         case nuget(UUID, Result<NuGetResult, any Error>)
         case xcodeProjects(URL, configs: [RunConfiguration], errors: [String])
+        case androidProjects(URL, configs: [RunConfiguration])
+        /// Phones, emulators and virtual devices; nil without an Android SDK.
+        case androidDevices([AndroidDevice]?)
         /// Executable products of the Swift package in `folder` (empty when none).
         case swiftProducts(folder: URL, [String])
         /// A file reopened from the saved session.
@@ -71,6 +74,7 @@ final class WorkspaceIO: Sendable {
     #if os(macOS)
     private let xcodeQueue = DispatchQueue(label: "ChillItIDE.xcodeProjects")
     #endif
+    private let androidQueue = DispatchQueue(label: "ChillItIDE.android")
     private let historyQueue = DispatchQueue(label: "ChillItIDE.gitHistory")
     private let commitQueue = DispatchQueue(label: "ChillItIDE.gitCommit")
     private let gitRemoteQueue = DispatchQueue(label: "ChillItIDE.gitRemote")
@@ -176,6 +180,22 @@ final class WorkspaceIO: Sendable {
             wake()
         }
         #endif
+    }
+
+    func readAndroidProjects(_ index: WorkspaceFileIndex, wake: @escaping @Sendable () -> Void) {
+        androidQueue.async {
+            let configs = AndroidModule.runConfigurations(for: AndroidModule.find(in: index), in: index.root)
+            self.completions.withLock { $0.append(.androidProjects(index.root, configs: configs)) }
+            wake()
+        }
+    }
+
+    func readAndroidDevices(project: URL?, wake: @escaping @Sendable () -> Void) {
+        androidQueue.async {
+            let devices = AndroidSDK.locate(project: project).map(AndroidDevice.list)
+            self.completions.withLock { $0.append(.androidDevices(devices)) }
+            wake()
+        }
     }
 
     /// Starts a text search; a newer call cancels this one. Returns its generation.

@@ -34,13 +34,32 @@ final class RunToolbarGroup: Widget {
         }
     }
 
+    /// The Android device the app runs on; nil hides the picker.
+    var device: (name: String, isRunning: Bool)? {
+        didSet {
+            guard device?.name != oldValue?.name || device?.isRunning != oldValue?.isRunning else { return }
+            if let device {
+                if deviceButton.parent == nil { addChild(deviceButton) }
+                deviceButton.title = device.name
+                deviceButton.isActive = device.isRunning
+            } else {
+                deviceButton.removeFromParent()
+            }
+            setNeedsLayout()
+        }
+    }
+    /// Where the device menu opens.
+    var deviceMenuAnchor: CGFloat { deviceButton.absoluteFrame.minX }
+
     var onSelectConfig: () -> Void = {}
+    var onSelectDevice: () -> Void = {}
     var onRun: () -> Void = {}
     var onDebug: () -> Void = {}
     var onStop: () -> Void = {}
 
     private let configButton: RunConfigPill
     private let configLabel: Label
+    private let deviceButton: RunConfigPill
     private let runButton: TintedGlyphButton
     private let debugButton: TintedGlyphButton
     private let stopButton: TintedGlyphButton
@@ -51,6 +70,7 @@ final class RunToolbarGroup: Widget {
         self.configLabel = Label(renderer, targetName, size: 12, role: .primary)
         self.configButton = RunConfigPill(label: configLabel)
         configButton.title = targetName
+        self.deviceButton = RunConfigPill(label: Label(renderer, "", size: 12, role: .primary), purpose: "Android Device")
         self.runButton = TintedGlyphButton(glyph: "run", fallback: .play, accessibility: "Run (Shift+F10)", tintRole: .success)
         self.debugButton = TintedGlyphButton(glyph: "debug", fallback: .bug, accessibility: "Debug (Shift+F9)", tintRole: .success)
         self.stopButton = TintedGlyphButton(glyph: "stop", fallback: .stop, accessibility: "Stop", tintRole: .danger)
@@ -61,6 +81,7 @@ final class RunToolbarGroup: Widget {
             addChild(w)
         }
         configButton.onPress = { [weak self] in self?.onSelectConfig() }
+        deviceButton.onPress = { [weak self] in self?.onSelectDevice() }
         runButton.onPress = { [weak self] in self?.onRun() }
         debugButton.onPress = { [weak self] in self?.onDebug() }
         stopButton.onPress = { [weak self] in self?.onStop() }
@@ -70,7 +91,8 @@ final class RunToolbarGroup: Widget {
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
         let cfg = configButton.sizeThatFits(CGSize(width: RunConfigPill.maxTextWidth, height: 28))
-        return CGSize(width: cfg.width + 4 + 28 * 3 + 4 + 1 + 6, height: 28)
+        let deviceWidth = device != nil ? deviceButton.sizeThatFits(CGSize(width: RunConfigPill.maxTextWidth, height: 28)).width + 4 : 0
+        return CGSize(width: cfg.width + 4 + deviceWidth + 28 * 3 + 4 + 1 + 6, height: 28)
     }
 
     override func environmentDidChange() {
@@ -85,6 +107,12 @@ final class RunToolbarGroup: Widget {
         configButton.frame = CGRect(x: x, y: 0, width: cfgSize.width, height: bounds.height)
         configButton.layout()
         x += cfgSize.width + 4
+        if device != nil {
+            let size = deviceButton.sizeThatFits(CGSize(width: RunConfigPill.maxTextWidth, height: bounds.height))
+            deviceButton.frame = CGRect(x: x, y: 0, width: size.width, height: bounds.height)
+            deviceButton.layout()
+            x += size.width + 4
+        }
 
         for btn in [runButton, debugButton, stopButton] {
             btn.frame = CGRect(x: x, y: 0, width: 28, height: bounds.height)
@@ -97,13 +125,13 @@ final class RunToolbarGroup: Widget {
     }
 }
 
-private final class RunConfigPill: Widget {
+final class RunConfigPill: Widget {
     /// Longest name shown in full; longer ones end with "…" (the menu shows them whole).
     static let maxTextWidth: CGFloat = 260
     var onPress: () -> Void = {}
     var title = "" {
         didSet {
-            accessibilityLabel = "Run Configuration: " + title
+            accessibilityLabel = purpose + ": " + title
             setNeedsLayout()
         }
     }
@@ -113,13 +141,20 @@ private final class RunConfigPill: Widget {
     private let chevron = AssetIcon(.glyph("chevron-down"), size: 16, fallbackSymbol: .chevronDown)
     private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var hoverAmount: Float = 0
+    private let purpose: String
+    /// Grey dot when false: a device that is switched off.
+    var isActive = true { didSet { if isActive != oldValue { setNeedsLayout() } } }
+    /// Room for the dot and its gap.
+    private let dotSpace: CGFloat
 
-    init(label: Label) {
+    init(label: Label, purpose: String = "Run Configuration", showsDot: Bool = true) {
         self.label = label
+        dotSpace = showsDot ? 14 : 0
+        self.purpose = purpose
         super.init()
         clipsToBounds = true
         cursor = .pointingHand
-        accessibilityLabel = "Run Configuration"
+        accessibilityLabel = purpose
         for w in [background, dot, label, chevron] as [Widget] {
             w.isHitTestVisible = false
             addChild(w)
@@ -128,7 +163,7 @@ private final class RunConfigPill: Widget {
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
         let textW = min(Self.maxTextWidth, ceil(label.width(of: title)) + 2)
-        return CGSize(width: 8 + 8 + 6 + textW + 2 + 16 + 6, height: 28)
+        return CGSize(width: 8 + dotSpace + textW + 2 + 16 + 6, height: 28)
     }
 
     override func environmentDidChange() {
@@ -155,18 +190,18 @@ private final class RunConfigPill: Widget {
         background.cornerRadius = 6
         background.color = SIMD4(palette.hover.x, palette.hover.y, palette.hover.z, palette.hover.w * hoverAmount)
 
-        dot.frame = CGRect(x: 8, y: ((bounds.height - 8) / 2).rounded(), width: 8, height: 8)
+        dot.frame = dotSpace > 0 ? CGRect(x: 8, y: ((bounds.height - 8) / 2).rounded(), width: 8, height: 8) : .zero
         dot.cornerRadius = 4
-        dot.color = palette.accent
+        dot.color = isActive ? palette.accent : palette.textMuted
 
-        let textMaxW = max(0, bounds.width - 44)
+        let textMaxW = max(0, bounds.width - 30 - dotSpace)
         label.setString(title, truncatingTo: textMaxW)
         let textW = min(textMaxW, ceil(label.width(of: label.string)) + 2)
-        label.frame = CGRect(x: 22, y: 0, width: textW, height: bounds.height)
+        label.frame = CGRect(x: 8 + dotSpace, y: 0, width: textW, height: bounds.height)
         label.layout()
 
         chevron.color = palette.textSecondary
-        chevron.frame = CGRect(x: 22 + textW + 2, y: ((bounds.height - 16) / 2).rounded(), width: 16, height: 16)
+        chevron.frame = CGRect(x: 8 + dotSpace + textW + 2, y: ((bounds.height - 16) / 2).rounded(), width: 16, height: 16)
         chevron.layout()
     }
 
@@ -278,6 +313,7 @@ final class RightToolPanel: Widget {
         case notifications
         case structure
         case monitoring
+        case android
 
         var title: String {
             switch self {
@@ -285,6 +321,7 @@ final class RightToolPanel: Widget {
             case .notifications: "Notifications"
             case .structure: "Structure"
             case .monitoring: "Monitoring"
+            case .android: "Android"
             }
         }
     }
@@ -304,6 +341,7 @@ final class RightToolPanel: Widget {
     private let headerDivider = Surface(.divider)
 
     let aiPane: AIPane
+    let androidPane: AndroidPane
 
     // Monitoring view: the IDE, then the launched program with its child processes.
     private let monitoringMessage: Label
@@ -347,6 +385,7 @@ final class RightToolPanel: Widget {
         emptyTitle = Label(renderer, "", size: 13, role: .secondary)
         emptyDetail = Label(renderer, "", size: 12, role: .muted)
         aiPane = AIPane(renderer: renderer)
+        androidPane = AndroidPane(renderer: renderer)
         super.init()
         clipsToBounds = true
         for w in [titleLabel, headerDivider, monitoringMessage, monitoringSub, emptyIcon, emptyTitle, emptyDetail] as [Widget] {
@@ -367,6 +406,7 @@ final class RightToolPanel: Widget {
         addChild(emptyTitle)
         addChild(emptyDetail)
         addChild(aiPane)
+        addChild(androidPane)
         collapseButton.onPress = { [weak self] in self?.onCollapse() }
         syncTool()
     }
@@ -419,7 +459,7 @@ final class RightToolPanel: Widget {
         switch tool {
         case .ai:
             break
-        case .monitoring:
+        case .monitoring, .android:
             break
         case .notifications:
             emptyIcon.source = .glyph("tool-notifications")
@@ -456,7 +496,11 @@ final class RightToolPanel: Widget {
         let contentTop = headerH + 1
         let contentH = max(0, bounds.height - contentTop)
 
-        if tool == .ai {
+        androidPane.isHitTestVisible = tool == .android
+        androidPane.frame = tool == .android ? CGRect(x: 0, y: contentTop, width: bounds.width, height: contentH) : .zero
+        androidPane.layout()
+
+        if tool == .ai || tool == .android {
             emptyIcon.frame = .zero
             emptyTitle.frame = .zero
             emptyDetail.frame = .zero
@@ -465,8 +509,8 @@ final class RightToolPanel: Widget {
             for card in metricCards + appCards { card.frame = .zero }
             for w in [appDivider, appTitle, appSub, appHint] as [Widget] { w.frame = .zero }
 
-            aiPane.isHitTestVisible = true
-            aiPane.frame = CGRect(x: 0, y: contentTop, width: bounds.width, height: contentH)
+            aiPane.isHitTestVisible = tool == .ai
+            aiPane.frame = tool == .ai ? CGRect(x: 0, y: contentTop, width: bounds.width, height: contentH) : .zero
             aiPane.layout()
         } else if tool == .monitoring {
             aiPane.isHitTestVisible = false

@@ -30,6 +30,8 @@ final class WindowHarness {
                                                surface: MemorySurface(device: device, size: size), fontSource: font)
         context = AlloyAppContext(session: session, viewportSize: size, contentScale: 1)
         context.redrawPolicy = .onDemand
+        let owner = Owner()
+        context.onOpenWindow = { owner.harness?.openWindow($0, $1) }
         guard let renderer = context.textRenderer else { return nil }
         ChillIcons.shared.configure(store: context.renderer.imageStore, scale: 1)
         ChillItIDE.registerFonts(device: device)
@@ -37,6 +39,33 @@ final class WindowHarness {
         context.root = window.root
         context.onBackgroundWake = { [backgroundWake] in backgroundWake.set() }
         context.onWake = { [weak self] in self?.noteWake() }
+        owner.harness = self
+    }
+
+    private final class Owner { weak var harness: WindowHarness? }
+
+    /// The additional window that is open, such as a detached device screen.
+    private(set) var second: (context: AlloyAppContext, title: String, onFrame: ((AlloyAppContext, Float) -> Void)?)?
+
+    private func openWindow(_ configuration: AlloyWindowConfiguration, _ handlers: AlloyWindowHandlers) -> AlloyAppContext? {
+        let size = CGSize(width: configuration.initialWidth ?? 400, height: configuration.initialHeight ?? 600)
+        guard let session = try? WidgetSurfaceSession(sharing: context.session, surface: MemorySurface(device: context.session.device, size: size)) else { return nil }
+        let opened = AlloyAppContext(session: session, viewportSize: size, contentScale: 1)
+        opened.redrawPolicy = .onDemand
+        opened.onBackgroundWake = { [backgroundWake] in backgroundWake.set() }
+        opened.onCloseWindow = { [weak self] in
+            self?.second = nil
+            handlers.onClose()
+            session.shutdown()
+        }
+        opened.root = handlers.buildRoot(opened)
+        second = (opened, configuration.title, handlers.onFrame)
+        return opened
+    }
+
+    func stepSecond() {
+        guard let second else { return }
+        second.context.stepAndRender(deltaTime: 1 / 60, onFrame: second.onFrame)
     }
 
     /// Runs the frame loop until `seconds` pass without a single frame. False: it never slept.
