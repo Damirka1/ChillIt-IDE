@@ -2540,6 +2540,24 @@ final class WorkspaceWindow {
             self.updateSettings(updated)
         }
         pane.onOpenSettings = { [weak self] in self?.presentAISettings() }
+        pane.onToggleThinking = { [weak self] thinking in
+            guard let self else { return }
+            var updated = self.settings
+            updated.ai.chatThinking = thinking
+            self.updateSettings(updated)
+        }
+        pane.onAgentSettingsChange = { [weak self] agentMode, permissions in
+            guard let self else { return }
+            var updated = self.settings
+            updated.ai.agentMode = agentMode
+            updated.ai.agentPlanOnly = permissions.mode == .plan
+            updated.ai.agentAllowProcesses = permissions.allowProcesses
+            updated.ai.agentAllowNetwork = permissions.allowNetwork
+            self.updateSettings(updated)
+        }
+        pane.onShowMenu = { [weak self] anchor, top, width, items in
+            self?.presentDropdown(anchor: anchor, width: width, items: items, anchorTop: top)
+        }
         pane.onOpenInlineEdit = { [weak self] in self?.presentAIInlineEdit() }
         pane.onCopyCode = { [weak self] code in
             self?.input.platform.clipboardString = code

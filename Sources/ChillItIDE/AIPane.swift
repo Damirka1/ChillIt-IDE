@@ -71,6 +71,10 @@ final class AIPane: Widget {
     var onSelectProfile: (String) -> Void = { _ in }
     var onToggleFileContext: (Bool) -> Void = { _ in }
     var onOpenSettings: () -> Void = {}
+    var onToggleThinking: (Bool) -> Void = { _ in }
+    var onAgentSettingsChange: (_ agentMode: Bool, _ permissions: AgentPermissions) -> Void = { _, _ in }
+    /// Shows a menu at `anchor` (window coordinates); `anchorTop` lets it open above the control.
+    var onShowMenu: (_ anchor: CGPoint, _ anchorTop: CGFloat, _ width: CGFloat, _ items: [DropdownMenuOverlay.Item]) -> Void = { _, _, _, _ in }
     var onOpenInlineEdit: () -> Void = {}
     var onCopyCode: (String) -> Void = { _ in }
     var onInsertCode: (String) -> Void = { _ in }
@@ -108,7 +112,6 @@ final class AIPane: Widget {
     private let contextPill: AIActionPill
     private let quickButtons: [AIActionPill]
     private let statusBanner: Label
-    private let stripDivider = Surface(.divider)
 
     // Chat transcript
     private let scroll = ScrollViewWidget()
@@ -116,10 +119,10 @@ final class AIPane: Widget {
     private var entries: [AIMessageEntry] = []
 
     // Bottom composer
-    private let composerDivider = Surface(.divider)
     private let composerBg = RectangleWidget()
     private let composerBorder = RectangleWidget()
     let promptField: TextField
+    private var promptFocused = false
     private let sendButton: IconButton
 
     // Streaming state (lock-protected bridge from background URLSession task -> UI tick)
@@ -139,6 +142,8 @@ final class AIPane: Widget {
     private let planPill: AIActionPill
     private let processPill: AIActionPill
     private let webPill: AIActionPill
+    private let thinkingPill: AIActionPill
+    private let attachDivider = Surface(.divider)
 
     private var connectionStatusText = ""
     private var connectionOK: Bool?
@@ -172,7 +177,8 @@ final class AIPane: Widget {
         self.boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
         self.monoRenderer = FontRegistry.shared.renderer(for: .mono) ?? renderer
 
-        modelPill = AIActionPill(renderer: boldRenderer, title: "DeepSeek V4.1 Flash · 1M", prominent: true)
+        modelPill = AIActionPill(renderer: renderer, title: "Model", prominent: false)
+        modelPill.showsChevron = true
         newChatButton = IconButton(.plus, glyph: "plus", side: 24, iconSize: 13, accessibility: "New AI Chat") {}
         testButton = IconButton(.refresh, glyph: "refresh", side: 24, iconSize: 13, accessibility: "Test AI Connection") {}
         editButton = IconButton(.pencil, glyph: "edit", side: 24, iconSize: 13, accessibility: "Inline Edit with AI (\(KeyHint.primary("k")))") {}
@@ -186,7 +192,9 @@ final class AIPane: Widget {
             ("Tests", "Write focused unit tests for the current code.")
         ]
         quickButtons = quickSpecs.map { AIActionPill(renderer: renderer, title: $0.0, prominent: false) }
-        modePill = AIActionPill(renderer: renderer, title: "Chat", prominent: false)
+        modePill = AIActionPill(renderer: renderer, title: "Ask", prominent: false)
+        modePill.showsChevron = true
+        thinkingPill = AIActionPill(renderer: renderer, title: "Thinking", prominent: false)
         planPill = AIActionPill(renderer: renderer, title: "Changes", prominent: false)
         processPill = AIActionPill(renderer: renderer, title: "Run programs", prominent: false)
         webPill = AIActionPill(renderer: renderer, title: "Web", prominent: false)
@@ -194,7 +202,7 @@ final class AIPane: Widget {
         statusBanner.wrapsContent = true
 
         transcript = AITranscriptContent(renderer: renderer, boldRenderer: boldRenderer, monoRenderer: monoRenderer)
-        promptField = TextField(textRenderer: renderer, placeholder: "Ask AI about your code… (Enter)")
+        promptField = ComposerTextField(textRenderer: renderer, placeholder: "Ask about your code…")
         sendButton = IconButton(.play, glyph: "run", side: 28, iconSize: 14, accessibility: "Send prompt") {}
 
         super.init()
@@ -212,33 +220,41 @@ final class AIPane: Widget {
 
         for w in [
             modelPill, statusDot, newChatButton, testButton, editButton, settingsButton, topDivider,
-            contextPill, statusBanner, stripDivider, scroll,
-            composerDivider, composerBorder, composerBg, promptField, sendButton
+            contextPill, statusBanner, scroll,
+            composerBorder, composerBg, promptField, sendButton
         ] as [Widget] {
             addChild(w)
         }
         for btn in quickButtons { addChild(btn) }
-        for pill in [modePill, planPill, processPill, webPill] { addChild(pill) }
-        modePill.onPress = { [weak self] in self?.setAgentMode(!(self?.agentMode ?? false)) }
+        for pill in [modePill, planPill, processPill, webPill, thinkingPill] { addChild(pill) }
+        addChild(attachDivider)
+        modePill.onPress = { [weak self] in self?.showModeMenu() }
+        thinkingPill.onPress = { [weak self] in
+            guard let self else { return }
+            self.onToggleThinking(!self.aiSettings.chatThinking)
+        }
         planPill.onPress = { [weak self] in
             guard let self else { return }
             self.agentPermissions.mode = self.agentPermissions.mode == .plan ? .changes : .plan
             self.updateAgentPills()
+            self.onAgentSettingsChange(self.agentMode, self.agentPermissions)
         }
         processPill.onPress = { [weak self] in
             guard let self else { return }
             self.agentPermissions.allowProcesses.toggle()
             self.updateAgentPills()
+            self.onAgentSettingsChange(self.agentMode, self.agentPermissions)
         }
         webPill.onPress = { [weak self] in
             guard let self else { return }
             self.agentPermissions.allowNetwork.toggle()
             self.updateAgentPills()
+            self.onAgentSettingsChange(self.agentMode, self.agentPermissions)
         }
         transcript.onUndo = { [weak self] index in self?.undoAgentChanges(at: index) }
         transcript.onOpenImage = { [weak self] url in self?.onOpenAgentFile(url) }
 
-        modelPill.onPress = { [weak self] in self?.cycleActiveProfile() }
+        modelPill.onPress = { [weak self] in self?.showModelMenu() }
         newChatButton.onPress = { [weak self] in self?.clearChat() }
         testButton.onPress = { [weak self] in self?.testConnection() }
         editButton.onPress = { [weak self] in self?.onOpenInlineEdit() }
@@ -256,6 +272,13 @@ final class AIPane: Widget {
 
         promptField.onSubmit = { [weak self] text in
             self?.sendPrompt(text)
+        }
+        promptField.onFocusChange = { [weak self] focused in
+            self?.promptFocused = focused
+            self?.setNeedsLayout()
+        }
+        promptField.onChange = { [weak self] _ in
+            self?.setNeedsLayout()
         }
         sendButton.onPress = { [weak self] in
             guard let self else { return }
@@ -281,7 +304,8 @@ final class AIPane: Widget {
         stopStreaming()
         agentMode = on
         updateAgentPills()
-        promptField.placeholder = on ? "Ask the agent to do something in the project… (Enter)" : "Ask AI about your code… (Enter)"
+        promptField.placeholder = on ? "Describe a task for the agent…" : "Ask about your code…"
+        onAgentSettingsChange(agentMode, agentPermissions)
         setNeedsLayout()
     }
 
@@ -291,9 +315,9 @@ final class AIPane: Widget {
     }
 
     private func updateAgentPills() {
-        modePill.title = agentMode ? "Agent" : "Chat"
+        modePill.title = agentMode ? "Agent" : "Ask"
         modePill.isActiveTint = agentMode
-        planPill.title = agentPermissions.mode == .plan ? "Plan only" : "Changes"
+        planPill.title = agentPermissions.mode == .plan ? "Plan only" : "Can edit files"
         planPill.isActiveTint = agentPermissions.mode == .changes
         processPill.isActiveTint = agentPermissions.allowProcesses
         processPill.title = agentPermissions.allowProcesses ? "Programs: on" : "Programs: off"
@@ -446,8 +470,19 @@ final class AIPane: Widget {
 
     func syncSettings(_ settings: AISettings) {
         aiSettings = settings
+        if agentMode != settings.agentMode {
+            stopStreaming()
+            agentMode = settings.agentMode
+        }
+        agentPermissions.mode = settings.agentPlanOnly ? .plan : .changes
+        agentPermissions.allowProcesses = settings.agentAllowProcesses
+        agentPermissions.allowNetwork = settings.agentAllowNetwork
+        promptField.placeholder = agentMode ? "Describe a task for the agent…" : "Ask about your code…"
+        updateAgentPills()
         let profile = settings.activeChatProfile
-        modelPill.title = "\(profile.name) · \(profile.contextBadge)"
+        modelPill.title = profile.name
+        thinkingPill.isActiveTint = settings.chatThinking
+        thinkingPill.title = settings.chatThinking ? "Thinking" : "No thinking"
         let hasKey = !profile.resolvedAPIKey(env: envProvider()).isEmpty || !profile.baseURL.contains("deepseek.com")
         if connectionOK == nil {
             connectionStatusText = hasKey
@@ -686,13 +721,33 @@ final class AIPane: Widget {
         rebuildTranscript(scrollToBottom: nearBottom || snap.finished)
     }
 
-    private func cycleActiveProfile() {
-        let profiles = aiSettings.profiles
-        guard profiles.count > 1 else { return }
-        let currentIndex = profiles.firstIndex(where: { $0.id == aiSettings.activeChatProfileID }) ?? 0
-        let next = profiles[(currentIndex + 1) % profiles.count]
-        connectionOK = nil
-        onSelectProfile(next.id)
+    private func menuAnchor(_ widget: Widget) -> (CGPoint, CGFloat) {
+        let frame = widget.absoluteFrame
+        return (CGPoint(x: frame.minX, y: frame.maxY + 4), frame.minY)
+    }
+
+    private func showModeMenu() {
+        let (anchor, top) = menuAnchor(modePill)
+        onShowMenu(anchor, top, 300, [
+            .action(icon: agentMode ? nil : .check, title: "Ask — answers about your code") { [weak self] in self?.setAgentMode(false) },
+            .action(icon: agentMode ? .check : nil, title: "Agent — reads, edits and runs in the project") { [weak self] in
+                self?.setAgentMode(true)
+            }
+        ])
+    }
+
+    private func showModelMenu() {
+        let (anchor, top) = menuAnchor(modelPill)
+        var items: [DropdownMenuOverlay.Item] = aiSettings.profiles.map { profile in
+            let active = profile.id == aiSettings.activeChatProfileID
+            return .action(icon: active ? .check : nil, title: "\(profile.name) · \(profile.contextBadge)") { [weak self] in
+                self?.connectionOK = nil
+                self?.onSelectProfile(profile.id)
+            }
+        }
+        items.append(.separator)
+        items.append(.action(icon: .settings, title: "Add or edit models…") { [weak self] in self?.onOpenSettings() })
+        onShowMenu(anchor, top, 280, items)
     }
 
     private func updateSendButton() {
@@ -780,9 +835,8 @@ final class AIPane: Widget {
         let pad: CGFloat = 10
         let w = max(0, bounds.width)
 
-        // Row 1: Model selector + action icons
+        // Header: connection state on the left, actions on the right.
         let row1H: CGFloat = 34
-        let actionsW: CGFloat = 24 * 4 + 4 * 3
         let dotSize: CGFloat = 7
         statusDot.frame = CGRect(x: pad, y: ((row1H - dotSize) / 2).rounded(), width: dotSize, height: dotSize)
         statusDot.cornerRadius = 3.5
@@ -791,83 +845,111 @@ final class AIPane: Widget {
         case false?: palette.danger
         case nil: palette.accent
         }
-
-        let pillMaxW = max(60, w - pad * 2 - dotSize - 8 - actionsW - 8)
-        let pillSize = modelPill.sizeThatFits(CGSize(width: pillMaxW, height: 24))
-        modelPill.frame = CGRect(x: pad + dotSize + 6, y: 5, width: min(pillMaxW, pillSize.width), height: 24)
-        modelPill.layout()
-
         var ax = w - pad - 24
         for btn in [settingsButton, editButton, testButton, newChatButton] {
             btn.frame = CGRect(x: ax, y: 5, width: 24, height: 24)
             btn.layout()
             ax -= 28
         }
-
+        let statusX = pad + dotSize + 7
+        statusBanner.wrapsContent = false
+        statusBanner.setString(connectionStatusText, truncatingTo: max(0, ax + 24 - statusX - 6))
+        statusBanner.frame = CGRect(x: statusX, y: 0, width: max(0, ax + 24 - statusX - 6), height: row1H)
+        statusBanner.layout()
         topDivider.frame = CGRect(x: 0, y: row1H, width: w, height: 1)
         topDivider.layout()
+        contextPill.frame = .zero
 
-        // Row 2: Context chip + quick prompt pills + status line
-        var y = row1H + 7
-        var px = pad
-        let allPills = agentMode ? [modePill, planPill, processPill, webPill] : [modePill, contextPill] + quickButtons
-        for pill in [contextPill, planPill, processPill, webPill] + quickButtons where !allPills.contains(where: { $0 === pill }) {
-            pill.frame = .zero
-        }
-        for pill in allPills {
-            let s = pill.sizeThatFits(CGSize(width: max(40, w - pad * 2), height: 22))
-            if px > pad && px + s.width > w - pad {
-                px = pad
-                y += 26
+        // Composer card at the bottom: what is attached, the prompt, then mode, model and options.
+        let inner = max(40, w - pad * 2 - 16)
+        func flow(_ pills: [AIActionPill], width: CGFloat) -> [(AIActionPill, CGRect)] {
+            var placed: [(AIActionPill, CGRect)] = []
+            var x: CGFloat = 0, y: CGFloat = 0
+            for pill in pills {
+                let s = pill.sizeThatFits(CGSize(width: width, height: 22))
+                if x > 0 && x + s.width > width { x = 0; y += 26 }
+                placed.append((pill, CGRect(x: x, y: y, width: min(s.width, width), height: 22)))
+                x += min(s.width, width) + 6
             }
-            pill.frame = CGRect(x: px, y: y, width: min(s.width, max(40, w - pad * 2)), height: 22)
-            pill.layout()
-            px += pill.frame.width + 6
+            return placed
         }
-        y += 26
+        let attachPills: [AIActionPill] = agentMode ? [planPill, processPill, webPill] : [contextPill]
+        let toolPills: [AIActionPill] = [modePill, modelPill, thinkingPill]
+        let attached = flow(attachPills, width: inner)
+        let tools = flow(toolPills, width: inner - 36)
+        let attachH = (attached.map(\.1.maxY).max() ?? 0)
+        let toolsH = max(28, tools.map(\.1.maxY).max() ?? 0)
+        let fieldW = max(40, w - pad * 2 - 12)
+        let fieldH = min(120, max(34, ceil(promptField.sizeThatFits(CGSize(width: fieldW, height: 120)).height)))
+        let cardH = 8 + attachH + 7 + fieldH + 4 + toolsH + 8
+        let suggestions = !agentMode && entries.isEmpty ? flow(quickButtons, width: w - pad * 2) : []
+        let suggestionsH = suggestions.isEmpty ? 0 : (suggestions.map(\.1.maxY).max() ?? 0) + 8
+        let cardTop = max(row1H + 60, bounds.height - pad - cardH)
+        let card = CGRect(x: pad, y: cardTop, width: w - pad * 2, height: cardH)
 
-        if !statusBanner.string.isEmpty {
-            let bSize = statusBanner.layoutSize(CGSize(width: max(40, w - pad * 2), height: 32))
-            statusBanner.frame = CGRect(x: pad, y: y, width: max(40, w - pad * 2), height: min(32, bSize.height))
-            statusBanner.layout()
-            y += statusBanner.frame.height + 5
-        } else {
-            statusBanner.frame = .zero
-        }
-
-        stripDivider.frame = CGRect(x: 0, y: y, width: w, height: 1)
-        stripDivider.layout()
-        y += 1
-
-        // Bottom composer
-        let composerH: CGFloat = 48
-        let composerTop = max(y + 40, bounds.height - composerH)
-
-        composerDivider.frame = CGRect(x: 0, y: composerTop, width: w, height: 1)
-        composerDivider.layout()
-
-        let fieldBox = CGRect(x: pad, y: composerTop + 8, width: max(40, w - pad * 2 - 34), height: 32)
-        composerBorder.frame = fieldBox
-        composerBorder.cornerRadius = 7
-        composerBorder.color = palette.border
-        composerBg.frame = fieldBox.insetBy(dx: 1, dy: 1)
-        composerBg.cornerRadius = 6
+        composerBorder.frame = card
+        composerBorder.cornerRadius = 10
+        composerBorder.color = promptFocused ? palette.tabSelectedBorder : palette.border
+        composerBg.frame = card.insetBy(dx: 1, dy: 1)
+        composerBg.cornerRadius = 9
         composerBg.color = palette.islandAlt
 
-        promptField.frame = fieldBox.insetBy(dx: 6, dy: 2)
+        for pill in [contextPill, planPill, processPill, webPill] where !attachPills.contains(where: { $0 === pill }) { pill.frame = .zero }
+        var y = card.minY + 8
+        for (pill, frame) in attached {
+            pill.frame = frame.offsetBy(dx: card.minX + 8, dy: y)
+            pill.layout()
+        }
+        y += attachH + 3
+        attachDivider.frame = CGRect(x: card.minX + 8, y: y, width: card.width - 16, height: 1)
+        attachDivider.layout()
+        y += 4
+        promptField.frame = CGRect(x: card.minX + 6, y: y, width: card.width - 12, height: fieldH)
         promptField.layout()
-
-        sendButton.frame = CGRect(x: w - pad - 28, y: composerTop + 10, width: 28, height: 28)
+        y += fieldH + 4
+        for (pill, frame) in tools {
+            pill.frame = frame.offsetBy(dx: card.minX + 8, dy: y + (toolsH > 28 ? 0 : 3))
+            pill.layout()
+        }
+        sendButton.frame = CGRect(x: card.maxX - 8 - 28, y: card.maxY - 8 - 28, width: 28, height: 28)
         sendButton.layout()
 
-        // Scrollable transcript in between
-        scroll.frame = CGRect(x: 0, y: y, width: w, height: max(0, composerTop - y))
+        let suggestionsTop = cardTop - suggestionsH
+        for pill in quickButtons { pill.frame = .zero }
+        for (pill, frame) in suggestions {
+            pill.frame = frame.offsetBy(dx: pad, dy: suggestionsTop)
+            pill.layout()
+        }
+
+        let listTop = row1H + 1
+        scroll.frame = CGRect(x: 0, y: listTop, width: w, height: max(0, suggestionsTop - listTop - 4))
         scroll.layout()
         layoutTranscript(scrollToBottom: false)
     }
 }
 
 // MARK: - Supporting Widgets
+
+/// Multi-line prompt input: Enter sends the prompt, Shift+Enter inserts a line break.
+private final class ComposerTextField: TextField {
+    override init(textRenderer: TextRenderer, placeholder: String = "") {
+        super.init(textRenderer: textRenderer, placeholder: placeholder)
+        isMultiline = true
+    }
+
+    override func handleKey(_ event: KeyEvent) -> Bool {
+        if event.phase == .down, event.key == .return,
+           event.modifiers.intersection([.command, .control, .option]).isEmpty {
+            if event.modifiers.contains(.shift) {
+                insertCharacter("\n")
+            } else {
+                onSubmit?(text)
+            }
+            return true
+        }
+        return super.handleKey(event)
+    }
+}
 
 private final class AIActionPill: Widget {
     var onPress: () -> Void = {}
@@ -880,6 +962,15 @@ private final class AIActionPill: Widget {
         }
     }
     var isActiveTint = false { didSet { if isActiveTint != oldValue { setNeedsLayout() } } }
+    /// A menu opens on press: a chevron follows the title.
+    var showsChevron = false {
+        didSet {
+            guard showsChevron != oldValue else { return }
+            if showsChevron { addChild(chevron) } else { chevron.removeFromParent() }
+            setNeedsLayout()
+        }
+    }
+    private let chevron = IconWidget(.chevronDown, size: 9)
 
     private let prominent: Bool
     private let bg = RectangleWidget()
@@ -903,7 +994,7 @@ private final class AIActionPill: Widget {
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
         let textW = ceil(label.width(of: title)) + 2
-        return CGSize(width: min(proposed.width, textW + 16), height: prominent ? 24 : 22)
+        return CGSize(width: min(proposed.width, textW + 16 + (showsChevron ? 13 : 0)), height: prominent ? 24 : 22)
     }
 
     override func environmentDidChange() {
@@ -926,8 +1017,14 @@ private final class AIActionPill: Widget {
             palette.islandAlt
         }
         label.role = (prominent || isActiveTint) ? .primary : .secondary
-        let maxTextW = max(0, bounds.width - 12)
+        let maxTextW = max(0, bounds.width - 12 - (showsChevron ? 13 : 0))
         label.setString(title, truncatingTo: maxTextW)
+        if showsChevron {
+            chevron.isHitTestVisible = false
+            chevron.color = palette.textSecondary
+            chevron.frame = CGRect(x: bounds.width - 6 - 9, y: ((bounds.height - 9) / 2).rounded(), width: 9, height: 9)
+            chevron.layout()
+        }
         label.frame = CGRect(x: 6, y: 0, width: maxTextW, height: bounds.height)
         label.layout()
     }
@@ -988,7 +1085,7 @@ private final class AITranscriptContent: Widget {
         emptyTitle = Label(boldRenderer, "ChillIt AI Assistant", size: 13, role: .primary)
         emptyDetail = Label(
             renderer,
-            "Ask about the open file, use quick actions above, or press \(KeyHint.primary("k")) in the editor for inline prompt edits. Tab accepts ghost-text completions.",
+            "Ask about the open file, pick a quick action below, switch to Agent mode to edit files, or press \(KeyHint.primary("k")) in the editor for inline edits.",
             size: 12,
             role: .muted
         )

@@ -48,6 +48,10 @@ struct AIIntegrationTests {
         settings.ai.inlineCompletionEnabled = false
         settings.ai.inlineCompletionDebounceMs = 500
         settings.ai.activeChatProfileID = "gemma4-27b-a4b"
+        settings.ai.agentMode = true
+        settings.ai.agentAllowProcesses = true
+        settings.ai.agentAllowNetwork = true
+        settings.ai.agentPlanOnly = true
         var custom = AIModelProfile(
             id: "work-vllm",
             name: "Work vLLM",
@@ -64,7 +68,17 @@ struct AIIntegrationTests {
         #expect(restored.ai.inlineCompletionEnabled == false)
         #expect(restored.ai.inlineCompletionDebounceMs == 500)
         #expect(restored.ai.activeChatProfileID == "gemma4-27b-a4b")
+        #expect(restored.ai.agentMode == true)
+        #expect(restored.ai.agentAllowProcesses == true)
+        #expect(restored.ai.agentAllowNetwork == true)
+        #expect(restored.ai.agentPlanOnly == true)
         #expect(restored.ai.profiles.contains(where: { $0.id == "work-vllm" }))
+
+        let legacyDecoded = try? JSONDecoder().decode(AISettings.self, from: Data("{}".utf8))
+        #expect(legacyDecoded?.agentMode == false)
+        #expect(legacyDecoded?.agentAllowProcesses == false)
+        #expect(legacyDecoded?.agentAllowNetwork == false)
+        #expect(legacyDecoded?.agentPlanOnly == false)
     }
 
     @Test func sseParserHandlesSplitChunksReasoningAndUsage() {

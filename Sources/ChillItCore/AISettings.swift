@@ -170,6 +170,14 @@ public struct AISettings: Codable, Equatable, Sendable {
     public var activeChatProfileID: String = "qwen4-35b-a3b"
     public var activeCompletionProfileID: String = "qwen4-35b-a3b"
     public var profiles: [AIModelProfile] = AIModelProfile.defaults
+    /// Whether the AI panel starts in Agent mode instead of Ask mode.
+    public var agentMode: Bool = false
+    /// Whether the agent may run shell commands / programs.
+    public var agentAllowProcesses: Bool = false
+    /// Whether the agent may access the web (search / fetch).
+    public var agentAllowNetwork: Bool = false
+    /// Whether the agent is restricted to read-only planning without editing files.
+    public var agentPlanOnly: Bool = false
 
     public init() {
         normalize()
@@ -240,6 +248,10 @@ public struct AISettings: Codable, Equatable, Sendable {
         activeChatProfileID = value(.activeChatProfileID, d.activeChatProfileID)
         activeCompletionProfileID = value(.activeCompletionProfileID, d.activeCompletionProfileID)
         profiles = value(.profiles, d.profiles)
+        agentMode = value(.agentMode, d.agentMode)
+        agentAllowProcesses = value(.agentAllowProcesses, d.agentAllowProcesses)
+        agentAllowNetwork = value(.agentAllowNetwork, d.agentAllowNetwork)
+        agentPlanOnly = value(.agentPlanOnly, d.agentPlanOnly)
         normalize()
     }
 }
