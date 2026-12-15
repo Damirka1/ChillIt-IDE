@@ -56,7 +56,7 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 
 ## Features
 
-**OpenProject** supports browser sign-in through OpenProject itself or Keycloak device sign-in, project search and task editing. Use the checkmark below AI Assistant to connect. You can grant the agent temporary access to one project and review its drafts before saving. See the setup guides in Russian: [OpenProject sign-in](docs/OpenProject-OAuth.ru.md), [Keycloak](docs/OpenProject-Keycloak.ru.md).
+**OpenProject** supports browser sign-in through OpenProject itself or Keycloak device sign-in, project search and task editing. Use the checkmark below AI Assistant to connect. You can grant the agent temporary access to one project and review its drafts before saving.
 
 **Editor and workspace**
 - Project tree with context menu, inline rename, and deletion to the Trash / Recycle Bin.
