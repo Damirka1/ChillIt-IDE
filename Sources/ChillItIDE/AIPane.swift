@@ -143,6 +143,22 @@ final class AIPane: Widget {
     private let sendButton: IconButton
     private let addFilePill: AIActionPill
     private var attachedFiles: [AIFileCandidate] = []
+    /// The OpenProject task being worked on: sent with every request until it is removed.
+    var attachedTask: AIAttachedTask? {
+        didSet {
+            guard attachedTask != oldValue else { return }
+            taskPill?.removeFromParent()
+            taskPill = attachedTask.map { task in
+                let pill = AIActionPill(renderer: renderer, title: "Task #\(task.id)  ✕", prominent: false)
+                pill.isActiveTint = true
+                pill.onPress = { [weak self] in self?.attachedTask = nil }
+                addChild(pill)
+                return pill
+            }
+            setNeedsLayout()
+        }
+    }
+    private var taskPill: AIActionPill?
     private var attachedFilePills: [AIActionPill] = []
     private var mentionRange: Range<Int>?
     private var mentionCandidates: [AIFileCandidate] = []
@@ -527,6 +543,7 @@ final class AIPane: Widget {
             let budget = min(48_000, max(2048, min(aiSettings.fileContextKB * 1024, profile.contextWindow - profile.maxOutputTokens)))
             agentInput = ctx.agentContext(maxBytes: budget) + "\n\nUser request:\n" + agentInput
         }
+        if let attachedTask { agentInput = attachedTask.text + "\n\n" + agentInput }
         let gen = agentBuffer.reset()
         let buffer = agentBuffer
         let wake = self.wake
@@ -829,7 +846,8 @@ final class AIPane: Widget {
 
         let profile = aiSettings.activeChatProfile
         let ctx = contextProvider()
-        let attachedPayloads: [AIAttachedFile] = files.compactMap { file in
+        let taskPayload = attachedTask.map { [AIAttachedFile(relativePath: "OpenProject task #\($0.id)", language: "text", content: $0.text)] } ?? []
+        let attachedPayloads: [AIAttachedFile] = taskPayload + files.compactMap { file in
             guard let content = fileContentProvider(file.url) else { return nil }
             let lang = SourceLanguage(fileName: file.name).rawValue
             return AIAttachedFile(relativePath: file.relativePath, language: lang, content: content)
@@ -1111,7 +1129,7 @@ final class AIPane: Widget {
             }
             return placed
         }
-        let attachPills = [contextPill] + (hasSelection ? [previewPill] : []) + [addFilePill] + attachedFilePills
+        let attachPills = [contextPill] + (hasSelection ? [previewPill] : []) + [taskPill].compactMap { $0 } + [addFilePill] + attachedFilePills
         let permissions = agentMode ? flow([planPill, processPill, webPill], width: inner) : []
         let permissionH = (permissions.last?.1.maxY ?? -4) + 4
         let previewH: CGFloat = showingSelection ? min(136, selectionPreview.layoutSize(CGSize(width: inner, height: 136)).height + 8) : 0

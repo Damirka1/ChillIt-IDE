@@ -51,17 +51,19 @@ public struct OPActivity: Sendable, Equatable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static func format(_ date: Date) -> String {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "dd.MM.yyyy HH:mm"
+        fmt.timeZone = LocalTimeZone.resolved
+        return fmt.string(from: date)
+    }
+
     static func formatDate(_ raw: String) -> String {
         guard !raw.isEmpty else { return "" }
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let parsed = iso.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
-        if let date = parsed {
-            let fmt = DateFormatter()
-            fmt.dateFormat = "dd.MM.yyyy HH:mm"
-            fmt.timeZone = LocalTimeZone.resolved
-            return fmt.string(from: date)
-        }
+        if let date = parsed { return format(date) }
         return raw.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: "Z", with: "")
     }
 }

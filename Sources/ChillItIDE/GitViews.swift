@@ -220,6 +220,9 @@ final class TextPromptOverlay: Widget {
         submitButton?.onPress = submit
     }
 
+    /// One line per line of the hint.
+    private var hintHeight: CGFloat { 4 + 16 * CGFloat(min(6, max(1, hint.string.split(separator: "\n").count))) }
+
     private var cardFrame: CGRect {
         if let anchor {
             let width = min(350, max(250, bounds.width - 24))
@@ -229,7 +232,7 @@ final class TextPromptOverlay: Widget {
             return CGRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
         }
         let width = min(420, max(280, bounds.width - 48))
-        return CGRect(x: ((bounds.width - width) / 2).rounded(), y: 90, width: width, height: 116)
+        return CGRect(x: ((bounds.width - width) / 2).rounded(), y: 90, width: width, height: 116 + hintHeight - 20)
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
@@ -307,7 +310,7 @@ final class TextPromptOverlay: Widget {
                 submitButton.frame = CGRect(x: card.maxX - 18 - 32, y: card.minY + 44, width: 32, height: 32)
                 submitButton.layout()
             }
-            hint.frame = CGRect(x: card.minX + 18, y: card.minY + 84, width: card.width - 36, height: 20)
+            hint.frame = CGRect(x: card.minX + 18, y: card.minY + 84, width: card.width - 36, height: hintHeight)
             hint.layout()
         }
     }
@@ -447,6 +450,10 @@ final class CommitPane: Widget {
     private var excluded: Set<String> = []
     private var isRepository = false
     private var messageFocused = false
+    /// The task of the checked-out branch: its number is added to the message.
+    var taskID: Int? {
+        didSet { if taskID != oldValue { hintLabel.string = taskID.map { "Adds #\($0)" } ?? "Click file for diff" } }
+    }
 
     init(renderer: TextRenderer) {
         self.renderer = renderer

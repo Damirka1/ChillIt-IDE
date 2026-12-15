@@ -256,15 +256,17 @@ final class WorkspaceWindow {
     private var rightFraction: CGFloat = 0.76
     private var rightVisible = false
     private let commitStripeButton: ToolStripeButton
-    private let commitPane: CommitPane
+    let commitPane: CommitPane
     private var sidebarHost: SidebarHost!
     private var projectEcosystem: ProjectEcosystem = []
-    private var gitSnapshot: GitSnapshot?
+    private(set) var gitSnapshot: GitSnapshot?
+    /// Work on a task that starts when its branch is checked out.
+    private var startingWork: (action: String, plan: OPWorkPlan)?
     /// Status per lowercased display path, for files and the folders that contain them.
     private var gitStatusByPath: [String: GitFileStatus.Kind] = [:]
     /// Visual diff tabs, keyed by tab id ("diff:<path>").
     private var diffViews: [String: (viewer: DiffViewerWidget, path: String)] = [:]
-    private var promptOverlay: TextPromptOverlay?
+    private(set) var promptOverlay: TextPromptOverlay?
     private var newProjectOverlay: NewProjectOverlay?
 
     init(context: AlloyAppContext, renderer: TextRenderer, appearance: Appearance) {
@@ -502,6 +504,16 @@ final class WorkspaceWindow {
             let prompt = "Let's discuss OpenProject task #\(task.id) \"\(task.subject)\" (project: \(task.project.name), status: \(statusName)): "
             self.rightPanel.aiPane.focusComposer(prefill: prompt)
             self.input.becomeFirstResponder(self.rightPanel.aiPane.promptField)
+        }
+        openProject.repository = { [weak self] in self?.gitSnapshot?.root }
+        openProject.onStartWork = { [weak self] in self?.promptStartWork($0) }
+        openProject.onNotice = { [weak self] title, message, isError in
+            self?.notifications.post(kind: isError ? .warning : .info, title: title, message: message)
+        }
+        let hostActivity = input.onActivity
+        input.onActivity = { [weak self] in
+            hostActivity?()
+            self?.openProject.noteActivity()
         }
         rightPanel.aiPane.onReviewOpenProjectDraft = { [weak self] in
             guard let self else { return }
@@ -1337,6 +1349,7 @@ final class WorkspaceWindow {
                 case .success:
                     bottomPanel.recordLog(action)
                     status.setMessage(action)
+                    if let (started, plan) = startingWork, started == action { workStarted(plan) }
                     if action.hasPrefix("Committed") { commitPane.clearMessage() }
                     if action == "Initialized Git repository", let folder {
                         projectEcosystem = ProjectEcosystem.detect(in: folder)
@@ -1349,6 +1362,7 @@ final class WorkspaceWindow {
                     notifications.post(kind: .error, title: "\(action) failed", message: error.localizedDescription,
                                        actions: [.init(title: "Dismiss") {}])
                 }
+                if startingWork?.action == action { startingWork = nil }
                 refreshGit()
                 // Checkout and commit can rewrite files that are open in tabs.
                 checkOpenDocuments()
@@ -1867,6 +1881,8 @@ final class WorkspaceWindow {
         let branch = WorkspaceGit.branch(containing: url) ?? ""
         branchWidget.branch = branch
         gitSnapshot = nil
+        openProject.branchTask = nil
+        rightPanel.aiPane.attachedTask = nil
         gitStatusByPath = [:]
         io.gitRefresh(url)
         if let id = displayedID, let document = documents[id] {
@@ -3360,6 +3376,9 @@ final class WorkspaceWindow {
                 branchWidget.behind = 0
             }
             gitStatusByPath = statuses
+            let task = snapshot.flatMap { OPTaskBranch.taskID(in: $0.branch) }
+            openProject.branchTask = task
+            commitPane.taskID = OpenProjectConnection.saved == nil ? nil : task
             commitPane.update(snapshot?.changes)
             rebuildTree()
         case .failure(let error):
@@ -3433,6 +3452,47 @@ final class WorkspaceWindow {
         input.becomeFirstResponder(overlay.field)
     }
 
+    /// Shows what starting the task will do, with the branch name to edit.
+    private func promptStartWork(_ plan: OPWorkPlan) {
+        guard let snapshot = gitSnapshot, promptOverlay == nil else { return }
+        let existing = snapshot.branches.first { OPTaskBranch.taskID(in: $0) == plan.task.id }
+        var steps = [existing == nil ? "Creates the branch from \(snapshot.branch)" : "Switches to the task's existing branch"]
+        if let status = plan.status {
+            steps.append("Moves the task: \(plan.task.links["status"]?.name ?? "—") → \(status.name)")
+        }
+        if plan.assignsMe { steps.append("Assigns the task to you") }
+        steps.append("Attaches the task's text to the AI chat")
+        let overlay = TextPromptOverlay(
+            renderer: renderer, title: "Start work on #\(plan.task.id)", placeholder: "feature/name",
+            hint: steps.map { "•  " + $0 }.joined(separator: "\n") + "\nEnter to start · Esc to cancel",
+            submitIcon: .play,
+            onSubmit: { [weak self] name in
+                guard let self else { return }
+                self.dismissPrompt()
+                let action = "Started work on #\(plan.task.id) in \(name)"
+                self.startingWork = (action, plan)
+                self.io.git(snapshot.root, action: action) { git in
+                    if try git.localBranches().contains(name) {
+                        if try git.currentBranch() != name { try git.checkout(name) }
+                    } else {
+                        try git.createBranch(name)
+                    }
+                }
+            },
+            onDismiss: { [weak self] in self?.dismissPrompt() })
+        overlay.field.text = existing ?? plan.branch
+        overlay.field.moveCursor(by: Int.max)
+        promptOverlay = overlay
+        root.addChild(overlay)
+        root.setNeedsLayout()
+        input.becomeFirstResponder(overlay.field)
+    }
+
+    private func workStarted(_ plan: OPWorkPlan) {
+        openProject.applyWork(plan)
+        rightPanel.aiPane.attachedTask = AIAttachedTask(plan.task)
+    }
+
     private func dismissPrompt() {
         promptOverlay?.removeFromParent()
         promptOverlay = nil
@@ -3484,6 +3544,7 @@ final class WorkspaceWindow {
                                actions: [.init(title: "Dismiss") {}])
             return
         }
+        let message = commitPane.taskID.map { OPTaskBranch.commitMessage(message, task: $0) } ?? message
         let count = paths.count
         if pushAfter {
             status.setMessage("Committing and pushing…")
@@ -4059,6 +4120,7 @@ final class WorkspaceWindow {
     func shutdown() {
         io.monitor(ide: nil, app: nil, id: UUID(), wake: {})
         if sessionDirtySince != nil { saveSession() }
+        openProject.saveFocus()
         aiKeys.flush()
         debugController.stop()
         runPane.terminal.stop()

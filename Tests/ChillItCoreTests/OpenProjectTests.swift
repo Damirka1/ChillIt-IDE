@@ -68,6 +68,19 @@ private final class ProjectStub: URLProtocol {
                 #expect(request.httpMethod == "POST")
                 status = 201
                 data = ["id":43]
+            case "/op/api/v3/time_entries/form", "/op/api/v3/time_entries":
+                let sent = JSONValue.decode(Data(Self.body(request).utf8))
+                #expect(sent?["_links"]?["entity"]?["href"]?.stringValue == "/api/v3/work_packages/42")
+                #expect(sent?["spentOn"]?.stringValue == "2026-12-16")
+                if url.lastPathComponent == "form" {
+                    data = ["_embedded": ["payload": ["_links": ["activity": ["href": "/api/v3/time_entries/activities/3"]]],
+                                          "schema": ["activity": ["_embedded": ["allowedValues": [["id": 1, "name": "Management"], ["id": 3, "name": "Development"]]]]]]]
+                } else {
+                    #expect(sent?["hours"]?.stringValue == "PT1H25M")
+                    #expect(sent?["_links"]?["activity"]?["href"]?.stringValue == "/api/v3/time_entries/activities/3")
+                    status = 201
+                    data = ["id": 9]
+                }
             case "/op/api/v3/relations":
                 #expect(request.url?.query?.removingPercentEncoding?.contains(#""involved":{"operator":"=","values":["42"]"#) == true)
                 func relation(_ from: Int, _ to: Int) -> JSONValue {
@@ -115,6 +128,15 @@ struct OpenProjectTests {
         let extras = await client.taskExtras(42, task: OPTask(project: OPChoice(1, "Demo")))
         #expect(extras.relations == [OPRelation(kind: "Follows", targetID: 41, targetTitle: "Task 41"),
                                      OPRelation(kind: "Precedes", targetID: 44, targetTitle: "Task 44")])
+    }
+
+    @Test func timeIsLoggedOnTheTask() async throws {
+        let client = try api()
+        _ = try await client.login { _, _ in }
+        let form = try await client.timeForm(task: 42, day: "2026-12-16")
+        #expect(form.activities.map(\.name) == ["Management", "Development"])
+        #expect(form.activity?.id == 3)
+        try await client.logTime(task: 42, day: "2026-12-16", minutes: 85, activity: 3, comment: "Work")
     }
 
     @Test func rejectUnexpectedVerificationPage() async throws {

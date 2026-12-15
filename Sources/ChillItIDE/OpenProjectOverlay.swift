@@ -29,7 +29,7 @@ enum OpenProjectConnection {
     }
 }
 
-private enum OPEvent: Sendable {
+enum OPEvent: Sendable {
     case verify(String?, URL)
     case connected(String, Int?, [OPChoice], OPFilterCatalog)
     case notStored
@@ -69,8 +69,8 @@ final class OpenProjectOverlay: Widget {
     private var failedImages = Set<String>()
     private var imageSession = UUID()
 
-    private let renderer: TextRenderer
-    private let boldRenderer: TextRenderer
+    let renderer: TextRenderer
+    let boldRenderer: TextRenderer
     private let monoRenderer: TextRenderer
     private let surface = RectangleWidget()
     private let headerDivider = RectangleWidget()
@@ -84,9 +84,9 @@ final class OpenProjectOverlay: Widget {
     private let details: TextField
     private let due: TextField
 
-    private var client: OpenProjectClient?
-    private var agent: OpenProjectAgent?
-    private var projects: [OPChoice] = []
+    var client: OpenProjectClient?
+    var agent: OpenProjectAgent?
+    var projects: [OPChoice] = []
     private var filterCatalog = OPFilterCatalog()
     private var selectedType: OPChoice?
     private var selectedStatus: OPChoice?
@@ -94,7 +94,7 @@ final class OpenProjectOverlay: Widget {
     private var selectedProjectIDs = Set<Int>()
     private var favoriteProjects = OpenProjectConnection.favoriteProjects
     private var expandedProjects = Set<Int>()
-    private var taskExtras = OPTaskExtras()
+    var taskExtras = OPTaskExtras()
     private var loadingExtras = false
     private var rightTab: OPTaskRightTab = .activity
     private let extrasInbox = OPInbox()
@@ -130,6 +130,26 @@ final class OpenProjectOverlay: Widget {
         edit(proposal)
     }
 
+    // Work on a task: see OpenProjectWork.swift.
+    /// The open Git repository's root.
+    var repository: () -> URL? = { nil }
+    var onStartWork: (OPWorkPlan) -> Void = { _ in }
+    var onNotice: (_ title: String, _ message: String, _ isError: Bool) -> Void = { _, _, _ in }
+    /// The task of the checked-out branch.
+    var branchTask: Int?
+    let workInbox = OPWorkInbox()
+    var taskCommits: [GitCommit] = []
+    var focus = OpenProjectOverlay.savedFocus()
+    var focusSavedAt = Date.distantPast
+    var timeCard: OPTimeCard?
+
+    /// Loads the open task again after a change made outside the editor.
+    func reopen(_ id: Int) {
+        guard draft?.original.id == id, !busy else { return }
+        openTask(id)
+    }
+    func reloadList() { reload(offset) }
+
     private var usesKeycloak = false
     private var deviceCode = ""
     private var deviceURL: URL?
@@ -141,7 +161,7 @@ final class OpenProjectOverlay: Widget {
     private var state = "all"
     private var sort = "updatedAt"
     private var workspaceView = OPWorkspaceView(rawValue: UserDefaults.standard.string(forKey: "op.view") ?? "") ?? .table
-    private let planningStore = OPPlanningStore()
+    let planningStore = OPPlanningStore()
     private lazy var board = makeBoard()
     private lazy var gantt = makeGantt()
     /// A board move or timeline change waiting for the user to confirm it in the editor.
@@ -153,7 +173,7 @@ final class OpenProjectOverlay: Widget {
     private var allowedStatuses: [Int: Set<Int>] = [:]
     private let allowedInbox = OPAllowedInbox()
     private var groupByProject = false
-    private var draft: OPDraft? {
+    private(set) var draft: OPDraft? {
         didSet {
             // The editor closed without a save: an unconfirmed move slides back.
             if draft == nil, oldValue != nil { settlePlan(accepted: false) }
@@ -164,11 +184,11 @@ final class OpenProjectOverlay: Widget {
     private var inspectorOffset = CGPoint.zero
     private var inspectorSplitFraction: CGFloat?
     private var previewingMarkdown = false
-    private var reviewing = false
+    var reviewing = false
     private var comparing = false
     private var asking = false
     private var saved: Int?
-    private var busy = false
+    var busy = false
     /// The stored sign-in: being continued, or kept for another try because the server was out of reach.
     private enum Restore { case idle, running, failed }
     private var restore = Restore.idle
@@ -245,7 +265,7 @@ final class OpenProjectOverlay: Widget {
         #endif
     }
 
-    private func run(_ action: @escaping @Sendable (@Sendable (OPEvent) -> Void) async throws -> OPEvent) {
+    func run(_ action: @escaping @Sendable (@Sendable (OPEvent) -> Void) async throws -> OPEvent) {
         guard !busy else { return }
         busy = true
         status.role = .accent
@@ -267,6 +287,7 @@ final class OpenProjectOverlay: Widget {
             if draft == nil && !account.isEmpty { reload(1) }
         }
         tickPlanning()
+        tickWork()
         #if DEBUG
         if previewSubjectEdit, let handler = resolvedInputHandler, let root = handler.rootWidget,
            subject.parent != nil, subject.absoluteFrame.width > 0 {
@@ -442,7 +463,10 @@ final class OpenProjectOverlay: Widget {
 
     func escape() {
         guard !saving else { return }
-        if comparing {
+        if timeCard != nil {
+            timeCard = nil
+            render()
+        } else if comparing {
             comparing = false
             if let draft { edit(draft) }
         } else if conflict != nil {
@@ -509,6 +533,7 @@ final class OpenProjectOverlay: Widget {
         lastUpdatedAt = nil
         selectedRowIndex = nil
         saved = nil
+        timeCard = nil
         draft = nil
         conflict = nil
         conflictUseLocal = []
@@ -630,7 +655,7 @@ final class OpenProjectOverlay: Widget {
         }
     }
 
-    private func openTask(_ id: Int) {
+    func openTask(_ id: Int) {
         guard let api = client, !busy else { return }
         run { _ in
             let task = try await api.task(id)
@@ -651,7 +676,10 @@ final class OpenProjectOverlay: Widget {
             previewingMarkdown = (value.original.id > 0)
             rightTab = .activity
             failedImages.removeAll()
+            timeCard = nil
+            taskCommits = []
             if value.original.id > 0 {
+                loadCommits(for: value.original.id)
                 loadExtras(for: value.original)
             } else if value.original.id == 0 {
                 taskExtras = OPTaskExtras()
@@ -883,13 +911,22 @@ final class OpenProjectOverlay: Widget {
     }
 
     #if DEBUG
-    private var previewExtras = false
+    var previewExtras = false
     private var previewPlanning = false
     private var previewDrag: String?
     private var previewStep = 0
     private var previewSettle = 0
     private var previewWaited = 0
     private var previewPath: (CGPoint, CGPoint)?
+    /// One made-up task in the editor.
+    func showSampleTask(_ profile: OPProfile, _ sample: OPDraft) {
+        account = "Tester"
+        client = OpenProjectClient(profile)
+        taskExtras = OPDraft.sampleExtrasForCapture()
+        previewExtras = true
+        edit(sample)
+    }
+
     /// Made-up tasks for screenshots and tests; nothing is sent anywhere.
     func showSample(_ profile: OPProfile, view: OPWorkspaceView) {
         guard let sample = try? OPDraft.sampleListForCapture() else { return }
@@ -923,7 +960,7 @@ final class OpenProjectOverlay: Widget {
     private weak var previewDateField: DateTextField?
     #endif
 
-    private func render() {
+    func render() {
         setNeedsLayout()
         guard lastSize.width > 0, lastSize.height > 0 else { return }
         let focused = resolvedInputHandler?.focusedWidget
@@ -932,7 +969,8 @@ final class OpenProjectOverlay: Widget {
                 resolvedInputHandler?.becomeFirstResponder(field)
             }
         }
-        if focused !== search && focused !== projectFilter && focused !== subject { resetFocus() }
+        if focused !== search && focused !== projectFilter && focused !== subject,
+           timeCard == nil || (focused !== timeCard?.hours && focused !== timeCard?.note) { resetFocus() }
         calendarPopup?.removeFromParent()
         content.removeAllChildren()
         let palette = ChillPalette.of(theme)
@@ -1066,6 +1104,11 @@ final class OpenProjectOverlay: Widget {
             caption("Tasks", 20, 12, 54, .primary, 15, bold: true)
             caption("/   #\(activeConflict.serverTask.id)   ·   Conflict", 74, 14, max(120, w - 240), .warning, 13)
             renderConflict(activeConflict, w: w, h: h, palette: palette)
+            return
+        }
+
+        if let timeCard {
+            place(timeCard, 0, 0, w, h)
             return
         }
 
@@ -1435,7 +1478,7 @@ final class OpenProjectOverlay: Widget {
         if split {
             let actPanel = OPTaskActivityPanel(
                 renderer: renderer, boldRenderer: boldRenderer, monoRenderer: monoRenderer,
-                tab: rightTab, extras: taskExtras,
+                tab: rightTab, extras: shownExtras,
                 canComment: !comparing && item.id > 0, loading: loadingExtras
             )
             actPanel.onSelectTab = { [weak self] tab in self?.rightTab = tab; self?.render() }
@@ -1785,10 +1828,37 @@ final class OpenProjectOverlay: Widget {
             }
             leftActionX += 140
         } else if item.id > 0 {
-            button("Discuss with AI", leftActionX, h - 44, 136, false, 30) { panel in
-                panel.onDiscussWithAI(item)
+            var actions: [(title: String, width: CGFloat, primary: Bool, run: (OpenProjectOverlay) -> Void)] = []
+            if branchTask != item.id {
+                actions.append(("Start work", 100, true, { $0.prepareWork(on: item.id) }))
             }
-            leftActionX += 146
+            let tracked = trackedDays(item.id).reduce(0) { $0 + $1.seconds }
+            let timeTitle = tracked > 0 ? "Log time · " + OPFocusTime.text(tracked) : "Log time"
+            actions.append((timeTitle, tracked > 0 ? 148 : 90, false, { $0.capture(); $0.presentTimeCard(item) }))
+            actions.append(("Discuss with AI", 136, false, { $0.onDiscussWithAI(item) }))
+            // Whatever does not fit beside the status line goes into a menu.
+            let limit = w - 310 - 90
+            var shown = actions.count
+            func width(_ count: Int) -> CGFloat {
+                actions.prefix(count).reduce(18) { $0 + $1.width + 8 } + (count < actions.count ? 78 : 0)
+            }
+            while shown > 0, width(shown) > limit { shown -= 1 }
+            for action in actions.prefix(shown) {
+                button(action.title, leftActionX, h - 44, action.width, action.primary, 30, action.run)
+                leftActionX += action.width + 8
+            }
+            if shown < actions.count {
+                let hidden = actions.dropFirst(shown)
+                let more = OPSelectButton(renderer, title: "More")
+                more.onPress = { [weak self] anchor in
+                    let frame = anchor.absoluteFrame
+                    self?.onShowMenu(CGPoint(x: frame.minX, y: frame.maxY + 4), frame.minY - 4, 220, hidden.map { action in
+                        .action(title: action.title) { [weak self] in if let self { action.run(self) } }
+                    })
+                }
+                place(more, leftActionX, h - 44, 70, 30)
+                leftActionX += 78
+            }
         }
         place(status, leftActionX, h - 40, max(0, w - leftActionX - 310), 22)
         button(reviewing ? "Discard draft" : "Cancel", w - 294, h - 44, 122, false, 30) { panel in

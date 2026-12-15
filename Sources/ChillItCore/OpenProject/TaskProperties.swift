@@ -31,6 +31,19 @@ extension OPDraft {
         return result
     }
 
+    /// The same task before anyone started it.
+    public static func sampleToStart() throws -> OPDraft {
+        let sample = try sampleForCapture()
+        var task = sample.original
+        task.links["status"] = OPChoice(1, "New")
+        var draft = OPDraft(task)
+        draft.schema = sample.schema
+        draft.choices = sample.choices
+        draft.choices["status"] = [OPChoice(1, "New"), OPChoice(2, "In progress")]
+        draft.writable = sample.writable.union(["status"])
+        return draft
+    }
+
     public static func sampleExtrasForCapture() -> OPTaskExtras {
         OPTaskExtras(
             activities: [

@@ -110,6 +110,14 @@ final class WindowHarness {
         return true
     }
 
+    /// A picture of the window in the folder CHILLIT_SHOTS names, to look at by eye.
+    func shot(_ name: String) {
+        guard let folder = ProcessInfo.processInfo.environment["CHILLIT_SHOTS"] else { return }
+        for _ in 0..<30 { step(); pump() }
+        guard let image = ChillItIDE.visualCapture(context, scaleOverride: 2) else { return }
+        ChillItIDE.writeBMP(width: image.width, height: image.height, bgra: image.bytes, to: folder + "/\(name).bmp")
+    }
+
     func run(until done: () -> Bool, limit: Double = 10) -> Bool {
         let end = Date().addingTimeInterval(limit)
         while !done() {

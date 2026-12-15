@@ -11,6 +11,9 @@
 - The **Logcat** panel shows the device's log, by default only the lines of the project's app. Another app or all of Android can be chosen, lines are filtered by level and by text, `tag:Name` searches in tags, and `-word` hides lines.
 - Android apps can be debugged, Java, Kotlin and Compose alike: breakpoints with conditions, hit counts and log messages, steps, the call stack, variables with their values changed in place, watches, and a stop where the app crashes. Nothing else has to be installed.
 - **Settings → SDKs** has an Android SDK folder. An empty field uses `local.properties`, `ANDROID_HOME`, or the folder Android Studio installs to.
+- **Start work** on an OpenProject task creates its branch (`feature/1842-…`, also from Russian titles), moves the task to "In progress", and attaches its text to the AI chat. The plan is shown first, and the branch name can be edited.
+- Commits made on a task's branch get its number, and commits of the open repository that name the task appear in its **Activity**.
+- The time you work on a task's branch is measured on your computer, without pauses over five minutes. **Log time** on the task offers it day by day; nothing is sent until you press the button.
 - OpenProject sign-in in the browser through OpenProject's own OAuth server, without Keycloak.
 - The OpenProject sign-in survives a restart: the refresh token is kept in the macOS Keychain or Windows Credential Manager.
 
