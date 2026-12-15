@@ -90,16 +90,51 @@ public enum AIContextBuilder {
         return String(slice)
     }
 
+    /// The lines around `focus` (inclusive line range) that fit in `maxBytes`, growing evenly up
+    /// and down, so a question about code deep in a large file still sends that code. Returns
+    /// the excerpt and its first line (0-based); the whole text when it fits.
+    public static func clipAround(_ text: String, focus: ClosedRange<Int>, maxBytes: Int) -> (text: String, firstLine: Int) {
+        guard text.utf8.count > maxBytes, maxBytes > 0 else { return (text, 0) }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard !lines.isEmpty else { return (text, 0) }
+        let lo = max(0, min(lines.count - 1, focus.lowerBound))
+        let hi = max(lo, min(lines.count - 1, focus.upperBound))
+        var first = lo, last = lo
+        var used = lines[lo].utf8.count + 1
+        // The focus range itself first (a selection), then context on both sides.
+        while last < hi, used + lines[last + 1].utf8.count + 1 <= maxBytes {
+            last += 1
+            used += lines[last].utf8.count + 1
+        }
+        var growDown = true
+        while true {
+            let canUp = first > 0 && used + lines[first - 1].utf8.count + 1 <= maxBytes
+            let canDown = last + 1 < lines.count && used + lines[last + 1].utf8.count + 1 <= maxBytes
+            if !canUp && !canDown { break }
+            if (growDown && canDown) || !canUp {
+                last += 1
+                used += lines[last].utf8.count + 1
+            } else {
+                first -= 1
+                used += lines[first].utf8.count + 1
+            }
+            growDown.toggle()
+        }
+        return (lines[first...last].joined(separator: "\n"), first)
+    }
+
     /// Builds chat messages with system instructions, optional active-file context, and history
     /// trimmed to fit comfortably inside `profile.contextWindow - profile.maxOutputTokens`.
     public static func buildChatMessages(
         profile: AIModelProfile,
         history: [AIChatMessage],
         editorContext: AIEditorContext?,
-        includeFileContext: Bool
+        includeFileContext: Bool,
+        fileContextBytes: Int = 24 * 1024
     ) -> [AIChatMessage] {
         let usableTokens = max(2048, Int(Double(profile.contextWindow - profile.maxOutputTokens) * 0.85))
-        let maxFileBytes = min(usableTokens * 2, 160_000) // cap single-file dump at ~40K tokens for speed
+        // Prompt reading dominates the wait for the first token: send the code around the cursor.
+        let maxFileBytes = min(usableTokens * 2, max(4_096, fileContextBytes))
 
         var systemParts: [String] = [
             "You are an expert software engineering assistant integrated into ChillIt IDE.",
@@ -120,9 +155,14 @@ public enum AIContextBuilder {
                 block += "\nSelected code\(lineDesc):\n```\(ctx.language)\n\(clippedSel)\n```"
             }
             if !ctx.fullText.isEmpty {
-                let clippedFile = clipHead(ctx.fullText, maxBytes: maxFileBytes)
-                let truncatedNote = clippedFile.utf8.count < ctx.fullText.utf8.count ? " (truncated)" : ""
-                block += "\nFull file content\(truncatedNote):\n```\(ctx.language)\n\(clippedFile)\n```"
+                let focus = (ctx.selectionStartLine ?? ctx.cursorLine)...(ctx.selectionEndLine ?? ctx.cursorLine)
+                let excerpt = clipAround(ctx.fullText, focus: focus, maxBytes: maxFileBytes)
+                if excerpt.text.utf8.count < ctx.fullText.utf8.count {
+                    let lastLine = excerpt.firstLine + excerpt.text.split(separator: "\n", omittingEmptySubsequences: false).count
+                    block += "\nFile excerpt around the cursor (lines \(excerpt.firstLine + 1)-\(lastLine) of a larger file):\n```\(ctx.language)\n\(excerpt.text)\n```"
+                } else {
+                    block += "\nFull file content:\n```\(ctx.language)\n\(excerpt.text)\n```"
+                }
             }
             systemParts.append(block)
         }
@@ -341,5 +381,31 @@ public enum AIContextBuilder {
         }
 
         return segments
+    }
+}
+
+extension AIContextBuilder {
+    /// Re-indents generated code for where it goes: removes the indentation all its non-empty
+    /// lines share and puts `baseIndent` in front instead. When the code starts mid-line
+    /// (`startsMidLine`), the first line is inserted as is and only the following lines get
+    /// `baseIndent`. Models often drop or add a level, so pasted code would not line up.
+    public static func reindent(_ code: String, baseIndent: String, startsMidLine: Bool = false) -> String {
+        let lines = code.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard !lines.isEmpty else { return code }
+        let considered = startsMidLine ? Array(lines.dropFirst()) : lines
+        let shared = considered
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            .map { $0.prefix { $0 == " " || $0 == "\t" }.count }
+            .min() ?? 0
+        return lines.enumerated().map { index, line in
+            if index == 0 && startsMidLine { return String(line.drop { $0 == " " || $0 == "\t" }) }
+            if line.trimmingCharacters(in: .whitespaces).isEmpty { return "" }
+            return baseIndent + String(line.dropFirst(min(shared, line.prefix { $0 == " " || $0 == "\t" }.count)))
+        }.joined(separator: "\n")
+    }
+
+    /// Leading spaces and tabs of a line.
+    public static func indentation(of line: String) -> String {
+        String(line.prefix { $0 == " " || $0 == "\t" })
     }
 }
