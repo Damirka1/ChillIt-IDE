@@ -3471,12 +3471,12 @@ final class WorkspaceWindow {
     private func presentAgentPrompt(prefill: String, location: String, at point: CGPoint) {
         dismissDropdown()
         dismissPrompt()
-        let title = location.isEmpty ? "Ask the agent" : "Ask the agent · \(location)"
+        let title = location.isEmpty ? "Ask agent" : "Agent · \(location)"
         let overlay = TextPromptOverlay(
             renderer: renderer,
             title: title,
-            placeholder: "Describe what to change…",
-            hint: "Enter to send to Agent · Esc to cancel",
+            placeholder: "What should the agent change?",
+            hint: "Enter · Esc",
             anchor: point,
             submitIcon: .play,
             onSubmit: { [weak self] prompt in

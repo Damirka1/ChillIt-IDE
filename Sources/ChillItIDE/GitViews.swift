@@ -151,7 +151,7 @@ final class PrimaryButton: Widget {
     }
 }
 
-/// Small modal asking for one line of text (e.g. a new branch name or an agent prompt).
+/// Small modal or context-menu-style popover asking for one line of text.
 final class TextPromptOverlay: Widget {
     let field: TextField
     private let onSubmit: (String) -> Void
@@ -162,24 +162,39 @@ final class TextPromptOverlay: Widget {
     private let shadow = ShadowWidget()
     private let borderRect = RectangleWidget()
     private let cardBg = RectangleWidget()
+    private let inputBorder = RectangleWidget()
+    private let inputBg = RectangleWidget()
     private let title: Label
     private let hint: Label
+    private let titleText: String
+    private var appearProgress: Float = 0
 
     init(renderer: TextRenderer, title: String, placeholder: String, hint: String,
          anchor: CGPoint? = nil, submitIcon: IconSymbol? = nil,
          onSubmit: @escaping (String) -> Void, onDismiss: @escaping () -> Void) {
+        let isPopover = anchor != nil
         field = TextField(textRenderer: renderer, placeholder: placeholder)
-        self.title = Label(renderer, title, size: 14, role: .primary)
-        self.hint = Label(renderer, hint, size: 12, role: .muted)
+        self.titleText = title
+        self.title = Label(renderer, title, size: isPopover ? 11.5 : 14, role: isPopover ? .secondary : .primary)
+        self.hint = Label(renderer, hint, size: isPopover ? 10.5 : 12, role: .muted)
         self.anchor = anchor
-        self.submitButton = submitIcon.map { IconButton($0, glyph: $0 == .play ? "run" : nil, side: 32, iconSize: 14, accessibility: title) {} }
+        self.submitButton = submitIcon.map {
+            IconButton($0, glyph: $0 == .play ? "run" : nil, side: isPopover ? 26 : 32, iconSize: isPopover ? 12 : 14, accessibility: title) {}
+        }
         self.onSubmit = onSubmit
         self.onDismiss = onDismiss
         super.init()
-        _ = self.title.font(.custom("semibold"))
-        field.fontSize = 13
-        for w in [scrim, borderRect, cardBg, self.title, self.hint] as [Widget] { w.isHitTestVisible = false }
-        for w in [scrim, shadow, borderRect, cardBg, self.title, field, self.hint] as [Widget] { addChild(w) }
+        if !isPopover { _ = self.title.font(.custom("semibold")) }
+        field.fontSize = isPopover ? 12 : 13
+        field.showsBackground = !isPopover
+        if isPopover {
+            opacity = 0
+            requestAnimationTick()
+        } else {
+            appearProgress = 1
+        }
+        for w in [scrim, borderRect, cardBg, inputBorder, inputBg, self.title, self.hint] as [Widget] { w.isHitTestVisible = false }
+        for w in [scrim, shadow, borderRect, cardBg, inputBorder, inputBg, self.title, field, self.hint] as [Widget] { addChild(w) }
         if let submitButton { addChild(submitButton) }
         let submit = { [weak self] in
             guard let self else { return }
@@ -192,17 +207,27 @@ final class TextPromptOverlay: Widget {
     }
 
     private var cardFrame: CGRect {
-        let width = min(440, max(280, bounds.width - 48))
-        let height: CGFloat = 116
         if let anchor {
-            let x = min(max(12, anchor.x), max(12, bounds.width - width - 12))
-            let y = min(max(12, anchor.y), max(12, bounds.height - height - 12))
+            let width = min(350, max(250, bounds.width - 24))
+            let height: CGFloat = 72
+            let x = min(max(8, anchor.x), max(8, bounds.width - width - 8))
+            let y = min(max(8, anchor.y), max(8, bounds.height - height - 8))
             return CGRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
         }
-        return CGRect(x: ((bounds.width - width) / 2).rounded(), y: 90, width: width, height: height)
+        let width = min(420, max(280, bounds.width - 48))
+        return CGRect(x: ((bounds.width - width) / 2).rounded(), y: 90, width: width, height: 116)
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func updateAnimation(dt: Float) {
+        super.updateAnimation(dt: dt)
+        if appearProgress < 1 {
+            appearProgress = min(1, appearProgress + dt / 0.11)
+            opacity = appearProgress
+            Widget.animationTickRequested = true
+        }
+    }
 
     override func environmentDidChange() {
         super.environmentDidChange()
@@ -212,31 +237,65 @@ final class TextPromptOverlay: Widget {
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
         let isDark = palette.island == ChillPalette.dark.island
+        let isPopover = anchor != nil
         scrim.frame = bounds
-        scrim.color = palette.scrim
+        scrim.color = isPopover ? .zero : palette.scrim
         let card = cardFrame
+        let radius: Float = isPopover ? 8 : 10
         shadow.frame = card
-        shadow.cornerRadius = 10
-        shadow.blurRadius = 20
+        shadow.cornerRadius = radius
+        shadow.blurRadius = isPopover ? 18 : 20
         shadow.offsetY = 6
         shadow.color = SIMD4(0, 0, 0, isDark ? 0.42 : 0.16)
         borderRect.frame = card
-        borderRect.cornerRadius = 10
+        borderRect.cornerRadius = radius
         borderRect.color = palette.border
         cardBg.frame = card.insetBy(dx: 1, dy: 1)
-        cardBg.cornerRadius = 9
+        cardBg.cornerRadius = radius - 1
         cardBg.color = palette.overlay
-        title.frame = CGRect(x: card.minX + 18, y: card.minY + 14, width: card.width - 36, height: 22)
-        title.layout()
-        let btnSpace: CGFloat = submitButton == nil ? 0 : 38
-        field.frame = CGRect(x: card.minX + 18, y: card.minY + 44, width: max(40, card.width - 36 - btnSpace), height: 32)
-        field.layout()
-        if let submitButton {
-            submitButton.frame = CGRect(x: card.maxX - 18 - 32, y: card.minY + 44, width: 32, height: 32)
-            submitButton.layout()
+
+        if isPopover {
+            let pad: CGFloat = 10
+            let hintW = hint.string.isEmpty ? 0 : min(110, ceil(hint.width(of: hint.string)) + 4)
+            let titleW = max(40, card.width - pad * 2 - (hintW > 0 ? hintW + 8 : 0))
+            title.setString(titleText, truncatingTo: titleW)
+            title.frame = CGRect(x: card.minX + pad, y: card.minY + 7, width: titleW, height: 18)
+            title.layout()
+            if hintW > 0 {
+                hint.frame = CGRect(x: card.maxX - pad - hintW, y: card.minY + 7, width: hintW, height: 18)
+                hint.layout()
+            } else {
+                hint.frame = .zero
+            }
+            let inputRect = CGRect(x: card.minX + pad, y: card.minY + 30, width: card.width - pad * 2, height: 32)
+            inputBorder.frame = inputRect
+            inputBorder.cornerRadius = 6
+            inputBorder.color = palette.border
+            inputBg.frame = inputRect.insetBy(dx: 1, dy: 1)
+            inputBg.cornerRadius = 5
+            inputBg.color = palette.islandAlt
+            let btnSpace: CGFloat = submitButton == nil ? 4 : 32
+            field.frame = CGRect(x: inputRect.minX + 4, y: inputRect.minY + 1, width: max(40, inputRect.width - 4 - btnSpace), height: inputRect.height - 2)
+            field.layout()
+            if let submitButton {
+                submitButton.frame = CGRect(x: inputRect.maxX - 3 - 26, y: inputRect.minY + 3, width: 26, height: 26)
+                submitButton.layout()
+            }
+        } else {
+            inputBorder.frame = .zero
+            inputBg.frame = .zero
+            title.frame = CGRect(x: card.minX + 18, y: card.minY + 14, width: card.width - 36, height: 22)
+            title.layout()
+            let btnSpace: CGFloat = submitButton == nil ? 0 : 38
+            field.frame = CGRect(x: card.minX + 18, y: card.minY + 44, width: max(40, card.width - 36 - btnSpace), height: 32)
+            field.layout()
+            if let submitButton {
+                submitButton.frame = CGRect(x: card.maxX - 18 - 32, y: card.minY + 44, width: 32, height: 32)
+                submitButton.layout()
+            }
+            hint.frame = CGRect(x: card.minX + 18, y: card.minY + 84, width: card.width - 36, height: 20)
+            hint.layout()
         }
-        hint.frame = CGRect(x: card.minX + 18, y: card.minY + 84, width: card.width - 36, height: 20)
-        hint.layout()
     }
 
     override func touchBegan(at localPoint: CGPoint) -> Bool {
