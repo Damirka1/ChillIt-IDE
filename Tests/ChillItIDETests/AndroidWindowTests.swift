@@ -18,7 +18,7 @@ struct AndroidWindowTests {
         return folder
     }
 
-    @Test(.timeLimit(.minutes(1))) func androidProjectShowsTheDevicePicker() throws {
+    @Test(.timeLimit(.minutes(5))) func androidProjectShowsTheDevicePicker() throws {
         guard let harness = try WindowHarness() else { return }   // no Metal device
         let window = harness.window
         defer { window.shutdown() }
@@ -35,7 +35,7 @@ struct AndroidWindowTests {
         #expect(sleeps)
     }
 
-    @Test(.timeLimit(.minutes(1))) func screenMovesToItsOwnWindowAndBack() throws {
+    @Test(.timeLimit(.minutes(5))) func screenMovesToItsOwnWindowAndBack() throws {
         guard let harness = try WindowHarness() else { return }
         let window = harness.window
         defer { window.shutdown() }

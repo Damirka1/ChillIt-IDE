@@ -230,29 +230,10 @@ final class OpenProjectOverlay: Widget {
                     sample.task.details = "Attachment preview"
                 }
                 edit(sample)
-            } else if UserDefaults.standard.bool(forKey: "previewList"), let sample = try? OPDraft.sampleListForCapture() {
-                account = "Tester"
-                client = OpenProjectClient(profile)
-                projects = sample.projects
-                favoriteProjects = [1, 4]
-                expandedProjects = [1, 2]
+            } else if UserDefaults.standard.bool(forKey: "previewList") {
                 groupByProject = UserDefaults.standard.bool(forKey: "previewGrouped")
-                workspaceView = OPWorkspaceView(rawValue: UserDefaults.standard.string(forKey: "previewView") ?? "") ?? .table
-                if let demo = try? OPDraft.samplePlanningForCapture() {
-                    let sample = OPPlanningStore.sample(demo.tasks, dependencies: demo.dependencies)
-                    planningStore.fetch = sample.0
-                    planningStore.relations = sample.1
-                    previewPlanning = true
-                    previewDrag = UserDefaults.standard.string(forKey: "previewDrag")
-                }
-                page = sample.page
-                let demoStatuses = [OPChoice(1, "New"), OPChoice(2, "In progress"), OPChoice(3, "In review"),
-                                    OPChoice(5, "On hold"), OPChoice(4, "Closed")]
-                filterCatalog = OPFilterCatalog(statuses: previewPlanning ? demoStatuses : sample.page.items.compactMap { $0.links["status"] }.sorted { $0.id < $1.id },
-                                                types: sample.page.items.compactMap { $0.links["type"] },
-                                                priorities: sample.page.items.compactMap { $0.links["priority"] })
-                lastUpdatedAt = Date()
-                selectedRowIndex = 0
+                showSample(profile, view: OPWorkspaceView(rawValue: UserDefaults.standard.string(forKey: "previewView") ?? "") ?? .table)
+                previewDrag = previewPlanning ? UserDefaults.standard.string(forKey: "previewDrag") : nil
             } else if UserDefaults.standard.bool(forKey: "previewConflict"), let sample = try? OPDraft.sampleListForCapture() {
                 account = "Tester"
                 client = OpenProjectClient(profile)
@@ -909,6 +890,34 @@ final class OpenProjectOverlay: Widget {
     private var previewSettle = 0
     private var previewWaited = 0
     private var previewPath: (CGPoint, CGPoint)?
+    /// Made-up tasks for screenshots and tests; nothing is sent anywhere.
+    func showSample(_ profile: OPProfile, view: OPWorkspaceView) {
+        guard let sample = try? OPDraft.sampleListForCapture() else { return }
+        account = "Tester"
+        client = OpenProjectClient(profile)
+        projects = sample.projects
+        favoriteProjects = [1, 4]
+        expandedProjects = [1, 2]
+        workspaceView = view
+        if let demo = try? OPDraft.samplePlanningForCapture() {
+            let sample = OPPlanningStore.sample(demo.tasks, dependencies: demo.dependencies)
+            planningStore.fetch = sample.0
+            planningStore.relations = sample.1
+            previewPlanning = true
+        }
+        page = sample.page
+        let demoStatuses = [OPChoice(1, "New"), OPChoice(2, "In progress"), OPChoice(3, "In review"), OPChoice(5, "On hold"), OPChoice(4, "Closed")]
+        filterCatalog = OPFilterCatalog(statuses: previewPlanning ? demoStatuses : sample.page.items.compactMap { $0.links["status"] }.sorted { $0.id < $1.id },
+                                        types: sample.page.items.compactMap { $0.links["type"] },
+                                        priorities: sample.page.items.compactMap { $0.links["priority"] })
+        lastUpdatedAt = Date()
+        selectedRowIndex = 0
+        if lastSize.width > 0 {
+            refreshPlanning()
+            render()
+        }
+    }
+
     private var previewSubjectEdit = UserDefaults.standard.string(forKey: "capture.path") != nil &&
         UserDefaults.standard.bool(forKey: "previewSubjectEdit")
     private weak var previewDateField: DateTextField?

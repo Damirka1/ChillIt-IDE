@@ -151,7 +151,10 @@ extension OpenProjectClient {
         guard id > 0 else { return OPTaskExtras() }
         async let actResp = try? api("work_packages/\(id)/activities")
         async let attResp = try? api("work_packages/\(id)/attachments")
-        async let relResp = try? api("work_packages/\(id)/relations")
+        // `work_packages/:id/relations` only redirects here since OpenProject 16, and redirects are refused.
+        async let relResp = try? api("relations", query: [
+            "filters": #"[{"involved":{"operator":"=","values":["\#(id)"]}}]"#, "pageSize": "100"
+        ])
 
         let acts = await namingAuthors((await actResp)?["_embedded"]?["elements"]?.arrayValue?.compactMap(OPActivity.init) ?? [])
         let atts = (await attResp)?["_embedded"]?["elements"]?.arrayValue?.compactMap(OPAttachment.init) ?? []
@@ -170,11 +173,13 @@ extension OpenProjectClient {
             }
         }
         for rel in (await relResp)?["_embedded"]?["elements"]?.arrayValue ?? [] {
-            let kind = (rel["name"]?.stringValue ?? rel["type"]?.stringValue ?? "relates").capitalized
             let fromHref = rel["_links"]?["from"]?["href"]?.stringValue ?? ""
             let toHref = rel["_links"]?["to"]?["href"]?.stringValue ?? ""
             let fromID = fromHref.split(separator: "/").last.flatMap { Int($0) }
             let toID = toHref.split(separator: "/").last.flatMap { Int($0) }
+            // Seen from the other task, "follows" is "precedes".
+            let name = (fromID == id ? rel["name"] : rel["reverseType"]) ?? rel["type"]
+            let kind = (name?.stringValue ?? "relates").capitalized
             if fromID == id, let tid = toID {
                 let title = rel["_links"]?["to"]?["title"]?.stringValue ?? "#\(tid)"
                 rels.append(OPRelation(kind: kind, targetID: tid, targetTitle: title))

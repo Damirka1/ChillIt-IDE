@@ -1,3 +1,4 @@
+import ChillItCore
 import Foundation
 import Testing
 @testable import ChillItIDE
@@ -14,6 +15,17 @@ struct IdleWindowTests {
             .write(to: folder.appendingPathComponent("Notes.md"), atomically: true, encoding: .utf8)
         try "{\n  \"name\": \"demo\",\n  \"items\": [1, 2, 3]\n}\n"
             .write(to: folder.appendingPathComponent("data.json"), atomically: true, encoding: .utf8)
+        let large = (0..<60_000).map { "line \($0) of a large log file with some text" }.joined(separator: "\n")
+        try large.write(to: folder.appendingPathComponent("large.log"), atomically: true, encoding: .utf8)
+        // One empty page, with the offsets a PDF reader needs.
+        var pdf = "%PDF-1.4\n", offsets: [Int] = []
+        for body in ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]>>"] {
+            offsets.append(pdf.utf8.count)
+            pdf += "\(offsets.count) 0 obj\(body)endobj\n"
+        }
+        let table = pdf.utf8.count
+        pdf += "xref\n0 4\n0000000000 65535 f \n" + offsets.map { String(format: "%010d 00000 n \n", $0) }.joined()
+        try (pdf + "trailer<</Size 4/Root 1 0 R>>\nstartxref\n\(table)\n%%EOF").write(to: folder.appendingPathComponent("page.pdf"), atomically: true, encoding: .utf8)
         return folder
     }
 
@@ -41,7 +53,7 @@ struct IdleWindowTests {
         let opened = harness.run(until: { window.openFolder != nil && !window.isOpening })
         #expect(opened)
         check("Project tree")
-        for file in ["data.json", "Notes.md"] {
+        for file in ["data.json", "Notes.md", "large.log", "page.pdf"] {
             window.open(path: folder.appendingPathComponent(file).path)
             let shown = harness.run(until: { window.displayedDocumentURL?.lastPathComponent == file })
             #expect(shown, "\(file) did not open")
@@ -49,10 +61,10 @@ struct IdleWindowTests {
         }
         check("Find", { window.openFind(replace: false) }, close: { window.closeFind() })
         check("Replace", { window.openFind(replace: true) }, close: { window.closeFind() })
-        for tool in [RightToolPanel.Tool.ai, .notifications, .structure] {
+        for tool in [RightToolPanel.Tool.ai, .notifications, .structure, .android] {
             check("Right panel: \(tool)", { window.showRightTool(tool) })
         }
-        for tool in [BottomHost.Tool.problems, .run, .debug, .git, .tests, .packages, .terminal] {
+        for tool in [BottomHost.Tool.problems, .run, .debug, .git, .tests, .packages, .terminal, .logcat] {
             check("Bottom panel: \(tool)", { window.showBottomTool(tool) })
         }
         check("Commit panel", { window.showSidebarTool(.commit) }, close: { window.showSidebarTool(.project) })
@@ -66,6 +78,10 @@ struct IdleWindowTests {
         check("Run configurations", { window.presentRunConfigurations(adding: true) },
               close: { window.dismissRunConfigurationEditor() })
         check("OpenProject with panels", { window.openOpenProjectTab() })
+        let profile = try OPProfile(issuer: "https://login.example/realms/demo", server: "https://projects.example", client: "example")
+        for view in [OPWorkspaceView.kanban, .gantt, .table] {
+            check("OpenProject: \(view)", { window.openProject.showSample(profile, view: view) })
+        }
         check("Light theme", { window.setAppearance(.light) })
         // A notification waits for its own timer, not by drawing until it is due.
         window.notifications.post(kind: .info, title: "Saved", message: "Done")

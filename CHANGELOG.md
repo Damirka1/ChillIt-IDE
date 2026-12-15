@@ -19,10 +19,11 @@
 - AI API keys entered in Settings are kept in the macOS Keychain or Windows Credential Manager. Keys saved by earlier versions move there at the first launch.
 - The OpenProject board creates only the cards around the visible part, so long lanes stay fast.
 - Building needs Swift 6.4 or later, releases are built with 6.4.3. Earlier versions could leave stale code after a change in AlloyUI, which crashed the app.
-- The window no longer redraws while it waits to save the session or to dismiss a notification.
+- The window no longer redraws while it waits to save the session, to dismiss a notification, or for the next words of an AI answer.
 
 ### Fixed
 
+- The **Relations** tab of an OpenProject task was always empty with OpenProject 16 and later.
 - A remembered Xcode run configuration is selected again after a restart.
 
 ### Removed

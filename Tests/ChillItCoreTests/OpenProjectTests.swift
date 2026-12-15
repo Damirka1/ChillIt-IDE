@@ -68,6 +68,14 @@ private final class ProjectStub: URLProtocol {
                 #expect(request.httpMethod == "POST")
                 status = 201
                 data = ["id":43]
+            case "/op/api/v3/relations":
+                #expect(request.url?.query?.removingPercentEncoding?.contains(#""involved":{"operator":"=","values":["42"]"#) == true)
+                func relation(_ from: Int, _ to: Int) -> JSONValue {
+                    ["id": 1, "name": "follows", "type": "follows", "reverseType": "precedes",
+                     "_links": ["from": ["href": .string("/op/api/v3/work_packages/\(from)"), "title": .string("Task \(from)")],
+                                "to": ["href": .string("/op/api/v3/work_packages/\(to)"), "title": .string("Task \(to)")]]]
+                }
+                data = ["_embedded": ["elements": [relation(42, 41), relation(44, 42)]]]
             default: status = 404; data = [:]
             }
         }
@@ -98,6 +106,15 @@ struct OpenProjectTests {
         for bad in ["http://example.org", "https://user@example.org", "https://example.org?x=y", "https://example.org/#a", "https://example.org/../bad"] {
             #expect(throws: OPError.address) { try OPProfile(issuer: "https://sso.example/realms/test", server: bad, client: "chillit-ide") }
         }
+    }
+
+    /// The per-task relations address redirects, and redirects are refused; the direction depends on the side.
+    @Test func relationsOfATask() async throws {
+        let client = try api()
+        _ = try await client.login { _, _ in }
+        let extras = await client.taskExtras(42, task: OPTask(project: OPChoice(1, "Demo")))
+        #expect(extras.relations == [OPRelation(kind: "Follows", targetID: 41, targetTitle: "Task 41"),
+                                     OPRelation(kind: "Precedes", targetID: 44, targetTitle: "Task 44")])
     }
 
     @Test func rejectUnexpectedVerificationPage() async throws {

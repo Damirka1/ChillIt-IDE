@@ -31,7 +31,8 @@ struct KanbanBoardTests {
 
     private func ids(_ board: OPKanbanBoard) -> [Int] { board.canvasCards.map(\.task.id).sorted() }
 
-    @Test(.timeLimit(.minutes(1))) func onlyVisibleCardsExist() throws {
+    // The window tests share the main thread, so a limit also counts the wait for the others.
+    @Test(.timeLimit(.minutes(5))) func onlyVisibleCardsExist() throws {
         guard let harness = try WindowHarness(size: size) else { return }
         let board = try board(harness, tasks: 400)
         #expect(ids(board).first == 1)
@@ -52,7 +53,7 @@ struct KanbanBoardTests {
         #expect(ids(board).first == 1)
     }
 
-    @Test(.timeLimit(.minutes(1))) func draggedCardSurvivesScrollingAway() throws {
+    @Test(.timeLimit(.minutes(5))) func draggedCardSurvivesScrollingAway() throws {
         guard let harness = try WindowHarness(size: size) else { return }
         let board = try board(harness, tasks: 400)
         var moved: [Int] = []

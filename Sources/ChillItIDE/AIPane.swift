@@ -94,6 +94,7 @@ final class AIPane: Widget {
     var fileContentProvider: (_ url: URL) -> String? = { try? String(contentsOf: $0, encoding: .utf8) }
     var onFocusComposer: () -> Void = {}
     var wake: @Sendable () -> Void = {}
+    private var nextWake: Date?
     /// The open project folder, where the agent works.
     var workspaceRootProvider: () -> URL? = { nil }
     var imageStore: UIImageStore? { didSet { transcript.imageStore = imageStore } }
@@ -888,7 +889,7 @@ final class AIPane: Widget {
         guard isStreaming else { return }
 
         if agentTask != nil {
-            requestAnimationTick()
+            wakeSoon()
             let second = Int(Date().timeIntervalSince(streamStartedAt))
             let ended = drainAgentEvents()
             if ended {
@@ -908,7 +909,7 @@ final class AIPane: Widget {
         let now = Date()
         // No token yet: the server is still reading the prompt. Keep a visible timer going.
         if let last = entries.last, !last.isUser, last.content.isEmpty, last.reasoning.isEmpty, last.error == nil {
-            requestAnimationTick()
+            wakeSoon(within: 1)
             let second = Int(now.timeIntervalSince(streamStartedAt))
             if second != lastWaitSecond {
                 lastWaitSecond = second
@@ -916,6 +917,8 @@ final class AIPane: Widget {
             }
         }
         guard let snap = streamBuffer.drainIfReady(forceIntervalReached: now.timeIntervalSince(lastStreamFlush) >= 0.033) else {
+            // New text came too early for another frame.
+            if now.timeIntervalSince(lastStreamFlush) < 0.033 { wakeSoon(within: 0.034) }
             return
         }
 
@@ -940,6 +943,15 @@ final class AIPane: Widget {
         // Only auto-scroll if user is already near the bottom.
         let nearBottom = scroll.contentOffset.y + scroll.bounds.height >= scroll.contentSize.height - 48
         rebuildTranscript(scrollToBottom: nearBottom || snap.finished)
+    }
+
+    /// Runs a frame a little later. Answers take minutes, so the window must not draw all the time
+    /// in between: new text wakes it by itself, and the timer has to move once a second.
+    private func wakeSoon(within seconds: Double = 0.05) {
+        let due = Date().addingTimeInterval(seconds)
+        if let nextWake, nextWake > Date(), nextWake <= due { return }
+        nextWake = due
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [wake] in wake() }
     }
 
     private func menuAnchor(_ widget: Widget) -> (CGPoint, CGFloat) {

@@ -53,7 +53,7 @@ final class WorkspaceWindow {
     private let aiStripeButton: ToolStripeButton
     private let openProjectButton = ToolStripeButton(.check, glyph: "check", accessibility: "OpenProject") {}
     private static let openProjectTabID = "openproject:workspace"
-    private let openProject: OpenProjectOverlay
+    let openProject: OpenProjectOverlay
     private let accountButton: OpenProjectAccountButton
     private let terminalPane: TerminalPane
     /// One terminal per project (keyed by `sessionPath`); the hidden ones keep running.
