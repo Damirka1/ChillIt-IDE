@@ -6,6 +6,22 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 
 ## Screenshots
 
+**AI assistant** answering about the selected method, streamed from a self-hosted Qwen model
+
+![AI chat explaining the selected GrandTotal method with CodeLens authors and inlay hints in the editor](docs/Screenshots/ai-assistant.png)
+
+**Debugger value inspector** at a breakpoint in a C# program, with inline values
+
+![C# debugger paused on a breakpoint with an expanded object in the value inspector](docs/Screenshots/debugger-inspector.png)
+
+**CodeLens usages** next to the declaration, with the author of the last change
+
+![Popup listing the two usages of Subtotal under its CodeLens link](docs/Screenshots/codelens-usages.png)
+
+**Breakpoint settings** with a condition and a hit count
+
+![Breakpoint card with Enabled, Condition, Hit count and Log message fields](docs/Screenshots/breakpoint-settings.png)
+
 **Tailwind CSS completion** in an HTML file
 
 ![ChillIt IDE suggesting Tailwind CSS background classes in an HTML file](docs/Screenshots/tailwind-completion.png)
@@ -39,6 +55,11 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 - Settings window with categories: appearance, view (context-aware visibility for NuGet/Git panels and tool window button switches), editor, files (autosave, clean-ups on save, excluded folders), terminal, run and debug, per-language servers, SDKs and the keymap. The open session is restored on the next launch.
 - New Project templates include React (Vite), Angular, Vanilla TypeScript (Vite), Swift Package, Python, C# Console (.NET), C++ (CMake), Kotlin (Gradle), Java (Gradle), a macOS SwiftUI app in an Xcode project (macOS only), and an empty project.
 - Language servers restart with the new SDKs when Settings closes; the menu also has **Restart Language Servers**.
+- Minimap with sections and Git/diagnostic marks, sticky scroll of enclosing scopes, indent guides, and `Ctrl`+wheel to change the font size.
+- Multiple cursors (`Alt`+click, `Alt+J` next occurrence, `Ctrl+Shift+L` all occurrences, `Ctrl+Alt+Up/Down`) and structural selection (`Ctrl+W` / `Ctrl+Shift+W`).
+- Git in the editor: change bars in the gutter with Rollback and Stage Hunk, inline blame of the current line, Annotate, and the author of the last change next to the usage count.
+- Local History: snapshots on save, rename, delete, rollback and refactoring, with a diff and restore, also for deleted files.
+- Files above 20 MB open in a paged viewer with Tail and a line filter, for logs of any size.
 
 **Language intelligence (LSP)** through the language server for each language:
 - Web editing includes syntax highlighting for JavaScript, TypeScript, HTML, CSS, and SCSS. Tailwind CSS projects get class completion alongside the main language server.
@@ -56,9 +77,18 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 - Go to Symbol (`Ctrl+Alt+O`, the Symbols tab of Search Everywhere): classes and functions across the project from every running language server.
 - Parameter Info: the signature of the call being typed appears after `(` or `,` with the current parameter highlighted; `Ctrl+P` shows it on demand.
 
+**AI assistant** for any OpenAI-compatible server (vLLM, llama.cpp, Ollama, LM Studio, DeepSeek):
+- Chat panel (`Ctrl+Shift+I`) about the open file or selection. Answers stream with the model's thinking and Markdown; code blocks have Copy, Insert and Apply, and Apply shows a diff first.
+- Inline completions as ghost text: `Tab` accepts, `Alt+Right` takes the next word, `Alt+\` asks right away.
+- `Ctrl+K` edits the selection from a prompt, with a preview before it is applied.
+- A self-hosted server is read from `.env` (`LLM_URL`, `LLM_API`) in the project or next to the app; the model is picked by its context length. Settings → AI has profiles, the context size sent with chat, and a thinking switch.
+
 **Run and debug**
 - Run configurations are detected for Swift packages, Python and Node.js scripts, .NET, CMake, Gradle, Xcode projects, and scripts in workspace `package.json` files. The **Run/Debug Configurations** dialog lets you choose the npm script and package manager or use lock-file detection. Custom configurations are stored in `.chillit/run-configurations.json`.
 - Debug a JavaScript file or an npm script with the bundled `vscode-js-debug` adapter. Debugging uses DAP with ordinary and conditional breakpoints, a call stack, variables, and a debug console.
+- While paused, values appear at the end of source lines; hover a variable or click its value to inspect it as a tree, text, JSON or hex, pin it in a window that follows each step, add it to Watches, or set a new value.
+- Breakpoint settings next to the gutter dot (right-click): condition, hit count, log message (logpoint), enable or disable.
+- Run or debug a single test from the ▶ icon next to it; failures appear under the test.
 
 **Tool windows**
 - Integrated terminal for each project (POSIX PTY on macOS, ConPTY on Windows).
