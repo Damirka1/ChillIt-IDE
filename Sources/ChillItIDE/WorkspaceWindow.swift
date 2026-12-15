@@ -3430,6 +3430,20 @@ final class WorkspaceWindow {
         rebuildTree()
     }
 
+    private func openAIPane(agentMode: Bool) -> AIPane {
+        if !(rightVisible && rightPanel.tool == .ai) { showRightTool(.ai) }
+        let pane = rightPanel.aiPane
+        pane.setAgentMode(agentMode)
+        return pane
+    }
+
+    private func ensureAIContextEnabled() {
+        guard !settings.ai.includeActiveFileContext else { return }
+        var updated = settings
+        updated.ai.includeActiveFileContext = true
+        updateSettings(updated)
+    }
+
     private func presentEditorMenu(_ editor: CodeEditorWidget, at point: CGPoint) {
         let hasSelection = editor.selectionRange != nil
         let editable = editor.isEditable
@@ -3437,7 +3451,7 @@ final class WorkspaceWindow {
             input.becomeFirstResponder(editor)
             _ = editor.handleKey(KeyEvent(key: .character(key), modifiers: .primary))
         }
-        presentDropdown(anchor: point, width: 212, items: [
+        var items: [DropdownMenuOverlay.Item] = [
             .action(icon: .file, title: "Cut", shortcut: ShortcutLabel.text("Ctrl+X"), enabled: hasSelection && editable) { edit("x") },
             .action(icon: .file, title: "Copy", shortcut: ShortcutLabel.text("Ctrl+C"), enabled: hasSelection) { edit("c") },
             .action(icon: .file, title: "Paste", shortcut: ShortcutLabel.text("Ctrl+V"), enabled: editable) { edit("v") },
@@ -3446,7 +3460,63 @@ final class WorkspaceWindow {
             .action(icon: .search, title: "Find…", shortcut: ShortcutLabel.text("Ctrl+F")) { [weak self] in self?.openFind(replace: false) },
             .action(icon: .code, title: "Comment Line", shortcut: ShortcutLabel.text("Ctrl+/"), enabled: editable) { [weak self] in
                 self?.toggleLineComment()
-            },
+            }
+        ]
+        if settings.ai.enabled {
+            let relPath = displayedID.flatMap { documents[$0]?.saved.url }.map { url in
+                folder.flatMap { WorkspacePaths.relative(url, to: $0) } ?? url.lastPathComponent
+            }
+            let agentPrefill: String
+            if let relPath {
+                if let sel = editor.selectionRange {
+                    let startLine = sel.start.line + 1
+                    let endLine = (sel.end.column == 0 && sel.end.line > sel.start.line) ? sel.end.line : sel.end.line + 1
+                    agentPrefill = startLine == endLine
+                        ? "In \(relPath) line \(startLine): "
+                        : "In \(relPath) lines \(startLine)–\(endLine): "
+                } else {
+                    agentPrefill = "In \(relPath) line \(editor.cursorLine + 1): "
+                }
+            } else {
+                agentPrefill = ""
+            }
+            items += [
+                .separator,
+                .action(icon: .code, title: "Ask AI about this") { [weak self] in
+                    guard let self else { return }
+                    self.ensureAIContextEnabled()
+                    let pane = self.openAIPane(agentMode: false)
+                    pane.focusComposer()
+                    self.input.becomeFirstResponder(pane.promptField)
+                },
+                .action(icon: .info, title: "Explain") { [weak self] in
+                    guard let self else { return }
+                    self.ensureAIContextEnabled()
+                    let pane = self.openAIPane(agentMode: false)
+                    pane.sendPrompt(hasSelection
+                        ? "Explain the selected code clearly and concisely."
+                        : "Explain what this file does clearly and concisely.")
+                },
+                .action(icon: .bug, title: "Find bugs and fix") { [weak self] in
+                    guard let self else { return }
+                    self.ensureAIContextEnabled()
+                    let pane = self.openAIPane(agentMode: false)
+                    pane.sendPrompt(hasSelection
+                        ? "Find potential bugs or edge cases in the selected code and show how to fix them."
+                        : "Find potential bugs or edge cases in this code and show how to fix them.")
+                },
+                .action(icon: .pencil, title: "Edit with AI…", shortcut: ShortcutLabel.text("Ctrl+K"), enabled: editable) { [weak self] in
+                    self?.presentAIInlineEdit()
+                },
+                .action(icon: .play, title: "Ask the agent to change this…", enabled: folder != nil) { [weak self] in
+                    guard let self else { return }
+                    let pane = self.openAIPane(agentMode: true)
+                    pane.focusComposer(prefill: agentPrefill)
+                    self.input.becomeFirstResponder(pane.promptField)
+                }
+            ]
+        }
+        items += [
             .separator,
             .action(icon: .refresh, title: "Local History…", enabled: displayedID.flatMap { documents[$0] } != nil) { [weak self] in
                 if let self, let id = self.displayedID, let url = self.documents[id]?.saved.url {
@@ -3457,7 +3527,9 @@ final class WorkspaceWindow {
                     enabled: gitSnapshot != nil && displayedID.flatMap { documents[$0] } != nil) { [weak self] in
                 self?.gitEditor.toggleAnnotate()
             }
-        ])
+        ]
+        let width = DropdownMenuOverlay.fittingWidth(renderer: renderer, items: items, minimum: 212, maximum: 300)
+        presentDropdown(anchor: point, width: width, items: items)
     }
 
     private func presentTreeMenu(for id: AnyHashable?, at point: CGPoint) {

@@ -309,6 +309,16 @@ final class AIPane: Widget {
         setNeedsLayout()
     }
 
+    /// Prepares the prompt box for typing, optionally filling it with `prefill` and moving the caret to the end.
+    func focusComposer(prefill: String? = nil) {
+        if let prefill {
+            promptField.text = prefill
+            promptField.moveCursor(by: Int.max)
+        }
+        refreshContextPill()
+        setNeedsLayout()
+    }
+
     func qaAllowPrograms() {
         agentPermissions.allowProcesses = true
         updateAgentPills()
