@@ -93,6 +93,13 @@ struct ChillItIDE {
                 // QA hook: with CHILLIT_QA_DIR set, a `request` file there asks for a screenshot of
                 // the next frame, written to the path the file names. Unset in normal use.
                 if let qaDir {
+                    // An `agent` file there sends its text to the AI agent.
+                    let agentRequest = qaDir + "/agent"
+                    if FileManager.default.fileExists(atPath: agentRequest),
+                       let prompt = try? String(contentsOfFile: agentRequest, encoding: .utf8) {
+                        try? FileManager.default.removeItem(atPath: agentRequest)
+                        window?.qaRunAgent(prompt.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
                     let request = qaDir + "/request"
                     if FileManager.default.fileExists(atPath: request),
                        let target = try? String(contentsOfFile: request, encoding: .utf8) {

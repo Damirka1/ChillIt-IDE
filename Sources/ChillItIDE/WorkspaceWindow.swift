@@ -2533,10 +2533,59 @@ final class WorkspaceWindow {
         pane.onReplaceSelection = { [weak self] code in
             self?.insertCodeFromAI(code, replaceSelection: true)
         }
+        pane.workspaceRootProvider = { [weak self] in self?.folder }
+        pane.imageStore = context.renderer.imageStore
+        pane.onAgentFilesChanged = { [weak self] changes, recordHistory in
+            self?.agentChangedFiles(changes, recordHistory: recordHistory)
+        }
+        pane.onAgentWillUndo = { [weak self] changes in
+            guard let self, let root = self.folder else { return }
+            for change in changes {
+                let url = root.appendingPathComponent(change.path)
+                if FileManager.default.fileExists(atPath: url.path) { self.recordLocalHistoryFile(url: url, label: "Before undoing AI agent changes") }
+            }
+        }
+        pane.onOpenAgentFile = { [weak self] url in
+            guard let self else { return }
+            let ext = url.pathExtension.lowercased()
+            if ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(ext) {
+                self.input.platform.openURL(url)
+            } else {
+                self.open(url)
+            }
+        }
         pane.syncSettings(settings.ai)
 
         aiCompletion.wake = wake
         aiCompletion.envProvider = { [weak self] in self?.loadAIEnv() ?? [:] }
+    }
+
+    /// QA hook (CHILLIT_QA_DIR only): shows the AI panel in agent mode with programs allowed and sends `prompt`.
+    func qaRunAgent(_ prompt: String) {
+        if !(rightVisible && rightPanel.tool == .ai) { showRightTool(.ai) }
+        let pane = rightPanel.aiPane
+        pane.setAgentMode(true)
+        pane.qaAllowPrograms()
+        pane.sendPrompt(prompt)
+        root.requestAnimationTick()
+    }
+
+    /// After the agent wrote files: their earlier versions go to Local History, open editors reload what changed on
+    /// disk (unsaved edits are asked about), and the tree shows new and removed files.
+    private func agentChangedFiles(_ changes: [AgentFileChange], recordHistory: Bool) {
+        guard let root = folder else { return }
+        var folders = Set<URL>()
+        for change in changes {
+            let url = root.appendingPathComponent(change.path)
+            if recordHistory, let before = change.before, let text = String(data: before, encoding: .utf8) {
+                recordLocalHistory(url: url, text: text, label: "Before AI agent")
+            }
+            folders.insert(url.deletingLastPathComponent().standardizedFileURL)
+            if let moved = change.movedFrom { folders.insert(root.appendingPathComponent(moved).deletingLastPathComponent().standardizedFileURL) }
+        }
+        checkOpenDocuments()
+        for directory in folders { reloadListing(directory) }
+        refreshGit()
     }
 
     private func loadAIEnv() -> [String: String] {

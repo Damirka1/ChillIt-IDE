@@ -35,7 +35,13 @@ public final class AgentToolbox: @unchecked Sendable {
     public let project: AgentProject
     public let processes: AgentProcesses
     public let web: AgentWeb
-    public let images: AgentImageService?
+    /// The server's image model; generate_image is offered only with one. Set it before a run, not during one.
+    public var images: AgentImageService? {
+        get { lock.locked { imageService } }
+        set { lock.locked { imageService = newValue; cachedSpecs = nil } }
+    }
+    private var imageService: AgentImageService?
+    private var cachedSpecs: [AgentToolSpec]?
     /// Answers ask_user; nil answers that no one can be asked.
     public var askUser: (@Sendable (String, [String]) async -> String)?
 
@@ -55,7 +61,7 @@ public final class AgentToolbox: @unchecked Sendable {
         project = AgentProject(root: root)
         processes = AgentProcesses(workspace: workspace)
         self.web = web
-        self.images = images
+        self.imageService = images
     }
 
     /// Clears per-run state (images counted per turn, plan); background programs are stopped by `finishRun`.
@@ -72,7 +78,12 @@ public final class AgentToolbox: @unchecked Sendable {
 
     // MARK: - Specs
 
-    public lazy var specs: [AgentToolSpec] = makeSpecs()
+    public var specs: [AgentToolSpec] {
+        if let cached = lock.locked({ cachedSpecs }) { return cached }
+        let made = makeSpecs()
+        lock.locked { cachedSpecs = made }
+        return made
+    }
 
     private func makeSpecs() -> [AgentToolSpec] {
         typealias S = AgentSchema
@@ -133,7 +144,7 @@ public final class AgentToolbox: @unchecked Sendable {
                  [("steps", S.array(planItem, maxItems: 20))], "steps"),
             spec("ask_user", "Ask the user a necessary question, optionally with choices.", .userInteraction, [("question", S.string()), ("options", S.array(S.string()))], "question")
         ]
-        if let images {
+        if let images = imageService {
             var properties: [(String, JSONValue)] = [("prompt", S.boundedString(4000)), ("path", S.string()), ("size", S.boundedString(16))]
             if images.supportsEditing { properties.append(("reference_image", S.string())) }
             list.append(AgentToolSpec(
@@ -356,7 +367,7 @@ public final class AgentToolbox: @unchecked Sendable {
     }
 
     private func generateImage(_ args: AgentArguments) async throws -> AgentToolResult {
-        guard let images else { throw AgentToolError("UNSUPPORTED", "No image model is configured") }
+        guard let images = self.images else { throw AgentToolError("UNSUPPORTED", "No image model is configured") }
         let prompt = try args.string("prompt").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { throw AgentToolError("INVALID_ARGUMENTS", "prompt must not be empty") }
         let path = try args.string("path")

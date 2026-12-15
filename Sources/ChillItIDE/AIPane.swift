@@ -78,6 +78,15 @@ final class AIPane: Widget {
     var contextProvider: () -> AIEditorContext? = { nil }
     var envProvider: () -> [String: String] = { [:] }
     var wake: @Sendable () -> Void = {}
+    /// The open project folder, where the agent works.
+    var workspaceRootProvider: () -> URL? = { nil }
+    var imageStore: UIImageStore? { didSet { transcript.imageStore = imageStore } }
+    /// Files the agent changed: with `true` their earlier versions go to Local History; editors and the tree reload.
+    var onAgentFilesChanged: ([AgentFileChange], Bool) -> Void = { _, _ in }
+    /// About to undo these changes: keep the current versions in Local History.
+    var onAgentWillUndo: ([AgentFileChange]) -> Void = { _ in }
+    /// A file the agent wants the user to see.
+    var onOpenAgentFile: (URL) -> Void = { _ in }
 
     private(set) var aiSettings = AISettings()
     private(set) var isStreaming = false
@@ -118,6 +127,19 @@ final class AIPane: Widget {
     private var streamTask: Task<Void, Never>?
     private var lastStreamFlush = Date.distantPast
 
+    // Agent mode
+    private(set) var agentMode = false
+    private var agentPermissions = AgentPermissions(mode: .changes)
+    private var agentRunner: AgentRunner?
+    private var agentRoot: URL?
+    private var agentTask: Task<Void, Never>?
+    private let agentBuffer = AgentEventBuffer()
+    private let agentQuestions = AgentQuestionBox()
+    private let modePill: AIActionPill
+    private let planPill: AIActionPill
+    private let processPill: AIActionPill
+    private let webPill: AIActionPill
+
     private var connectionStatusText = ""
     private var connectionOK: Bool?
     private var lastContextBadge = ""
@@ -133,6 +155,16 @@ final class AIPane: Widget {
         var reasoning: String
         var metrics: AIStreamMetrics?
         var error: String?
+        var isAgent = false
+        var steps: [AgentStepRow] = []
+        var plan: [AgentPlanStep] = []
+        var changes: [AgentFileChange] = []
+        var images: [URL] = []
+        var undone = false
+        var round = 0
+        /// The call being written right now.
+        var draft = ""
+        var question: String?
     }
 
     init(renderer: TextRenderer) {
@@ -154,6 +186,10 @@ final class AIPane: Widget {
             ("Tests", "Write focused unit tests for the current code.")
         ]
         quickButtons = quickSpecs.map { AIActionPill(renderer: renderer, title: $0.0, prominent: false) }
+        modePill = AIActionPill(renderer: renderer, title: "Chat", prominent: false)
+        planPill = AIActionPill(renderer: renderer, title: "Changes", prominent: false)
+        processPill = AIActionPill(renderer: renderer, title: "Run programs", prominent: false)
+        webPill = AIActionPill(renderer: renderer, title: "Web", prominent: false)
         statusBanner = Label(renderer, "", size: 11, role: .muted)
         statusBanner.wrapsContent = true
 
@@ -182,6 +218,25 @@ final class AIPane: Widget {
             addChild(w)
         }
         for btn in quickButtons { addChild(btn) }
+        for pill in [modePill, planPill, processPill, webPill] { addChild(pill) }
+        modePill.onPress = { [weak self] in self?.setAgentMode(!(self?.agentMode ?? false)) }
+        planPill.onPress = { [weak self] in
+            guard let self else { return }
+            self.agentPermissions.mode = self.agentPermissions.mode == .plan ? .changes : .plan
+            self.updateAgentPills()
+        }
+        processPill.onPress = { [weak self] in
+            guard let self else { return }
+            self.agentPermissions.allowProcesses.toggle()
+            self.updateAgentPills()
+        }
+        webPill.onPress = { [weak self] in
+            guard let self else { return }
+            self.agentPermissions.allowNetwork.toggle()
+            self.updateAgentPills()
+        }
+        transcript.onUndo = { [weak self] index in self?.undoAgentChanges(at: index) }
+        transcript.onOpenImage = { [weak self] url in self?.onOpenAgentFile(url) }
 
         modelPill.onPress = { [weak self] in self?.cycleActiveProfile() }
         newChatButton.onPress = { [weak self] in self?.clearChat() }
@@ -216,6 +271,177 @@ final class AIPane: Widget {
         transcript.onReplace = { [weak self] code in self?.onReplaceSelection(code) }
 
         syncSettings(aiSettings)
+        updateAgentPills()
+    }
+
+    // MARK: - Agent mode
+
+    func setAgentMode(_ on: Bool) {
+        guard on != agentMode else { return }
+        stopStreaming()
+        agentMode = on
+        updateAgentPills()
+        promptField.placeholder = on ? "Ask the agent to do something in the project… (Enter)" : "Ask AI about your code… (Enter)"
+        setNeedsLayout()
+    }
+
+    func qaAllowPrograms() {
+        agentPermissions.allowProcesses = true
+        updateAgentPills()
+    }
+
+    private func updateAgentPills() {
+        modePill.title = agentMode ? "Agent" : "Chat"
+        modePill.isActiveTint = agentMode
+        planPill.title = agentPermissions.mode == .plan ? "Plan only" : "Changes"
+        planPill.isActiveTint = agentPermissions.mode == .changes
+        processPill.isActiveTint = agentPermissions.allowProcesses
+        processPill.title = agentPermissions.allowProcesses ? "Programs: on" : "Programs: off"
+        webPill.isActiveTint = agentPermissions.allowNetwork
+        webPill.title = agentPermissions.allowNetwork ? "Web: on" : "Web: off"
+        setNeedsLayout()
+    }
+
+    private func sendAgentPrompt(_ text: String) {
+        guard let root = workspaceRootProvider() else {
+            connectionStatusText = "Open a project folder to use the agent."
+            statusBanner.string = connectionStatusText
+            setNeedsLayout()
+            return
+        }
+        let profile = aiSettings.activeChatProfile
+        let env = envProvider()
+        let configuration = AgentConfiguration(profile: profile, env: env, thinking: aiSettings.chatThinking)
+        let discoverImages: Bool
+        if let runner = agentRunner, agentRoot == root {
+            runner.configuration = configuration
+            discoverImages = runner.toolbox.images == nil
+        } else {
+            let toolbox = AgentToolbox(root: root, limits: AgentReadLimits.forContextWindow(profile.contextWindow))
+            agentRunner = AgentRunner(toolbox: toolbox, configuration: configuration)
+            agentRoot = root
+            discoverImages = true
+        }
+        guard let runner = agentRunner else { return }
+        let questions = agentQuestions
+        runner.toolbox.askUser = { _, _ in await questions.wait() }
+
+        entries.append(AIMessageEntry(isUser: true, title: "You", content: text, reasoning: "", metrics: nil, error: nil))
+        var reply = AIMessageEntry(isUser: false, title: "\(profile.name) · Agent", content: "", reasoning: "", metrics: nil, error: nil)
+        reply.isAgent = true
+        entries.append(reply)
+        isStreaming = true
+        streamStartedAt = Date()
+        lastWaitSecond = -1
+        updateSendButton()
+        rebuildTranscript(scrollToBottom: true)
+
+        let gen = agentBuffer.reset()
+        let buffer = agentBuffer
+        let wake = self.wake
+        let permissions = agentPermissions
+        agentTask = Task.detached(priority: .userInitiated) {
+            if discoverImages, runner.toolbox.images == nil {
+                runner.toolbox.images = await AgentImageService.discover(profile: profile, env: env)
+            }
+            let result = await runner.run(text, permissions: permissions) { event in
+                buffer.append(event, generation: gen)
+                wake()
+            }
+            buffer.finish(result, generation: gen)
+            wake()
+        }
+    }
+
+    /// Applies agent events to the reply being written; returns true when the run ended.
+    private func drainAgentEvents() -> Bool {
+        let (events, result) = agentBuffer.drain()
+        guard !events.isEmpty || result != nil, let index = entries.lastIndex(where: { $0.isAgent }) else { return false }
+        var entry = entries[index]
+        var changed: [AgentFileChange] = []
+        for event in events {
+            switch event {
+            case .roundStarted(let round):
+                entry.round = round
+                entry.draft = ""
+                // Text written before a tool call and the next round's text are separate paragraphs.
+                if !entry.content.isEmpty && !entry.content.hasSuffix("\n\n") {
+                    entry.content = entry.content.trimmingTrailingNewlines() + "\n\n"
+                }
+            case .content(let text):
+                entry.content += text
+            case .reasoning(let text):
+                entry.reasoning += text
+            case .toolDraft(let name, let target):
+                entry.draft = target.isEmpty ? name : "\(name) \(target)"
+            case .toolStarted(let id, let name, let arguments):
+                entry.draft = ""
+                entry.steps.append(AgentStepRow(id: id, text: AgentStepRow.describe(name: name, arguments: arguments), state: .running))
+                if name == "ask_user", let args = try? JSONDecoder().decode(JSONValue.self, from: Data(arguments.utf8)) {
+                    let options = (args["options"]?.arrayValue ?? []).compactMap(\.stringValue)
+                    entry.question = (args["question"]?.stringValue ?? "") + (options.isEmpty ? "" : "\nOptions: " + options.joined(separator: " / "))
+                }
+            case .toolFinished(let id, let name, let result):
+                if let row = entry.steps.lastIndex(where: { $0.id == id && $0.state == .running }) {
+                    entry.steps[row].state = result.ok ? .ok : .failed(result.errorCode ?? "error")
+                }
+                if name == "ask_user" { entry.question = nil }
+                if let change = result.change {
+                    entry.changes.append(change)
+                    changed.append(change)
+                }
+            case .plan(let steps):
+                entry.plan = steps
+            case .show(let path):
+                guard let root = agentRoot else { break }
+                let url = root.appendingPathComponent(path)
+                if ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(url.pathExtension.lowercased()) {
+                    if !entry.images.contains(url) { entry.images.append(url) }
+                } else {
+                    onOpenAgentFile(url)
+                }
+            case .notice(let text):
+                entry.steps.append(AgentStepRow(id: UUID().uuidString, text: text, state: .note))
+            case .usage(let prompt, let completion):
+                let elapsed = Date().timeIntervalSince(streamStartedAt)
+                entry.metrics = AIStreamMetrics(promptTokens: prompt, completionTokens: completion ?? 0, elapsedSeconds: elapsed,
+                                                tokensPerSecond: 0)
+            }
+        }
+        if !changed.isEmpty { onAgentFilesChanged(changed, true) }
+        var finished = false
+        if let result {
+            finished = true
+            entry.draft = ""
+            entry.question = nil
+            for row in entry.steps.indices where entry.steps[row].state == .running { entry.steps[row].state = .failed("stopped") }
+            switch result.stop {
+            case .failed: entry.error = result.error ?? "The request failed"
+            case .cancelled: entry.steps.append(AgentStepRow(id: "stop", text: "Stopped by you", state: .note))
+            case .roundLimit: entry.steps.append(AgentStepRow(id: "limit", text: "Stopped at the step limit", state: .note))
+            case .repeatedFailure, .answered: break
+            }
+            let seconds = Date().timeIntervalSince(streamStartedAt)
+            let files = Set(result.changes.map(\.path)).count
+            connectionStatusText = String(format: "Agent: %d steps · %.0f s", result.rounds, seconds)
+                + (files > 0 ? " · \(files) file\(files == 1 ? "" : "s") changed" : "")
+            statusBanner.string = connectionStatusText
+        }
+        entries[index] = entry
+        return finished
+    }
+
+    private func undoAgentChanges(at index: Int) {
+        guard entries.indices.contains(index), !entries[index].undone, !entries[index].changes.isEmpty, let runner = agentRunner else { return }
+        if isStreaming && index == entries.lastIndex(where: { $0.isAgent }) { return }
+        let changes = entries[index].changes
+        onAgentWillUndo(changes)
+        let failed = runner.undo(changes)
+        entries[index].undone = true
+        entries[index].steps.append(AgentStepRow(
+            id: "undo", text: failed.isEmpty ? "Changes undone" : "Undone except: " + failed.joined(separator: ", ") + " (changed since)", state: .note))
+        onAgentFilesChanged(changes, false)
+        rebuildTranscript(scrollToBottom: false)
     }
 
     func syncSettings(_ settings: AISettings) {
@@ -258,6 +484,7 @@ final class AIPane: Widget {
 
     func clearChat() {
         stopStreaming()
+        agentRunner?.reset()
         entries.removeAll()
         rebuildTranscript(scrollToBottom: true)
     }
@@ -266,6 +493,20 @@ final class AIPane: Widget {
         streamTask?.cancel()
         streamTask = nil
         _ = streamBuffer.reset()
+        if let agentTask {
+            agentQuestions.answer("(The user stopped the request.)")
+            agentTask.cancel()
+            self.agentTask = nil
+            // The run reports its end with the changes it made; keep reading events until then.
+            if isStreaming, drainAgentEvents() == false, let index = entries.lastIndex(where: { $0.isAgent }) {
+                for row in entries[index].steps.indices where entries[index].steps[row].state == .running {
+                    entries[index].steps[row].state = .failed("stopped")
+                }
+                entries[index].steps.append(AgentStepRow(id: "stop", text: "Stopped by you", state: .note))
+                entries[index].question = nil
+                rebuildTranscript(scrollToBottom: true)
+            }
+        }
         if isStreaming {
             isStreaming = false
             updateSendButton()
@@ -311,8 +552,20 @@ final class AIPane: Widget {
             return
         }
 
+        if agentQuestions.isWaiting {
+            promptField.text = ""
+            entries.insert(AIMessageEntry(isUser: true, title: "You", content: text, reasoning: "", metrics: nil, error: nil),
+                           at: max(0, entries.count - 1))
+            agentQuestions.answer(text)
+            rebuildTranscript(scrollToBottom: true)
+            return
+        }
         stopStreaming()
         promptField.text = ""
+        if agentMode {
+            sendAgentPrompt(text)
+            return
+        }
 
         let profile = aiSettings.activeChatProfile
         let env = envProvider()
@@ -367,6 +620,24 @@ final class AIPane: Widget {
             setNeedsLayout()
         }
         guard isStreaming else { return }
+
+        if agentTask != nil {
+            requestAnimationTick()
+            let second = Int(Date().timeIntervalSince(streamStartedAt))
+            let ended = drainAgentEvents()
+            if ended {
+                isStreaming = false
+                agentTask = nil
+                updateSendButton()
+            }
+            if ended || second != lastWaitSecond || Date().timeIntervalSince(lastStreamFlush) >= 0.05 {
+                lastWaitSecond = second
+                lastStreamFlush = Date()
+                let nearBottom = scroll.contentOffset.y + scroll.bounds.height >= scroll.contentSize.height - 48
+                rebuildTranscript(scrollToBottom: nearBottom || ended)
+            }
+            return
+        }
 
         let now = Date()
         // No token yet: the server is still reading the prompt. Keep a visible timer going.
@@ -436,18 +707,39 @@ final class AIPane: Widget {
     }
 
     private func rebuildTranscript(scrollToBottom: Bool) {
-        let items = entries.map { entry in
-            AITranscriptContent.MessageModel(
+        let lastAgent = entries.lastIndex { $0.isAgent }
+        let items = entries.enumerated().map { index, entry in
+            let live = isStreaming && entry.isAgent && index == lastAgent
+            var model = AITranscriptContent.MessageModel(
                 isUser: entry.isUser,
                 title: entry.title,
                 content: entry.content,
                 reasoning: entry.reasoning,
-                metrics: entry.metrics,
+                metrics: entry.isAgent ? nil : entry.metrics,
                 error: entry.error,
-                isStreaming: isStreaming && entry.content.isEmpty && !entry.isUser && entry.error == nil,
-                waitingSeconds: isStreaming && entry.content.isEmpty && entry.reasoning.isEmpty && !entry.isUser
+                isStreaming: entry.isAgent ? live : isStreaming && entry.content.isEmpty && !entry.isUser && entry.error == nil,
+                waitingSeconds: !entry.isAgent && isStreaming && entry.content.isEmpty && entry.reasoning.isEmpty && !entry.isUser
                     && entry.error == nil ? max(0, lastWaitSecond) : nil
             )
+            if entry.isAgent {
+                model.agent = AITranscriptContent.AgentModel(
+                    steps: entry.steps.map(\.line) + (live && !entry.draft.isEmpty ? ["… writing " + entry.draft] : []),
+                    plan: entry.plan.map { step in
+                        switch step.status {
+                        case .done: return "✓ " + step.step
+                        case .skipped: return "– " + step.step
+                        case .inProgress: return "→ " + step.step
+                        case .pending: return "• " + step.step
+                        }
+                    },
+                    changes: Self.changeSummary(entry.changes),
+                    images: entry.images,
+                    canUndo: !entry.changes.isEmpty && !entry.undone && !live,
+                    question: entry.question,
+                    status: live ? (entry.round > 0 ? "Step \(entry.round) · \(max(0, lastWaitSecond)) s" : "Starting…") : nil
+                )
+            }
+            return model
         }
         transcript.setMessages(items)
         layoutTranscript(scrollToBottom: scrollToBottom)
@@ -470,6 +762,17 @@ final class AIPane: Widget {
     override func environmentDidChange() {
         super.environmentDidChange()
         setNeedsLayout()
+    }
+
+    /// Changed files with what happened to each, once per file in order.
+    static func changeSummary(_ changes: [AgentFileChange]) -> [String] {
+        var order: [String] = []
+        var kinds: [String: String] = [:]
+        for change in changes {
+            if kinds[change.path] == nil { order.append(change.path); kinds[change.path] = change.kind }
+            else if change.kind == "deleted" { kinds[change.path] = "deleted" }
+        }
+        return order.map { "\($0) (\(kinds[$0] ?? "edited"))" }
     }
 
     override func layoutSubviews() {
@@ -507,7 +810,10 @@ final class AIPane: Widget {
         // Row 2: Context chip + quick prompt pills + status line
         var y = row1H + 7
         var px = pad
-        let allPills = [contextPill] + quickButtons
+        let allPills = agentMode ? [modePill, planPill, processPill, webPill] : [modePill, contextPill] + quickButtons
+        for pill in [contextPill, planPill, processPill, webPill] + quickButtons where !allPills.contains(where: { $0 === pill }) {
+            pill.frame = .zero
+        }
         for pill in allPills {
             let s = pill.sizeThatFits(CGSize(width: max(40, w - pad * 2), height: 22))
             if px > pad && px + s.width > w - pad {
@@ -647,11 +953,26 @@ private final class AITranscriptContent: Widget {
         let isStreaming: Bool
         /// Seconds without any token yet (the server is reading the prompt).
         var waitingSeconds: Int? = nil
+        var agent: AgentModel? = nil
+    }
+
+    /// What an agent reply shows besides its text.
+    struct AgentModel: Equatable {
+        var steps: [String]
+        var plan: [String]
+        var changes: [String]
+        var images: [URL]
+        var canUndo: Bool
+        var question: String?
+        var status: String?
     }
 
     var onCopy: (String) -> Void = { _ in }
     var onInsert: (String) -> Void = { _ in }
     var onReplace: (String) -> Void = { _ in }
+    var onUndo: (Int) -> Void = { _ in }
+    var onOpenImage: (URL) -> Void = { _ in }
+    var imageStore: UIImageStore?
 
     private let renderer: TextRenderer
     private let boldRenderer: TextRenderer
@@ -689,10 +1010,14 @@ private final class AITranscriptContent: Widget {
             card.onCopy = { [weak self] in self?.onCopy($0) }
             card.onInsert = { [weak self] in self?.onInsert($0) }
             card.onReplace = { [weak self] in self?.onReplace($0) }
+            let position = cards.count
+            card.onUndo = { [weak self] in self?.onUndo(position) }
+            card.onOpenImage = { [weak self] in self?.onOpenImage($0) }
             cards.append(card)
             addChild(card)
         }
         for (index, model) in models.enumerated() {
+            cards[index].imageStore = imageStore
             cards[index].configure(model)
         }
         setNeedsLayout()
@@ -740,6 +1065,9 @@ private final class AIMessageCard: Widget {
     var onCopy: (String) -> Void = { _ in }
     var onInsert: (String) -> Void = { _ in }
     var onReplace: (String) -> Void = { _ in }
+    var onUndo: () -> Void = {}
+    var onOpenImage: (URL) -> Void = { _ in }
+    var imageStore: UIImageStore?
 
     private let renderer: TextRenderer
     private let boldRenderer: TextRenderer
@@ -753,6 +1081,14 @@ private final class AIMessageCard: Widget {
     private var bodyWidgets: [Widget] = []
     private var isUser = false
     private var lastContentSignature = ""
+    // Agent sections: above the answer the plan and steps, below it the changed files, images and undo.
+    private let planLabel: Label
+    private let stepsLabel: Label
+    private let questionLabel: Label
+    private let changesLabel: Label
+    private let undoPill: AIActionPill
+    private var imageWidgets: [(url: URL, widget: AIImagePreview)] = []
+    private var agent: AITranscriptContent.AgentModel?
 
     init(renderer: TextRenderer, boldRenderer: TextRenderer, monoRenderer: TextRenderer) {
         self.renderer = renderer
@@ -762,17 +1098,64 @@ private final class AIMessageCard: Widget {
         metricsLabel = Label(renderer, "", size: 10, role: .muted)
         reasoningLabel = Label(renderer, "", size: 11, role: .muted)
         reasoningLabel.wrapsContent = true
+        planLabel = Label(renderer, "", size: 11, role: .primary)
+        planLabel.wrapsContent = true
+        stepsLabel = Label(monoRenderer, "", size: 11, role: .secondary)
+        stepsLabel.wrapsContent = true
+        questionLabel = Label(boldRenderer, "", size: 12, role: .primary)
+        questionLabel.wrapsContent = true
+        changesLabel = Label(renderer, "", size: 11, role: .secondary)
+        changesLabel.wrapsContent = true
+        undoPill = AIActionPill(renderer: renderer, title: "Undo changes", prominent: false)
         super.init()
-        for w in [border, bg, headerLabel, metricsLabel, reasoningLabel] as [Widget] {
+        for w in [border, bg, headerLabel, metricsLabel, reasoningLabel, planLabel, stepsLabel, questionLabel, changesLabel] as [Widget] {
             w.isHitTestVisible = false
             addChild(w)
         }
+        addChild(undoPill)
+        undoPill.onPress = { [weak self] in self?.onUndo() }
+    }
+
+    private func configureAgent(_ model: AITranscriptContent.AgentModel?) {
+        agent = model
+        planLabel.string = model.map { $0.plan.isEmpty ? "" : "Plan\n" + $0.plan.joined(separator: "\n") } ?? ""
+        stepsLabel.string = model?.steps.joined(separator: "\n") ?? ""
+        questionLabel.string = model?.question.map { "Question: " + $0 + "\nAnswer in the box below." } ?? ""
+        changesLabel.string = model.map { $0.changes.isEmpty ? "" : "Changed files\n" + $0.changes.joined(separator: "\n") } ?? ""
+        undoPill.title = "Undo changes"
+        let urls = model?.images ?? []
+        if imageWidgets.map(\.url) != urls {
+            for item in imageWidgets { item.widget.removeFromParent() }
+            imageWidgets = urls.compactMap { url in
+                guard let texture = imageStore?.image(contentsOf: url) else { return nil }
+                let preview = AIImagePreview(texture: texture)
+                preview.onPress = { [weak self] in self?.onOpenImage(url) }
+                addChild(preview)
+                return (url, preview)
+            }
+        }
+    }
+
+    /// Agent sections as (widget, height) in order for a given inner width: before the body, then after it.
+    private func agentSections(width: CGFloat) -> (before: [(Widget, CGFloat)], after: [(Widget, CGFloat)]) {
+        guard let agent else { return ([], []) }
+        func label(_ l: Label) -> (Widget, CGFloat)? {
+            l.string.isEmpty ? nil : (l, l.layoutSize(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        }
+        let before = [label(planLabel), label(stepsLabel)].compactMap { $0 }
+        var after = [label(questionLabel), label(changesLabel)].compactMap { $0 }
+        for item in imageWidgets { after.append((item.widget, min(260, width / max(0.2, item.widget.ratio)))) }
+        if agent.canUndo { after.append((undoPill, 22)) }
+        return (before, after)
     }
 
     func configure(_ model: AITranscriptContent.MessageModel) {
         isUser = model.isUser
         headerLabel.string = model.title
-        if let m = model.metrics {
+        configureAgent(model.agent)
+        if let status = model.agent?.status {
+            metricsLabel.string = status
+        } else if let m = model.metrics {
             metricsLabel.string = String(format: "%.0f tok/s · %d tok", m.tokensPerSecond, m.completionTokens)
         } else if model.waitingSeconds != nil {
             metricsLabel.string = "Reading context…"
@@ -803,7 +1186,7 @@ private final class AIMessageCard: Widget {
         } else if let seconds = model.waitingSeconds {
             displayBody = seconds < 1 ? "Sending…" : "Reading the context… \(seconds) s"
         } else if model.content.isEmpty && model.isStreaming {
-            displayBody = "Generating…"
+            displayBody = model.agent == nil ? "Generating…" : ""
         } else {
             displayBody = model.content
         }
@@ -864,6 +1247,8 @@ private final class AIMessageCard: Widget {
             let rs = reasoningLabel.layoutSize(CGSize(width: innerW, height: 64))
             y += min(64, rs.height) + 6
         }
+        let sections = agentSections(width: innerW)
+        for (_, h) in sections.before + sections.after { y += h + 6 }
         for w in bodyWidgets {
             let s: CGSize
             if let label = w as? Label {
@@ -914,6 +1299,18 @@ private final class AIMessageCard: Widget {
             reasoningLabel.frame = .zero
         }
 
+        let sections = agentSections(width: innerW)
+        for w in [planLabel, stepsLabel, questionLabel, changesLabel, undoPill] as [Widget] { w.frame = .zero }
+        for item in imageWidgets { item.widget.frame = .zero }
+        func place(_ w: Widget, _ h: CGFloat) {
+            var width = innerW
+            if w === undoPill { width = undoPill.sizeThatFits(CGSize(width: innerW, height: 22)).width }
+            w.frame = CGRect(x: pad, y: y, width: width, height: h)
+            w.layout()
+            y += h + 6
+        }
+        for (w, h) in sections.before { place(w, h) }
+
         for w in bodyWidgets {
             let h: CGFloat
             if let label = w as? Label {
@@ -925,6 +1322,7 @@ private final class AIMessageCard: Widget {
             w.layout()
             y += h + 6
         }
+        for (w, h) in sections.after { place(w, h) }
     }
 }
 
@@ -1110,5 +1508,37 @@ private final class AIMarkdownTextWidget: Widget {
             }
             y += height
         }
+    }
+}
+
+/// A generated picture in an agent reply; a click opens the file.
+private final class AIImagePreview: Widget {
+    var onPress: () -> Void = {}
+    let ratio: CGFloat
+    private let image: ImageWidget
+
+    init(texture: any GfxTexture) {
+        ratio = CGFloat(texture.width) / CGFloat(max(1, texture.height))
+        image = ImageWidget(texture: texture)
+        super.init()
+        image.contentMode = .fit
+        image.cornerRadius = 6
+        image.isHitTestVisible = false
+        cursor = .pointingHand
+        accessibilityLabel = "Generated image"
+        addChild(image)
+    }
+
+    override func layoutSubviews() {
+        let height = bounds.height
+        let width = min(bounds.width, height * ratio)
+        image.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        image.layout()
+    }
+
+    override func touchBegan(at localPoint: CGPoint) -> Bool { true }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if bounds.contains(localPoint) { onPress() }
+        return true
     }
 }
