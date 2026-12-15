@@ -844,12 +844,12 @@ final class WorkspaceWindow {
                     self?.dismissLocalHistory()
                     return true
                 }
-                if self?.settingsOverlay != nil {
-                    self?.dismissSettings()
-                    return true
-                }
                 if self?.dropdownOverlay != nil {
                     self?.dismissDropdown()
+                    return true
+                }
+                if self?.settingsOverlay != nil {
+                    self?.dismissSettings()
                     return true
                 }
                 if self?.searchOverlay != nil {
@@ -1440,11 +1440,13 @@ final class WorkspaceWindow {
         presentDropdown(anchor: anchor, width: 264, items: items)
     }
 
-    private func presentDropdown(anchor: CGPoint, width: CGFloat, items: [DropdownMenuOverlay.Item]) {
+    private func presentDropdown(anchor: CGPoint, width: CGFloat, items: [DropdownMenuOverlay.Item], anchorTop: CGFloat? = nil) {
+        dismissDropdown()
         dismissSearchEverywhere()
         let menu = DropdownMenuOverlay(renderer: renderer, anchor: anchor, width: width, items: items) { [weak self] in
             self?.dismissDropdown()
         }
+        menu.anchorTop = anchorTop
         dropdownOverlay = menu
         root.addChild(menu)
         root.setNeedsLayout()
@@ -2478,6 +2480,10 @@ final class WorkspaceWindow {
             sdks: Toolchain.sdks,
             onSDKs: { [weak self] in self?.updateSDKs($0) },
             shortcuts: keymap, category: settingsCategory,
+            onRebuild: { [weak self] scrollToEnd in self?.rebuildSettings(scrollToEnd: scrollToEnd) },
+            onShowMenu: { [weak self] anchor, top, width, items in
+                self?.presentDropdown(anchor: anchor, width: width, items: items, anchorTop: top)
+            },
             onDismiss: { [weak self] in self?.dismissSettings() }
         )
         settingsOverlay = overlay
@@ -2486,7 +2492,19 @@ final class WorkspaceWindow {
         input.resignFirstResponder()
     }
 
+    /// Builds the Settings window again on the same page, e.g. after a model was added or removed.
+    private func rebuildSettings(scrollToEnd: Bool) {
+        guard let old = settingsOverlay else { return }
+        settingsCategory = old.selectedCategory
+        old.removeFromParent()
+        settingsOverlay = nil
+        presentSettings()
+        settingsOverlay?.showImmediately()
+        if scrollToEnd { settingsOverlay?.scrollToEnd() }
+    }
+
     private func dismissSettings() {
+        dismissDropdown()
         guard let overlay = settingsOverlay else { return }
         overlay.commitPendingColors()
         settingsCategory = overlay.selectedCategory

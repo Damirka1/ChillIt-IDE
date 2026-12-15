@@ -496,6 +496,8 @@ final class DropdownMenuOverlay: Widget {
     private let stack = DropdownRowStack()
     private static let maxHeight: CGFloat = 520
     private var appearProgress: Float = 0
+    /// The top of the control that opened the menu: a menu that does not fit below opens above it instead.
+    var anchorTop: CGFloat?
 
     init(renderer: TextRenderer, anchor: CGPoint, width: CGFloat = 240,
          items: [Item], onDismiss: @escaping () -> Void) {
@@ -554,7 +556,8 @@ final class DropdownMenuOverlay: Widget {
         let rowsH: CGFloat = rows.reduce(12) { $0 + $1.sizeThatFits(CGSize(width: menuWidth, height: 40)).height }
         let totalH = min(rowsH, Self.maxHeight, max(80, bounds.height - 16))
         let x = min(max(8, anchor.x), max(8, bounds.width - menuWidth - 8))
-        let y = min(max(8, anchor.y), max(8, bounds.height - totalH - 8))
+        var y = min(max(8, anchor.y), max(8, bounds.height - totalH - 8))
+        if let top = anchorTop, anchor.y + totalH > bounds.height - 8, top - totalH - 4 >= 8 { y = top - totalH - 4 }
         return CGRect(x: x.rounded(), y: y.rounded(), width: menuWidth, height: totalH)
     }
 

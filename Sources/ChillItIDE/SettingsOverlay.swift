@@ -7,12 +7,14 @@ final class ChoiceControl: Widget {
     var onChange: (Int) -> Void
     private(set) var selectedIndex: Int
     private let options: [Label]
+    private let titles: [String]
     private let track = RectangleWidget()
     private let thumb = RectangleWidget()
     private var hoveredIndex: Int?
 
     init(_ renderer: TextRenderer, options: [String], selectedIndex: Int, onChange: @escaping (Int) -> Void) {
         self.options = options.map { Label(renderer, $0, size: 12, role: .secondary) }
+        self.titles = options
         self.selectedIndex = selectedIndex
         self.onChange = onChange
         super.init()
@@ -29,6 +31,13 @@ final class ChoiceControl: Widget {
         accessibilityLabel = options.joined(separator: ", ")
     }
 
+    /// Shows `index` as selected without reporting a change; -1 selects nothing.
+    func setSelected(_ index: Int) {
+        guard index != selectedIndex else { return }
+        selectedIndex = index
+        setNeedsLayout()
+    }
+
     func select(_ index: Int) {
         guard options.indices.contains(index), index != selectedIndex else { return }
         selectedIndex = index
@@ -36,12 +45,22 @@ final class ChoiceControl: Widget {
         onChange(index)
     }
 
+    private var naturalWidths: [CGFloat] {
+        zip(options, titles).map { label, title in max(46, ceil(label.width(of: title)) + 24) }
+    }
+
+    /// Natural widths, scaled down to the control's width when the options do not fit; labels then end with "…".
     private var segmentWidths: [CGFloat] {
-        options.map { max(46, ceil($0.layoutSize(CGSize(width: 220, height: 24)).width) + 24) }
+        let natural = naturalWidths
+        let total = natural.reduce(0, +)
+        let available = bounds.width - 4
+        guard available > 0, total > available else { return natural }
+        let scale = available / total
+        return natural.map { ($0 * scale).rounded(.down) }
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        CGSize(width: segmentWidths.reduce(4, +), height: 28)
+        CGSize(width: naturalWidths.reduce(4, +), height: 28)
     }
 
     override func environmentDidChange() {
@@ -63,7 +82,8 @@ final class ChoiceControl: Widget {
                 thumb.color = palette.tabSelected
             }
             label.role = index == selectedIndex ? .primary : .secondary
-            let textW = min(segment.width - 4, ceil(label.layoutSize(segment.size).width) + 2)
+            label.setString(titles[index], truncatingTo: max(0, segment.width - 12))
+            let textW = min(segment.width - 4, ceil(label.width(of: label.string)) + 2)
             label.frame = CGRect(x: (segment.midX - textW / 2).rounded(), y: segment.minY,
                                  width: textW, height: segment.height)
             label.layout()
@@ -160,11 +180,125 @@ final class PathField: Widget {
         field.onChange = { [weak self] text in self?.onChange(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
+    var text: String {
+        get { field.text }
+        set { field.text = newValue }
+    }
+
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: min(300, max(160, proposed.width)), height: 28) }
 
     override func layoutSubviews() {
         field.frame = bounds
         field.layout()
+    }
+}
+
+/// Preset values as a segmented control plus a field for any other value; each shows the other's state.
+final class PresetNumberControl: Widget {
+    private let choice: ChoiceControl
+    private let field: PathField
+    private let presets: [Double]
+
+    init(_ renderer: TextRenderer, presets: [Double], value: Double, range: ClosedRange<Double>, format: String = "%.1f",
+         accessibility: String, onChange: @escaping (Double) -> Void) {
+        self.presets = presets
+        let selected = presets.firstIndex { abs($0 - value) < 0.001 } ?? -1
+        var fieldRef: PathField?
+        choice = ChoiceControl(renderer, options: presets.map { String(format: format, $0) }, selectedIndex: selected) { index in
+            fieldRef?.text = String(format: format, presets[index])
+            onChange(presets[index])
+        }
+        let choiceRef = choice
+        field = PathField(renderer, value: String(format: format, value), placeholder: "custom", accessibility: accessibility) { text in
+            guard let number = Double(text.replacingOccurrences(of: ",", with: ".")) else { return }
+            let clamped = min(max(number, range.lowerBound), range.upperBound)
+            choiceRef.setSelected(presets.firstIndex { abs($0 - clamped) < 0.001 } ?? -1)
+            onChange(clamped)
+        }
+        fieldRef = field
+        super.init()
+        addChild(choice)
+        addChild(field)
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        CGSize(width: choice.sizeThatFits(proposed).width + 8 + 64, height: 28)
+    }
+
+    override func layoutSubviews() {
+        let fieldW: CGFloat = 64
+        choice.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - fieldW - 8), height: bounds.height)
+        choice.layout()
+        field.frame = CGRect(x: bounds.width - fieldW, y: 0, width: fieldW, height: bounds.height)
+        field.layout()
+    }
+}
+
+/// Pill button with a chevron that opens a dropdown menu when there are too many options for segments.
+final class DropdownPickerControl: Widget {
+    var title: String {
+        didSet {
+            guard title != oldValue else { return }
+            label.string = title
+            accessibilityLabel = title
+            setNeedsLayout()
+        }
+    }
+    var onPress: (DropdownPickerControl) -> Void
+    private let bg = RectangleWidget()
+    private let border = RectangleWidget()
+    private let label: Label
+    private let chevron = IconWidget(.chevronDown, size: 9)
+    private var hovered = false { didSet { if hovered != oldValue { setNeedsLayout() } } }
+
+    init(_ renderer: TextRenderer, title: String, onPress: @escaping (DropdownPickerControl) -> Void) {
+        self.title = title
+        self.onPress = onPress
+        self.label = Label(renderer, title, size: 12, role: .primary)
+        super.init()
+        clipsToBounds = true
+        cursor = .pointingHand
+        accessibilityLabel = title
+        for w in [border, bg, label, chevron] as [Widget] {
+            w.isHitTestVisible = false
+            addChild(w)
+        }
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        let textW = ceil(label.width(of: title)) + 2
+        return CGSize(width: min(proposed.width, max(120, textW + 34)), height: 28)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        border.frame = bounds
+        border.cornerRadius = 7
+        border.color = palette.border
+        bg.frame = bounds.insetBy(dx: 1, dy: 1)
+        bg.cornerRadius = 6
+        bg.color = hovered ? palette.hover : palette.islandAlt
+        let maxTextW = max(0, bounds.width - 30)
+        label.setString(title, truncatingTo: maxTextW)
+        label.frame = CGRect(x: 10, y: 0, width: maxTextW, height: bounds.height)
+        label.layout()
+        chevron.color = palette.textSecondary
+        chevron.frame = CGRect(x: bounds.width - 10 - 9, y: ((bounds.height - 9) / 2).rounded(), width: 9, height: 9)
+        chevron.layout()
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
+    override func touchBegan(at localPoint: CGPoint) -> Bool { true }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if bounds.contains(localPoint) { onPress(self) }
+        return true
     }
 }
 
@@ -369,12 +503,27 @@ final class SettingsOverlay: Widget {
     private(set) var selectedCategory = 0
     private(set) var aiCategoryIndex: Int?
     private var appearProgress: Float = 0
+    private var pendingScrollToEnd = false
+
+    /// Shown again after a rebuild: no fade-in.
+    func showImmediately() {
+        appearProgress = 1
+        opacity = 1
+    }
+
+    /// Scrolls the page to its end at the next layout, e.g. to a model just added.
+    func scrollToEnd() {
+        pendingScrollToEnd = true
+        setNeedsLayout()
+    }
 
     init(renderer: TextRenderer, appearance: Appearance, settings: EditorSettings,
          onAppearance: @escaping (Appearance) -> Void,
          onSettings: @escaping (EditorSettings) -> Void,
          sdks: SDKSettings, onSDKs: @escaping (SDKSettings) -> Void,
          shortcuts: [Shortcut] = [], category: Int = 0,
+         onRebuild: @escaping (_ scrollToEnd: Bool) -> Void = { _ in },
+         onShowMenu: @escaping (_ anchor: CGPoint, _ anchorTop: CGFloat, _ width: CGFloat, _ items: [DropdownMenuOverlay.Item]) -> Void = { _, _, _, _ in },
          onDismiss: @escaping () -> Void) {
         self.onDismiss = onDismiss
         heading = Label(renderer, "", size: 15, role: .primary)
@@ -644,10 +793,32 @@ final class SettingsOverlay: Widget {
         toggle("Thinking in chat", "Let reasoning models (Qwen) think before answering; completions and \(KeyHint.primary("k")) always answer directly", \.ai.chatThinking)
         let profileOptions = current.ai.profiles.map { ($0.name, $0.id) }
         if !profileOptions.isEmpty {
-            choice("Chat & Edit model", "Active model for the AI panel and \(KeyHint.primary("k")) inline edits",
-                   profileOptions, \.ai.activeChatProfileID)
-            choice("Autocomplete model", "Model used for inline ghost-text suggestions",
-                   profileOptions, \.ai.activeCompletionProfileID)
+            func modelPicker(_ title: String, _ detail: String, _ keyPath: WritableKeyPath<EditorSettings, String>) {
+                if profileOptions.count <= 3 {
+                    choice(title, detail, profileOptions, keyPath)
+                } else {
+                    let activeID = current[keyPath: keyPath]
+                    let activeName = current.ai.profiles.first(where: { $0.id == activeID })?.name ?? profileOptions[0].0
+                    let picker = DropdownPickerControl(renderer, title: activeName) { control in
+                        let selectedID = current[keyPath: keyPath]
+                        let items: [DropdownMenuOverlay.Item] = current.ai.profiles.map { profile in
+                            .action(icon: profile.id == selectedID ? .check : nil,
+                                    title: "\(profile.name) · \(profile.contextBadge)") {
+                                control.title = profile.name
+                                update { $0[keyPath: keyPath] = profile.id }
+                            }
+                        }
+                        let frame = control.absoluteFrame
+                        let width = DropdownMenuOverlay.fittingWidth(renderer: renderer, items: items, minimum: max(220, frame.width), maximum: 340)
+                        onShowMenu(CGPoint(x: frame.minX, y: frame.maxY + 4), frame.minY, width, items)
+                    }
+                    row(title, detail, picker)
+                }
+            }
+            modelPicker("Chat & Edit model", "Active model for the AI panel and \(KeyHint.primary("k")) inline edits",
+                        \.ai.activeChatProfileID)
+            modelPicker("Autocomplete model", "Model used for inline ghost-text suggestions",
+                        \.ai.activeCompletionProfileID)
         }
         section("Inline autocomplete")
         toggle("Ghost-text completions", "Suggest code inline as you type (Tab to accept, \(KeyHint.of(.right, .alt)) for next word)", \.ai.inlineCompletionEnabled)
@@ -656,9 +827,29 @@ final class SettingsOverlay: Widget {
         choice("Max completion tokens", "Upper token limit per inline suggestion",
                AISettings.completionMaxTokenOptions.map { (String($0), $0) }, \.ai.inlineCompletionMaxTokens, fallback: 1)
 
+        section("Models")
+        row("Add a model", "Any OpenAI-compatible server: vLLM, llama.cpp, Ollama, LM Studio, DeepSeek, OpenRouter…",
+            TextButton(renderer, "+ Add model") {
+                update { s in
+                    s.ai.profiles.append(AIModelProfile(id: "model-" + String(UUID().uuidString.prefix(8)).lowercased(),
+                                                        name: "New model", baseURL: "http://localhost:8000/v1", modelID: ""))
+                }
+                onRebuild(true)
+            })
+
+        let canRemove = current.ai.profiles.count > 1
         for profile in current.ai.profiles {
             let pid = profile.id
             section("Model: \(profile.name) (\(profile.contextBadge))")
+            row("Name", "Shown in the model picker and the AI panel",
+                PathField(renderer, value: profile.name, placeholder: "My model",
+                          accessibility: "\(profile.name) name") { value in
+                    update { s in
+                        if let i = s.ai.profiles.firstIndex(where: { $0.id == pid }) {
+                            s.ai.profiles[i].name = value
+                        }
+                    }
+                })
             row("Base URL", "OpenAI-compatible endpoint (e.g. https://api.deepseek.com/v1 or http://host:8000/v1)",
                 PathField(renderer, value: profile.baseURL, placeholder: "http://localhost:8000/v1",
                           accessibility: "\(profile.name) base URL") { value in
@@ -711,17 +902,22 @@ final class SettingsOverlay: Widget {
                         }
                     }
                 })
-            let tempOptions = AISettings.temperatureOptions.map { (String(format: "%.1f", $0), $0) }
-            let tempSelected = tempOptions.firstIndex(where: { abs($0.1 - profile.temperature) < 0.05 }) ?? 1
-            row("Temperature", "Lower values produce more deterministic code",
-                ChoiceControl(renderer, options: tempOptions.map(\.0), selectedIndex: tempSelected) { idx in
-                    let chosen = tempOptions[idx].1
+            row("Temperature", "Lower is more deterministic; type any value from 0 to 2",
+                PresetNumberControl(renderer, presets: AISettings.temperatureOptions, value: profile.temperature, range: 0...2,
+                                    format: "%.1f", accessibility: "\(profile.name) temperature") { chosen in
                     update { s in
                         if let i = s.ai.profiles.firstIndex(where: { $0.id == pid }) {
                             s.ai.profiles[i].temperature = chosen
                         }
                     }
                 })
+            if canRemove {
+                row("Remove", "Delete this model from the list; the other models stay",
+                    TextButton(renderer, "Remove this model") {
+                        update { s in s.ai.profiles.removeAll { $0.id == pid } }
+                        onRebuild(false)
+                    })
+            }
         }
 
         // Keymap
@@ -845,6 +1041,10 @@ final class SettingsOverlay: Widget {
         let emptySize = noMatches.layoutSize(CGSize(width: content.width, height: 20))
         noMatches.frame = empty ? CGRect(x: content.minX + 28, y: card.minY + 24, width: emptySize.width, height: 20) : .zero
         noMatches.layout()
+        if pendingScrollToEnd, scroll.contentSize.height > 0 {
+            pendingScrollToEnd = false
+            scroll.contentOffset = CGPoint(x: 0, y: max(0, scroll.contentSize.height - scroll.bounds.height))
+        }
     }
 
     override func touchBegan(at localPoint: CGPoint) -> Bool {

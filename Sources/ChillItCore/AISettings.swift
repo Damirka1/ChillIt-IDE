@@ -152,7 +152,7 @@ public struct AISettings: Codable, Equatable, Sendable {
     public static let completionMaxTokenOptions = [64, 128, 256]
     public static let contextWindowOptions = [32_768, 65_536, 131_072, 262_144, 524_288, 1_048_576]
     public static let maxOutputTokenOptions = [1024, 2048, 4096, 8192, 16384]
-    public static let temperatureOptions: [Double] = [0.0, 0.2, 0.5, 0.7]
+    public static let temperatureOptions: [Double] = [0.0, 0.2, 0.5, 0.7, 1.0]
     public static let fileContextKBOptions = [24, 64, 160]
 
     public var enabled: Bool = true
