@@ -135,6 +135,8 @@ final class OpenProjectOverlay: Widget {
     private var offset = 1
     private var state = "all"
     private var sort = "updatedAt"
+    private var workspaceView = OPWorkspaceView.table
+    private var planningPositions: [OPWorkspaceView: CGPoint] = [:]
     private var groupByProject = false
     private var draft: OPDraft?
     private var conflict: OPConflict?
@@ -211,8 +213,9 @@ final class OpenProjectOverlay: Widget {
                 favoriteProjects = [1, 4]
                 expandedProjects = [1, 2]
                 groupByProject = UserDefaults.standard.bool(forKey: "previewGrouped")
+                workspaceView = OPWorkspaceView(rawValue: UserDefaults.standard.string(forKey: "previewView") ?? "") ?? .table
                 page = sample.page
-                filterCatalog = OPFilterCatalog(statuses: sample.page.items.compactMap { $0.links["status"] },
+                filterCatalog = OPFilterCatalog(statuses: sample.page.items.compactMap { $0.links["status"] }.sorted { $0.id < $1.id },
                                                 types: sample.page.items.compactMap { $0.links["type"] },
                                                 priorities: sample.page.items.compactMap { $0.links["priority"] })
                 lastUpdatedAt = Date()
@@ -318,6 +321,7 @@ final class OpenProjectOverlay: Widget {
                 if let client { OpenProjectConnection.persist(client.profile) }
                 reload(1)
             case .page(let value):
+                planningPositions.removeAll()
                 page = value
                 lastUpdatedAt = Date()
                 if let sel = selectedRowIndex, sel >= value.items.count { selectedRowIndex = value.items.isEmpty ? nil : value.items.count - 1 }
@@ -525,6 +529,20 @@ final class OpenProjectOverlay: Widget {
         run { _ in
             .page(try await client.tasks(projects: projectIDs, text: query, state: filter, page: number, sort: order,
                                          groupByProject: grouped, typeID: tID, statusID: sID, priorityID: pID))
+        }
+    }
+
+    private func proposeMove(_ taskID: Int, to statusID: Int) {
+        guard let api = client, !busy else { return }
+        run { _ in
+            let task = try await api.task(taskID)
+            var draft = try await api.prepare(OPDraft(task))
+            guard draft.writable.contains("status"),
+                  let next = draft.choices["status"]?.first(where: { $0.id == statusID }) else {
+                throw OPError.invalid
+            }
+            draft.task.links["status"] = next
+            return .editor(draft)
         }
     }
 
@@ -933,7 +951,17 @@ final class OpenProjectOverlay: Widget {
 
         // MARK: - Main Workspace Header (Clean — NO Sign out button, it's in the OP profile menu!)
         caption("Tasks", 20, 12, 54, .primary, 15, bold: true)
-        caption("/   " + breadcrumbTitle(), 74, 14, max(80, w - 300), .secondary, 13)
+        let stackedViews = w < 580
+        caption("/   " + breadcrumbTitle(), 74, 14, max(0, w - (stackedViews ? 255 : 492)), .secondary, 13)
+        var viewX: CGFloat = stackedViews ? 12 : w - 400
+        for view in OPWorkspaceView.allCases {
+            let width: CGFloat = view == .kanban ? 80 : 64
+            chip(view.rawValue, viewX, stackedViews ? 46 : 11, width, active: workspaceView == view) { panel in
+                panel.workspaceView = view
+                panel.render()
+            }
+            viewX += width + 5
+        }
 
         var newTaskBtn: PrimaryButton?
         newTaskBtn = button("+ New task", w - 128, 9, 112, true) { [weak self] panel in
@@ -950,7 +978,7 @@ final class OpenProjectOverlay: Widget {
         // MARK: - Sidebar Project Tree + Pixel-Aligned Task Table
         let showSidebar = w >= 680
         let sideW: CGFloat = showSidebar ? (w >= 960 ? 220 : 184) : 0
-        let bodyTop: CGFloat = 49
+        let bodyTop: CGFloat = stackedViews ? 80 : 49
         let footerH: CGFloat = 42
 
         if showSidebar {
@@ -1107,6 +1135,24 @@ final class OpenProjectOverlay: Widget {
                         panel.reload(1)
                     }
                 }
+            } else if workspaceView != .table {
+                let view = OPPlanningView(font: renderer, bold: boldRenderer)
+                place(view, mainX, tableTop, mainW, max(60, h - tableTop - footerH - 6))
+                let selected = selectedRowIndex.flatMap { page.items.indices.contains($0) ? page.items[$0].id : nil }
+                let open: (Int) -> Void = { [weak self] id in
+                    self?.selectedRowIndex = page.items.firstIndex { $0.id == id }
+                    self?.openTask(id)
+                }
+                if workspaceView == .kanban {
+                    view.kanban(page.items, statuses: filterCatalog.statuses, selected: selected, open: open) { [weak self] id, next in
+                        self?.proposeMove(id, to: next)
+                    }
+                } else {
+                    view.gantt(page.items, selected: selected, open: open)
+                }
+                let mode = workspaceView
+                view.restorePosition(planningPositions[mode] ?? .zero)
+                view.onScroll = { [weak self] point in self?.planningPositions[mode] = point }
             } else {
                 let entries = OPTaskGrouping.entries(from: page.items, grouped: groupByProject)
                 var taskIndexForEntry: [Int: Int] = [:]
