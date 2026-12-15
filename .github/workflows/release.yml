@@ -55,6 +55,8 @@ jobs:
           rm "$PKG"
           BIN="$HOME/Library/Developer/Toolchains/swift-$V-RELEASE.xctoolchain/usr/bin"
           echo "$BIN" >> "$GITHUB_PATH"
+          # Scripts run with this `swift` do not find Xcode's SDK by themselves.
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
           "$BIN/swift" --version
 
       - name: Resolve version
