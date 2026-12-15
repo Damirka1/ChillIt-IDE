@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -41,11 +42,17 @@ public struct AIModelInfo: Equatable, Sendable {
 /// Errors produced by `AIClient`.
 public struct AIClientError: LocalizedError, Equatable, Sendable {
     public let message: String
+    /// HTTP status of a failed request, e.g. 429 when the server is busy with other requests.
+    public let statusCode: Int?
     public var errorDescription: String? { message }
 
-    public init(_ message: String) {
+    public init(_ message: String, statusCode: Int? = nil) {
         self.message = message
+        self.statusCode = statusCode
     }
+
+    /// The server limits concurrent requests or the rate; trying again shortly usually works.
+    public var isBusy: Bool { statusCode == 429 || statusCode == 503 }
 }
 
 /// Incremental SSE (`text/event-stream`) parser for OpenAI-compatible streaming responses.
@@ -149,6 +156,8 @@ public final class AIClient: @unchecked Sendable {
     public static let shared = AIClient()
 
     private let session: URLSession
+    /// Model IDs picked from a server's `/models` for profiles without one, by base URL and context.
+    private let resolvedModels = Mutex<[String: String]>([:])
 
     public init(session: URLSession? = nil) {
         if let session {
@@ -167,7 +176,7 @@ public final class AIClient: @unchecked Sendable {
         profile: AIModelProfile,
         env: [String: String] = [:]
     ) async throws -> (models: [AIModelInfo], latencyMs: Int) {
-        let url = try endpointURL(baseURL: profile.baseURL, path: "models")
+        let url = try endpointURL(baseURL: profile.resolvedBaseURL(env: env), path: "models")
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 15
@@ -200,20 +209,32 @@ public final class AIClient: @unchecked Sendable {
         maxTokens: Int? = nil,
         temperature: Double? = nil,
         stop: [String]? = nil,
+        thinking: Bool = true,
         onEvent: @escaping @Sendable (AIStreamEvent) -> Void
     ) -> Task<Void, Never> {
         Task.detached(priority: .userInitiated) { [session] in
             do {
-                let request = try self.makeChatRequest(
+                let request = try await self.makeChatRequest(
                     profile: profile,
                     messages: messages,
                     env: env,
                     stream: true,
                     maxTokens: maxTokens ?? profile.maxOutputTokens,
                     temperature: temperature ?? profile.temperature,
-                    stop: stop
+                    stop: stop,
+                    thinking: thinking
                 )
-                try await self.performStream(request: request, session: session, onEvent: onEvent)
+                // A busy server (429/503) answers again a moment later; nothing was streamed yet.
+                var attempt = 0
+                while true {
+                    do {
+                        try await self.performStream(request: request, session: session, onEvent: onEvent)
+                        break
+                    } catch let error as AIClientError where error.isBusy && attempt < 4 {
+                        attempt += 1
+                        try await Task.sleep(for: .milliseconds(400 * attempt))
+                    }
+                }
             } catch is CancellationError {
                 return
             } catch let error as URLError where error.code == .cancelled {
@@ -243,14 +264,16 @@ public final class AIClient: @unchecked Sendable {
             suffix: suffix,
             contextWindow: profile.contextWindow
         )
-        var request = try makeChatRequest(
+        // Completions answer directly: a reasoning model would spend the small budget thinking.
+        var request = try await makeChatRequest(
             profile: profile,
             messages: messages,
             env: env,
             stream: false,
             maxTokens: maxTokens,
             temperature: 0.05,
-            stop: ["```", "</PREFIX>", "<CURSOR>"]
+            stop: ["```", "</PREFIX>", "<CURSOR>"],
+            thinking: false
         )
         request.timeoutInterval = 15
 
@@ -283,6 +306,29 @@ public final class AIClient: @unchecked Sendable {
         request.setValue("ChillIt-IDE", forHTTPHeaderField: "User-Agent")
     }
 
+    /// The profile's model, or for a profile without one the server model whose context length
+    /// matches the profile (else the first chat model). Cached per server and context size.
+    public func resolveModelID(profile: AIModelProfile, env: [String: String] = [:]) async throws -> String {
+        if !profile.modelID.isEmpty { return profile.modelID }
+        let base = profile.resolvedBaseURL(env: env)
+        let key = "\(base)#\(profile.contextWindow)"
+        if let cached = resolvedModels.withLock({ $0[key] }) { return cached }
+        let models = try await fetchModels(profile: profile, env: env).models
+        guard let chosen = Self.pickModel(models, contextWindow: profile.contextWindow) else {
+            throw AIClientError("The server at \(base) lists no models. Set a model ID in Settings → AI.")
+        }
+        resolvedModels.withLock { $0[key] = chosen }
+        return chosen
+    }
+
+    /// Exact context match first, then the first model that reports a context length (chat
+    /// models do; image models such as FLUX do not), then the first model.
+    public static func pickModel(_ models: [AIModelInfo], contextWindow: Int) -> String? {
+        models.first { $0.contextWindow == contextWindow }?.id
+            ?? models.first { $0.contextWindow != nil }?.id
+            ?? models.first?.id
+    }
+
     private func makeChatRequest(
         profile: AIModelProfile,
         messages: [AIChatMessage],
@@ -290,9 +336,11 @@ public final class AIClient: @unchecked Sendable {
         stream: Bool,
         maxTokens: Int,
         temperature: Double,
-        stop: [String]?
-    ) throws -> URLRequest {
-        let url = try endpointURL(baseURL: profile.baseURL, path: "chat/completions")
+        stop: [String]?,
+        thinking: Bool = true
+    ) async throws -> URLRequest {
+        let url = try endpointURL(baseURL: profile.resolvedBaseURL(env: env), path: "chat/completions")
+        let modelID = try await resolveModelID(profile: profile, env: env)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         applyAuthHeaders(&request, profile: profile, env: env)
@@ -301,7 +349,7 @@ public final class AIClient: @unchecked Sendable {
         }
 
         var body: [String: Any] = [
-            "model": profile.modelID,
+            "model": modelID,
             "messages": messages.map { ["role": $0.role.rawValue, "content": $0.content] },
             "stream": stream,
             "max_tokens": maxTokens,
@@ -312,6 +360,11 @@ public final class AIClient: @unchecked Sendable {
         }
         if stream {
             body["stream_options"] = ["include_usage": true]
+        }
+        // Qwen-style reasoning switch understood by vLLM and llama.cpp chat templates; models
+        // without it ignore the variable. Hosted APIs get no server-specific fields.
+        if !profile.isHostedAPI(env: env) {
+            body["chat_template_kwargs"] = ["enable_thinking": thinking]
         }
 
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -324,11 +377,11 @@ public final class AIClient: @unchecked Sendable {
         }
         guard (200..<300).contains(http.statusCode) else {
             if let json = try? JSONDecoder().decode(JSONValue.self, from: data),
-               let msg = json["error"]?["message"]?.stringValue, !msg.isEmpty {
-                throw AIClientError("HTTP \(http.statusCode): \(msg)")
+               let msg = json["error"]?["message"]?.stringValue ?? json["detail"]?.stringValue, !msg.isEmpty {
+                throw AIClientError("HTTP \(http.statusCode): \(msg)", statusCode: http.statusCode)
             }
             let snippet = String(data: data.prefix(300), encoding: .utf8) ?? ""
-            throw AIClientError("HTTP \(http.statusCode)\(snippet.isEmpty ? "" : ": \(snippet)")")
+            throw AIClientError("HTTP \(http.statusCode)\(snippet.isEmpty ? "" : ": \(snippet)")", statusCode: http.statusCode)
         }
     }
 
@@ -354,20 +407,53 @@ public final class AIClient: @unchecked Sendable {
         }
 
         #if canImport(FoundationNetworking)
-        // Cross-platform fallback for Windows/Linux FoundationNetworking where URLSession.bytes is unavailable.
-        let (data, response) = try await performData(for: request)
-        try Task.checkCancellation()
-        try validateHTTP(response: response, data: data)
+        // Windows/Linux FoundationNetworking has no `URLSession.bytes`; a data delegate delivers
+        // the body as it arrives, so the answer streams instead of appearing all at once.
+        let stream = Self.byteStream(for: request, timeout: session.configuration.timeoutIntervalForRequest)
         var parser = AISSEParser()
-        for chunk in parser.feed(data) {
-            if chunk.isDone { break }
-            if let p = chunk.promptTokens { promptTokens = p }
-            if let c = chunk.completionTokens { serverCompletionTokens = c }
-            if !chunk.content.isEmpty || !chunk.reasoning.isEmpty {
-                approxOutputChars += chunk.content.utf8.count + chunk.reasoning.utf8.count
-                onEvent(.delta(content: chunk.content, reasoning: chunk.reasoning, metrics: makeMetrics()))
+        var pendingContent = ""
+        var pendingReasoning = ""
+        var lastFlush = Date()
+        var errorBody: Data?
+        func flushPending(force: Bool = false) {
+            guard !pendingContent.isEmpty || !pendingReasoning.isEmpty else { return }
+            let now = Date()
+            if force || now.timeIntervalSince(lastFlush) >= 0.024 {
+                onEvent(.delta(content: pendingContent, reasoning: pendingReasoning, metrics: makeMetrics()))
+                pendingContent.removeAll(keepingCapacity: true)
+                pendingReasoning.removeAll(keepingCapacity: true)
+                lastFlush = now
             }
         }
+        streaming: for try await part in stream {
+            try Task.checkCancellation()
+            switch part {
+            case .response(let response):
+                guard let http = response as? HTTPURLResponse else {
+                    throw AIClientError("Unexpected non-HTTP response.")
+                }
+                if !(200..<300).contains(http.statusCode) { errorBody = Data() }
+            case .data(let data):
+                if errorBody != nil {
+                    errorBody?.append(data)
+                    continue
+                }
+                for chunk in parser.feed(data) {
+                    if let p = chunk.promptTokens { promptTokens = p }
+                    if let c = chunk.completionTokens { serverCompletionTokens = c }
+                    if chunk.isDone { break streaming }
+                    if !chunk.content.isEmpty || !chunk.reasoning.isEmpty {
+                        approxOutputChars += chunk.content.utf8.count + chunk.reasoning.utf8.count
+                        pendingContent += chunk.content
+                        pendingReasoning += chunk.reasoning
+                    }
+                }
+                flushPending(force: false)
+            case .finished(let response):
+                if let errorBody { try validateHTTP(response: response, data: errorBody) }
+            }
+        }
+        flushPending(force: true)
         onEvent(.completed(makeMetrics()))
         #else
         let (bytes, response) = try await session.bytes(for: request)
@@ -466,6 +552,81 @@ private final class URLSessionTaskBox: @unchecked Sendable {
         let current = task
         lock.unlock()
         current?.cancel()
+    }
+}
+#endif
+
+#if canImport(FoundationNetworking)
+/// Pieces of a streamed HTTP response, in arrival order.
+enum AIStreamPart: @unchecked Sendable {
+    case response(URLResponse)
+    case data(Data)
+    /// The body ended without a transport error.
+    case finished(URLResponse)
+}
+
+/// Receives a response body chunk by chunk; FoundationNetworking has no `URLSession.bytes`.
+private final class AIStreamingDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let continuation: AsyncThrowingStream<AIStreamPart, any Error>.Continuation
+    private var response: URLResponse?
+
+    init(_ continuation: AsyncThrowingStream<AIStreamPart, any Error>.Continuation) {
+        self.continuation = continuation
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        self.response = response
+        continuation.yield(.response(response))
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        continuation.yield(.data(data))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        if let error {
+            continuation.finish(throwing: error)
+        } else {
+            if let response = response ?? task.response { continuation.yield(.finished(response)) }
+            continuation.finish()
+        }
+        session.finishTasksAndInvalidate()
+    }
+}
+
+/// Holds the session and task so stream termination can cancel them from any thread.
+private final class AIStreamHandle: @unchecked Sendable {
+    let session: URLSession
+    let task: URLSessionDataTask
+
+    init(session: URLSession, task: URLSessionDataTask) {
+        self.session = session
+        self.task = task
+    }
+
+    func cancel() {
+        task.cancel()
+        session.invalidateAndCancel()
+    }
+}
+
+extension AIClient {
+    /// A response body as it arrives. Cancelling the consuming task cancels the request.
+    static func byteStream(for request: URLRequest, timeout: TimeInterval) -> AsyncThrowingStream<AIStreamPart, any Error> {
+        AsyncThrowingStream { continuation in
+            let delegate = AIStreamingDelegate(continuation)
+            let config = URLSessionConfiguration.default
+            config.timeoutIntervalForRequest = timeout
+            config.timeoutIntervalForResource = 600
+            let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+            let handle = AIStreamHandle(session: session, task: session.dataTask(with: request))
+            continuation.onTermination = { termination in
+                if case .cancelled = termination { handle.cancel() }
+            }
+            handle.task.resume()
+        }
     }
 }
 #endif

@@ -245,7 +245,9 @@ final class AIInlineEditOverlay: Widget {
             messages: messages,
             env: env,
             maxTokens: min(profile.maxOutputTokens, 4096),
-            temperature: 0.1
+            temperature: 0.1,
+            // The edit itself is wanted, not a reasoning preamble before it.
+            thinking: false
         ) { event in
             buffer.append(event, generation: gen)
             wake()

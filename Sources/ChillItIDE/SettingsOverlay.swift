@@ -637,7 +637,11 @@ final class SettingsOverlay: Widget {
         aiCategoryIndex = pages.count - 1
         section("Assistant")
         toggle("Enable AI Assistant", "Turn on AI chat, inline prompt edits (Cmd+K), and completions", \.ai.enabled)
-        toggle("Include active file context", "Send active file and selection to chat (scaled to model context window)", \.ai.includeActiveFileContext)
+        toggle("Include active file context", "Send active file and selection to chat (the code around the cursor in large files)", \.ai.includeActiveFileContext)
+        choice("File context", "Code from the active file sent with each message; more is slower to answer",
+               AISettings.fileContextKBOptions.map { ($0 == 160 ? "Whole file (160 KB)" : "Around cursor (\($0) KB)", $0) },
+               \.ai.fileContextKB)
+        toggle("Thinking in chat", "Let reasoning models (Qwen) think before answering; completions and Cmd+K always answer directly", \.ai.chatThinking)
         let profileOptions = current.ai.profiles.map { ($0.name, $0.id) }
         if !profileOptions.isEmpty {
             choice("Chat & Edit model", "Active model for the AI panel and Cmd+K inline edits",

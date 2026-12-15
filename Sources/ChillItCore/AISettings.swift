@@ -6,9 +6,10 @@ public struct AIModelProfile: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var name: String
     /// Base URL including `/v1` when required by the server (e.g. `https://api.deepseek.com/v1`,
-    /// `http://localhost:8000/v1`).
+    /// `http://localhost:8000/v1`), or an environment-variable reference such as `$LLM_URL`.
     public var baseURL: String
-    /// Model identifier sent in the `model` field of chat/completion requests.
+    /// Model identifier sent in the `model` field of chat/completion requests. Empty picks a model
+    /// from the server's `/models`: the one whose context length matches `contextWindow`.
     public var modelID: String
     /// Literal API key or an environment-variable reference prefixed with `$` (e.g. `$DEEPSEEK_KEY`).
     /// Empty is allowed for local/LAN inference servers without authentication.
@@ -63,6 +64,30 @@ public struct AIModelProfile: Codable, Equatable, Identifiable, Sendable {
         return "\(contextWindow / 1024)K"
     }
 
+    /// The base URL with a `$VAR` reference resolved from `env` or the process environment, and
+    /// `/v1` added when the URL has no path (vLLM, llama.cpp and most servers serve the API there).
+    public func resolvedBaseURL(env: [String: String] = [:]) -> String {
+        var value = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasPrefix("$") {
+            let name = String(value.dropFirst())
+            value = env[name] ?? ProcessInfo.processInfo.environment[name] ?? ""
+            value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        while value.hasSuffix("/") { value.removeLast() }
+        if let url = URL(string: value), let host = url.host, !host.isEmpty, url.path.isEmpty || url.path == "/" {
+            value += "/v1"
+        }
+        return value
+    }
+
+    /// Hosted APIs (DeepSeek, OpenAI, …) reject or ignore server-specific fields such as
+    /// `chat_template_kwargs`; self-hosted servers (vLLM, llama.cpp) understand them.
+    public func isHostedAPI(env: [String: String] = [:]) -> Bool {
+        let host = URL(string: resolvedBaseURL(env: env))?.host?.lowercased() ?? ""
+        return ["deepseek.com", "openai.com", "anthropic.com", "googleapis.com", "openrouter.ai", "mistral.ai", "groq.com"]
+            .contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
     /// Resolves the effective API key from either a literal value or a `$VAR` reference
     /// looked up in process environment and `.env` files.
     public func resolvedAPIKey(env: [String: String] = [:]) -> String {
@@ -96,12 +121,14 @@ public struct AIModelProfile: Codable, Equatable, Identifiable, Sendable {
             maxOutputTokens: 8192,
             temperature: 0.2
         ),
+        // Self-hosted server from `.env`: `LLM_URL` and `LLM_API`. The model is picked from the
+        // server's list by context length (128K Qwen, 256K Gemma) unless a model ID is set.
         AIModelProfile(
             id: "qwen4-35b-a3b",
             name: "Qwen 4 35B A3B (Work)",
-            baseURL: "http://localhost:8000/v1",
-            modelID: "qwen4-35b-a3b",
-            apiKey: "",
+            baseURL: "$LLM_URL",
+            modelID: "",
+            apiKey: "$LLM_API",
             contextWindow: 131_072,
             maxOutputTokens: 4096,
             temperature: 0.2
@@ -109,9 +136,9 @@ public struct AIModelProfile: Codable, Equatable, Identifiable, Sendable {
         AIModelProfile(
             id: "gemma4-27b-a4b",
             name: "Gemma 4 27B A4B (Work)",
-            baseURL: "http://localhost:8000/v1",
-            modelID: "gemma-4-27b-a4b",
-            apiKey: "",
+            baseURL: "$LLM_URL",
+            modelID: "",
+            apiKey: "$LLM_API",
             contextWindow: 262_144,
             maxOutputTokens: 4096,
             temperature: 0.2
@@ -126,14 +153,22 @@ public struct AISettings: Codable, Equatable, Sendable {
     public static let contextWindowOptions = [32_768, 65_536, 131_072, 262_144, 524_288, 1_048_576]
     public static let maxOutputTokenOptions = [1024, 2048, 4096, 8192, 16384]
     public static let temperatureOptions: [Double] = [0.0, 0.2, 0.5, 0.7]
+    public static let fileContextKBOptions = [24, 64, 160]
 
     public var enabled: Bool = true
     public var inlineCompletionEnabled: Bool = true
     public var inlineCompletionDebounceMs: Int = 350
     public var inlineCompletionMaxTokens: Int = 128
     public var includeActiveFileContext: Bool = true
-    public var activeChatProfileID: String = AIModelProfile.defaults[0].id
-    public var activeCompletionProfileID: String = AIModelProfile.defaults[0].id
+    /// Lets reasoning models (Qwen) think before answering in chat. Inline completion and Cmd+K
+    /// always ask for a direct answer: thinking would spend their small token budget.
+    public var chatThinking: Bool = true
+    /// Code from the active file sent with a chat message, around the cursor or selection. The
+    /// server reads it all before answering, so a whole large file delays the first token.
+    public var fileContextKB: Int = 24
+    /// The self-hosted Qwen profile: fast MoE for completions, configured from `.env`.
+    public var activeChatProfileID: String = "qwen4-35b-a3b"
+    public var activeCompletionProfileID: String = "qwen4-35b-a3b"
     public var profiles: [AIModelProfile] = AIModelProfile.defaults
 
     public init() {
@@ -170,6 +205,9 @@ public struct AISettings: Codable, Equatable, Sendable {
         if !Self.debounceOptionsMs.contains(inlineCompletionDebounceMs) {
             inlineCompletionDebounceMs = 350
         }
+        if !Self.fileContextKBOptions.contains(fileContextKB) {
+            fileContextKB = 24
+        }
         if !Self.completionMaxTokenOptions.contains(inlineCompletionMaxTokens) {
             inlineCompletionMaxTokens = 128
         }
@@ -197,6 +235,8 @@ public struct AISettings: Codable, Equatable, Sendable {
         inlineCompletionDebounceMs = value(.inlineCompletionDebounceMs, d.inlineCompletionDebounceMs)
         inlineCompletionMaxTokens = value(.inlineCompletionMaxTokens, d.inlineCompletionMaxTokens)
         includeActiveFileContext = value(.includeActiveFileContext, d.includeActiveFileContext)
+        chatThinking = value(.chatThinking, d.chatThinking)
+        fileContextKB = value(.fileContextKB, d.fileContextKB)
         activeChatProfileID = value(.activeChatProfileID, d.activeChatProfileID)
         activeCompletionProfileID = value(.activeCompletionProfileID, d.activeCompletionProfileID)
         profiles = value(.profiles, d.profiles)
