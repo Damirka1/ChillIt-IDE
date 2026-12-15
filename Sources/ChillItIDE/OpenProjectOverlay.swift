@@ -1033,8 +1033,9 @@ final class OpenProjectOverlay: Widget {
             viewX += width + 5
         }
 
-        var newTaskBtn: PrimaryButton?
-        newTaskBtn = button("+ New task", w - 128, 9, 112, true) { [weak self] panel in
+        weak var newTaskBtn: PrimaryButton?
+        let newTask = PrimaryButton(renderer, title: "New task", style: .primary, icon: "plus") { [weak self] in
+            guard let panel = self else { return }
             if let p = panel.primaryProject {
                 panel.startNewTask(in: p)
             } else if panel.projects.count == 1, let only = panel.projects.first {
@@ -1043,6 +1044,9 @@ final class OpenProjectOverlay: Widget {
                 self?.presentNewTaskProjectMenu(anchorWidget: anchor)
             }
         }
+        newTask.clipsToBounds = true
+        place(newTask, w - 128, 9, 112, 30)
+        newTaskBtn = newTask
         button("↻", w - 170, 9, 34) { panel in
             if panel.workspaceView != .table {
                 panel.planningStore.invalidate()

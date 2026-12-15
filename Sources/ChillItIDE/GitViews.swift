@@ -63,17 +63,21 @@ final class PrimaryButton: Widget {
     private let border = RectangleWidget()
     private let background = RectangleWidget()
     private let label: Label
+    /// Optional glyph before the title, tinted like the text.
+    private let icon: AssetIcon?
     private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var pressed = false { didSet { setNeedsLayout() } }
     private var hoverAmount: Float = 0
 
-    init(_ renderer: TextRenderer, title: String, style: Style = .primary, onPress: @escaping () -> Void) {
+    init(_ renderer: TextRenderer, title: String, style: Style = .primary, icon glyph: String? = nil,
+         onPress: @escaping () -> Void) {
         self.title = title
         self.onPress = onPress
         self.style = style
         // Semibold white on the accent reads as a button, not as a highlighted label.
         let font = style == .primary ? FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer : renderer
         label = Label(font, title, size: 13, role: .primary)
+        icon = glyph.map { AssetIcon(.glyph($0), size: 16) }
         super.init()
         cursor = .pointingHand
         accessibilityLabel = title
@@ -83,10 +87,13 @@ final class PrimaryButton: Widget {
         addChild(border)
         addChild(background)
         addChild(label)
+        if let icon { addChild(icon) }
     }
 
+    private var iconSpace: CGFloat { icon == nil ? 0 : 22 }
+
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        CGSize(width: max(84, label.layoutSize(CGSize(width: 300, height: 28)).width + 28), height: 28)
+        CGSize(width: max(84, label.layoutSize(CGSize(width: 300, height: 28)).width + 28 + iconSpace), height: 28)
     }
 
     override func environmentDidChange() {
@@ -131,7 +138,14 @@ final class PrimaryButton: Widget {
             label.spans = [TextSpan(title, color: palette.text)]
         }
         let size = label.layoutSize(bounds.size)
-        label.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: 0, width: size.width, height: bounds.height)
+        // Icon and title are centred together.
+        let left = ((bounds.width - size.width - iconSpace) / 2).rounded()
+        if let icon {
+            icon.color = style == .primary ? palette.onAccent : palette.text
+            icon.frame = CGRect(x: left, y: ((bounds.height - 16) / 2).rounded(), width: 16, height: 16)
+            icon.layout()
+        }
+        label.frame = CGRect(x: left + iconSpace, y: 0, width: size.width, height: bounds.height)
         label.layout()
     }
 
