@@ -31,11 +31,14 @@ public struct AIModelInfo: Equatable, Sendable {
     public var id: String
     public var name: String?
     public var contextWindow: Int?
+    /// What the model can do as the catalog states it, e.g. `tools`, `reasoning`, `image_generation`.
+    public var capabilities: [String]
 
-    public init(id: String, name: String? = nil, contextWindow: Int? = nil) {
+    public init(id: String, name: String? = nil, contextWindow: Int? = nil, capabilities: [String] = []) {
         self.id = id
         self.name = name
         self.contextWindow = contextWindow
+        self.capabilities = capabilities
     }
 }
 
@@ -194,8 +197,14 @@ public final class AIClient: @unchecked Sendable {
         let models = list.compactMap { item -> AIModelInfo? in
             guard let id = item["id"]?.stringValue, !id.isEmpty else { return nil }
             let name = item["name"]?.stringValue
-            let ctx = item["context_window"]?.intValue ?? item["max_model_len"]?.intValue
-            return AIModelInfo(id: id, name: name, contextWindow: ctx)
+            let ctx = item["context_window"]?.intValue ?? item["max_model_len"]?.intValue ?? item["context_length"]?.intValue
+            var capabilities = (item["capabilities"]?.arrayValue ?? []).compactMap(\.stringValue)
+            // Catalogs without capabilities still name their image endpoints.
+            for endpoint in (item["supported_endpoints"]?.arrayValue ?? []).compactMap(\.stringValue) {
+                if endpoint.hasSuffix("/images/generations") && !capabilities.contains("image_generation") { capabilities.append("image_generation") }
+                if endpoint.hasSuffix("/images/edits") && !capabilities.contains("image_editing") { capabilities.append("image_editing") }
+            }
+            return AIModelInfo(id: id, name: name, contextWindow: ctx, capabilities: capabilities)
         }
         return (models, latencyMs)
     }
@@ -288,7 +297,7 @@ public final class AIClient: @unchecked Sendable {
 
     // MARK: - Private helpers
 
-    private func endpointURL(baseURL: String, path: String) throws -> URL {
+    func endpointURL(baseURL: String, path: String) throws -> URL {
         var base = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         while base.hasSuffix("/") { base.removeLast() }
         guard !base.isEmpty, let url = URL(string: "\(base)/\(path)") else {
@@ -297,7 +306,7 @@ public final class AIClient: @unchecked Sendable {
         return url
     }
 
-    private func applyAuthHeaders(_ request: inout URLRequest, profile: AIModelProfile, env: [String: String]) {
+    func applyAuthHeaders(_ request: inout URLRequest, profile: AIModelProfile, env: [String: String]) {
         let key = profile.resolvedAPIKey(env: env)
         if !key.isEmpty {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -371,7 +380,7 @@ public final class AIClient: @unchecked Sendable {
         return request
     }
 
-    private func validateHTTP(response: URLResponse, data: Data) throws {
+    func validateHTTP(response: URLResponse, data: Data) throws {
         guard let http = response as? HTTPURLResponse else {
             throw AIClientError("Unexpected non-HTTP response.")
         }
@@ -506,7 +515,7 @@ public final class AIClient: @unchecked Sendable {
         #endif
     }
 
-    private func performData(for request: URLRequest) async throws -> (Data, URLResponse) {
+    func performData(for request: URLRequest) async throws -> (Data, URLResponse) {
         #if canImport(FoundationNetworking)
         let box = URLSessionTaskBox()
         return try await withTaskCancellationHandler {
