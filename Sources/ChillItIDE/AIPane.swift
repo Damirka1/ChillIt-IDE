@@ -65,6 +65,13 @@ final class AIStreamBuffer: @unchecked Sendable {
     }
 }
 
+/// A workspace file shown in the `@` mention picker or attached to the prompt.
+struct AIFileCandidate: Equatable {
+    let name: String
+    let relativePath: String
+    let url: URL
+}
+
 /// Right-panel AI Assistant with model switching, context awareness, high-FPS streaming
 /// (throttled for 70-90+ tok/s models), and one-click Copy / Insert / Replace code actions.
 final class AIPane: Widget {
@@ -81,6 +88,9 @@ final class AIPane: Widget {
     var onReplaceSelection: (String) -> Void = { _ in }
     var contextProvider: () -> AIEditorContext? = { nil }
     var envProvider: () -> [String: String] = { [:] }
+    var fileSearchProvider: (_ query: String) -> [AIFileCandidate] = { _ in [] }
+    var fileContentProvider: (_ url: URL) -> String? = { try? String(contentsOf: $0, encoding: .utf8) }
+    var onFocusComposer: () -> Void = {}
     var wake: @Sendable () -> Void = {}
     /// The open project folder, where the agent works.
     var workspaceRootProvider: () -> URL? = { nil }
@@ -121,9 +131,17 @@ final class AIPane: Widget {
     // Bottom composer
     private let composerBg = RectangleWidget()
     private let composerBorder = RectangleWidget()
-    let promptField: TextField
+    private let composerField: ComposerTextField
+    var promptField: TextField { composerField }
     private var promptFocused = false
     private let sendButton: IconButton
+    private let addFilePill: AIActionPill
+    private var attachedFiles: [AIFileCandidate] = []
+    private var attachedFilePills: [AIActionPill] = []
+    private var mentionRange: Range<Int>?
+    private var mentionCandidates: [AIFileCandidate] = []
+    private var mentionSelectedIndex = 0
+    private let mentionPopup: AIFileMentionPopup
 
     // Streaming state (lock-protected bridge from background URLSession task -> UI tick)
     private let streamBuffer = AIStreamBuffer()
@@ -202,8 +220,10 @@ final class AIPane: Widget {
         statusBanner.wrapsContent = true
 
         transcript = AITranscriptContent(renderer: renderer, boldRenderer: boldRenderer, monoRenderer: monoRenderer)
-        promptField = ComposerTextField(textRenderer: renderer, placeholder: "Ask about your code…")
+        composerField = ComposerTextField(textRenderer: renderer, placeholder: "Ask about your code…")
         sendButton = IconButton(.play, glyph: "run", side: 28, iconSize: 14, accessibility: "Send prompt") {}
+        addFilePill = AIActionPill(renderer: renderer, title: "@ File", prominent: false)
+        mentionPopup = AIFileMentionPopup(renderer: renderer)
 
         super.init()
         clipsToBounds = true
@@ -216,17 +236,20 @@ final class AIPane: Widget {
 
         scroll.axes = .vertical
         scroll.showsHorizontalIndicator = false
-        scroll.addChild(transcript)
+        scroll.setContent(transcript)
 
         for w in [
             statusDot, statusBanner, newChatButton, testButton, editButton, settingsButton, topDivider,
             scroll,
-            composerBorder, composerBg, attachDivider, promptField, sendButton,
-            contextPill, modePill, modelPill, thinkingPill, planPill, processPill, webPill
+            composerBorder, composerBg, attachDivider, composerField, sendButton,
+            contextPill, addFilePill, modePill, modelPill, thinkingPill, planPill, processPill, webPill
         ] as [Widget] {
             addChild(w)
         }
         for btn in quickButtons { addChild(btn) }
+        addChild(mentionPopup)
+        addFilePill.onPress = { [weak self] in self?.triggerFileMentionPicker() }
+        mentionPopup.onSelect = { [weak self] idx in self?.acceptMention(at: idx) }
         modePill.onPress = { [weak self] in self?.showModeMenu() }
         thinkingPill.onPress = { [weak self] in
             guard let self else { return }
@@ -269,6 +292,12 @@ final class AIPane: Widget {
             }
         }
 
+        composerField.hasActivePopup = { [weak self] in
+            !(self?.mentionCandidates.isEmpty ?? true)
+        }
+        composerField.onInterceptKey = { [weak self] event in
+            self?.handleMentionKey(event) ?? false
+        }
         promptField.onSubmit = { [weak self] text in
             self?.sendPrompt(text)
         }
@@ -277,6 +306,7 @@ final class AIPane: Widget {
             self?.setNeedsLayout()
         }
         promptField.onChange = { [weak self] _ in
+            self?.updateFileMentions()
             self?.setNeedsLayout()
         }
         sendButton.onPress = { [weak self] in
@@ -318,6 +348,102 @@ final class AIPane: Widget {
         setNeedsLayout()
     }
 
+    // MARK: - @ File Mentions
+
+    private func triggerFileMentionPicker() {
+        let text = promptField.text
+        let needsSpace = !text.isEmpty && !(text.last?.isWhitespace ?? false)
+        promptField.text = text + (needsSpace ? " @" : "@")
+        promptField.moveCursor(by: Int.max)
+        onFocusComposer()
+        updateFileMentions()
+    }
+
+    private func updateFileMentions() {
+        guard let match = AIContextBuilder.activeFileMention(in: promptField.text, caret: promptField.caretIndex) else {
+            dismissMentions()
+            return
+        }
+        mentionRange = match.range
+        mentionCandidates = fileSearchProvider(match.query)
+        mentionSelectedIndex = min(mentionSelectedIndex, max(0, mentionCandidates.count - 1))
+        mentionPopup.configure(candidates: mentionCandidates, selectedIndex: mentionSelectedIndex)
+        setNeedsLayout()
+    }
+
+    private func dismissMentions() {
+        guard !mentionCandidates.isEmpty || mentionRange != nil else { return }
+        mentionRange = nil
+        mentionCandidates = []
+        mentionSelectedIndex = 0
+        mentionPopup.configure(candidates: [], selectedIndex: 0)
+        setNeedsLayout()
+    }
+
+    private func handleMentionKey(_ event: KeyEvent) -> Bool {
+        guard event.phase == .down, !mentionCandidates.isEmpty else { return false }
+        switch event.key {
+        case .up:
+            mentionSelectedIndex = (mentionSelectedIndex - 1 + mentionCandidates.count) % mentionCandidates.count
+            mentionPopup.configure(candidates: mentionCandidates, selectedIndex: mentionSelectedIndex)
+            return true
+        case .down:
+            mentionSelectedIndex = (mentionSelectedIndex + 1) % mentionCandidates.count
+            mentionPopup.configure(candidates: mentionCandidates, selectedIndex: mentionSelectedIndex)
+            return true
+        case .return where !event.modifiers.contains(.shift), .tab:
+            acceptMention(at: mentionSelectedIndex)
+            return true
+        case .escape:
+            dismissMentions()
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func acceptMention(at index: Int) {
+        guard mentionCandidates.indices.contains(index) else { return }
+        let candidate = mentionCandidates[index]
+        if !attachedFiles.contains(where: { $0.relativePath == candidate.relativePath }) {
+            attachedFiles.append(candidate)
+            rebuildAttachedFilePills()
+        }
+        if let range = mentionRange {
+            promptField.replaceCharacters(in: range, with: "@\(candidate.relativePath) ")
+        }
+        dismissMentions()
+        onFocusComposer()
+        setNeedsLayout()
+    }
+
+    private func removeAttachedFile(relativePath: String) {
+        attachedFiles.removeAll { $0.relativePath == relativePath }
+        rebuildAttachedFilePills()
+        setNeedsLayout()
+    }
+
+    private func clearAttachedFiles() {
+        guard !attachedFiles.isEmpty else { return }
+        attachedFiles.removeAll()
+        rebuildAttachedFilePills()
+    }
+
+    private func rebuildAttachedFilePills() {
+        for pill in attachedFilePills { pill.removeFromParent() }
+        attachedFilePills = attachedFiles.map { file in
+            let pill = AIActionPill(renderer: renderer, title: "\(file.name) ×", prominent: false)
+            pill.isActiveTint = true
+            let path = file.relativePath
+            pill.onPress = { [weak self] in self?.removeAttachedFile(relativePath: path) }
+            addChild(pill)
+            return pill
+        }
+        // Keep the mention popup above dynamically added pills.
+        mentionPopup.removeFromParent()
+        addChild(mentionPopup)
+    }
+
     func qaAllowPrograms() {
         agentPermissions.allowProcesses = true
         updateAgentPills()
@@ -335,7 +461,7 @@ final class AIPane: Widget {
         setNeedsLayout()
     }
 
-    private func sendAgentPrompt(_ text: String) {
+    private func sendAgentPrompt(_ text: String, attachedFiles: [AIFileCandidate] = []) {
         guard let root = workspaceRootProvider() else {
             connectionStatusText = "Open a project folder to use the agent."
             statusBanner.string = connectionStatusText
@@ -369,6 +495,8 @@ final class AIPane: Widget {
         updateSendButton()
         rebuildTranscript(scrollToBottom: true)
 
+        let missingRefs = attachedFiles.map(\.relativePath).filter { !text.contains($0) }
+        let agentInput = missingRefs.isEmpty ? text : "Referenced files: \(missingRefs.joined(separator: ", "))\n\n\(text)"
         let gen = agentBuffer.reset()
         let buffer = agentBuffer
         let wake = self.wake
@@ -377,7 +505,7 @@ final class AIPane: Widget {
             if discoverImages, runner.toolbox.images == nil {
                 runner.toolbox.images = await AgentImageService.discover(profile: profile, env: env)
             }
-            let result = await runner.run(text, permissions: permissions) { event in
+            let result = await runner.run(agentInput, permissions: permissions) { event in
                 buffer.append(event, generation: gen)
                 wake()
             }
@@ -529,6 +657,8 @@ final class AIPane: Widget {
 
     func clearChat() {
         stopStreaming()
+        dismissMentions()
+        clearAttachedFiles()
         agentRunner?.reset()
         entries.removeAll()
         rebuildTranscript(scrollToBottom: true)
@@ -605,16 +735,24 @@ final class AIPane: Widget {
             rebuildTranscript(scrollToBottom: true)
             return
         }
+        dismissMentions()
         stopStreaming()
+        let files = attachedFiles
+        clearAttachedFiles()
         promptField.text = ""
         if agentMode {
-            sendAgentPrompt(text)
+            sendAgentPrompt(text, attachedFiles: files)
             return
         }
 
         let profile = aiSettings.activeChatProfile
         let env = envProvider()
         let ctx = contextProvider()
+        let attachedPayloads: [AIAttachedFile] = files.compactMap { file in
+            guard let content = fileContentProvider(file.url) else { return nil }
+            let lang = SourceLanguage(fileName: file.name).rawValue
+            return AIAttachedFile(relativePath: file.relativePath, language: lang, content: content)
+        }
 
         entries.append(AIMessageEntry(isUser: true, title: "You", content: text, reasoning: "", metrics: nil, error: nil))
         entries.append(AIMessageEntry(isUser: false, title: profile.name, content: "", reasoning: "", metrics: nil, error: nil))
@@ -627,7 +765,8 @@ final class AIPane: Widget {
             history: history,
             editorContext: ctx,
             includeFileContext: aiSettings.includeActiveFileContext,
-            fileContextBytes: aiSettings.fileContextKB * 1024
+            fileContextBytes: aiSettings.fileContextKB * 1024,
+            attachedFiles: attachedPayloads
         )
 
         isStreaming = true
@@ -811,14 +950,13 @@ final class AIPane: Widget {
     }
 
     private func layoutTranscript(scrollToBottom: Bool) {
-        let scrollW = max(120, scroll.bounds.width)
-        let size = transcript.sizeThatFits(CGSize(width: scrollW, height: .greatestFiniteMagnitude))
-        transcript.frame = CGRect(x: 0, y: 0, width: scrollW, height: max(size.height, scroll.bounds.height))
-        transcript.layout()
-        scroll.contentSize = CGSize(width: scrollW, height: size.height)
+        scroll.setNeedsLayout()
+        scroll.layout()
         if scrollToBottom {
-            let maxOffset = max(0, size.height - scroll.bounds.height)
+            let maxOffset = max(0, scroll.contentSize.height - scroll.bounds.height)
             scroll.contentOffset = CGPoint(x: 0, y: maxOffset)
+            scroll.setNeedsLayout()
+            scroll.layout()
         }
     }
 
@@ -883,7 +1021,7 @@ final class AIPane: Widget {
             }
             return placed
         }
-        let attachPills: [AIActionPill] = agentMode ? [planPill, processPill, webPill] : [contextPill]
+        let attachPills: [AIActionPill] = (agentMode ? [planPill, processPill, webPill] : [contextPill]) + [addFilePill] + attachedFilePills
         let toolPills: [AIActionPill] = [modePill, thinkingPill, modelPill]
         let attached = flow(attachPills, width: inner)
         let tools = flow(toolPills, width: inner - 36)
@@ -934,7 +1072,20 @@ final class AIPane: Widget {
         let listTop = row1H + 1
         scroll.frame = CGRect(x: 0, y: listTop, width: w, height: max(0, suggestionsTop - listTop - 4))
         scroll.layout()
-        layoutTranscript(scrollToBottom: false)
+
+        if mentionCandidates.isEmpty {
+            mentionPopup.opacity = 0
+            mentionPopup.isHitTestVisible = false
+            mentionPopup.frame = .zero
+        } else {
+            let popupW = max(120, w - pad * 2)
+            let popupH = min(196, mentionPopup.sizeThatFits(CGSize(width: popupW, height: 196)).height)
+            let popupY = max(row1H + 4, cardTop - popupH - 4)
+            mentionPopup.opacity = 1
+            mentionPopup.isHitTestVisible = true
+            mentionPopup.frame = CGRect(x: pad, y: popupY, width: popupW, height: popupH)
+            mentionPopup.layout()
+        }
     }
 }
 
@@ -942,12 +1093,17 @@ final class AIPane: Widget {
 
 /// Multi-line prompt input: Enter sends the prompt, Shift+Enter inserts a line break.
 private final class ComposerTextField: TextField {
+    var onInterceptKey: ((KeyEvent) -> Bool)?
+    var hasActivePopup: () -> Bool = { false }
+    override var consumesEscapeKey: Bool { hasActivePopup() }
+
     override init(textRenderer: TextRenderer, placeholder: String = "") {
         super.init(textRenderer: textRenderer, placeholder: placeholder)
         isMultiline = true
     }
 
     override func handleKey(_ event: KeyEvent) -> Bool {
+        if onInterceptKey?(event) == true { return true }
         if event.phase == .down, event.key == .return,
            event.modifiers.intersection([.command, .control, .option]).isEmpty {
             if event.modifiers.contains(.shift) {
@@ -958,6 +1114,160 @@ private final class ComposerTextField: TextField {
             return true
         }
         return super.handleKey(event)
+    }
+}
+
+/// Floating file picker shown above the composer while typing `@query`.
+private final class AIFileMentionPopup: Widget {
+    var onSelect: (Int) -> Void = { _ in }
+
+    private let renderer: TextRenderer
+    private let boldRenderer: TextRenderer
+    private let shadow = ShadowWidget()
+    private let borderRect = RectangleWidget()
+    private let bg = RectangleWidget()
+    private var rows: [MentionRow] = []
+    private var candidates: [AIFileCandidate] = []
+    private var selectedIndex = 0
+    private static let rowHeight: CGFloat = 26
+
+    init(renderer: TextRenderer) {
+        self.renderer = renderer
+        self.boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
+        super.init()
+        clipsToBounds = false
+        opacity = 0
+        isHitTestVisible = false
+        borderRect.isHitTestVisible = false
+        bg.isHitTestVisible = false
+        addChild(shadow)
+        addChild(borderRect)
+        addChild(bg)
+    }
+
+    func configure(candidates: [AIFileCandidate], selectedIndex: Int) {
+        self.candidates = Array(candidates.prefix(7))
+        self.selectedIndex = min(max(0, selectedIndex), max(0, self.candidates.count - 1))
+        while rows.count > self.candidates.count {
+            rows.removeLast().removeFromParent()
+        }
+        while rows.count < self.candidates.count {
+            let idx = rows.count
+            let row = MentionRow(renderer: renderer, boldRenderer: boldRenderer)
+            row.onPress = { [weak self] in self?.onSelect(idx) }
+            rows.append(row)
+            addChild(row)
+        }
+        for (idx, candidate) in self.candidates.enumerated() {
+            let folder = candidate.relativePath.hasSuffix(candidate.name)
+                ? String(candidate.relativePath.dropLast(candidate.name.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                : ""
+            rows[idx].configure(name: candidate.name, folder: folder, selected: idx == self.selectedIndex)
+        }
+        setNeedsLayout()
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        guard !candidates.isEmpty else { return .zero }
+        return CGSize(width: proposed.width, height: CGFloat(candidates.count) * Self.rowHeight + 10)
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        let isDark = palette.island == ChillPalette.dark.island
+        shadow.frame = bounds
+        shadow.cornerRadius = 8
+        shadow.blurRadius = 16
+        shadow.offsetY = 4
+        shadow.color = SIMD4(0, 0, 0, isDark ? 0.42 : 0.16)
+
+        borderRect.frame = bounds
+        borderRect.cornerRadius = 8
+        borderRect.color = palette.border
+
+        bg.frame = bounds.insetBy(dx: 1, dy: 1)
+        bg.cornerRadius = 7
+        bg.color = palette.overlay
+
+        var y: CGFloat = 5
+        for row in rows {
+            row.frame = CGRect(x: 5, y: y, width: max(0, bounds.width - 10), height: Self.rowHeight)
+            row.layout()
+            y += Self.rowHeight
+        }
+    }
+
+    private final class MentionRow: Widget {
+        var onPress: () -> Void = {}
+        private let bg = RectangleWidget()
+        private let nameLabel: Label
+        private let pathLabel: Label
+        private var nameText = ""
+        private var folderText = ""
+        private var isSelected = false
+        private var hovered = false { didSet { if hovered != oldValue { setNeedsLayout() } } }
+
+        init(renderer: TextRenderer, boldRenderer: TextRenderer) {
+            nameLabel = Label(boldRenderer, "", size: 12, role: .primary)
+            pathLabel = Label(renderer, "", size: 11, role: .muted)
+            super.init()
+            clipsToBounds = true
+            cursor = .pointingHand
+            for w in [bg, nameLabel, pathLabel] as [Widget] {
+                w.isHitTestVisible = false
+                addChild(w)
+            }
+        }
+
+        func configure(name: String, folder: String, selected: Bool) {
+            nameText = name
+            folderText = folder
+            isSelected = selected
+            accessibilityLabel = folder.isEmpty ? name : "\(name) in \(folder)"
+            setNeedsLayout()
+        }
+
+        override func environmentDidChange() {
+            super.environmentDidChange()
+            setNeedsLayout()
+        }
+
+        override func layoutSubviews() {
+            let palette = ChillPalette.of(theme)
+            bg.frame = bounds
+            bg.cornerRadius = 5
+            bg.color = isSelected ? palette.tabSelected : (hovered ? palette.hover : .zero)
+
+            let innerW = max(0, bounds.width - 16)
+            let naturalNameW = ceil(nameLabel.width(of: nameText)) + 2
+            let nameW = folderText.isEmpty ? innerW : min(naturalNameW, innerW * 0.65)
+            nameLabel.setString(nameText, truncatingTo: nameW)
+            nameLabel.frame = CGRect(x: 8, y: 0, width: nameW, height: bounds.height)
+            nameLabel.layout()
+
+            if !folderText.isEmpty {
+                let pathX = 8 + nameW + 8
+                let pathW = max(0, bounds.width - 8 - pathX)
+                pathLabel.setString(folderText, truncatingTo: pathW)
+                pathLabel.frame = CGRect(x: pathX, y: 0, width: pathW, height: bounds.height)
+                pathLabel.layout()
+            } else {
+                pathLabel.frame = .zero
+            }
+        }
+
+        override var wantsHover: Bool { true }
+        override func hoverBegan() { hovered = true }
+        override func hoverEnded() { hovered = false }
+        override func touchBegan(at localPoint: CGPoint) -> Bool {
+            if bounds.contains(localPoint) { onPress() }
+            return true
+        }
     }
 }
 

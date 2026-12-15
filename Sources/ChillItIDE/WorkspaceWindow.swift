@@ -2526,6 +2526,30 @@ final class WorkspaceWindow {
         pane.wake = wake
         pane.envProvider = { [weak self] in self?.loadAIEnv() ?? [:] }
         pane.contextProvider = { [weak self] in self?.currentAIEditorContext() }
+        pane.fileSearchProvider = { [weak self] query in
+            guard let self else { return [] }
+            if let index = self.fileIndex {
+                return index.search(query, limit: 10).map {
+                    AIFileCandidate(name: String($0.entry.name), relativePath: $0.entry.relativePath, url: $0.entry.url)
+                }
+            }
+            return self.documents.values.compactMap { doc -> AIFileCandidate? in
+                let url = doc.saved.url
+                let rel = self.folder.flatMap { WorkspacePaths.relative(url, to: $0) } ?? url.lastPathComponent
+                if !query.isEmpty && !rel.localizedCaseInsensitiveContains(query) { return nil }
+                return AIFileCandidate(name: url.lastPathComponent, relativePath: rel, url: url)
+            }.prefix(10).map { $0 }
+        }
+        pane.fileContentProvider = { [weak self] url in
+            if let self, let doc = self.documents.values.first(where: { $0.saved.url.standardizedFileURL == url.standardizedFileURL }) {
+                return doc.editor.text
+            }
+            return try? String(contentsOf: url, encoding: .utf8)
+        }
+        pane.onFocusComposer = { [weak self] in
+            guard let self else { return }
+            self.input.becomeFirstResponder(self.rightPanel.aiPane.promptField)
+        }
         pane.onSelectProfile = { [weak self] profileID in
             guard let self else { return }
             var updated = self.settings

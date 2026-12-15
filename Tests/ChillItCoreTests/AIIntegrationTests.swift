@@ -81,6 +81,32 @@ struct AIIntegrationTests {
         #expect(legacyDecoded?.agentPlanOnly == false)
     }
 
+    @Test func activeFileMentionParsesAtQueriesAndIgnoresEmails() {
+        let m1 = AIContextBuilder.activeFileMention(in: "@", caret: 1)
+        #expect(m1?.range == 0..<1)
+        #expect(m1?.query == "")
+
+        let m2 = AIContextBuilder.activeFileMention(in: "fix @Sources/AI", caret: 15)
+        #expect(m2?.range == 4..<15)
+        #expect(m2?.query == "Sources/AI")
+
+        #expect(AIContextBuilder.activeFileMention(in: "user@example.com", caret: 16) == nil)
+        #expect(AIContextBuilder.activeFileMention(in: "fix @foo bar", caret: 12) == nil)
+    }
+
+    @Test func buildChatMessagesIncludesAttachedFiles() {
+        let messages = AIContextBuilder.buildChatMessages(
+            profile: AIModelProfile.defaults[1],
+            history: [AIChatMessage(role: .user, content: "Explain @App.swift")],
+            editorContext: nil,
+            includeFileContext: false,
+            attachedFiles: [AIAttachedFile(relativePath: "Sources/App.swift", language: "swift", content: "let x = 42")]
+        )
+        #expect(messages.first?.role == .system)
+        #expect(messages.first?.content.contains("Referenced file: `Sources/App.swift`") == true)
+        #expect(messages.first?.content.contains("let x = 42") == true)
+    }
+
     @Test func sseParserHandlesSplitChunksReasoningAndUsage() {
         var parser = AISSEParser()
         let stream = """

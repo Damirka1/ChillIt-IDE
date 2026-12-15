@@ -52,6 +52,19 @@ public struct AIEditorContext: Equatable, Sendable {
     }
 }
 
+/// A file explicitly attached to a chat message via `@` mention or file picker.
+public struct AIAttachedFile: Equatable, Sendable {
+    public var relativePath: String
+    public var language: String
+    public var content: String
+
+    public init(relativePath: String, language: String, content: String) {
+        self.relativePath = relativePath
+        self.language = language
+        self.content = content
+    }
+}
+
 /// Segment of an assistant response parsed for rich rendering (prose vs fenced code blocks).
 public enum AIResponseSegment: Equatable, Sendable {
     case text(String)
@@ -123,6 +136,27 @@ public enum AIContextBuilder {
         return (lines[first...last].joined(separator: "\n"), first)
     }
 
+    /// Finds an active `@query` file mention ending at `caret` (character offset), when `@` is at
+    /// the start of the text or preceded by whitespace / punctuation.
+    public static func activeFileMention(in text: String, caret: Int) -> (range: Range<Int>, query: String)? {
+        let chars = Array(text)
+        let clamped = max(0, min(chars.count, caret))
+        var i = clamped
+        while i > 0 {
+            let c = chars[i - 1]
+            if c == "@" {
+                if i == 1 || chars[i - 2].isWhitespace || "([{,;:\"'".contains(chars[i - 2]) {
+                    let query = String(chars[i..<clamped])
+                    return (range: (i - 1)..<clamped, query: query)
+                }
+                return nil
+            }
+            if c.isWhitespace { return nil }
+            i -= 1
+        }
+        return nil
+    }
+
     /// Builds chat messages with system instructions, optional active-file context, and history
     /// trimmed to fit comfortably inside `profile.contextWindow - profile.maxOutputTokens`.
     public static func buildChatMessages(
@@ -130,7 +164,8 @@ public enum AIContextBuilder {
         history: [AIChatMessage],
         editorContext: AIEditorContext?,
         includeFileContext: Bool,
-        fileContextBytes: Int = 24 * 1024
+        fileContextBytes: Int = 24 * 1024,
+        attachedFiles: [AIAttachedFile] = []
     ) -> [AIChatMessage] {
         let usableTokens = max(2048, Int(Double(profile.contextWindow - profile.maxOutputTokens) * 0.85))
         // Prompt reading dominates the wait for the first token: send the code around the cursor.
@@ -165,6 +200,15 @@ public enum AIContextBuilder {
                 }
             }
             systemParts.append(block)
+        }
+
+        if !attachedFiles.isEmpty {
+            let perFileBytes = max(4_096, maxFileBytes / max(1, attachedFiles.count))
+            for file in attachedFiles {
+                let clipped = clipHead(file.content, maxBytes: perFileBytes)
+                let note = clipped.utf8.count < file.content.utf8.count ? " (truncated)" : ""
+                systemParts.append("\n\nReferenced file: `\(file.relativePath)`\(note):\n```\(file.language)\n\(clipped)\n```")
+            }
         }
 
         let systemMessage = AIChatMessage(role: .system, content: systemParts.joined(separator: " "))
