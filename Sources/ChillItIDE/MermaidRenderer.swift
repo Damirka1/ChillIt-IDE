@@ -178,16 +178,16 @@ final class MermaidDiagramWidget: Widget {
     private func buildFlow(lines: [String], horizontal: Bool, isState: Bool, width: CGFloat) -> CGFloat {
         let palette = ChillPalette.of(theme)
         let dark = OPVisualStyle.isDark(theme)
-        var nodes: [String: FlowNode] = [:]
+        var parsed: [String: FlowNode] = [:]
         var order: [String] = []
         var edges: [FlowEdge] = []
 
         func ensure(_ n: FlowNode) -> String {
-            if nodes[n.id] == nil {
-                nodes[n.id] = n
+            if parsed[n.id] == nil {
+                parsed[n.id] = n
                 order.append(n.id)
             } else if n.label != n.id {
-                nodes[n.id] = n
+                parsed[n.id] = n
             }
             return n.id
         }
@@ -225,6 +225,9 @@ final class MermaidDiagramWidget: Widget {
             }
         }
         guard !order.isEmpty else { return buildFallback(lines: lines, width: width) }
+        // A constant, not the variable `ensure` fills: capturing that one below crashes the optimizer of
+        // Swift 6.4 toolchains with assertions, the ones Windows gets.
+        let nodes = parsed
 
         // Topological layering
         var inDeg: [String: Int] = Dictionary(uniqueKeysWithValues: order.map { ($0, 0) })
