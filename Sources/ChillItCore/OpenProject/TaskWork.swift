@@ -214,7 +214,7 @@ public struct OPFocusTime: Codable, Equatable, Sendable {
     }
 
     /// Minutes in `1h 25m`, `1:25`, `1.5h` or `90m`; nil when it is not a duration.
-    public static func minutes(_ text: String) -> Int? {
+    public static func minutes(_ text: String, limit: Int = 24 * 60) -> Int? {
         let raw = text.lowercased().replacingOccurrences(of: ",", with: ".").filter { !$0.isWhitespace }
             .replacingOccurrences(of: "ч", with: "h").replacingOccurrences(of: "м", with: "m")
         func number(_ part: Substring) -> Double? { part.allSatisfy { $0.isASCII && ($0.isNumber || $0 == ".") } ? Double(part) : nil }
@@ -234,8 +234,9 @@ public struct OPFocusTime: Codable, Equatable, Sendable {
                 total += value
             }
         }
+        guard total.isFinite, total < 1e6 else { return nil }
         let minutes = Int(total.rounded())
-        return (1...(24 * 60)).contains(minutes) ? minutes : nil
+        return (1...limit).contains(minutes) ? minutes : nil
     }
 }
 

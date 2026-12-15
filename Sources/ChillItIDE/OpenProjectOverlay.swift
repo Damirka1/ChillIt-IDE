@@ -105,7 +105,7 @@ final class OpenProjectOverlay: Widget {
     private(set) var profileURL: URL?
     var canShowMine: Bool { !busy && draft == nil && conflict == nil && !account.isEmpty }
     var aiProject: String? { agent?.active == true ? agent?.project.name : nil }
-    var hasPendingAIDraft: Bool { agent?.draft != nil }
+    var hasPendingAIDraft: Bool { agent?.draft != nil || agent?.breakdown != nil }
 
     private var primaryProject: OPChoice? {
         guard selectedProjectIDs.count == 1, let id = selectedProjectIDs.first else { return nil }
@@ -122,6 +122,11 @@ final class OpenProjectOverlay: Widget {
     }
 
     func reviewAIDraft() {
+        if let plan = agent?.breakdown {
+            asking = false
+            if breakdownView?.plan.id != plan.id { reviewBreakdown(plan) }
+            return
+        }
         guard let proposal = agent?.draft else { return }
         conflict = nil
         asking = false
@@ -142,6 +147,44 @@ final class OpenProjectOverlay: Widget {
     var focus = OpenProjectOverlay.savedFocus()
     var focusSavedAt = Date.distantPast
     var timeCard: OPTimeCard?
+    var onBreakDown: (OPTask) -> Void = { _ in }
+    var breakdownView: OPBreakdownView?
+    /// The task whose breakdown waits for the AI consent.
+    var askingFor: OPTask?
+    var workCalendar = OPWorkCalendar() { didSet { gantt.calendar = workCalendar } }
+
+    /// The timeline of one project, without other filters.
+    func showOnTimeline(_ project: OPChoice) {
+        planningStore.invalidate()
+        draft = nil
+        state = "all"
+        search.text = ""
+        selectedType = nil
+        selectedStatus = nil
+        selectedPriority = nil
+        selectedProjectIDs = [project.id]
+        pageStale = true
+        workspaceView = .gantt
+        refreshPlanning()
+        render()
+    }
+
+    /// Right click on a task in the board or the timeline.
+    func presentTaskMenu(_ id: Int, at point: CGPoint) {
+        let task = planningStore.timeline[id] ?? planningStore.unscheduled.first { $0.id == id }
+            ?? planningStore.lanes.values.lazy.compactMap { $0.tasks.first { $0.id == id } }.first
+        guard let task, let server = client?.profile.server else { return }
+        let items: [DropdownMenuOverlay.Item] = [
+            .action(icon: .file, title: "Open #\(id)") { [weak self] in self?.planningSelection = id; self?.openTask(id) },
+            .separator,
+            .action(icon: .play, title: "Start work…") { [weak self] in self?.prepareWork(on: id) },
+            .action(icon: .check, title: "Log time…") { [weak self] in self?.presentTimeCard(task) },
+            .action(icon: .code, title: "Break down with AI…") { [weak self] in self?.breakDown(task) },
+            .separator,
+            .action(title: "Open in browser ↗") { [weak self] in self?.open(server.appendingPathComponent("work_packages/\(id)")) }
+        ]
+        onShowMenu(point, point.y, 240, items)
+    }
 
     /// Loads the open task again after a change made outside the editor.
     func reopen(_ id: Int) {
@@ -186,7 +229,7 @@ final class OpenProjectOverlay: Widget {
     private var previewingMarkdown = false
     var reviewing = false
     private var comparing = false
-    private var asking = false
+    var asking = false
     private var saved: Int?
     var busy = false
     /// The stored sign-in: being continued, or kept for another try because the server was out of reach.
@@ -431,7 +474,7 @@ final class OpenProjectOverlay: Widget {
         if event.key != .escape, let focused = resolvedInputHandler?.focusedWidget,
            focused === search || focused === projectFilter { return false }
         if event.key == .escape {
-            if draft == nil && conflict == nil && workspaceView != .table && cancelPlanningDrag() { return true }
+            if draft == nil && conflict == nil && timeCard == nil && breakdownView == nil && !asking && workspaceView != .table && cancelPlanningDrag() { return true }
             escape()
             return true
         }
@@ -466,6 +509,12 @@ final class OpenProjectOverlay: Widget {
         if timeCard != nil {
             timeCard = nil
             render()
+        } else if asking {
+            asking = false
+            askingFor = nil
+            render()
+        } else if breakdownView != nil {
+            breakdownView?.onBack()
         } else if comparing {
             comparing = false
             if let draft { edit(draft) }
@@ -534,6 +583,8 @@ final class OpenProjectOverlay: Widget {
         selectedRowIndex = nil
         saved = nil
         timeCard = nil
+        breakdownView = nil
+        askingFor = nil
         draft = nil
         conflict = nil
         conflictUseLocal = []
@@ -661,6 +712,18 @@ final class OpenProjectOverlay: Widget {
             let task = try await api.task(id)
             return .editor((try? await api.prepare(OPDraft(task))) ?? OPDraft(task))
         }
+    }
+
+    /// Other tasks that move with the draft's dates, as far as the timeline has loaded them.
+    private func scheduleEffects(of value: OPDraft) -> [OPShift] {
+        let old = OPSchedule(value.original)
+        guard planningStore.timeline[value.original.id] != nil else { return [] }
+        let milestone = value.original.isMilestone
+        let due = OPDay.parse(milestone ? value.text("date") : value.task.due)
+        let start = milestone ? due : OPDay.parse(value.text("startDate"))
+        guard start != old.start || due != old.due else { return [] }
+        return OPScheduleShift.effects(of: value.original.id, start: start, due: due, tasks: Array(planningStore.timeline.values),
+                                       dependencies: planningStore.dependencies, calendar: workCalendar)
     }
 
     private func startNewTask(in project: OPChoice) {
@@ -918,6 +981,8 @@ final class OpenProjectOverlay: Widget {
     private var previewSettle = 0
     private var previewWaited = 0
     private var previewPath: (CGPoint, CGPoint)?
+    var timelineChart: OPGanttChart? { workspaceView == .gantt ? gantt : nil }
+
     /// One made-up task in the editor.
     func showSampleTask(_ profile: OPProfile, _ sample: OPDraft) {
         account = "Tester"
@@ -1108,13 +1173,8 @@ final class OpenProjectOverlay: Widget {
         }
 
         if let timeCard {
+            caption("Tasks   /   #\(timeCard.taskID)", 20, 14, w - 40, .secondary, 13)
             place(timeCard, 0, 0, w, h)
-            return
-        }
-
-        // MARK: - Task Inspector (Unified Header + Clean Two-Column Layout)
-        if let value = draft, let api = client {
-            renderInspector(value: value, api: api, w: w, h: h, palette: palette)
             return
         }
 
@@ -1122,7 +1182,7 @@ final class OpenProjectOverlay: Widget {
         if asking {
             caption("OpenProject", 20, 12, 120, .primary, 15, bold: true)
             caption("/   AI Assistant access", 132, 14, max(120, w - 200), .secondary, 13)
-            let target = primaryProject ?? projects.first
+            let target = askingFor?.project ?? primaryProject ?? projects.first
             let cardW = min(560, w - 48)
             let cx = ((w - cardW) / 2).rounded()
             let cy: CGFloat = 92
@@ -1131,15 +1191,29 @@ final class OpenProjectOverlay: Widget {
             caption("Allow AI access to " + (target?.name ?? "") + " for 30 minutes?", cx + 24, cy + 22, cardW - 48, .primary, 15, bold: true)
             caption("Task data, including descriptions, may be sent to your AI provider and stored in chat history.", cx + 24, cy + 56, cardW - 48)
             caption("AI can read tasks and draft changes in this window. You review and save them.", cx + 24, cy + 84, cardW - 48, .muted)
-            button("Cancel", cx + 24, cy + 144, 100) { $0.asking = false; $0.render() }
+            button("Cancel", cx + 24, cy + 144, 100) { $0.asking = false; $0.askingFor = nil; $0.render() }
             button("Allow access", cx + 136, cy + 144, 140, true) { panel in
                 guard let client = panel.client, let target else { return }
                 panel.revokeAI()
                 panel.agent = OpenProjectAgent(client: client, project: target)
                 panel.consent(panel.agent)
                 panel.asking = false
+                let task = panel.askingFor
+                panel.askingFor = nil
                 panel.refreshView()
+                if let task { panel.onBreakDown(task) }
             }
+            return
+        }
+
+        if let breakdownView {
+            place(breakdownView, 0, 0, w, h)
+            return
+        }
+
+        // MARK: - Task Inspector (Unified Header + Clean Two-Column Layout)
+        if let value = draft, let api = client {
+            renderInspector(value: value, api: api, w: w, h: h, palette: palette)
             return
         }
 
@@ -1272,7 +1346,7 @@ final class OpenProjectOverlay: Widget {
         ]
         var fx = mainX
         let filterY = bodyTop + 50
-        let rightReserve: CGFloat = (agent?.draft != nil || saved != nil) ? 150 : 0
+        let rightReserve: CGFloat = (hasPendingAIDraft || saved != nil) ? 150 : 0
         for (key, title, chipW) in filterDefs {
             if fx + chipW > mainX + mainW - rightReserve { break }
             chip(title, fx, filterY, chipW, active: state == key, accentDanger: key == "overdue" && state == key) { panel in
@@ -1321,7 +1395,9 @@ final class OpenProjectOverlay: Widget {
             }
         }
 
-        if let proposal = agent?.draft {
+        if agent?.breakdown != nil {
+            button("Review AI plan", mainX + mainW - 142, filterY - 2, 142, true, height: 28) { $0.reviewAIDraft() }
+        } else if let proposal = agent?.draft {
             button("Review AI draft", mainX + mainW - 142, filterY - 2, 142, true, height: 28) { $0.reviewing = true; $0.edit(proposal) }
         } else if let saved {
             button("Saved #\(saved) ↗", mainX + mainW - 134, filterY - 2, 134, height: 28) {
@@ -1467,7 +1543,28 @@ final class OpenProjectOverlay: Widget {
         let sidebar = min(340, max(268, (usable * 0.24).rounded()))
         let fraction = inspectorSplitFraction ?? (1 - sidebar / usable)
         let leftW = split ? max(300, min(usable - 240, (usable * fraction).rounded())) : w
-        let available = h - 109
+        // Dates changed on the timeline: what else moves once they are saved.
+        let effects = scheduleEffects(of: value)
+        let bannerRows = min(4, effects.count)
+        let bannerH: CGFloat = effects.isEmpty || comparing ? 0 : 38 + CGFloat(bannerRows) * 18
+        if bannerH > 0 {
+            let moved = effects.filter { $0.effect == .moves }.count
+            block(0, 49, w, bannerH, SIMD4(palette.accent.x, palette.accent.y, palette.accent.z, 0.1))
+            block(0, 49 + bannerH - 1, w, 1, palette.border)
+            caption(moved > 0 ? "Saving also moves \(moved) task\(moved == 1 ? "" : "s")" : "Tasks scheduled by hand would overlap",
+                    18, 56, w - 36, .primary, 13, true)
+            for (row, shift) in effects.prefix(bannerRows).enumerated() {
+                let name = "#\(shift.task)  " + (planningStore.timeline[shift.task]?.subject ?? "")
+                let what = shift.effect == .moves
+                    ? "\(OPGanttChart.days(shift.days))   ·   \(OPDay.display(shift.start)) → \(OPDay.display(shift.due))"
+                    : "stays, begins \(OPGanttChart.days(shift.days).dropFirst()) too early"
+                let y = 78 + CGFloat(row) * 18
+                caption(what, 18, y, 260, shift.effect == .moves ? .accent : .warning, 12, false)
+                let more = row == bannerRows - 1 && effects.count > bannerRows ? "   ·   and \(effects.count - bannerRows) more" : ""
+                caption(name + more, 286, y, w - 300, .secondary, 12, false)
+            }
+        }
+        let available = h - 109 - bannerH
 
         let panel = OPInspectorBody()
         let viewport = ScrollViewWidget()
@@ -1506,9 +1603,9 @@ final class OpenProjectOverlay: Widget {
             splitView.onDragEnded = { [weak self] fraction in
                 self?.inspectorSplitFraction = fraction
             }
-            place(splitView, 0, 49, w, available)
+            place(splitView, 0, 49 + bannerH, w, available)
         } else {
-            place(viewport, 0, 49, w, available)
+            place(viewport, 0, 49 + bannerH, w, available)
         }
 
         // Populate & reflow `panel` dynamically whenever `viewport` width changes (smooth 60fps live drag!)
@@ -1835,6 +1932,7 @@ final class OpenProjectOverlay: Widget {
             let tracked = trackedDays(item.id).reduce(0) { $0 + $1.seconds }
             let timeTitle = tracked > 0 ? "Log time · " + OPFocusTime.text(tracked) : "Log time"
             actions.append((timeTitle, tracked > 0 ? 148 : 90, false, { $0.capture(); $0.presentTimeCard(item) }))
+            actions.append(("Break down with AI", 152, false, { $0.breakDown(item) }))
             actions.append(("Discuss with AI", 136, false, { $0.onDiscussWithAI(item) }))
             // Whatever does not fit beside the status line goes into a menu.
             let limit = w - 310 - 90
@@ -1984,6 +2082,7 @@ extension OpenProjectOverlay {
             self?.planningSelection = id
             self?.openTask(id)
         }
+        view.onContextMenu = { [weak self] id, point in self?.presentTaskMenu(id, at: point) }
         view.onMove = { [weak self] id, status in self?.proposeMove(id, to: status) }
         view.onDragStart = { [weak self] id in self?.loadAllowedStatuses(id) }
         view.onLoadMore = { [weak self] status in
@@ -2003,6 +2102,8 @@ extension OpenProjectOverlay {
             self?.planningSelection = id
             self?.openTask(id)
         }
+        view.calendar = workCalendar
+        view.onContextMenu = { [weak self] id, point in self?.presentTaskMenu(id, at: point) }
         view.onReschedule = { [weak self] id, start, due in self?.proposeReschedule(id, start: start, due: due) }
         view.onVisibleRange = { [weak self] range in
             guard let self, self.workspaceView == .gantt else { return }
@@ -2036,6 +2137,7 @@ extension OpenProjectOverlay {
         if planningStore.fetch == nil, let api = client {
             planningStore.fetch = { query in try await api.tasks(query) }
             planningStore.relations = { ids in try await api.dependencies(among: ids) }
+            post { .calendar(await api.workCalendar(around: OPDay.today)) }
         }
         planningStore.wake = wake
         switch workspaceView {

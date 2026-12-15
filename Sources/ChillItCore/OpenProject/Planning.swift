@@ -64,7 +64,10 @@ public struct OPDependency: Sendable, Hashable {
     public let from: Int
     public let to: Int
     public let kind: String
-    public init(id: Int, from: Int, to: Int, kind: String) {
+    /// Working days left free between the two tasks.
+    public let lag: Int
+    public init(id: Int, from: Int, to: Int, kind: String, lag: Int = 0) {
+        self.lag = lag
         self.id = id
         self.from = from
         self.to = to
@@ -175,7 +178,7 @@ extension OPDependency {
         }
         guard let id = json["id"]?.intValue, let from = target("from"), let to = target("to"),
               let kind = json["type"]?.stringValue else { return nil }
-        self.init(id: id, from: from, to: to, kind: kind)
+        self.init(id: id, from: from, to: to, kind: kind, lag: json["lag"]?.intValue ?? 0)
     }
 }
 
@@ -249,7 +252,7 @@ extension OPDraft {
             var json: [String: JSONValue] = [
                 "id": .number(Double(row.0)), "lockVersion": 1, "subject": .string(row.1),
                 "percentageDone": .number(Double(row.7)), "storyPoints": .number(Double([1, 2, 3, 5, 8][n % 5])),
-                "scheduleManually": .bool(row.6 == nil || row.5 != "Epic"), "_links": .object(links)
+                "scheduleManually": .bool(![2001, 2010, 2032, 2003, 2004, 2005, 2012, 2013, 2014].contains(row.0)), "_links": .object(links)
             ]
             if row.5 == "Milestone" {
                 json["date"] = day(row.4).map(JSONValue.string) ?? .null

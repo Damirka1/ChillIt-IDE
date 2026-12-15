@@ -7,7 +7,9 @@ public final class OpenProjectAgent: @unchecked Sendable {
     public let project: OPChoice
     public var serverHost: String { client.profile.server.host ?? "" }
     private var revoked = false
-    private var pending: (OPDraft, Date)?
+    private enum Proposal { case draft(OPDraft), breakdown(OPBreakdown) }
+    /// One proposal at a time waits for the user.
+    private var pending: (proposal: Proposal, until: Date)?
     private let deadline = Date().addingTimeInterval(1800)
 
     public init(client: OpenProjectClient, project: OPChoice) {
@@ -17,10 +19,21 @@ public final class OpenProjectAgent: @unchecked Sendable {
 
     public var active: Bool { lock.withLock { !revoked && Date() < deadline } }
     public func revoke() { lock.withLock { revoked = true; pending = nil } }
-    public var draft: OPDraft? {
+    private var proposal: Proposal? {
         lock.withLock {
-            guard let pending, pending.1 > Date(), !revoked, Date() < deadline else { return nil }
-            return pending.0
+            guard let pending, pending.until > Date(), !revoked, Date() < deadline else { return nil }
+            return pending.proposal
+        }
+    }
+    public var draft: OPDraft? { if case .draft(let value) = proposal { value } else { nil } }
+    /// Subtasks proposed for a task.
+    public var breakdown: OPBreakdown? { if case .breakdown(let value) = proposal { value } else { nil } }
+
+    private func propose(_ value: Proposal) throws {
+        try lock.withLock {
+            guard !revoked, deadline > Date() else { throw OPError.consent }
+            if let pending, pending.until > Date() { throw OPError.busy }
+            pending = (value, Date().addingTimeInterval(900))
         }
     }
     public func discard() { lock.withLock { pending = nil } }
@@ -46,7 +59,17 @@ public final class OpenProjectAgent: @unchecked Sendable {
             AgentToolSpec(name: "op_form", description: "Get OpenProject task and allowed field IDs. Omit id for create form.",
                           parameters: S.object([("id", id)], required: []), effect: .read),
             AgentToolSpec(name: "op_draft", description: "Propose OpenProject changes for native review. Omit id to create. Use op_form for field IDs. Never claims success or saves.",
-                          parameters: S.object(changes, required: []), effect: .openProjectDraft)
+                          parameters: S.object(changes, required: []), effect: .openProjectDraft),
+            AgentToolSpec(name: "op_breakdown", description: "Propose all subtasks of one OpenProject task at once, for native review. List them in the order of work. Never claims success or saves.",
+                          parameters: S.object([
+                            ("id", id),
+                            ("subtasks", S.array(S.object([
+                                ("subject", S.boundedString(255)), ("description", S.boundedString(4000)),
+                                ("estimate", S.string("Work duration, e.g. 4h or 1h 30m")),
+                                ("after", S.array(S.boundedInteger(1, OPBreakdown.maxItems), maxItems: OPBreakdown.maxItems,
+                                                  "Positions (from 1) of earlier subtasks that must be finished first"))
+                            ], required: ["subject"]), maxItems: OPBreakdown.maxItems))
+                          ], required: ["id", "subtasks"]), effect: .openProjectDraft)
         ]
     }
 
@@ -65,6 +88,10 @@ public final class OpenProjectAgent: @unchecked Sendable {
         var task = OPTask(project: project)
         if let id = args.optionalInt("id") { task = try await client.task(id) }
         guard task.project.id == project.id, active else { throw OPError.consent }
+        if name == "op_breakdown" {
+            try propose(.breakdown(OPBreakdown(parent: task, proposal: args.array("subtasks"))))
+            return .success(["message": "Plan only. The user reviews the list in the IDE and creates the subtasks. No changes saved."])
+        }
         var draft = try await client.prepare(OPDraft(task))
         guard active else { throw OPError.consent }
         if name == "op_form" {
@@ -90,11 +117,7 @@ public final class OpenProjectAgent: @unchecked Sendable {
             guard let value = draft.choices[key]?.first(where: { $0.id == id }) else { throw OPError.invalid }
             draft.task.links[key] = value
         }
-        try lock.withLock {
-            guard !revoked, deadline > Date() else { throw OPError.consent }
-            if let pending, pending.1 > Date() { throw OPError.busy }
-            pending = (draft, Date().addingTimeInterval(900))
-        }
+        try propose(.draft(draft))
         return .success(["message": "Draft only. The user can review and apply it from the AI chat card or the OpenProject tab. No changes saved."])
     }
 }

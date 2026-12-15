@@ -224,7 +224,7 @@ public final class AgentToolbox: @unchecked Sendable {
     private func run(_ name: String, _ args: AgentArguments) async throws -> AgentToolResult {
         let root = workspace.root
         switch name {
-        case "op_list_projects", "op_search", "op_form", "op_draft":
+        case "op_list_projects", "op_search", "op_form", "op_draft", "op_breakdown":
             guard let agent = openProject else { throw OPError.consent }
             return try await agent.run(name, args)
         case "list_files":

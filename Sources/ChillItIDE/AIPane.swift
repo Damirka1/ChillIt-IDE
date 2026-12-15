@@ -378,6 +378,15 @@ final class AIPane: Widget {
         setNeedsLayout()
     }
 
+    /// Gives the agent a task started from another panel. While an answer is being written the
+    /// prompt waits in the composer instead.
+    func runAgent(_ prompt: String) {
+        if isStreaming { focusComposer(prefill: prompt); return }
+        agentPermissions.mode = .changes
+        if agentMode { updateAgentPills(); onAgentSettingsChange(true, agentPermissions) } else { setAgentMode(true) }
+        sendPrompt(prompt)
+    }
+
     /// Prepares the prompt box for typing, optionally filling it with `prefill` and moving the caret to the end.
     func focusComposer(prefill: String? = nil) {
         if let prefill {

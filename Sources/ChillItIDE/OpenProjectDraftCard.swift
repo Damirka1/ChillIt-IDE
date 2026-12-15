@@ -37,10 +37,18 @@ final class OpenProjectDraftCard: Widget {
 
     @discardableResult
     func update(agent: OpenProjectAgent?) -> Bool {
-        let draft = agent?.draft
-        let nextID = draft?.id
+        let draft = agent?.draft, plan = agent?.breakdown
+        let nextID = draft?.id ?? plan?.id
         guard nextID != draftID else { return false }
         draftID = nextID
+        if let plan, let agent {
+            header.string = "OpenProject plan · \(agent.project.name)"
+            title.string = "#\(plan.parent.id)  \(plan.parent.subject)"
+            let work = plan.totalMinutes > 0 ? "  ·  \(OPFocusTime.text(plan.totalMinutes * 60))" : ""
+            summary.string = "\(plan.items.count) subtask\(plan.items.count == 1 ? "" : "s")\(work)  ·  " + plan.items.prefix(2).map(\.subject).joined(separator: ", ")
+            setNeedsLayout()
+            return true
+        }
         guard let draft, let agent else {
             header.string = ""
             title.string = ""

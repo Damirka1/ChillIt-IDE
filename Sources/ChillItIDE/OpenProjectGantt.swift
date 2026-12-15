@@ -32,6 +32,9 @@ final class OPGanttChart: Widget {
     var onOpen: (Int) -> Void = { _ in }
     var onReschedule: (_ task: Int, _ start: Int?, _ due: Int?) -> Void = { _, _, _ in }
     var onVisibleRange: (ClosedRange<Int>) -> Void = { _ in }
+    /// Right click on a task's row or bar (window coordinates).
+    var onContextMenu: (_ task: Int, CGPoint) -> Void = { _, _ in }
+    var calendar = OPWorkCalendar()
 
     private let font: TextRenderer
     private let bold: TextRenderer
@@ -105,6 +108,8 @@ final class OPGanttChart: Widget {
     /// waiting for confirmation, or sliding back. Values are fractional days.
     private var overrides: [Int: (start: TimedAnimation<CGFloat>, end: TimedAnimation<CGFloat>)] = [:]
     private(set) var pending: (task: Int, schedule: OPSchedule)?
+    /// What the drag in progress, or the one waiting for confirmation, does to other tasks.
+    private(set) var shifts: [Int: OPShift] = [:]
     private var hoverPoint: CGPoint?
     private var hoverRow: Int?
     private var hoverOnBar = false
@@ -205,6 +210,7 @@ final class OPGanttChart: Widget {
                 // The saved dates arrived: the bar no longer needs its override.
                 pending = nil
                 overrides[waiting.task] = nil
+                shifts = [:]
             }
         }
         _ = selectionChanged
@@ -311,7 +317,15 @@ final class OPGanttChart: Widget {
         return true
     }
 
+    private func updateShifts(_ edit: Edit) {
+        let list = edit.current == edit.original ? [] : OPScheduleShift.effects(
+            of: edit.task, start: edit.current.start, due: edit.current.due,
+            tasks: allTasks, dependencies: dependencies, calendar: calendar)
+        shifts = Dictionary(uniqueKeysWithValues: list.map { ($0.task, $0) })
+    }
+
     private func restore(_ task: Int, to schedule: OPSchedule) {
+        shifts = [:]
         guard let range = schedule.range, var o = overrides[task] else { overrides[task] = nil; markDirty(); return }
         o.start.animate(to: CGFloat(range.lowerBound), duration: 0.22, easing: .easeOut)
         o.end.animate(to: CGFloat(range.upperBound + 1), duration: 0.22, easing: .easeOut)
@@ -323,6 +337,7 @@ final class OPGanttChart: Widget {
     func revertPending() {
         guard let waiting = pending else { return }
         pending = nil
+        shifts = [:]
         if let row = rowOf[waiting.task] { restore(waiting.task, to: rows[row].schedule) } else { overrides[waiting.task] = nil }
     }
 
@@ -650,6 +665,8 @@ final class OPGanttChart: Widget {
             barRects.add(CGRect(x: gx, y: g.y, width: gw, height: barH), SIMD4(style.dot.x, style.dot.y, style.dot.z, 0.18), radius: 6)
         }
 
+        defer { if let shift = shifts[row.task.id] { drawShift(shift, y: g.y, isParent: row.hasChildren, palette: p) } }
+
         switch g.kind {
         case .none:
             barLabels.add("Unscheduled", x: max(8, 8), y: top + (rowH - 20) / 2 + 1, width: 120, color: p.textMuted, size: 11)
@@ -720,6 +737,32 @@ final class OPGanttChart: Widget {
         }
     }
 
+    /// Where another task ends up after the drag: solid when it moves by itself, an outline
+    /// in the warning colour when it stays and gets overlapped.
+    private func drawShift(_ shift: OPShift, y: CGFloat, isParent: Bool, palette p: ChillPalette) {
+        let x0 = x(CGFloat(shift.start)), width = max(20, x(CGFloat(shift.due + 1)) - x0)
+        let moves = shift.effect == .moves
+        let ink = moves ? p.accent : p.warning
+        if isParent {
+            // Under the summary bar, which keeps showing the stored dates.
+            barRects.add(CGRect(x: x0, y: y + barH - 4, width: width, height: 3), ink, radius: 1.5)
+            return
+        }
+        let frame = CGRect(x: x0, y: y, width: width, height: barH)
+        barRects.add(frame.insetBy(dx: -1, dy: -1), ink, radius: 6)
+        barRects.add(frame.insetBy(dx: 0.5, dy: 0.5), p.island, radius: 5)
+        barRects.add(frame.insetBy(dx: 0.5, dy: 0.5), SIMD4(ink.x, ink.y, ink.z, 0.28), radius: 5)
+        let text = moves ? Self.days(shift.days) : "overlaps"
+        if barLabels.measure(text, size: 11, strong: true) <= width - 8 {
+            barLabels.add(text, x: x0, y: y + 1, width: width, color: p.text, size: 11, strong: true, align: .center)
+        }
+    }
+
+    /// `+3 days`
+    static func days(_ count: Int) -> String {
+        "\(count > 0 ? "+" : "−")\(abs(count)) day\(abs(count) == 1 ? "" : "s")"
+    }
+
     private func relatedIDs() -> Set<Int> {
         guard let r = hoverRow, rows.indices.contains(r) else { return [] }
         let id = rows[r].task.id
@@ -783,6 +826,20 @@ final class OPGanttChart: Widget {
             var detail = rows[r].task.isMilestone ? "Milestone" : "\(days) day\(days == 1 ? "" : "s")"
             if delta != 0 { detail += "  ·  \(delta > 0 ? "+" : "−")\(abs(delta)) day\(abs(delta) == 1 ? "" : "s")" }
             lines.append((detail, p.textSecondary, false))
+            let moved = shifts.values.filter { $0.effect == .moves }.sorted { $0.start < $1.start }
+            let blocked = shifts.values.filter { $0.effect == .overlaps }
+            if !moved.isEmpty {
+                lines.append(("Also moves \(moved.count) task\(moved.count == 1 ? "" : "s")", p.accent, true))
+                for shift in moved.prefix(4) {
+                    let title = rowOf[shift.task].map { rows[$0].task.subject } ?? ""
+                    lines.append(("#\(shift.task)  \(Self.days(shift.days))  ·  \(title.prefix(34))", p.text, false))
+                }
+                if moved.count > 4 { lines.append(("and \(moved.count - 4) more", p.textSecondary, false)) }
+            }
+            if !blocked.isEmpty {
+                let ids = blocked.map(\.task).sorted().prefix(4).map { "#\($0)" }.joined(separator: ", ")
+                lines.append(("Overlaps \(ids): scheduled by hand", p.warning, true))
+            }
             lines.append(("Release to review · Esc to cancel", p.textMuted, false))
         } else if hoverOnBar, let r = hoverRow, rows.indices.contains(r), case .none = gesture {
             let row = rows[r]
@@ -833,6 +890,9 @@ final class OPGanttChart: Widget {
         var tx = min(max(8, anchorRect.minX), bounds.width - width - 8)
         if anchorRect.minX > bounds.width - 40 { tx = bounds.width - width - 8 }
         var ty = anchorRect.maxY + 8
+        // Successors are below: keep them in sight.
+        let above = anchorRect.minY - height - 8
+        if !shifts.isEmpty, above >= bodyTop { ty = above }
         if ty + height > bounds.height - 6 { ty = anchorRect.minY - height - 8 }
         tx = tx.rounded(); ty = max(bodyTop, ty).rounded()
         let dark = OPVisualStyle.isDark(theme)
@@ -935,6 +995,20 @@ final class OPGanttChart: Widget {
         return .bar(Edit(task: row.task.id, kind: kind, original: row.schedule, current: row.schedule, pressDay: day(atX: lx)))
     }
 
+    private func menuTask(at point: CGPoint) -> Int? {
+        let r = Int(floor((point.y - bodyTop + scrollY) / rowH))
+        return point.y >= bodyTop && rows.indices.contains(r) ? rows[r].task.id : nil
+    }
+
+    override func pointerDown(_ event: PointerEvent) -> Bool {
+        guard event.button == .secondary else { return super.pointerDown(event) }
+        if let id = menuTask(at: event.position) {
+            let origin = absoluteFrame.origin
+            onContextMenu(id, CGPoint(x: origin.x + event.position.x, y: origin.y + event.position.y))
+        }
+        return true
+    }
+
     override func touchBegan(at point: CGPoint) -> Bool {
         guard point.y >= toolbarH else { return false }
         tracker.begin(at: point)
@@ -996,12 +1070,13 @@ final class OPGanttChart: Widget {
             case .end: b = max(a, b + shift)
             }
             let isMilestone = rowOf[edit.task].map { rows[$0].task.isMilestone } ?? false
-            let s = edit.original
+            let s = edit.original, before = edit.current
             if isMilestone || s.start == nil || s.due == nil {
                 edit.current = OPSchedule(start: s.start.map { _ in a }, due: s.due.map { _ in b })
             } else {
                 edit.current = OPSchedule(start: a, due: b)
             }
+            if edit.current != before { updateShifts(edit) }
             gesture = .bar(edit)
             if var o = overrides[edit.task] {
                 // Snap to whole days with a short glide.

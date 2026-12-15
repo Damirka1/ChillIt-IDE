@@ -499,7 +499,7 @@ final class WorkspaceWindow {
         openProject.consent = { [weak self] in self?.rightPanel.aiPane.openProjectAgent = $0 }
         openProject.onDiscussWithAI = { [weak self] task in
             guard let self else { return }
-            self.showRightTool(.ai)
+            self.revealAI()
             let statusName = task.links["status"]?.name ?? "Unknown"
             let prompt = "Let's discuss OpenProject task #\(task.id) \"\(task.subject)\" (project: \(task.project.name), status: \(statusName)): "
             self.rightPanel.aiPane.focusComposer(prefill: prompt)
@@ -507,6 +507,10 @@ final class WorkspaceWindow {
         }
         openProject.repository = { [weak self] in self?.gitSnapshot?.root }
         openProject.onStartWork = { [weak self] in self?.promptStartWork($0) }
+        openProject.onBreakDown = { [weak self] task in
+            self?.revealAI()
+            self?.rightPanel.aiPane.runAgent(OpenProjectOverlay.breakdownPrompt(task))
+        }
         openProject.onNotice = { [weak self] title, message, isError in
             self?.notifications.post(kind: isError ? .warning : .info, title: title, message: message)
         }
@@ -3274,6 +3278,11 @@ final class WorkspaceWindow {
         setRightPanel(visible: true)
         updateRightStripe()
         updateMonitoring()
+    }
+
+    /// Shows the AI chat; unlike its button, never hides it.
+    private func revealAI() {
+        if !rightVisible || rightPanel.tool != .ai { showRightTool(.ai) }
     }
 
     private func updateMonitoring() {

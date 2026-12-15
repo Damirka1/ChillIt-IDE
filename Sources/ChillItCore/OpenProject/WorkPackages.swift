@@ -98,6 +98,8 @@ public struct OPDraft: Sendable {
     public var writable = Set<String>()
     public var changes: [String: String] = [:]
     public var validationErrors: [String: String] = [:]
+    /// The task a new one is created under.
+    public var parentID: Int?
     var schema: [String: JSONValue] = [:]
     var defaults: [String: JSONValue] = [:]
     public init(_ task: OPTask, id: UUID = UUID()) {
@@ -110,6 +112,7 @@ public struct OPDraft: Sendable {
         var data: [String: JSONValue] = [:], links: [String: JSONValue] = [:]
         if original.id == 0 {
             links["project"] = ["href": .string("\(prefix)/projects/\(original.project.id)")]
+            if let parentID { links["parent"] = ["href": .string("\(prefix)/work_packages/\(parentID)")] }
         } else {
             guard let version = original.version else { throw OPError.conflict }
             data["lockVersion"] = .number(Double(version))

@@ -63,6 +63,12 @@ final class OPKanbanCard: Widget {
         let a = absoluteFrame.origin, b = board.absoluteFrame.origin
         return CGPoint(x: local.x + a.x - b.x, y: local.y + a.y - b.y)
     }
+    override func pointerDown(_ event: PointerEvent) -> Bool {
+        guard event.button == .secondary else { return super.pointerDown(event) }
+        let origin = absoluteFrame.origin
+        board?.onContextMenu(task.id, CGPoint(x: origin.x + event.position.x, y: origin.y + event.position.y))
+        return true
+    }
     override func touchBegan(at point: CGPoint) -> Bool {
         board?.press(self, at: boardPoint(point))
         return true
@@ -176,6 +182,8 @@ final class OPKanbanBoard: Widget {
     }
 
     var onOpen: (Int) -> Void = { _ in }
+    /// Right click on a card (window coordinates).
+    var onContextMenu: (_ task: Int, CGPoint) -> Void = { _, _ in }
     var onMove: (_ task: Int, _ status: Int) -> Void = { _, _ in }
     var onDragStart: (Int) -> Void = { _ in }
     var onLoadMore: (Int) -> Void = { _ in }

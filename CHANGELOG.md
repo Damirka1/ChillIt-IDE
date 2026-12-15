@@ -14,6 +14,9 @@
 - **Start work** on an OpenProject task creates its branch (`feature/1842-…`, also from Russian titles), moves the task to "In progress", and attaches its text to the AI chat. The plan is shown first, and the branch name can be edited.
 - Commits made on a task's branch get its number, and commits of the open repository that name the task appear in its **Activity**.
 - The time you work on a task's branch is measured on your computer, without pauses over five minutes. **Log time** on the task offers it day by day; nothing is sent until you press the button.
+- **Break down with AI** splits an OpenProject task into subtasks with estimates and an order of work, based on the project's code. The list is reviewed first: subtasks can be renamed, re-estimated or left out, and dates follow from the order. Confirming creates them together with their relations and opens them on the Gantt chart.
+- Dragging a task on the Gantt chart shows which other tasks move with it and by how many days, and which ones scheduled by hand would overlap. The same list stands above the task before it is saved.
+- A right click on a task in the Gantt chart or on the board opens a menu: start work, log time, break down with AI, open in the browser.
 - OpenProject sign-in in the browser through OpenProject's own OAuth server, without Keycloak.
 - The OpenProject sign-in survives a restart: the refresh token is kept in the macOS Keychain or Windows Credential Manager.
 

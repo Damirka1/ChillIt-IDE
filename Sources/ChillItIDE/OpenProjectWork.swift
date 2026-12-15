@@ -11,6 +11,8 @@ enum OPWorkEvent: Sendable {
     case timeForm(Int, OPTimeForm)
     case timeLogged(Int, day: String, minutes: Int)
     case timeFailed(Int, String)
+    case breakdown(OPBreakdownResult)
+    case calendar(OPWorkCalendar)
 }
 
 final class OPWorkInbox: @unchecked Sendable {
@@ -162,6 +164,8 @@ extension OpenProjectOverlay {
                 if timeCard?.taskID == id { timeCard = nil }
                 onNotice("Time logged", "\(OPFocusTime.text(minutes * 60)) on #\(id), \(opDisplayDates(day))", false)
                 if let draft, draft.original.id == id, !draft.hasChanges { reopen(id) } else { render() }
+            case .breakdown(let result): finishBreakdown(result)
+            case .calendar(let days): workCalendar = days
             case let .timeFailed(id, message):
                 if timeCard?.taskID == id { timeCard?.fail(message) }
             }
