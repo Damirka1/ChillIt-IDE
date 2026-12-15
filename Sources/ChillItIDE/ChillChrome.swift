@@ -1460,7 +1460,7 @@ final class NotificationStack: Widget {
 final class Label: TextWidget {
     enum Role { case primary, secondary, muted, accent, warning, danger }
 
-    var role: Role { didSet { setNeedsLayout() } }
+    var role: Role { didSet { if role != oldValue { setNeedsLayout() } } }
 
     init(_ renderer: TextRenderer, _ text: String = "", size: Float = 13, role: Role = .primary) {
         self.role = role

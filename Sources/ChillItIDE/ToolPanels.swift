@@ -138,10 +138,14 @@ private final class RunConfigPill: Widget {
 
     override func updateAnimation(dt: Float) {
         let target: Float = hovered ? 1 : 0
-        let delta = min(1, max(0, dt) / 0.12)
-        hoverAmount += (target - hoverAmount) * delta
-        if abs(target - hoverAmount) < 0.01 { hoverAmount = target } else { requestAnimationTick() }
-        setNeedsLayout()
+        // Only a fade in progress changes the picture; a settled button must not
+        // invalidate the tree every tick (that keeps the window drawing forever).
+        if hoverAmount != target {
+            let delta = min(1, max(0, dt) / 0.12)
+            hoverAmount += (target - hoverAmount) * delta
+            if abs(target - hoverAmount) < 0.01 { hoverAmount = target } else { requestAnimationTick() }
+            setNeedsLayout()
+        }
         super.updateAnimation(dt: dt)
     }
 
@@ -217,10 +221,14 @@ private final class TintedGlyphButton: Widget {
 
     override func updateAnimation(dt: Float) {
         let target: Float = (isEnabled && hovered) ? 1 : 0
-        let delta = min(1, max(0, dt) / 0.12)
-        hoverAmount += (target - hoverAmount) * delta
-        if abs(target - hoverAmount) < 0.01 { hoverAmount = target } else { requestAnimationTick() }
-        setNeedsLayout()
+        // Only a fade in progress changes the picture; a settled button must not
+        // invalidate the tree every tick (that keeps the window drawing forever).
+        if hoverAmount != target {
+            let delta = min(1, max(0, dt) / 0.12)
+            hoverAmount += (target - hoverAmount) * delta
+            if abs(target - hoverAmount) < 0.01 { hoverAmount = target } else { requestAnimationTick() }
+            setNeedsLayout()
+        }
         super.updateAnimation(dt: dt)
     }
 
