@@ -89,7 +89,7 @@ final class AIInlineEditOverlay: Widget {
         previewLabel = Label(monoRenderer, selectedCode.isEmpty ? "Generated code will stream here…" : selectedCode, size: 12, role: .secondary)
         previewLabel.wrapsContent = true
 
-        statusLabel = Label(renderer, "Press Enter to generate · Cmd+Enter to accept · Esc to cancel", size: 11, role: .muted)
+        statusLabel = Label(renderer, "Press Enter to generate · \(KeyHint.of(.return, .primary)) to accept · Esc to cancel", size: 11, role: .muted)
         acceptButton = AIModalButton(renderer: bold, title: "Accept", primary: true)
         rejectButton = AIModalButton(renderer: renderer, title: "Cancel", primary: false)
 

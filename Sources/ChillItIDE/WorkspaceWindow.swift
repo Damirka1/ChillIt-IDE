@@ -281,7 +281,7 @@ final class WorkspaceWindow {
         notifications = NotificationStack(renderer: renderer)
         runToolbarGroup = RunToolbarGroup(renderer: renderer, targetName: "ChillIt")
         #if os(macOS)
-        searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (Cmd+O)") {}
+        searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (\(KeyHint.primary("o")))") {}
         #else
         searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (\(ShortcutLabel.text("Ctrl+O")))") {}
         #endif
@@ -2636,7 +2636,7 @@ final class WorkspaceWindow {
         }
         guard aiInlineEditOverlay == nil else { return }
         guard let id = displayedID, let doc = documents[id], doc.editor.isEditable else {
-            notifications.post(kind: .info, title: "AI Inline Edit", message: "Open an editable file to use Cmd+K")
+            notifications.post(kind: .info, title: "AI Inline Edit", message: "Open an editable file to use \(KeyHint.primary("k"))")
             return
         }
         dismissDropdown()

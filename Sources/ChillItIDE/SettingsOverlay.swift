@@ -470,7 +470,7 @@ final class SettingsOverlay: Widget {
         section("Typing")
         toggle("Auto-close brackets and quotes", "Typing ( [ { \" inserts the closer; typing the closer steps over it", \.autoCloseBrackets)
         toggle("Smart Home", "Home goes to the first non-blank character, then to the line start", \.smartHome)
-        toggle("Structural selection", "Expand and shrink selection by syntax nodes (Ctrl+W / Option+Up)", \.structuralSelectionEnabled)
+        toggle("Structural selection", "Expand and shrink selection by syntax nodes (\(KeyHint.structuralSelection))", \.structuralSelectionEnabled)
         toggle("Multi-cursor editing", "Place and edit with multiple cursors (Alt+Click, Alt+J, Ctrl+Shift+L, Ctrl+Alt+Up/Down)", \.multiCursorEnabled)
         toggle("Preview refactorings", "Show affected files and diffs before applying Rename or Code Actions", \.previewRefactorings)
         toggle("Skip preview for single-file edits", "Apply refactorings immediately when only the current file changes", \.skipPreviewForSingleFileRefactoring)
@@ -527,7 +527,7 @@ final class SettingsOverlay: Widget {
         page("Files")
         section("Saving")
         #if os(macOS)
-        let saveHint = "Cmd+S always saves"
+        let saveHint = "\(KeyHint.primary("s")) always saves"
         #else
         let saveHint = "Ctrl+S always saves"
         #endif
@@ -636,21 +636,21 @@ final class SettingsOverlay: Widget {
         page("AI")
         aiCategoryIndex = pages.count - 1
         section("Assistant")
-        toggle("Enable AI Assistant", "Turn on AI chat, inline prompt edits (Cmd+K), and completions", \.ai.enabled)
+        toggle("Enable AI Assistant", "Turn on AI chat, inline prompt edits (\(KeyHint.primary("k"))), and completions", \.ai.enabled)
         toggle("Include active file context", "Send active file and selection to chat (the code around the cursor in large files)", \.ai.includeActiveFileContext)
         choice("File context", "Code from the active file sent with each message; more is slower to answer",
                AISettings.fileContextKBOptions.map { ($0 == 160 ? "Whole file (160 KB)" : "Around cursor (\($0) KB)", $0) },
                \.ai.fileContextKB)
-        toggle("Thinking in chat", "Let reasoning models (Qwen) think before answering; completions and Cmd+K always answer directly", \.ai.chatThinking)
+        toggle("Thinking in chat", "Let reasoning models (Qwen) think before answering; completions and \(KeyHint.primary("k")) always answer directly", \.ai.chatThinking)
         let profileOptions = current.ai.profiles.map { ($0.name, $0.id) }
         if !profileOptions.isEmpty {
-            choice("Chat & Edit model", "Active model for the AI panel and Cmd+K inline edits",
+            choice("Chat & Edit model", "Active model for the AI panel and \(KeyHint.primary("k")) inline edits",
                    profileOptions, \.ai.activeChatProfileID)
             choice("Autocomplete model", "Model used for inline ghost-text suggestions",
                    profileOptions, \.ai.activeCompletionProfileID)
         }
         section("Inline autocomplete")
-        toggle("Ghost-text completions", "Suggest code inline as you type (Tab to accept, Option+Right for next word)", \.ai.inlineCompletionEnabled)
+        toggle("Ghost-text completions", "Suggest code inline as you type (Tab to accept, \(KeyHint.of(.right, .alt)) for next word)", \.ai.inlineCompletionEnabled)
         choice("Trigger delay", "Pause after typing before requesting a completion",
                AISettings.debounceOptionsMs.map { ("\($0) ms", $0) }, \.ai.inlineCompletionDebounceMs, fallback: 1)
         choice("Max completion tokens", "Upper token limit per inline suggestion",

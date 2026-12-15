@@ -143,7 +143,7 @@ final class AIPane: Widget {
         modelPill = AIActionPill(renderer: boldRenderer, title: "DeepSeek V4.1 Flash · 1M", prominent: true)
         newChatButton = IconButton(.plus, glyph: "plus", side: 24, iconSize: 13, accessibility: "New AI Chat") {}
         testButton = IconButton(.refresh, glyph: "refresh", side: 24, iconSize: 13, accessibility: "Test AI Connection") {}
-        editButton = IconButton(.pencil, glyph: "edit", side: 24, iconSize: 13, accessibility: "Inline Edit with AI (Cmd+K)") {}
+        editButton = IconButton(.pencil, glyph: "edit", side: 24, iconSize: 13, accessibility: "Inline Edit with AI (\(KeyHint.primary("k")))") {}
         settingsButton = IconButton(.settings, glyph: "settings", side: 24, iconSize: 13, accessibility: "AI Settings") {}
 
         contextPill = AIActionPill(renderer: renderer, title: "No file", prominent: false)
@@ -667,7 +667,7 @@ private final class AITranscriptContent: Widget {
         emptyTitle = Label(boldRenderer, "ChillIt AI Assistant", size: 13, role: .primary)
         emptyDetail = Label(
             renderer,
-            "Ask about the open file, use quick actions above, or press Cmd+K in the editor for inline prompt edits. Tab accepts ghost-text completions.",
+            "Ask about the open file, use quick actions above, or press \(KeyHint.primary("k")) in the editor for inline prompt edits. Tab accepts ghost-text completions.",
             size: 12,
             role: .muted
         )

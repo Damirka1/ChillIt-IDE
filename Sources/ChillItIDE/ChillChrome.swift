@@ -2006,7 +2006,7 @@ final class WelcomeView: Widget {
         self.emptyRecentLabel = Label(renderer, "No recent projects yet. Open a folder to get started.", size: 12, role: .muted)
         self.actionsHeader = Label(renderer, "Get Started", size: 12, role: .secondary)
         #if os(macOS)
-        let openSubtitle = "File or folder (Cmd+O)"
+        let openSubtitle = "File or folder (\(KeyHint.primary("o")))"
         #else
         let openSubtitle = "File or folder (Ctrl+O)"
         #endif
@@ -2135,5 +2135,23 @@ final class PopupCardChrome {
         fill.color = palette.overlay
         divider.frame = CGRect(x: card.minX + 1, y: card.minY + headerHeight, width: max(0, card.width - 2), height: 1)
         divider.color = palette.border
+    }
+}
+
+/// Shortcut labels for hints and tooltips in the platform's style: "Ctrl+K" on Windows and
+/// Linux, "⌘K" on macOS. Primary is Cmd on macOS and Ctrl elsewhere; Alt is Option on macOS.
+enum KeyHint {
+    static func of(_ key: Key, _ modifiers: KeyModifiers = []) -> String {
+        KeyChord(key, modifiers: modifiers).displayString
+    }
+    static func primary(_ character: Character) -> String { of(.character(character), .primary) }
+
+    /// Structural selection: Ctrl+W / Ctrl+Shift+W, or Option+Up / Option+Down on macOS.
+    static var structuralSelection: String {
+        #if os(macOS)
+        of(.up, .alt) + " / " + of(.down, .alt)
+        #else
+        primary("w") + " / " + of(.character("w"), [.primary, .shift])
+        #endif
     }
 }
