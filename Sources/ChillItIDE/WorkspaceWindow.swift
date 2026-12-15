@@ -2578,19 +2578,48 @@ final class WorkspaceWindow {
         )
     }
 
+    /// Insert puts the code at the caret right away; Apply replaces the selection (or inserts at
+    /// the caret) after showing the diff. Both line the code up with the target's indentation.
     private func insertCodeFromAI(_ code: String, replaceSelection: Bool) {
         guard let id = displayedID, let doc = documents[id] else {
             notifications.post(kind: .warning, title: "AI Assistant", message: "Open a file in the editor first")
             return
         }
         let editor = doc.editor
-        guard editor.isEditable else { return }
-        if replaceSelection, let range = editor.selectedRange {
-            editor.replaceCharacters(in: range, with: code, recordUndo: true)
-        } else {
-            editor.insertString(code)
+        guard editor.isEditable, !editor.lines.isEmpty else { return }
+        let caret = CodePosition(line: editor.cursorLine, column: editor.cursorColumn)
+        var start = caret, end = caret
+        if replaceSelection, let selection = editor.selectionRange {
+            start = selection.start
+            end = selection.end
         }
-        input.becomeFirstResponder(editor)
+        let firstLine = editor.lines[start.line]
+        let midLine = !firstLine.prefix(start.column).allSatisfy { $0 == " " || $0 == "\t" }
+        var text = AIContextBuilder.reindent(code.trimmingCharacters(in: .newlines),
+                                             baseIndent: AIContextBuilder.indentation(of: firstLine),
+                                             startsMidLine: midLine)
+        // From the line's indentation on, the code brings its own indent.
+        if !midLine { start.column = 0 }
+        let lastLine = editor.lines[end.line]
+        let restOfLine = String(lastLine.dropFirst(end.column))
+        // Keep the line break after the code: before the rest of the caret's line, or the one a
+        // whole-line selection (ending at the start of the next line) replaces.
+        if (!restOfLine.trimmingCharacters(in: .whitespaces).isEmpty && start == end)
+            || (end.column == 0 && end.line > start.line) {
+            text += "\n"
+        }
+
+        guard replaceSelection else {
+            let lower = editor.characterIndex(for: start), upper = editor.characterIndex(for: end)
+            editor.replaceCharacters(in: lower..<upper, with: text, recordUndo: true)
+            input.becomeFirstResponder(editor)
+            return
+        }
+        let range = LSPRange(
+            startLine: start.line, startCharacter: LSPText.utf16Offset(ofColumn: start.column, in: firstLine),
+            endLine: end.line, endCharacter: LSPText.utf16Offset(ofColumn: end.column, in: lastLine))
+        presentEditPreview(LSPWorkspaceEdit(changes: [doc.saved.url: [LSPTextEdit(range: range, newText: text)]]),
+                           title: "Apply AI Code")
     }
 
     private func presentAISettings() {
@@ -2657,9 +2686,18 @@ final class WorkspaceWindow {
             self.dismissAIInlineEdit()
             if let editor, editor.isEditable {
                 let count = editor.text.count
-                let clampedLower = min(targetRange.lowerBound, count)
-                let clampedUpper = min(max(clampedLower, targetRange.upperBound), count)
-                editor.replaceCharacters(in: clampedLower..<clampedUpper, with: newCode, recordUndo: true)
+                var lower = min(targetRange.lowerBound, count)
+                let upper = min(max(lower, targetRange.upperBound), count)
+                // Line the generated code up with the edited lines.
+                let start = editor.position(forCharacterIndex: lower)
+                let line = editor.lines[start.line]
+                let midLine = !line.prefix(start.column).allSatisfy { $0 == " " || $0 == "\t" }
+                if !midLine { lower -= start.column }
+                var code = AIContextBuilder.reindent(newCode, baseIndent: AIContextBuilder.indentation(of: line),
+                                                     startsMidLine: midLine)
+                // A whole-line selection includes its line break; keep it so the next line stays separate.
+                if selectedCode.hasSuffix("\n") && !code.hasSuffix("\n") { code += "\n" }
+                editor.replaceCharacters(in: lower..<upper, with: code, recordUndo: true)
                 self.input.becomeFirstResponder(editor)
             }
         }
@@ -4475,6 +4513,11 @@ final class WorkspaceWindow {
             commitWorkspaceEdit(edit, title: title)
             return
         }
+        presentEditPreview(edit, title: title)
+    }
+
+    /// Shows the diff of `edit` and applies it on confirmation.
+    private func presentEditPreview(_ edit: LSPWorkspaceEdit, title: String) {
         var openTexts: [String: String] = [:]
         for doc in documents.values {
             openTexts[WorkspacePaths.display(doc.saved.url).lowercased()] = doc.text

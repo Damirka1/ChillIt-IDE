@@ -122,6 +122,10 @@ final class AIPane: Widget {
     private var connectionOK: Bool?
     private var lastContextBadge = ""
 
+    /// When the current answer was requested, to show how long the server has been reading.
+    private var streamStartedAt = Date()
+    private var lastWaitSecond = -1
+
     private struct AIMessageEntry {
         let isUser: Bool
         let title: String
@@ -324,10 +328,13 @@ final class AIPane: Widget {
             profile: profile,
             history: history,
             editorContext: ctx,
-            includeFileContext: aiSettings.includeActiveFileContext
+            includeFileContext: aiSettings.includeActiveFileContext,
+            fileContextBytes: aiSettings.fileContextKB * 1024
         )
 
         isStreaming = true
+        streamStartedAt = Date()
+        lastWaitSecond = -1
         updateSendButton()
         rebuildTranscript(scrollToBottom: true)
 
@@ -336,7 +343,8 @@ final class AIPane: Widget {
 
         let buffer = streamBuffer
         let wake = self.wake
-        streamTask = AIClient.shared.streamChat(profile: profile, messages: messages, env: env) { event in
+        streamTask = AIClient.shared.streamChat(profile: profile, messages: messages, env: env,
+                                                thinking: aiSettings.chatThinking) { event in
             buffer.append(event, generation: gen)
             wake()
         }
@@ -361,6 +369,15 @@ final class AIPane: Widget {
         guard isStreaming else { return }
 
         let now = Date()
+        // No token yet: the server is still reading the prompt. Keep a visible timer going.
+        if let last = entries.last, !last.isUser, last.content.isEmpty, last.reasoning.isEmpty, last.error == nil {
+            requestAnimationTick()
+            let second = Int(now.timeIntervalSince(streamStartedAt))
+            if second != lastWaitSecond {
+                lastWaitSecond = second
+                rebuildTranscript(scrollToBottom: true)
+            }
+        }
         guard let snap = streamBuffer.drainIfReady(forceIntervalReached: now.timeIntervalSince(lastStreamFlush) >= 0.033) else {
             return
         }
@@ -427,7 +444,9 @@ final class AIPane: Widget {
                 reasoning: entry.reasoning,
                 metrics: entry.metrics,
                 error: entry.error,
-                isStreaming: isStreaming && entry.content.isEmpty && !entry.isUser && entry.error == nil
+                isStreaming: isStreaming && entry.content.isEmpty && !entry.isUser && entry.error == nil,
+                waitingSeconds: isStreaming && entry.content.isEmpty && entry.reasoning.isEmpty && !entry.isUser
+                    && entry.error == nil ? max(0, lastWaitSecond) : nil
             )
         }
         transcript.setMessages(items)
@@ -626,6 +645,8 @@ private final class AITranscriptContent: Widget {
         let metrics: AIStreamMetrics?
         let error: String?
         let isStreaming: Bool
+        /// Seconds without any token yet (the server is reading the prompt).
+        var waitingSeconds: Int? = nil
     }
 
     var onCopy: (String) -> Void = { _ in }
@@ -753,6 +774,8 @@ private final class AIMessageCard: Widget {
         headerLabel.string = model.title
         if let m = model.metrics {
             metricsLabel.string = String(format: "%.0f tok/s · %d tok", m.tokensPerSecond, m.completionTokens)
+        } else if model.waitingSeconds != nil {
+            metricsLabel.string = "Reading context…"
         } else if model.isStreaming {
             metricsLabel.string = "Thinking…"
         } else {
@@ -761,8 +784,15 @@ private final class AIMessageCard: Widget {
 
         if !model.reasoning.isEmpty {
             let preview = model.reasoning.trimmingCharacters(in: .whitespacesAndNewlines)
-            let clipped = preview.count > 160 ? String(preview.prefix(160)) + "…" : preview
-            reasoningLabel.string = "Thought (\(preview.count) chars): \(clipped)"
+            if model.isStreaming {
+                // While thinking, the latest thoughts show progress better than the first ones.
+                let tail = preview.count > 220 ? "…" + String(preview.suffix(220)) : preview
+                reasoningLabel.string = "Thinking: " + tail.replacingOccurrences(of: "\n", with: " ")
+            } else {
+                let flat = preview.replacingOccurrences(of: "```", with: "").split(whereSeparator: \.isNewline).joined(separator: " ")
+                let clipped = flat.count > 160 ? String(flat.prefix(160)) + "…" : flat
+                reasoningLabel.string = "Thought (\(preview.count) chars): \(clipped)"
+            }
         } else {
             reasoningLabel.string = ""
         }
@@ -770,6 +800,8 @@ private final class AIMessageCard: Widget {
         let displayBody: String
         if let err = model.error {
             displayBody = "Error: \(err)"
+        } else if let seconds = model.waitingSeconds {
+            displayBody = seconds < 1 ? "Sending…" : "Reading the context… \(seconds) s"
         } else if model.content.isEmpty && model.isStreaming {
             displayBody = "Generating…"
         } else {
@@ -796,6 +828,10 @@ private final class AIMessageCard: Widget {
             let segments = AIContextBuilder.parseResponseSegments(displayBody)
             for seg in segments {
                 switch seg {
+                case .text(let text) where model.error == nil && model.waitingSeconds == nil:
+                    let prose = AIMarkdownTextWidget(renderer: renderer, text: text)
+                    bodyWidgets.append(prose)
+                    addChild(prose)
                 case .text(let text):
                     let label = Label(renderer, text, size: 12, role: model.error == nil ? .primary : .secondary)
                     label.wrapsContent = true
@@ -964,5 +1000,115 @@ private final class AICodeBlockWidget: Widget {
         let codeH = max(0, bounds.height - 34)
         codeLabel.frame = CGRect(x: 8, y: 31, width: codeW, height: codeH)
         codeLabel.layout()
+    }
+}
+
+/// Markdown prose of an answer: headings, paragraphs and list items stacked, with strong and
+/// inline-code runs colored. Fenced code blocks are separate `AICodeBlockWidget`s.
+private final class AIMarkdownTextWidget: Widget {
+    private struct Row {
+        let label: TextWidget
+        let marker: TextWidget?
+        let indent: CGFloat
+        let spacingBefore: CGFloat
+    }
+
+    private let blocks: [AIMarkdown.Block]
+    private let renderer: TextRenderer
+    private var rows: [Row] = []
+
+    init(renderer: TextRenderer, text: String) {
+        self.renderer = renderer
+        self.blocks = AIMarkdown.blocks(text)
+        super.init()
+        isHitTestVisible = false
+        var pendingGap = false
+        for block in blocks {
+            switch block {
+            case .gap:
+                pendingGap = true
+            case .heading(let runs):
+                let label = TextWidget(textRenderer: FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer)
+                label.fontSize = 13
+                addRow(label, runs: runs, heading: true, marker: nil, indent: 0, gap: pendingGap ? 8 : 4)
+                pendingGap = false
+            case .paragraph(let runs):
+                addRow(TextWidget(textRenderer: renderer), runs: runs, heading: false, marker: nil, indent: 0,
+                       gap: pendingGap ? 8 : 2)
+                pendingGap = false
+            case .listItem(let marker, let level, let runs):
+                let markerLabel = TextWidget(textRenderer: renderer)
+                markerLabel.string = marker
+                markerLabel.fontSize = 12
+                addRow(TextWidget(textRenderer: renderer), runs: runs, heading: false, marker: markerLabel,
+                       indent: CGFloat(level) * 14 + (marker == "•" ? 14 : 20), gap: pendingGap ? 8 : 2)
+                pendingGap = false
+            }
+        }
+    }
+
+    private var runsByLabel: [ObjectIdentifier: (runs: [AIMarkdown.Run], heading: Bool)] = [:]
+
+    private func addRow(_ label: TextWidget, runs: [AIMarkdown.Run], heading: Bool, marker: TextWidget?,
+                        indent: CGFloat, gap: CGFloat) {
+        if !heading { label.fontSize = 12 }
+        label.wrapsContent = true
+        label.isHitTestVisible = false
+        runsByLabel[ObjectIdentifier(label)] = (runs, heading)
+        addChild(label)
+        if let marker {
+            marker.isHitTestVisible = false
+            addChild(marker)
+        }
+        rows.append(Row(label: label, marker: marker, indent: indent, spacingBefore: rows.isEmpty ? 0 : gap))
+    }
+
+    private func applyColors() {
+        let palette = ChillPalette.of(theme)
+        for row in rows {
+            guard let entry = runsByLabel[ObjectIdentifier(row.label)] else { continue }
+            let base = entry.heading ? palette.textHeading : palette.text
+            row.label.spans = entry.runs.map { run in
+                switch run {
+                case .plain(let text): TextSpan(text, color: base)
+                case .strong(let text): TextSpan(text, color: palette.textHeading)
+                case .code(let text): TextSpan(text, color: palette.syntax[.function] ?? palette.link)
+                }
+            }
+            row.marker?.color = palette.textSecondary
+        }
+    }
+
+    override func environmentDidChange() {
+        super.environmentDidChange()
+        setNeedsLayout()
+    }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        applyColors()
+        var height: CGFloat = 0
+        for row in rows {
+            let width = max(40, proposed.width - row.indent)
+            height += row.spacingBefore + row.label.layoutSize(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        }
+        return CGSize(width: proposed.width, height: height)
+    }
+
+    override func layoutSubviews() {
+        applyColors()
+        var y: CGFloat = 0
+        for row in rows {
+            y += row.spacingBefore
+            let width = max(40, bounds.width - row.indent)
+            let height = row.label.layoutSize(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+            row.label.frame = CGRect(x: row.indent, y: y, width: width, height: height)
+            row.label.layout()
+            if let marker = row.marker {
+                let markerWidth = marker.layoutSize(CGSize(width: 40, height: 20)).width
+                marker.frame = CGRect(x: row.indent - markerWidth - 5, y: y, width: markerWidth, height: min(height, 18))
+                marker.layout()
+            }
+            y += height
+        }
     }
 }
