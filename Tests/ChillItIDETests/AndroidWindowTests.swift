@@ -99,6 +99,45 @@ struct AndroidWindowTests {
         #expect(list.isFollowing)
     }
 
+    /// Debugs CHILLIT_ANDROID_DEBUG from the toolbar, stopping at the line with CHILLIT_ANDROID_STOP.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CHILLIT_ANDROID_DEBUG"] != nil), .timeLimit(.minutes(10)))
+    func debugsFromTheToolbar() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let harness = try WindowHarness(size: CGSize(width: 1400, height: 860)) else { return }
+        let window = harness.window
+        defer { window.shutdown() }
+        let root = URL(fileURLWithPath: try #require(env["CHILLIT_ANDROID_DEBUG"])), wanted = try #require(env["CHILLIT_ANDROID_STOP"])
+        window.open(path: root.path)
+        let ready = harness.run(until: { !(window.runToolbarGroup.device?.name ?? "…").hasSuffix("…") }, limit: 30)
+        #expect(ready)
+        let files = FileManager.default.enumerator(at: root.appendingPathComponent("app/src"), includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+        let source = try #require(files.first { $0.lastPathComponent.hasPrefix("MainActivity") })
+        window.open(path: source.path)
+        let line = try #require(String(contentsOf: source, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false).firstIndex { $0.contains(wanted) })
+        _ = harness.run(until: { window.displayedDocumentURL == source }, limit: 10)
+        window.toggleBreakpoint(url: source, line: line, askCondition: false)
+        window.startDebugging()
+        let paused = harness.run(until: { window.debugPane.isPaused || !window.debugPane.isActive }, limit: 300)
+        _ = harness.run(until: { false }, limit: 3)
+        let isPaused = window.debugPane.isPaused
+        #expect(paused && isPaused)
+        if let folder = env["CHILLIT_ANDROID_SHOTS"], let image = ChillItIDE.visualCapture(harness.context, scaleOverride: 1) {
+            ChillItIDE.writeBMP(width: image.width, height: image.height, bgra: image.bytes, to: folder + "/8-debug.bmp")
+        }
+        window.debugPane.onStepOver()
+        _ = harness.run(until: { false }, limit: 2)
+        let pausedAgain = window.debugPane.isPaused
+        #expect(pausedAgain)
+        window.debugPane.onResume()
+        let picture = harness.run(until: { window.rightPanel.androidPane.screenView.hasPicture }, limit: 30)
+        #expect(picture)
+        let running = window.debugPane.isActive && !window.debugPane.isPaused
+        #expect(running)
+        window.debugPane.onStop()
+        let ended = harness.run(until: { !window.debugPane.isActive }, limit: 10)
+        #expect(ended)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CHILLIT_ANDROID_PROJECT"] != nil), .timeLimit(.minutes(10)))
     func runsFromTheToolbar() throws {
         let env = ProcessInfo.processInfo.environment

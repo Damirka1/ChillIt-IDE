@@ -165,7 +165,7 @@ struct AndroidTests {
             case .output(let text):
                 print(text, terminator: "")
                 log.withLock { $0 += text }
-            case .launched: break
+            case .launched, .debuggable: break
             case .ended(let failure): ended.withLock { $0 = .some(failure) }
             }
         }

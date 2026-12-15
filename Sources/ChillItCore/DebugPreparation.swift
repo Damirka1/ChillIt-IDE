@@ -21,7 +21,8 @@ public enum DebugPreparation {
             #else
             false
             #endif
-        case .swiftScript, .xcodeBuild, .android, .custom: false
+        case .android: config.file != nil
+        case .swiftScript, .xcodeBuild, .custom: false
         }
     }
 
@@ -73,7 +74,8 @@ public enum DebugPreparation {
             #else
             throw Failure("Xcode run configurations require macOS.")
             #endif
-        case .swiftScript, .xcodeBuild, .android, .custom:
+        case .android: return DebugLaunch(android: config, deviceID: nil, hidesEmulator: false)
+        case .swiftScript, .xcodeBuild, .custom:
             throw Failure("Select a runnable configuration to debug.")
         }
     }

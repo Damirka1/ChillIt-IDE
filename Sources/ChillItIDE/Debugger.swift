@@ -11,6 +11,7 @@ final class DebugController {
         case stopped(thread: Int, reason: String)
         case continued
         case output(String)
+        case launched(app: String, device: String)
         case ended(String)
         case frames([DebugStackFrame])
         case variables(parent: Int?, [DebugVariable])
@@ -25,6 +26,7 @@ final class DebugController {
         case process(UInt32)
         case stopped(Int, String)
         case output(String)
+        case launched(String, String)
         case ended(String)
         case frames([DebugStackFrame])
         case variables(Int?, [DebugVariable])
@@ -69,6 +71,7 @@ final class DebugController {
                     let mapped: SendableEvent? = switch event {
                     case .initialized: .started
                     case .process(let id): .process(id)
+                    case .launched(let app, let device): .launched(app, device)
                     case .stopped(let thread, let reason, let description): .stopped(thread, description ?? reason)
                     case .continued: .continued
                     case .output(_, let text): .output(text)
@@ -231,6 +234,7 @@ final class DebugController {
                 stoppedThread = thread
                 return .stopped(thread: thread, reason: reason)
             case .output(let text): return .output(text)
+            case .launched(let app, let device): return .launched(app: app, device: device)
             case .ended(let message):
                 stop()
                 return .ended(message)

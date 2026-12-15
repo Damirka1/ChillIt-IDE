@@ -145,6 +145,8 @@ public struct DebugEvaluation: Sendable, Equatable {
 public enum DebugEvent: Sendable {
     case initialized
     case process(id: UInt32)
+    /// An Android app is open on the device.
+    case launched(applicationID: String, device: String)
     case stopped(threadID: Int, reason: String, description: String?)
     case continued
     case output(category: String, text: String)
@@ -156,7 +158,7 @@ public enum DebugEvent: Sendable {
 
 /// How to start a program under a debug adapter.
 public struct DebugLaunch: Sendable {
-    public enum Adapter: String, Sendable { case debugpy, lldb = "lldb-dap", netcoredbg, java, kotlin, node }
+    public enum Adapter: String, Sendable { case debugpy, lldb = "lldb-dap", netcoredbg, java, kotlin, node, android }
     public let adapter: Adapter
     public let program: URL
     public let arguments: [String]
@@ -165,10 +167,29 @@ public struct DebugLaunch: Sendable {
     public let environment: [String: String]
 
     let runtimeLaunch: Bool
+    let android: Android?
+
+    struct Android: Sendable {
+        let config: RunConfiguration
+        let deviceID: String?
+        let hidesEmulator: Bool
+    }
+
+    /// Builds an Android app and debugs it on a device. See `AndroidRun` for the parameters.
+    public init(android config: RunConfiguration, deviceID: String?, hidesEmulator: Bool) {
+        adapter = .android
+        program = config.file ?? config.directory
+        arguments = []
+        directory = config.directory
+        environment = [:]
+        runtimeLaunch = false
+        android = Android(config: config, deviceID: deviceID, hidesEmulator: hidesEmulator)
+    }
 
     public init(adapter: Adapter, program: URL, arguments: [String] = [], directory: URL,
                 environment: [String: String] = [:], runtimeLaunch: Bool = false) {
         self.runtimeLaunch = runtimeLaunch
+        android = nil
         self.adapter = adapter
         self.program = program
         self.arguments = arguments
@@ -199,6 +220,8 @@ public struct DebugLaunch: Sendable {
         case .netcoredbg:
             if let bundled = Toolchain.netcoredbg { return [WorkspacePaths.display(bundled), "--interpreter=vscode"] }
             return ProcessRunner.locate("netcoredbg") == nil ? nil : ["netcoredbg", "--interpreter=vscode"]
+        case .android:
+            return nil // The IDE talks to the app itself.
         case .java, .kotlin:
             return nil // Gradle debugging attaches to a per-session JVM port.
         }
@@ -233,7 +256,7 @@ public struct DebugLaunch: Sendable {
             for (key, value) in environment { env[key] = .string(value) }
             return ["type": "coreclr", "request": "launch", "program": program, "cwd": cwd, "args": args,
                     "env": .object(env), "console": "internalConsole", "stopAtEntry": false, "justMyCode": true]
-        case .java, .kotlin:
+        case .java, .kotlin, .android:
             return [:]
         }
     }
@@ -286,6 +309,9 @@ public final class DebugSession: @unchecked Sendable {
     private let children = Mutex([DebugSession]())
     private let focused = Mutex<DebugSession?>(nil)
     private let jvm: GradleDebugRuntime?
+    private let android = Mutex<(run: AndroidRun?, adapter: AndroidDebugAdapter?)>((nil, nil))
+    /// Signalled when the app waits for the debugger, has failed to start, or is no longer wanted.
+    private let androidReady = DispatchSemaphore(value: 0)
     /// Created with the process inside FileIOGate.
     private var input: Pipe?
     private let writeLock = NSLock()
@@ -314,6 +340,7 @@ public final class DebugSession: @unchecked Sendable {
     /// Starts the adapter and the program; breakpoints set before this are sent
     /// when the adapter reports `initialized`.
     public func start() throws {
+        if let target = launch.android { return try startAndroid(target) }
         var started = false
         defer {
             if !started && server.isRunning { server.terminate() }
@@ -380,7 +407,68 @@ public final class DebugSession: @unchecked Sendable {
         reader.name = "ChillIt DAP reader"
         reader.start()
         started = true
+        initialize(then: launchCommand, arguments)
+    }
 
+    /// Builds and opens the app, then attaches to it. Blocks until then.
+    private func startAndroid(_ target: DebugLaunch.Android) throws {
+        let ready = androidReady
+        let result = Mutex<(app: String, port: Int, failure: String?, isAttached: Bool)>(("", 0, nil, false))
+        let run = AndroidRun(target.config, deviceID: target.deviceID, hidesEmulator: target.hidesEmulator, debugging: true) { [weak self] event in
+            switch event {
+            case .output(let text): self?.onEvent?(.output(category: "stdout", text: text))
+            case .launched(let app, let device): self?.onEvent?(.launched(applicationID: app, device: device))
+            case .debuggable(let app, let port):
+                result.withLock { ($0.app, $0.port) = (app, port) }
+                ready.signal()
+            case .ended(let failure):
+                if result.withLock({ $0.failure = failure ?? "The app has ended."; return $0.isAttached }) { self?.finishAndroid() }
+                ready.signal()
+            }
+        }
+        try state.withLock { status in
+            guard !status.ended else { throw DebugPreparation.Failure("Debug session stopped.") }
+            android.withLock { $0.run = run }
+        }
+        run.start()
+        ready.wait()
+        let (app, port, failure, _) = result.withLock { $0 }
+        if let failure { throw DebugPreparation.Failure(failure) }
+        guard state.withLock({ !$0.ended }) else { return }
+        let adapter = AndroidDebugAdapter(root: launch.directory, applicationID: app) { [weak self] in self?.handle($0) }
+        do {
+            try adapter.connect(port: port)
+        } catch {
+            run.stop()
+            throw error
+        }
+        let isCurrent = state.withLock { status in
+            guard !status.ended else { return false }
+            android.withLock { $0.adapter = adapter }
+            return true
+        }
+        guard isCurrent else { return adapter.close() }
+        initialize(then: "attach", [:])
+        if result.withLock({ $0.isAttached = true; return $0.failure != nil }) { finishAndroid() }
+    }
+
+    /// The app is gone, or the user is done with it.
+    private func finishAndroid(closingApp: Bool = false) {
+        let (run, adapter) = android.withLock { value in
+            defer { value = (nil, nil) }
+            return value
+        }
+        adapter?.close()
+        run?.stop(closingApp: closingApp)
+        androidReady.signal()
+        let wasEnded = state.withLock { state in
+            defer { state.ended = true }
+            return state.ended
+        }
+        if !wasEnded { onEvent?(.terminated) }
+    }
+
+    private func initialize(then launchCommand: String, _ arguments: JSONValue) {
         request("initialize", [
             "clientID": "chillit", "clientName": "ChillIt IDE", "adapterID": .string(launch.adapter.rawValue),
             "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path",
@@ -604,6 +692,7 @@ public final class DebugSession: @unchecked Sendable {
             defer { state.ended = true }
             return state.ended
         }
+        if launch.android != nil { return finishAndroid(closingApp: true) }
         for child in children.withLock({ $0 }) { child.stop() }
         guard !alreadyEnded else {
             if server.isRunning { server.terminate() }
@@ -646,6 +735,7 @@ public final class DebugSession: @unchecked Sendable {
         }
         var message: [String: JSONValue] = ["seq": .number(Double(seq)), "type": "request", "command": .string(command)]
         if let arguments { message["arguments"] = arguments }
+        if let adapter = android.withLock({ $0.adapter }) { return adapter.receive(.object(message)) }
         write(JSONValue.object(message).encoded())
     }
 
@@ -708,6 +798,7 @@ public final class DebugSession: @unchecked Sendable {
             case "exited":
                 onEvent?(.exited(code: body?["exitCode"]?.intValue ?? 0))
             case "terminated":
+                if launch.android != nil { return finishAndroid() }
                 state.withLock { $0.ended = true }
                 onEvent?(.terminated)
                 if process.isRunning { disconnect() }

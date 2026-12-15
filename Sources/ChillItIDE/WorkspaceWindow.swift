@@ -87,7 +87,7 @@ final class WorkspaceWindow {
     private var deviceMenuAnchor: CGPoint?
     private var debugAfterSaving: RunConfiguration?
     private var preparingRun: (id: UUID, configuration: RunConfiguration)?
-    private let debugPane: DebugPane
+    let debugPane: DebugPane
     private var debugController: DebugController!
     /// Breakpoints per lowercased display path.
     private var breakpointsByPath: [String: (url: URL, lines: [Int: SourceBreakpoint])] = [:]
@@ -4081,7 +4081,7 @@ final class WorkspaceWindow {
         return lines.mapValues { EditorBreakpoint(isConditional: $0.hasSettings, isEnabled: $0.isEnabled) }
     }
 
-    private func toggleBreakpoint(url: URL, line: Int, askCondition: Bool) {
+    func toggleBreakpoint(url: URL, line: Int, askCondition: Bool) {
         let key = Self.debugSourceKey(url)
         if askCondition {
             presentBreakpointPopup(url: url, line: line)
@@ -4137,17 +4137,11 @@ final class WorkspaceWindow {
         debugController.setBreakpoints(url, Array(entry.lines.values))
     }
 
-    private func startDebugging() {
+    func startDebugging() {
         refreshRunConfigurations()
-        if selectedRunConfiguration?.kind == .android {
-            notifications.post(kind: .info, title: "Android apps can only be run for now",
-                               message: "Debugging them is not supported yet. Use Run (Shift+F10).",
-                               actions: [.init(title: "Dismiss") {}])
-            return
-        }
         guard let config = selectedRunConfiguration, DebugPreparation.supports(config) else {
             notifications.post(kind: .info, title: "Select a runnable configuration",
-                               message: "Select a Python, Swift, CMake, .NET, Gradle or macOS Xcode application.",
+                               message: "Select a Python, Swift, CMake, .NET, Gradle, Android or macOS Xcode application.",
                                actions: [.init(title: "Dismiss") {}])
             return
         }
@@ -4166,7 +4160,13 @@ final class WorkspaceWindow {
         runToolbarGroup.isRunning = true
         if settings.showDebugPanelOnStart && (!bottomVisible || bottomHost.tool != .debug) { showBottomTool(.debug) }
         if config.kind != .python { debugPane.console.appendOutput("Preparing \(config.name)…\n") }
-        debugController.start(breakpoints: breakpoints) { try DebugPreparation.prepare(config) }
+        if config.kind == .android {
+            let deviceID = selectedAndroidDevice?.id ?? androidDeviceID, hidden = settings.showAndroidInIDE
+            showAndroidScreenForRun()
+            debugController.start(breakpoints: breakpoints) { DebugLaunch(android: config, deviceID: deviceID, hidesEmulator: hidden) }
+        } else {
+            debugController.start(breakpoints: breakpoints) { try DebugPreparation.prepare(config) }
+        }
     }
 
     private func stopDebugging() {
@@ -4201,6 +4201,10 @@ final class WorkspaceWindow {
             debugValueInspector.onContinued()
             setExecutionLocation(nil)
             status.setMessage("Running")
+        case .launched(let app, let device):
+            status.setMessage("\(app) is running on \(device)")
+            logcatPane.appLaunched(app)
+            readAndroidDevices()
         case .output(let text):
             debugPane.console.appendOutput(text)
         case .ended(let message):
@@ -4563,18 +4567,21 @@ final class WorkspaceWindow {
         showsDeviceMenu = true
     }
 
+    private func showAndroidScreenForRun() {
+        guard settings.showAndroidInIDE else { return }
+        // A screen in its own window is there already.
+        if !rightPanel.androidPane.isDetached {
+            if !(rightVisible && rightPanel.tool == .android) { showRightTool(.android) }
+            rightPanel.androidPane.show(.screen)
+        }
+        rightPanel.androidPane.connect()
+    }
+
     private func startAndroid(_ config: RunConfiguration) {
         if settings.clearRunConsole { runPane.terminal.clear() } else { runPane.terminal.stop() }
         let id = androidEvents.begin()
         let inIDE = settings.showAndroidInIDE
-        if inIDE {
-            // A screen in its own window is there already.
-            if !rightPanel.androidPane.isDetached {
-                if !(rightVisible && rightPanel.tool == .android) { showRightTool(.android) }
-                rightPanel.androidPane.show(.screen)
-            }
-            rightPanel.androidPane.connect()
-        }
+        showAndroidScreenForRun()
         let run = AndroidRun(config, deviceID: selectedAndroidDevice?.id ?? androidDeviceID, hidesEmulator: inIDE) { [androidEvents, weak context] event in
             androidEvents.post(event, from: id)
             context?.wakeFromBackground()
@@ -4594,6 +4601,7 @@ final class WorkspaceWindow {
                 status.setMessage("\(app) is running on \(device)")
                 logcatPane.appLaunched(app)
                 readAndroidDevices()
+            case .debuggable: break
             case .ended(let failure):
                 if let failure {
                     text += "\n\u{1B}[31m\(failure)\u{1B}[0m\n"

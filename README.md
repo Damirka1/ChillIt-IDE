@@ -103,7 +103,7 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 
 **Run and debug**
 - Run configurations are detected for Swift packages, Python and Node.js scripts, .NET, CMake, Gradle, Xcode projects, and scripts in workspace `package.json` files. The **Run/Debug Configurations** dialog lets you choose the npm script and package manager or use lock-file detection. Custom configurations are stored in `.chillit/run-configurations.json`.
-- Android apps (Gradle with the Android Gradle Plugin) build, install, and start on a phone or an emulator chosen in the toolbar. The app's log goes to the Run panel. Requires the Android SDK; without a JDK in Settings or `JAVA_HOME`, the one in Android Studio is used.
+- Android apps (Gradle with the Android Gradle Plugin) build, install, and start on a phone or an emulator chosen in the toolbar. The app's log goes to the Run panel. **Debug** works the same way for Java, Kotlin, and Compose, without extra tools. Requires the Android SDK; without a JDK in Settings or `JAVA_HOME`, the one in Android Studio is used.
 - The **Android** panel shows and controls the screen of an emulator or a phone with USB debugging on; the screen can be moved to its own window. The **Files** tab copies files to and from the device, also by drag and drop (out of the IDE only on macOS). Both go through adb, and nothing is installed on the device. Typing from the computer is limited to English letters, digits, and signs.
 - The **Logcat** panel shows the log of the project's app, of another app, or of the whole device, filtered by level and text (`tag:Name`, `-word`).
 - Debug a JavaScript file or an npm script with the bundled `vscode-js-debug` adapter. Debugging uses DAP with ordinary and conditional breakpoints, a call stack, variables, and a debug console.
@@ -201,7 +201,6 @@ On Windows (with Visual Studio 2022 Build Tools, Windows SDK, and Vulkan SDK), t
 
 ## Roadmap
 
-- Debugging of Android apps.
 - Benchmark results on Windows and on reference machines other than the one below.
 
 ## Performance targets

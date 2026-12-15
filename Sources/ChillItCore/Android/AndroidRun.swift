@@ -9,6 +9,8 @@ public final class AndroidRun: Sendable {
         case output(String)
         /// The app is open on the device.
         case launched(applicationID: String, device: String)
+        /// The app waits for a debugger, reached through this port of the computer.
+        case debuggable(applicationID: String, port: Int)
         /// The run is over; nil means it went well.
         case ended(failure: String?)
     }
@@ -20,6 +22,8 @@ public final class AndroidRun: Sendable {
         var logcat: Process?
         /// The app to close on stop, once it was started.
         var app: (serial: String, id: String)?
+        /// The computer's port that leads to the app's debugger.
+        var port: (serial: String, number: Int)?
     }
 
     private struct Stopped: Error {}
@@ -27,15 +31,19 @@ public final class AndroidRun: Sendable {
     private let config: RunConfiguration
     private let deviceID: String?
     private let hidesEmulator: Bool
+    private let isDebugging: Bool
     private let onEvent: @Sendable (Event) -> Void
     private let state = Mutex(State())
 
     /// `deviceID` is an `AndroidDevice.id`; without it a running device is preferred. An emulator
-    /// started here has no window of its own with `hidesEmulator`.
-    public init(_ config: RunConfiguration, deviceID: String?, hidesEmulator: Bool = false, onEvent: @escaping @Sendable (Event) -> Void) {
+    /// started here has no window of its own with `hidesEmulator`. With `debugging` the app starts
+    /// paused and `debuggable` follows.
+    public init(_ config: RunConfiguration, deviceID: String?, hidesEmulator: Bool = false, debugging: Bool = false,
+                onEvent: @escaping @Sendable (Event) -> Void) {
         self.config = config
         self.deviceID = deviceID
         self.hidesEmulator = hidesEmulator
+        isDebugging = debugging
         self.onEvent = onEvent
     }
 
@@ -44,10 +52,12 @@ public final class AndroidRun: Sendable {
             do {
                 try run()
                 onEvent(.ended(failure: nil))
+                removePort()
             } catch is Stopped {
                 // `stop()` was asked for; whoever asked already knows.
             } catch {
                 onEvent(.ended(failure: error.localizedDescription))
+                removePort()
             }
         }
         thread.name = "ChillIt Android run"
@@ -63,10 +73,17 @@ public final class AndroidRun: Sendable {
             return ([state.process, state.logcat].compactMap { $0 }, state.app)
         }
         for process in processes where process.isRunning { process.terminate() }
+        DispatchQueue.global(qos: .utility).async { [self] in removePort() }
         guard closingApp, let app, let sdk = AndroidSDK.locate(project: config.directory) else { return }
         DispatchQueue.global(qos: .userInitiated).async {
             _ = try? ProcessRunner.run(sdk.adb.path, ["-s", app.serial, "shell", "am", "force-stop", app.id])
         }
+    }
+
+    private func removePort() {
+        guard let port = state.withLock({ state in defer { state.port = nil }; return state.port }),
+              let sdk = AndroidSDK.locate(project: config.directory) else { return }
+        _ = try? ProcessRunner.run(sdk.adb.path, ["-s", port.serial, "forward", "--remove", "tcp:\(port.number)"])
     }
 
     // MARK: - Steps
@@ -121,7 +138,8 @@ public final class AndroidRun: Sendable {
             throw DebugPreparation.Failure("\(package.applicationID) has no activity to launch.")
         }
         say("Starting \(activity)")
-        let started = try adb("shell", "am", "start", "-n", "'\(activity)'",
+        // -D makes the app wait for a debugger, -S starts it anew.
+        let started = try adb("shell", "am", "start", isDebugging ? "-D -S" : "", "-n", "'\(activity)'",
                               "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER")
         if let error = started.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("Error") }) {
             throw DebugPreparation.Failure(String(error))
@@ -131,6 +149,21 @@ public final class AndroidRun: Sendable {
             $0.app = (serial, package.applicationID)
         }
         onEvent(.launched(applicationID: package.applicationID, device: device.title))
+        if isDebugging {
+            var pid: String?
+            for _ in 0..<50 where pid == nil {
+                pid = try adb("shell", "pidof", package.applicationID).split(whereSeparator: \.isWhitespace).first.map(String.init)
+                if pid.flatMap(Int.init) == nil {
+                    pid = nil
+                    try pause(0.2)
+                }
+            }
+            guard let pid else { throw DebugPreparation.Failure("\(package.applicationID) did not start.") }
+            let answer = try adb("forward", "tcp:0", "jdwp:" + pid).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let port = Int(answer) else { throw DebugPreparation.Failure("Could not reach the app's debugger port. " + answer) }
+            state.withLock { $0.port = (serial, port) }
+            onEvent(.debuggable(applicationID: package.applicationID, port: port))
+        }
         try follow(package.applicationID, serial: serial, sdk: sdk)
     }
 

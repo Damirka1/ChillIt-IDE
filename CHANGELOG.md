@@ -9,6 +9,7 @@
 - The device's screen opens in its own window with the button at the bottom right of the Android panel, and returns with the same button or when that window closes.
 - The **Files** tab of the Android panel browses the device and copies files and folders both ways. Files dropped from Finder or Explorer go to the open folder, or to the folder under the pointer; on macOS files can also be dragged out. An APK dropped on the device's screen is installed, other files go to Download.
 - The **Logcat** panel shows the device's log, by default only the lines of the project's app. Another app or all of Android can be chosen, lines are filtered by level and by text, `tag:Name` searches in tags, and `-word` hides lines.
+- Android apps can be debugged, Java, Kotlin and Compose alike: breakpoints with conditions, hit counts and log messages, steps, the call stack, variables with their values changed in place, watches, and a stop where the app crashes. Nothing else has to be installed.
 - **Settings → SDKs** has an Android SDK folder. An empty field uses `local.properties`, `ANDROID_HOME`, or the folder Android Studio installs to.
 - OpenProject sign-in in the browser through OpenProject's own OAuth server, without Keycloak.
 - The OpenProject sign-in survives a restart: the refresh token is kept in the macOS Keychain or Windows Credential Manager.
