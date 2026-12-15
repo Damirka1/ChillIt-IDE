@@ -16,6 +16,7 @@
 - The time you work on a task's branch is measured on your computer, without pauses over five minutes. **Log time** on the task offers it day by day; nothing is sent until you press the button.
 - **Break down with AI** splits an OpenProject task into subtasks with estimates and an order of work, based on the project's code. The list is reviewed first: subtasks can be renamed, re-estimated or left out, and dates follow from the order. Confirming creates them together with their relations and opens them on the Gantt chart.
 - Dragging a task on the Gantt chart shows which other tasks move with it and by how many days, and which ones scheduled by hand would overlap. The same list stands above the task before it is saved.
+- **Today** in the OpenProject tab gathers what to say at the daily meeting: your tasks for today, late ones, ones waiting for unfinished tasks, your commits since the last working day, and measured time that is not logged yet. A text for the team chat stands next to it; it can be edited, rewritten by AI, and copied.
 - A right click on a task in the Gantt chart or on the board opens a menu: start work, log time, break down with AI, open in the browser.
 - OpenProject sign-in in the browser through OpenProject's own OAuth server, without Keycloak.
 - The OpenProject sign-in survives a restart: the refresh token is kept in the macOS Keychain or Windows Credential Manager.

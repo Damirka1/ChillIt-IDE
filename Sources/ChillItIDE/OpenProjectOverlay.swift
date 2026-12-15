@@ -149,6 +149,9 @@ final class OpenProjectOverlay: Widget {
     var timeCard: OPTimeCard?
     var onBreakDown: (OPTask) -> Void = { _ in }
     var breakdownView: OPBreakdownView?
+    var standupView: OPStandupView?
+    /// The AI chosen for chats; nil when AI is off.
+    var aiProfile: () -> AIModelProfile? = { nil }
     /// The task whose breakdown waits for the AI consent.
     var askingFor: OPTask?
     var workCalendar = OPWorkCalendar() { didSet { gantt.calendar = workCalendar } }
@@ -157,6 +160,7 @@ final class OpenProjectOverlay: Widget {
     func showOnTimeline(_ project: OPChoice) {
         planningStore.invalidate()
         draft = nil
+        standupView = nil
         state = "all"
         search.text = ""
         selectedType = nil
@@ -474,7 +478,7 @@ final class OpenProjectOverlay: Widget {
         if event.key != .escape, let focused = resolvedInputHandler?.focusedWidget,
            focused === search || focused === projectFilter { return false }
         if event.key == .escape {
-            if draft == nil && conflict == nil && timeCard == nil && breakdownView == nil && !asking && workspaceView != .table && cancelPlanningDrag() { return true }
+            if draft == nil && conflict == nil && timeCard == nil && breakdownView == nil && standupView == nil && !asking && workspaceView != .table && cancelPlanningDrag() { return true }
             escape()
             return true
         }
@@ -484,7 +488,8 @@ final class OpenProjectOverlay: Widget {
                 return true
             }
         }
-        if !account.isEmpty && draft == nil && conflict == nil && !asking && !busy && workspaceView == .table,
+        if !account.isEmpty && draft == nil && conflict == nil && timeCard == nil && breakdownView == nil && standupView == nil
+            && !asking && !busy && workspaceView == .table,
            let items = page?.items, !items.isEmpty {
             if event.key == .down {
                 selectedRowIndex = min(items.count - 1, (selectedRowIndex ?? -1) + 1)
@@ -515,6 +520,8 @@ final class OpenProjectOverlay: Widget {
             render()
         } else if breakdownView != nil {
             breakdownView?.onBack()
+        } else if standupView != nil, draft == nil, conflict == nil {
+            closeStandup()
         } else if comparing {
             comparing = false
             if let draft { edit(draft) }
@@ -584,6 +591,8 @@ final class OpenProjectOverlay: Widget {
         saved = nil
         timeCard = nil
         breakdownView = nil
+        standupView?.stopWriting()
+        standupView = nil
         askingFor = nil
         draft = nil
         conflict = nil
@@ -975,7 +984,7 @@ final class OpenProjectOverlay: Widget {
 
     #if DEBUG
     var previewExtras = false
-    private var previewPlanning = false
+    var previewPlanning = false
     private var previewDrag: String?
     private var previewStep = 0
     private var previewSettle = 0
@@ -1217,12 +1226,17 @@ final class OpenProjectOverlay: Widget {
             return
         }
 
+        if let standupView {
+            place(standupView, 0, 0, w, h)
+            return
+        }
+
         guard let api = client else { return }
 
         // MARK: - Main Workspace Header (Clean — NO Sign out button, it's in the OP profile menu!)
         caption("Tasks", 20, 12, 54, .primary, 15, bold: true)
         let stackedViews = w < 580
-        caption("/   " + breadcrumbTitle(), 74, 14, max(0, w - (stackedViews ? 255 : 492)), .secondary, 13)
+        caption("/   " + breadcrumbTitle(), 74, 14, max(0, w - (stackedViews ? 255 : 566)), .secondary, 13)
         var viewX: CGFloat = stackedViews ? 12 : w - 400
         for view in OPWorkspaceView.allCases {
             let width: CGFloat = view == .kanban ? 80 : 64
@@ -1231,6 +1245,8 @@ final class OpenProjectOverlay: Widget {
             }
             viewX += width + 5
         }
+
+        chip("Today", stackedViews ? viewX + 4 : w - 474, stackedViews ? 46 : 11, 64, active: false) { $0.presentStandup() }
 
         weak var newTaskBtn: PrimaryButton?
         let newTask = PrimaryButton(renderer, title: "New task", style: .primary, icon: "plus") { [weak self] in

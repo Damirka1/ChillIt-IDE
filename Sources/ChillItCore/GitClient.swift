@@ -172,8 +172,9 @@ public struct GitClient: Sendable {
     /// Reads commits reachable from a full branch ref, or all refs and HEAD.
     /// The search matches a literal substring of the commit message, including its body.
     /// With `path`, only commits that touched that file or folder.
+    /// `since` and `author` (a literal part of "Name <email>") narrow it down; stashes are left out then.
     public func history(branch: String? = nil, search: String = "", path: String? = nil, offset: Int = 0,
-                        limit: Int = 100) throws -> GitHistoryPage {
+                        limit: Int = 100, since: Date? = nil, author: String? = nil) throws -> GitHistoryPage {
         guard offset >= 0, limit > 0, limit < Int.max else {
             throw GitError(message: "Invalid Git history page.")
         }
@@ -182,6 +183,11 @@ public struct GitClient: Sendable {
                     "--format=%H%x00%P%x00%an%x00%at%x00%D%x00%s%x00%B", "--skip=\(offset)", "--max-count=\(limit + 1)"]
         if !search.isEmpty {
             args += ["--fixed-strings", "--regexp-ignore-case", "--grep=\(search)"]
+        }
+        if let since { args.append("--since=@\(Int(since.timeIntervalSince1970))") }
+        if let author {
+            if search.isEmpty { args.append("--fixed-strings") }
+            args += ["--author=\(author)", "--exclude=refs/stash"]
         }
         if let branch {
             guard branch.hasPrefix("refs/heads/") || branch.hasPrefix("refs/remotes/") else {

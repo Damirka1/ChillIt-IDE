@@ -178,4 +178,41 @@ struct TaskWorkWindowTests {
         harness.step()
         harness.shot("shift-3-review")
     }
+
+    @Test(.timeLimit(.minutes(5))) func todayShowsWhatToSayAtTheStandup() throws {
+        guard let harness = try WindowHarness(size: CGSize(width: 1500, height: 900)) else { return }
+        let window = harness.window
+        defer { window.shutdown() }
+        let profile = try OPProfile(issuer: nil, server: "https://projects.example", client: "example")
+        window.openOpenProjectTab()
+        harness.step()
+        let panel = window.openProject
+        panel.showSample(profile, view: .table)
+        harness.step()
+        harness.shot("today-0-table")
+        panel.presentStandup()
+        harness.step()
+        harness.shot("today-1")
+        let view = try #require(panel.standupView)
+        let text = view.message.text
+        let says = text.contains("Today") && text.contains("waits for")
+        #expect(says)
+        // Nobody listens there: the AI fails, and the plain text stays.
+        panel.aiProfile = {
+            var ai = AISettings().activeChatProfile
+            ai.baseURL = "http://127.0.0.1:9/v1"
+            return ai
+        }
+        view.toggleWriting()
+        let began = view.isWriting
+        #expect(began)
+        let ended = harness.run(until: { !view.isWriting })
+        #expect(ended)
+        let kept = view.message.text == text
+        #expect(kept)
+        harness.shot("today-2-no-ai")
+        panel.closeStandup()
+        let closed = panel.standupView == nil
+        #expect(closed)
+    }
 }

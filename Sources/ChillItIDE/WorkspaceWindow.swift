@@ -511,6 +511,10 @@ final class WorkspaceWindow {
             self?.revealAI()
             self?.rightPanel.aiPane.runAgent(OpenProjectOverlay.breakdownPrompt(task))
         }
+        openProject.aiProfile = { [weak self] in
+            guard let ai = self?.settings.ai, ai.enabled else { return nil }
+            return ai.activeChatProfile
+        }
         openProject.onNotice = { [weak self] title, message, isError in
             self?.notifications.post(kind: isError ? .warning : .info, title: title, message: message)
         }

@@ -13,6 +13,8 @@ enum OPWorkEvent: Sendable {
     case timeFailed(Int, String)
     case breakdown(OPBreakdownResult)
     case calendar(OPWorkCalendar)
+    case standup(OPStandup)
+    case standupFailed(String)
 }
 
 final class OPWorkInbox: @unchecked Sendable {
@@ -78,7 +80,7 @@ extension OpenProjectOverlay {
 
     // MARK: Time
 
-    private var serverKey: String { (client?.profile ?? OpenProjectConnection.saved)?.account ?? "" }
+    var serverKey: String { (client?.profile ?? OpenProjectConnection.saved)?.account ?? "" }
 
     /// Called on every input event; `branchTask` is the task of the checked-out branch.
     func noteActivity(now: Date = Date()) {
@@ -143,6 +145,7 @@ extension OpenProjectOverlay {
     // MARK: Results
 
     func tickWork() {
+        standupView?.tick()
         for event in workInbox.take() {
             switch event {
             case .plan(let plan): onStartWork(plan)
@@ -166,6 +169,8 @@ extension OpenProjectOverlay {
                 if let draft, draft.original.id == id, !draft.hasChanges { reopen(id) } else { render() }
             case .breakdown(let result): finishBreakdown(result)
             case .calendar(let days): workCalendar = days
+            case .standup(let report): standupView?.show(report)
+            case .standupFailed(let message): standupView?.fail(message)
             case let .timeFailed(id, message):
                 if timeCard?.taskID == id { timeCard?.fail(message) }
             }
