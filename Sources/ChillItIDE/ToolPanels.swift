@@ -323,7 +323,7 @@ final class RightToolPanel: Widget {
         monitoringMessage = Label(boldRenderer, "", size: 13, role: .primary)
         monitoringSub = Label(renderer, "", size: 12, role: .muted)
         metricCards = [
-            MetricCard(renderer: renderer, title: "CPU"),
+            MetricCard(renderer: renderer, title: "CPU / core"),
             MetricCard(renderer: renderer, title: "Memory"),
             MetricCard(renderer: renderer, title: "Threads"),
         ]
@@ -332,7 +332,7 @@ final class RightToolPanel: Widget {
         appHint = Label(renderer, "Run or debug a configuration to see its CPU and memory here.", size: 12, role: .muted)
         appHint.wrapsContent = true
         appCards = [
-            MetricCard(renderer: renderer, title: "CPU"),
+            MetricCard(renderer: renderer, title: "CPU / core"),
             MetricCard(renderer: renderer, title: "Memory"),
             MetricCard(renderer: renderer, title: "Threads"),
         ]
@@ -529,7 +529,7 @@ final class RightToolPanel: Widget {
 private final class MetricCard: Widget {
     var value: String {
         get { valueLabel.string }
-        set { valueLabel.string = newValue; setNeedsLayout() }
+        set { if valueLabel.string != newValue { valueLabel.string = newValue; setNeedsLayout() } }
     }
 
     private let border = RectangleWidget()

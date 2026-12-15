@@ -193,4 +193,46 @@ public actor OpenProjectClient {
         default: throw writing ? OPError.uncertain : OPError.response
         }
     }
+
+    /// Downloads an image for Markdown preview. Attaches the Bearer token only for the configured OpenProject origin.
+    public func fetchImageData(for rawPath: String) async throws -> Data {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw OPError.address }
+        let target: URL
+        if trimmed.lowercased().hasPrefix("https://"), let external = URL(string: trimmed) {
+            target = external
+        } else if trimmed.hasPrefix("/") {
+            var comps = URLComponents(url: profile.server, resolvingAgainstBaseURL: false)
+            let serverPath = comps?.path ?? ""
+            let combined = (!serverPath.isEmpty && !trimmed.hasPrefix(serverPath)) ? (serverPath + trimmed) : trimmed
+            comps?.path = combined
+            guard let u = comps?.url else { throw OPError.address }
+            target = u
+        } else if let rel = URL(string: trimmed, relativeTo: profile.server)?.absoluteURL, rel.scheme == "https" {
+            target = rel
+        } else {
+            throw OPError.address
+        }
+        let sameOrigin = target.scheme == profile.server.scheme && target.host == profile.server.host && target.port == profile.server.port
+        var request = URLRequest(url: target)
+        request.httpMethod = "GET"
+        if sameOrigin {
+            if Date() >= expiry {
+                if let renewal { try await renewal.value }
+                else {
+                    let job = Task { try await self.renew() }
+                    renewal = job
+                    defer { renewal = nil }
+                    try await job.value
+                }
+            }
+            if !access.isEmpty {
+                request.setValue("Bearer " + access, forHTTPHeaderField: "Authorization")
+            }
+        }
+        let (data, response) = try await http.data(for: request)
+        guard let httpResp = response as? HTTPURLResponse, (200..<300).contains(httpResp.statusCode),
+              !data.isEmpty, data.count <= 10 * 1024 * 1024 else { throw OPError.response }
+        return data
+    }
 }

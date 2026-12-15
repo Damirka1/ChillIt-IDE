@@ -53,8 +53,8 @@ struct ChillItIDE {
         let result = AlloyApplication.run(
             configuration: .init(
                 title: "ChillIt IDE",
-                initialWidth: 1100,
-                initialHeight: 740,
+                initialWidth: capturePath != nil && UserDefaults.standard.bool(forKey: "previewWide") ? 1580 : 1100,
+                initialHeight: capturePath != nil && UserDefaults.standard.bool(forKey: "previewWide") ? 900 : 740,
                 minimumWidth: 640,
                 darkTitleBar: appearance == .dark,
                 titleBar: .custom,

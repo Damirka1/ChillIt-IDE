@@ -86,6 +86,8 @@ struct OpenProjectTests {
         #expect(filters[2]?["status"]?["operator"] == "c")
         let mine = OpenProjectClient.filters(project: nil, text: "", state: "mine", currentUser: 73)
         #expect(mine[0]?["assigned_to"]?["values"] == ["73"])
+        let multi = OpenProjectClient.filters(projects: [12, 3, 12], text: "", state: "all")
+        #expect(multi[0]?["project"]?["values"] == ["3", "12"])
     }
 
     @Test func originalVersionAndExplicitClear() throws {
@@ -99,6 +101,128 @@ struct OpenProjectTests {
         #expect(payload["subject"] == nil)
         #expect(payload["dueDate"] == .null)
         #expect(payload["_links"]?["assignee"]?["href"] == .null)
+    }
+
+    @Test func planningAndCustomFields() throws {
+        let task = try OPTask(["id": 43, "subject": "Sprint", "lockVersion": 9,
+                               "startDate":"2026-12-10", "storyPoints": 5, "estimatedTime":"PT2H30M",
+                               "percentageDone":40, "spentTime":"PT1H", "customField18":true,
+                               "_links":["project":["href":"/api/v3/projects/7"],"author":["title":"Tester"]]])
+        var draft = OPDraft(task)
+        draft.applySchema(["schema":["customField18":["name":"Approved","type":"Boolean","writable":true]]])
+        draft.writable = ["startDate", "storyPoints", "estimatedTime", "percentageDone", "customField18"]
+        #expect(draft.originalText("author") == "Tester")
+        #expect(draft.originalText("estimatedTime") == "2h 30m")
+        #expect(draft.fieldName("customField18") == "Approved")
+        draft.changes = ["startDate":"", "storyPoints":"0", "estimatedTime":"3h 15m", "percentageDone":"40", "customField18":"false"]
+        let payload = try draft.payload(prefix: "/api/v3")
+        #expect(payload["startDate"] == .null)
+        #expect(payload["storyPoints"] == 0)
+        #expect(payload["estimatedTime"] == "PT3H15M")
+        #expect(payload["percentageDone"] == nil)
+        #expect(payload["customField18"] == false)
+        draft.changes = ["spentTime":"12h"]
+        #expect(throws: OPError.forbidden) { try draft.payload(prefix: "/api/v3") }
+        for (key, text) in [("storyPoints","-1"), ("percentageDone","101"), ("startDate","2026-02-30"), ("estimatedTime","oops")] {
+            #expect(throws: OPError.invalid) { try draft.encodedField(key, text) }
+        }
+    }
+
+    @Test func customListUsesOnlyChoicesFromForm() throws {
+        var draft = OPDraft(OPTask(project: OPChoice(2, "Test")))
+        draft.applySchema(["schema":["customField9":[
+            "type":"CustomOption", "name":"Release", "writable":true,
+            "_embedded":["allowedValues":[["value":"Pilot","_links":["self":["href":"/api/v3/custom_options/5"]]]]]
+        ]]])
+        draft.writable = ["customField9"]
+        draft.changes["customField9"] = "Pilot"
+        let payload = try draft.payload(prefix: "/api/v3")
+        #expect(payload["_links"]?["customField9"]?["href"] == "/api/v3/custom_options/5")
+        draft.changes["customField9"] = "Unknown"
+        #expect(throws: OPError.invalid) { try draft.payload(prefix: "/api/v3") }
+    }
+
+    @Test func projectTreeHierarchyFavoritesAndSearch() {
+        let projects = [
+            OPChoice(1, "Platform"),
+            OPChoice(2, "Backend", parentID: 1),
+            OPChoice(3, "Mobile"),
+            OPChoice(4, "Auth", parentID: 2)
+        ]
+        // Collapsed parent hides children, favorites pinned at top
+        let collapsed = OPProjectTree.build(projects: projects, favorites: [3], expanded: [], query: "")
+        #expect(collapsed.map(\.project.id) == [3, 3, 1])
+        #expect(collapsed[0].isPinnedSection == true)
+        #expect(collapsed[2].hasChildren == true)
+        #expect(collapsed[2].isExpanded == false)
+
+        // Expanded hierarchy shows nested depths
+        let expanded = OPProjectTree.build(projects: projects, favorites: [], expanded: [1, 2], query: "")
+        #expect(expanded.map(\.project.id) == [3, 1, 2, 4])
+        #expect(expanded.map(\.depth) == [0, 0, 1, 2])
+
+        // Search filters flat by name or #ID
+        let byName = OPProjectTree.build(projects: projects, favorites: [3], expanded: [], query: "auth")
+        #expect(byName.map(\.project.id) == [4])
+        let byID = OPProjectTree.build(projects: projects, favorites: [], expanded: [], query: "#2")
+        #expect(byID.map(\.project.id) == [2])
+    }
+
+    @Test func draftChangeSummaryAndConflictMerge() throws {
+        let base = try OPTask([
+            "id": 100, "lockVersion": 4, "subject": "Initial", "dueDate": "2026-12-10",
+            "_links": ["project": ["href": "/api/v3/projects/1", "title": "Core"],
+                       "status": ["href": "/api/v3/statuses/1", "title": "New"]]
+        ])
+        let server = try OPTask([
+            "id": 100, "lockVersion": 5, "subject": "Server title", "dueDate": "2026-12-10",
+            "_links": ["project": ["href": "/api/v3/projects/1", "title": "Core"],
+                       "status": ["href": "/api/v3/statuses/2", "title": "In progress"]]
+        ])
+        var local = OPDraft(base)
+        local.task.subject = "Local title"
+        local.task.due = "2026-12-20"
+
+        let summary = local.changeSummary()
+        #expect(summary.map(\.key) == ["subject", "dueDate"])
+        #expect(summary[0].before == "Initial")
+        #expect(summary[0].after == "Local title")
+
+        let conflict = OPConflict(localDraft: local, serverTask: server)
+        let subjectField = try #require(conflict.fields.first { $0.key == "subject" })
+        let dueField = try #require(conflict.fields.first { $0.key == "dueDate" })
+        let statusField = try #require(conflict.fields.first { $0.key == "status" })
+        #expect(subjectField.isTrueConflict == true)
+        #expect(dueField.isTrueConflict == false)
+        #expect(statusField.isTrueConflict == false)
+
+        // Keep server subject & status, apply local dueDate
+        let merged = conflict.resolve(useLocal: ["dueDate"])
+        let payload = try merged.payload(prefix: "/api/v3")
+        #expect(payload["lockVersion"] == 5)
+        #expect(payload["subject"] == nil)
+        #expect(payload["dueDate"] == "2026-12-20")
+    }
+
+    @Test func taskGroupingAndOverdueLocalCalendar() throws {
+        let p1 = OPChoice(1, "Alpha")
+        let p2 = OPChoice(2, "Beta")
+        var t1 = OPTask(project: p1); t1.due = "2026-12-14"
+        var t2 = OPTask(project: p1); t2.due = "2026-12-15"
+        var t3 = OPTask(project: p2); t3.due = "2026-12-16"
+
+        let entries = OPTaskGrouping.entries(from: [t1, t2, t3], grouped: true)
+        #expect(entries.count == 5)
+        if case let .groupHeader(proj, count) = entries[0] {
+            #expect(proj == p1 && count == 2)
+        } else { Issue.record("Expected group header") }
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 5 * 3600)!
+        let today = cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 1, minute: 0))!
+        #expect(t1.isOverdue(today: today, calendar: cal) == true)
+        #expect(t2.isOverdue(today: today, calendar: cal) == false)
+        #expect(t3.isOverdue(today: today, calendar: cal) == false)
     }
 
     @Test func signInCreateConflictAndConsent() async throws {
@@ -116,12 +240,18 @@ struct OpenProjectTests {
         change.task.subject = "Edited"
         await #expect(throws: OPError.conflict) { try await client.save(change) }
         let agent = OpenProjectAgent(client: client, project: task.project)
+        let listed = try await agent.run("op_list_projects", AgentArguments(values: [:]))
+        #expect(listed.ok == true)
+        #expect(listed.data["projects"]?[0]?["id"] == 1)
         await #expect(throws: OPError.forbidden) {
             try await agent.run("op_draft", AgentArguments(values: ["subject":"Proposal","priority":2]))
         }
         let toolbox = AgentToolbox(root: FileManager.default.temporaryDirectory)
         #expect(!toolbox.specs.contains { $0.name.hasPrefix("op_") })
         toolbox.openProject = agent
+        let listCall = AgentToolCall(id: "projects", name: "op_list_projects", arguments: "{}")
+        let authorized = await toolbox.execute(listCall, permissions: AgentPermissions(mode: .plan), offered: nil)
+        #expect(authorized.ok && authorized.data["projects"]?[0]?["id"] == 1)
         let call = AgentToolCall(id: "1", name: "op_draft", arguments: #"{"subject":"New"}"#)
         _ = await toolbox.execute(call, permissions: AgentPermissions(mode: .plan), offered: nil)
         #expect(agent.draft == nil)

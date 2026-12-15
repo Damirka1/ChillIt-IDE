@@ -100,10 +100,14 @@ final class MarkdownPane: Widget {
     }
 }
 
-private final class MarkdownBody: Widget {
+final class MarkdownBody: Widget {
     var renderer: TextRenderer!
     var baseURL = URL(fileURLWithPath: ".")
     var images: UIImageStore?
+    /// Optional cached image lookup (already fetched bytes -> texture) and async loader for remote/OpenProject images.
+    var failedRemoteImages = Set<String>()
+    var remoteImageTexture: ((String) -> (any GfxTexture)?)?
+    var onRequestRemoteImage: ((String) -> Void)?
     var openLink: (URL) -> Void = { _ in }
     private var rows: [(Widget, CGFloat, Int)] = []
     private var lineCount = 0
@@ -113,6 +117,27 @@ private final class MarkdownBody: Widget {
     private var positionedWidth: CGFloat?
     private var measuredHeight: CGFloat = 0
     private var rowFrames: [CGRect] = []
+
+    func forceRebuild() {
+        let current = source
+        source = ""
+        update(current)
+    }
+
+    private func extractImage(from line: String) -> (alt: String, path: String)? {
+        if line.hasPrefix("!["), let end = line.range(of: "]("), line.hasSuffix(")") {
+            let alt = String(line[line.index(line.startIndex, offsetBy: 2)..<end.lowerBound])
+            let raw = String(line[end.upperBound..<line.index(before: line.endIndex)])
+            let path = raw.components(separatedBy: " ").first ?? raw
+            return (alt, path)
+        }
+        if line.lowercased().contains("<img"), let srcRange = line.range(of: #"src=["']([^"']+)["']"#, options: .regularExpression) {
+            let match = String(line[srcRange])
+            let trimmed = match.dropFirst(5).dropLast(1)
+            return ("image", String(trimmed))
+        }
+        return nil
+    }
 
     func update(_ text: String) {
         guard source != text || rows.isEmpty else { return }
@@ -131,39 +156,72 @@ private final class MarkdownBody: Widget {
         }
         while index < lines.count {
             blockLine = index
-            let line = lines[index].trimmingCharacters(in: .whitespaces)
+            let rawLine = lines[index]
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
             index += 1
             if line.hasPrefix("```") || line.hasPrefix("~~~") {
                 let fence = String(line.prefix(3))
-                let language = SourceLanguage(fileName: "code." + line.dropFirst(3).trimmingCharacters(in: .whitespaces))
+                let langTag = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
                 let codeStart = index
                 var code: [String] = []
-                while index < lines.count && !lines[index].hasPrefix(fence) { code.append(lines[index]); index += 1 }
+                while index < lines.count && !lines[index].trimmingCharacters(in: .whitespaces).hasPrefix(fence) {
+                    code.append(lines[index]); index += 1
+                }
                 if index < lines.count { index += 1 }
-                for (offset, line) in code.enumerated() {
-                    let label = TextWidget(textRenderer: FontRegistry.shared.renderer(for: .mono) ?? renderer)
-                    label.fontSize = 12
-                    label.spans = ChillHighlighter.make(for: language)(line.isEmpty ? " " : line, theme)
-                    append(label, 12, sourceLine: codeStart + offset)
+                if langTag.lowercased() == "mermaid" {
+                    append(MermaidDiagramWidget(renderer: renderer, source: code.joined(separator: "\n")), 0, sourceLine: codeStart)
+                } else {
+                    append(MarkdownCodeCard(renderer: renderer, languageName: langTag, codeLines: code, theme: theme), 0, sourceLine: codeStart)
                 }
                 continue
             }
             if line.isEmpty { append(MarkdownSpace(height: 8)); continue }
             if ["---", "***", "___"].contains(line) { append(DividerWidget()); continue }
-            if line.hasPrefix("!["), let end = line.range(of: "]("), line.hasSuffix(")") {
-                let path = String(line[end.upperBound..<line.index(before: line.endIndex)])
-                if let texture = images?.image(contentsOf: baseURL.appendingPathComponent(path.removingPercentEncoding ?? path)) {
-                    let image = ImageWidget(texture: texture)
+            if let img = extractImage(from: line) {
+                if let cached = remoteImageTexture?(img.path) {
+                    let image = ImageWidget(texture: cached)
                     image.contentMode = .fit
-                    append(MarkdownImage(image: image, ratio: CGFloat(texture.width) / CGFloat(max(1, texture.height))))
-                } else { append(inline("Image unavailable: " + path)) }
+                    append(MarkdownImage(image: image, ratio: CGFloat(cached.width) / CGFloat(max(1, cached.height))))
+                } else if !img.path.lowercased().hasPrefix("http"), !img.path.hasPrefix("/api/"),
+                          let localTex = images?.image(contentsOf: baseURL.appendingPathComponent(img.path.removingPercentEncoding ?? img.path)) {
+                    let image = ImageWidget(texture: localTex)
+                    image.contentMode = .fit
+                    append(MarkdownImage(image: image, ratio: CGFloat(localTex.width) / CGFloat(max(1, localTex.height))))
+                } else if failedRemoteImages.contains(img.path) {
+                    append(inline("Image unavailable. Check the Files tab or open the task in OpenProject."))
+                } else if let onRequestRemoteImage {
+                    append(MarkdownRemoteImage(renderer: renderer, alt: img.alt, texture: nil))
+                    onRequestRemoteImage(img.path)
+                } else {
+                    append(inline("Image unavailable: " + img.path))
+                }
                 continue
             }
             let heading = line.prefix(while: { $0 == "#" }).count
             if heading > 0 && heading <= 6 && line.dropFirst(heading).hasPrefix(" ") {
                 append(inline(String(line.dropFirst(heading + 1)), size: Float(30 - heading * 2), bold: true))
             } else if line.hasPrefix(">") {
-                append(MarkdownQuote(content: inline(line.dropFirst().trimmingCharacters(in: .whitespaces))))
+                let firstQuote = line.dropFirst().trimmingCharacters(in: .whitespaces)
+                let calloutKinds: [(String, MarkdownCallout.Kind)] = [
+                    ("[!NOTE]", .note), ("[!TIP]", .tip), ("[!IMPORTANT]", .important), ("[!WARNING]", .warning), ("[!CAUTION]", .caution)
+                ]
+                if let (_, kind) = calloutKinds.first(where: { firstQuote.uppercased().hasPrefix($0.0) }) {
+                    var bodyLines: [String] = []
+                    let afterTag = firstQuote.dropFirst(kind.rawValue.count + 3).trimmingCharacters(in: .whitespaces)
+                    if !afterTag.isEmpty { bodyLines.append(afterTag) }
+                    while index < lines.count && lines[index].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
+                        bodyLines.append(lines[index].trimmingCharacters(in: .whitespaces).dropFirst().trimmingCharacters(in: .whitespaces))
+                        index += 1
+                    }
+                    append(MarkdownCallout(renderer: renderer, kind: kind, body: inline(bodyLines.joined(separator: " "))))
+                } else {
+                    append(MarkdownQuote(content: inline(firstQuote)))
+                }
+            } else if line.hasPrefix("- [ ] ") || line.hasPrefix("* [ ] ") || line.hasPrefix("- [] ") {
+                let drop = line.hasPrefix("- [] ") ? 5 : 6
+                append(MarkdownChecklistItem(renderer: renderer, checked: false, content: inline(String(line.dropFirst(drop)))), 8)
+            } else if line.hasPrefix("- [x] ") || line.hasPrefix("- [X] ") || line.hasPrefix("* [x] ") || line.hasPrefix("* [X] ") {
+                append(MarkdownChecklistItem(renderer: renderer, checked: true, content: inline(String(line.dropFirst(6)))), 8)
             } else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("+ ") {
                 append(inline("• " + line.dropFirst(2)), 12)
             } else if line.contains("|") && (line.hasPrefix("|") || (index < lines.count && lines[index].contains("---"))) {

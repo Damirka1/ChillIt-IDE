@@ -479,7 +479,7 @@ final class HamburgerMenuButton: Widget {
 /// JetBrains-style floating dropdown menu anchored below a toolbar button.
 final class DropdownMenuOverlay: Widget {
     enum Item {
-        case action(icon: IconSymbol? = nil, badgeProject: String? = nil, title: String,
+        case action(icon: IconSymbol? = nil, dot: SIMD4<Float>? = nil, avatar: String? = nil, badgeProject: String? = nil, title: String,
                     shortcut: String = "", enabled: Bool = true, handler: () -> Void)
         case separator
     }
@@ -509,11 +509,11 @@ final class DropdownMenuOverlay: Widget {
             switch item {
             case .separator:
                 built.append(DropdownSeparatorRow())
-            case .action(let icon, let badgeProject, let title, let shortcut, let enabled, let handler):
+            case .action(let icon, let dot, let avatar, let badgeProject, let title, let shortcut, let enabled, let handler):
                 built.append(DropdownActionRow(
                     renderer: renderer,
                     icon: icon,
-                    badgeProject: badgeProject,
+                    dot: dot, avatar: avatar, badgeProject: badgeProject,
                     title: title,
                     shortcut: shortcut,
                     enabled: enabled
@@ -544,8 +544,8 @@ final class DropdownMenuOverlay: Widget {
         let shortcutProbe = Label(renderer, "", size: 11, role: .muted)
         var widest: CGFloat = 0
         for item in items {
-            guard case .action(let icon, let badge, let title, let shortcut, _, _) = item else { continue }
-            let lead: CGFloat = 10 + (badge != nil ? 24 : (icon != nil ? 22 : 0))
+            guard case .action(let icon, let dot, let avatar, let badge, let title, let shortcut, _, _) = item else { continue }
+            let lead: CGFloat = 10 + (badge != nil || dot != nil || avatar != nil ? 24 : (icon != nil ? 22 : 0))
             let trail: CGFloat = shortcut.isEmpty ? 10 : shortcutProbe.width(of: shortcut) + 22
             widest = max(widest, lead + probe.width(of: title) + 4 + trail + 10)
         }
@@ -649,6 +649,8 @@ private final class DropdownActionRow: Widget {
     private let icon: AssetIcon?
     private let badgeBg: RectangleWidget?
     private let badgeLetter: TextWidget?
+    private let marker = RectangleWidget()
+    private let avatarName: String?
     private let badgeProject: String?
     private let titleLabel: Label
     private let title: String
@@ -657,15 +659,16 @@ private final class DropdownActionRow: Widget {
     private let onPress: () -> Void
     private var hovered = false { didSet { if hovered != oldValue { setNeedsLayout() } } }
 
-    init(renderer: TextRenderer, icon: IconSymbol?, badgeProject: String?, title: String,
+    init(renderer: TextRenderer, icon: IconSymbol?, dot: SIMD4<Float>?, avatar: String?, badgeProject: String?, title: String,
          shortcut: String, enabled: Bool, onPress: @escaping () -> Void) {
         self.icon = icon.map { AssetIcon(.glyph(ChillIcons.glyphName(for: $0)), size: 16, fallbackSymbol: $0) }
-        self.badgeProject = badgeProject
-        if let badgeProject {
+        self.avatarName = avatar
+        self.badgeProject = avatar ?? badgeProject
+        if let badgeProject = avatar ?? badgeProject {
             self.badgeBg = RectangleWidget()
             let boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
             let l = TextWidget(textRenderer: boldRenderer)
-            l.string = badgeProject.first.map { String($0).uppercased() } ?? "P"
+            l.string = avatar.map(opInitials(for:)) ?? badgeProject.first.map { String($0).uppercased() } ?? "P"
             l.fontSize = 10
             l.color = SIMD4(1, 1, 1, 1)
             self.badgeLetter = l
@@ -685,6 +688,7 @@ private final class DropdownActionRow: Widget {
         accessibilityLabel = title
         bg.isHitTestVisible = false
         addChild(bg)
+        if let dot { marker.color = dot; marker.cornerRadius = 4; marker.isHitTestVisible = false; addChild(marker) }
         if let icon = self.icon { icon.isHitTestVisible = false; addChild(icon) }
         if let badgeBg { badgeBg.isHitTestVisible = false; addChild(badgeBg) }
         if let badgeLetter { badgeLetter.isHitTestVisible = false; addChild(badgeLetter) }
@@ -709,11 +713,12 @@ private final class DropdownActionRow: Widget {
         bg.color = (enabled && hovered) ? palette.hover : .zero
 
         var x: CGFloat = 10
+        if marker.parent != nil { marker.frame = CGRect(x: x + 4, y: bounds.midY - 4, width: 8, height: 8); x += 24 }
         if let badgeBg, let badgeLetter, let badgeProject {
             let by = ((bounds.height - 16) / 2).rounded()
             badgeBg.frame = CGRect(x: x, y: by, width: 16, height: 16)
-            badgeBg.cornerRadius = 4
-            badgeBg.color = ChillPalette.projectAccent(for: badgeProject)
+            badgeBg.cornerRadius = avatarName == nil ? 4 : 8
+            badgeBg.color = avatarName.map(opAvatarColor(for:)) ?? ChillPalette.projectAccent(for: badgeProject)
             let ls = badgeLetter.layoutSize(CGSize(width: 16, height: 16))
             badgeLetter.frame = CGRect(x: x + ((16 - ls.width) / 2).rounded(), y: by, width: ls.width, height: 16)
             badgeLetter.layout()
@@ -1453,7 +1458,7 @@ final class NotificationStack: Widget {
 
 /// Text colored by role from the current theme.
 final class Label: TextWidget {
-    enum Role { case primary, secondary, muted, accent }
+    enum Role { case primary, secondary, muted, accent, warning, danger }
 
     var role: Role { didSet { setNeedsLayout() } }
 
@@ -1476,6 +1481,8 @@ final class Label: TextWidget {
         case .secondary: color = palette.textSecondary
         case .muted: color = palette.textMuted
         case .accent: color = palette.link
+        case .warning: color = palette.warning
+        case .danger: color = palette.danger
         }
         super.layoutSubviews()
     }

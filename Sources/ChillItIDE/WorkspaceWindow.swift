@@ -48,6 +48,7 @@ final class WorkspaceWindow {
     private let monitoringStripeButton: ToolStripeButton
     private let aiStripeButton: ToolStripeButton
     private let openProjectButton = ToolStripeButton(.check, glyph: "check", accessibility: "OpenProject") {}
+    private static let openProjectTabID = "openproject:workspace"
     private let openProject: OpenProjectOverlay
     private let accountButton: OpenProjectAccountButton
     private let terminalPane: TerminalPane
@@ -448,25 +449,50 @@ final class WorkspaceWindow {
         rightPanel.onCollapse = { [weak self] in self?.setRightPanel(visible: false) }
         configureAI(context: context)
         openProject.wake = { [weak context] in context?.wakeFromBackground() }
+        openProject.imageStore = context.renderer.imageStore
         openProject.resetFocus = { [weak self] in
             if self?.openProject.parent != nil { self?.input.resignFirstResponder() }
         }
         openProject.open = { [weak self] in self?.input.platform.openURL($0) }
+        openProject.onCopy = { [weak self] text in
+            self?.input.platform.clipboardString = text
+            self?.notifications.post(kind: .info, title: "OpenProject", message: "Copied to clipboard")
+        }
+        openProject.onShowMenu = { [weak self] anchor, top, width, items in
+            self?.presentDropdown(anchor: anchor, width: width, items: items, anchorTop: top)
+        }
         openProject.onAccountChange = { [weak self] in self?.accountButton.name = $0 }
         accountButton.onPress = { [weak self] in self?.showOpenProjectAccount() }
         openProject.consent = { [weak self] in self?.rightPanel.aiPane.openProjectAgent = $0 }
+        openProject.onDiscussWithAI = { [weak self] task in
+            guard let self else { return }
+            self.showRightTool(.ai)
+            let statusName = task.links["status"]?.name ?? "Unknown"
+            let prompt = "Let's discuss OpenProject task #\(task.id) \"\(task.subject)\" (project: \(task.project.name), status: \(statusName)): "
+            self.rightPanel.aiPane.focusComposer(prefill: prompt)
+            self.input.becomeFirstResponder(self.rightPanel.aiPane.promptField)
+        }
+        rightPanel.aiPane.onReviewOpenProjectDraft = { [weak self] in
+            guard let self else { return }
+            self.openOpenProjectTab()
+            self.openProject.reviewAIDraft()
+        }
         openProject.close = { [weak self] in
-            self?.input.resignFirstResponder()
-            self?.openProject.removeFromParent()
-            self?.openProjectButton.isActive = false
-            self?.root.setNeedsLayout()
+            guard let self else { return }
+            self.input.resignFirstResponder()
+            self.tabs.closeTab(id: Self.openProjectTabID)
         }
         openProjectButton.onPress = { [weak self] in
-            guard let self, self.openProject.parent == nil else { return }
-            self.openProjectButton.isActive = true
-            self.root.addChild(self.openProject)
-            self.openProject.refreshView()
-            self.root.setNeedsLayout()
+            guard let self else { return }
+            if self.displayedID == Self.openProjectTabID {
+                if let prev = self.recentDocumentIDs.first(where: { docID in docID != Self.openProjectTabID && self.tabs.tabs.contains(where: { $0.id == docID }) }) {
+                    self.tabs.selectTab(id: prev)
+                } else {
+                    self.tabs.closeTab(id: Self.openProjectTabID)
+                }
+            } else {
+                self.openOpenProjectTab()
+            }
         }
         runPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         debugPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
@@ -803,9 +829,11 @@ final class WorkspaceWindow {
             }
         }
         input.globalKeyInterceptor = { [weak self] event in
-            if let panel = self?.openProject, panel.parent != nil {
-                if event.phase == .down && event.key == .escape { panel.escape(); return true }
-                return false
+            if let self, self.displayedID == Self.openProjectTabID, self.openProject.parent != nil {
+                let aiFocused = self.input.focusedWidget === self.rightPanel.aiPane.promptField
+                let textFieldFocused = self.input.focusedWidget is TextField
+                let allowInField = event.key == .escape || (event.key == .return && event.modifiers.contains(.primary))
+                if !aiFocused && (!textFieldFocused || allowInField) && self.openProject.handleKey(event) { return true }
             }
             if event.phase == .down, let self, self.documentationPopup != nil,
                ![.shift, .control, .option, .command].contains(event.key) {
@@ -906,7 +934,8 @@ final class WorkspaceWindow {
         if UserDefaults.standard.string(forKey: "workspace.sidebar") == "commit" {
             showSidebarTool(.commit)
         }
-        if UserDefaults.standard.string(forKey: "workspace.rightTool") == "openproject" {
+        if UserDefaults.standard.string(forKey: "workspace.rightTool") == "openproject+ai" { openProjectButton.onPress(); showRightTool(.ai) }
+        else if UserDefaults.standard.string(forKey: "workspace.rightTool") == "openproject" {
             openProjectButton.onPress()
         } else if let rightToolArg = UserDefaults.standard.string(forKey: "workspace.rightTool"),
            let tool = RightToolPanel.Tool(rawValue: rightToolArg) {
@@ -971,7 +1000,7 @@ final class WorkspaceWindow {
         publishRecentProjects()
         pruneLocalHistory()
         updateToolPanelVisibility()
-        display(nil)
+        if displayedID == nil { display(nil) }
         if UserDefaults.standard.bool(forKey: "workspace.demoNotification") {
             notifications.post(
                 kind: .warning,
@@ -1483,6 +1512,16 @@ final class WorkspaceWindow {
         dropdownOverlay = menu
         root.addChild(menu)
         root.setNeedsLayout()
+    }
+
+    private func openOpenProjectTab() {
+        let id = Self.openProjectTabID
+        if tabs.tabs.contains(where: { $0.id == id }) {
+            tabs.selectTab(id: id)
+        } else {
+            let iconTex = ChillIcons.shared.uiGlyph("check")
+            tabs.openTab(EditorTabItem(id: id, title: "OpenProject", icon: .check, iconTexture: iconTex))
+        }
     }
 
     private func showOpenProjectAccount() {
@@ -2180,7 +2219,17 @@ final class WorkspaceWindow {
         editorPane.documentToolbar = id.flatMap { markdownPanes[$0]?.modeControl }
         editorPane.setNeedsLayout()
         editorArea.removeAllChildren()
-        if let id, let pane = metadataPanes[id] {
+        openProjectButton.isActive = (id == Self.openProjectTabID)
+        if id == Self.openProjectTabID {
+            editorArea.addChild(openProject.frame(maxWidth: .infinity, maxHeight: .infinity))
+            openProject.refreshView()
+            findBar.attach(nil)
+            findBar.dismiss()
+            editorPane.showInspectionCheck = false
+            status.setBreadcrumbs(["OpenProject", openProject.serverName.isEmpty ? "Connect" : openProject.serverName])
+            status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "OpenProject")
+            status.setMessage("")
+        } else if let id, let pane = metadataPanes[id] {
             editorArea.addChild(pane.editor.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.dismiss()
             findBar.attach(pane.editor)
@@ -5638,14 +5687,15 @@ private final class EditorPane: Widget {
         let toolbarWidth: CGFloat = documentToolbar == nil ? 0 : 184
         let tabsWidth = max(0, bounds.width - toolbarWidth)
         let tabHeight = tabs.tabs.isEmpty ? 0 : tabs.preferredHeight(forWidth: tabsWidth)
-        tabs.frame = CGRect(x: 0, y: 0, width: tabsWidth, height: tabHeight)
+        tabs.frame = CGRect(x: -3, y: 2, width: tabsWidth + 3, height: tabHeight)
         documentToolbar?.frame = CGRect(x: tabsWidth + 4, y: max(0, (min(26, tabHeight) - 26) / 2), width: 176, height: 26)
         documentToolbar?.layout()
         tabs.layout()
         let findHeight = findBar.preferredHeight
-        findBar.frame = CGRect(x: 0, y: tabHeight, width: bounds.width, height: findHeight)
+        let tabsBottom = tabHeight > 0 ? tabHeight + 2 : 0
+        findBar.frame = CGRect(x: 0, y: tabsBottom, width: bounds.width, height: findHeight)
         findBar.layout()
-        let top = tabHeight + findHeight
+        let top = tabsBottom + findHeight
         content.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top - 4))
         content.layout()
         for w in [inspectionCheck, errorIcon, warningIcon, errorCount, warningCount] as [Widget] { w.frame = .zero }

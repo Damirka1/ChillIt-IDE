@@ -75,7 +75,9 @@ struct AIFileCandidate: Equatable {
 /// Right-panel AI Assistant with model switching, context awareness, high-FPS streaming
 /// (throttled for 70-90+ tok/s models), and one-click Copy / Insert / Replace code actions.
 final class AIPane: Widget {
-    var openProjectAgent: OpenProjectAgent?
+    var openProjectAgent: OpenProjectAgent? { didSet { if opDraftCard.update(agent: openProjectAgent) { setNeedsLayout() } } }
+    var onReviewOpenProjectDraft: () -> Void = {}
+    private let opDraftCard: OpenProjectDraftCard
     var onSelectProfile: (String) -> Void = { _ in }
     var onToggleFileContext: (Bool) -> Void = { _ in }
     var onOpenSettings: () -> Void = {}
@@ -237,6 +239,7 @@ final class AIPane: Widget {
         sendButton = IconButton(.arrowUp, side: 28, iconSize: 16, useAsset: false, accessibility: "Send prompt") {}
         addFilePill = AIActionPill(renderer: renderer, title: "@ File", prominent: false)
         mentionPopup = AIFileMentionPopup(renderer: renderer)
+        opDraftCard = OpenProjectDraftCard(renderer: renderer, boldRenderer: boldRenderer)
 
         super.init()
         clipsToBounds = true
@@ -259,6 +262,13 @@ final class AIPane: Widget {
             contextPill, previewPill, selectionPreview, addFilePill, modePill, modelPill, thinkingPill, planPill, processPill, webPill
         ] as [Widget] {
             addChild(w)
+        }
+        addChild(opDraftCard)
+        opDraftCard.onReview = { [weak self] in self?.onReviewOpenProjectDraft() }
+        opDraftCard.onDiscard = { [weak self] in
+            self?.openProjectAgent?.discard()
+            _ = self?.opDraftCard.update(agent: self?.openProjectAgent)
+            self?.setNeedsLayout()
         }
         addChild(mentionPopup)
         addFilePill.onPress = { [weak self] in self?.triggerFileMentionPicker() }
@@ -298,6 +308,7 @@ final class AIPane: Widget {
             guard let self else { return }
             showingSelection.toggle()
             refreshContextPill()
+        if opDraftCard.update(agent: openProjectAgent) { setNeedsLayout() }
             setNeedsLayout()
         }
         contextPill.onPress = { [weak self] in
@@ -358,6 +369,7 @@ final class AIPane: Widget {
             promptField.moveCursor(by: Int.max)
         }
         refreshContextPill()
+        if opDraftCard.update(agent: openProjectAgent) { setNeedsLayout() }
         setNeedsLayout()
     }
 
@@ -642,6 +654,7 @@ final class AIPane: Widget {
         }
         statusBanner.string = connectionStatusText
         refreshContextPill()
+        if opDraftCard.update(agent: openProjectAgent) { setNeedsLayout() }
         setNeedsLayout()
     }
 
@@ -730,6 +743,7 @@ final class AIPane: Widget {
         if let target { setAgentMode(target.agentMode) }
         connectionStatusText = ""
         refreshContextPill()
+        if opDraftCard.update(agent: openProjectAgent) { setNeedsLayout() }
         rebuildTranscript(scrollToBottom: true)
         setNeedsLayout()
     }
@@ -862,6 +876,7 @@ final class AIPane: Widget {
     /// 70-90+ tok/s models render smoothly without layout thrashing.
     func tick() {
         refreshContextPill()
+        if opDraftCard.update(agent: openProjectAgent) { setNeedsLayout() }
         if let box = pendingTestBox, let snap = box.drainIfReady(forceIntervalReached: true), snap.finished {
             pendingTestBox = nil
             if let err = snap.error {
@@ -1140,7 +1155,14 @@ final class AIPane: Widget {
         sendButton.layout()
 
         let listTop = row1H + 1
-        scroll.frame = CGRect(x: 0, y: listTop, width: w, height: max(0, cardTop - listTop - 4))
+        let opCardH: CGFloat = opDraftCard.isVisible ? OpenProjectDraftCard.preferredHeight + 6 : 0
+        if opDraftCard.isVisible {
+            opDraftCard.frame = CGRect(x: pad, y: max(listTop + 2, cardTop - opCardH), width: w - pad * 2, height: OpenProjectDraftCard.preferredHeight)
+            opDraftCard.layout()
+        } else {
+            opDraftCard.frame = .zero
+        }
+        scroll.frame = CGRect(x: 0, y: listTop, width: w, height: max(0, cardTop - opCardH - listTop - 4))
         scroll.layout()
 
         if mentionCandidates.isEmpty {
