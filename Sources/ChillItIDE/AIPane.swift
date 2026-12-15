@@ -113,14 +113,17 @@ final class AIPane: Widget {
     private let modelPill: AIActionPill
     private let statusDot = RectangleWidget()
     private let newChatButton: IconButton
-    private let testButton: IconButton
+    private let historyButton: IconButton
     private let editButton: IconButton
     private let settingsButton: IconButton
     private let topDivider = Surface(.divider)
 
-    // Context & quick prompts strip
+    // File context
     private let contextPill: AIActionPill
-    private let quickButtons: [AIActionPill]
+    private let previewPill: AIActionPill
+    private let selectionPreview: Label
+    private var hasSelection = false
+    private var showingSelection = false
     private let statusBanner: Label
 
     // Chat transcript
@@ -161,9 +164,22 @@ final class AIPane: Widget {
     private let processPill: AIActionPill
     private let webPill: AIActionPill
     private let thinkingPill: AIActionPill
-    private let attachDivider = Surface(.divider)
+    private let sendSurface = RectangleWidget()
 
-    private var connectionStatusText = ""
+    private var connectionStatusText = "" { didSet { setNeedsLayout() } }
+    private let chatTitle: Label
+    private var topic = "New chat" { didSet { if topic != oldValue { setNeedsLayout() } } }
+
+    static func conversationTitle(_ prompt: String) -> String {
+        guard let line = prompt.split(whereSeparator: \.isNewline).first else { return "New chat" }
+        if line.hasPrefix("In "), let range = line.range(of: #" lines? [0-9]+(?:–[0-9]+)?:"#,
+                                                        options: .regularExpression) {
+            let file = (String(line[..<range.lowerBound].dropFirst(3)) as NSString).lastPathComponent
+            let lines = line[range].dropLast().split(separator: " ").last ?? ""
+            return "\(file) · \(lines)"
+        }
+        return String(line.prefix(96))
+    }
     private var connectionOK: Bool?
     private var lastContextBadge = ""
 
@@ -173,7 +189,6 @@ final class AIPane: Widget {
 
     private struct AIMessageEntry {
         let isUser: Bool
-        let title: String
         var content: String
         var reasoning: String
         var metrics: AIStreamMetrics?
@@ -198,36 +213,34 @@ final class AIPane: Widget {
         modelPill = AIActionPill(renderer: renderer, title: "Model", prominent: false)
         modelPill.showsChevron = true
         newChatButton = IconButton(.plus, glyph: "plus", side: 24, iconSize: 13, accessibility: "New AI Chat") {}
-        testButton = IconButton(.refresh, glyph: "refresh", side: 24, iconSize: 13, accessibility: "Test AI Connection") {}
+        historyButton = IconButton(.refresh, glyph: "history", side: 24, iconSize: 14, accessibility: "Chat history") {}
         editButton = IconButton(.pencil, glyph: "edit", side: 24, iconSize: 13, accessibility: "Inline Edit with AI (\(KeyHint.primary("k")))") {}
         settingsButton = IconButton(.settings, glyph: "settings", side: 24, iconSize: 13, accessibility: "AI Settings") {}
 
+        previewPill = AIActionPill(renderer: renderer, title: "Preview", prominent: false)
+        selectionPreview = Label(monoRenderer, "", size: 11, role: .secondary)
+        selectionPreview.clipsToBounds = true
         contextPill = AIActionPill(renderer: renderer, title: "No file", prominent: false)
-        let quickSpecs: [(String, String)] = [
-            ("Explain", "Explain what the current code does clearly and concisely."),
-            ("Refactor", "Suggest a cleaner, more performant refactoring for the current code."),
-            ("Fix", "Find potential bugs or edge cases in the current code and show how to fix them."),
-            ("Tests", "Write focused unit tests for the current code.")
-        ]
-        quickButtons = quickSpecs.map { AIActionPill(renderer: renderer, title: $0.0, prominent: false) }
         modePill = AIActionPill(renderer: renderer, title: "Ask", prominent: false)
         modePill.showsChevron = true
         thinkingPill = AIActionPill(renderer: renderer, title: "Thinking", prominent: false)
         planPill = AIActionPill(renderer: renderer, title: "Changes", prominent: false)
         processPill = AIActionPill(renderer: renderer, title: "Run programs", prominent: false)
         webPill = AIActionPill(renderer: renderer, title: "Web", prominent: false)
+        chatTitle = Label(boldRenderer, "New chat", size: 13)
         statusBanner = Label(renderer, "", size: 11, role: .muted)
         statusBanner.wrapsContent = true
 
         transcript = AITranscriptContent(renderer: renderer, boldRenderer: boldRenderer, monoRenderer: monoRenderer)
         composerField = ComposerTextField(textRenderer: renderer, placeholder: "Ask about your code…")
-        sendButton = IconButton(.play, glyph: "run", side: 28, iconSize: 14, accessibility: "Send prompt") {}
+        sendButton = IconButton(.arrowUp, side: 28, iconSize: 16, useAsset: false, accessibility: "Send prompt") {}
         addFilePill = AIActionPill(renderer: renderer, title: "@ File", prominent: false)
         mentionPopup = AIFileMentionPopup(renderer: renderer)
 
         super.init()
         clipsToBounds = true
-        promptField.fontSize = 12
+        sendSurface.isHitTestVisible = false
+        promptField.fontSize = 13
         promptField.showsBackground = false
         statusDot.isHitTestVisible = false
         statusBanner.isHitTestVisible = false
@@ -239,14 +252,13 @@ final class AIPane: Widget {
         scroll.setContent(transcript)
 
         for w in [
-            statusDot, statusBanner, newChatButton, testButton, editButton, settingsButton, topDivider,
+            statusDot, chatTitle, statusBanner, newChatButton, historyButton, editButton, settingsButton, topDivider,
             scroll,
-            composerBorder, composerBg, attachDivider, composerField, sendButton,
-            contextPill, addFilePill, modePill, modelPill, thinkingPill, planPill, processPill, webPill
+            composerBorder, composerBg, composerField, sendSurface, sendButton,
+            contextPill, previewPill, selectionPreview, addFilePill, modePill, modelPill, thinkingPill, planPill, processPill, webPill
         ] as [Widget] {
             addChild(w)
         }
-        for btn in quickButtons { addChild(btn) }
         addChild(mentionPopup)
         addFilePill.onPress = { [weak self] in self?.triggerFileMentionPicker() }
         mentionPopup.onSelect = { [weak self] idx in self?.acceptMention(at: idx) }
@@ -277,19 +289,19 @@ final class AIPane: Widget {
         transcript.onOpenImage = { [weak self] url in self?.onOpenAgentFile(url) }
 
         modelPill.onPress = { [weak self] in self?.showModelMenu() }
-        newChatButton.onPress = { [weak self] in self?.clearChat() }
-        testButton.onPress = { [weak self] in self?.testConnection() }
+        newChatButton.onPress = { [weak self] in self?.switchChat(to: nil) }
+        historyButton.onPress = { [weak self] in self?.showChatHistory() }
         editButton.onPress = { [weak self] in self?.onOpenInlineEdit() }
         settingsButton.onPress = { [weak self] in self?.onOpenSettings() }
+        previewPill.onPress = { [weak self] in
+            guard let self else { return }
+            showingSelection.toggle()
+            refreshContextPill()
+            setNeedsLayout()
+        }
         contextPill.onPress = { [weak self] in
             guard let self else { return }
             self.onToggleFileContext(!self.aiSettings.includeActiveFileContext)
-        }
-
-        for (index, spec) in quickSpecs.enumerated() {
-            quickButtons[index].onPress = { [weak self] in
-                self?.sendPrompt(spec.1)
-            }
         }
 
         composerField.hasActivePopup = { [weak self] in
@@ -485,8 +497,9 @@ final class AIPane: Widget {
         let questions = agentQuestions
         runner.toolbox.askUser = { _, _ in await questions.wait() }
 
-        entries.append(AIMessageEntry(isUser: true, title: "You", content: text, reasoning: "", metrics: nil, error: nil))
-        var reply = AIMessageEntry(isUser: false, title: "\(profile.name) · Agent", content: "", reasoning: "", metrics: nil, error: nil)
+        connectionStatusText = ""
+        entries.append(AIMessageEntry(isUser: true, content: text, reasoning: "", metrics: nil, error: nil))
+        var reply = AIMessageEntry(isUser: false, content: "", reasoning: "", metrics: nil, error: nil)
         reply.isAgent = true
         entries.append(reply)
         isStreaming = true
@@ -496,12 +509,16 @@ final class AIPane: Widget {
         rebuildTranscript(scrollToBottom: true)
 
         let missingRefs = attachedFiles.map(\.relativePath).filter { !text.contains($0) }
-        let agentInput = missingRefs.isEmpty ? text : "Referenced files: \(missingRefs.joined(separator: ", "))\n\n\(text)"
+        var agentInput = missingRefs.isEmpty ? text : "Referenced files: \(missingRefs.joined(separator: ", "))\n\n\(text)"
+        if aiSettings.includeActiveFileContext, let ctx = contextProvider() {
+            let budget = min(48_000, max(2048, min(aiSettings.fileContextKB * 1024, profile.contextWindow - profile.maxOutputTokens)))
+            agentInput = ctx.agentContext(maxBytes: budget) + "\n\nUser request:\n" + agentInput
+        }
         let gen = agentBuffer.reset()
         let buffer = agentBuffer
         let wake = self.wake
         let permissions = agentPermissions
-        agentTask = Task.detached(priority: .userInitiated) {
+        agentTask = Task.detached(priority: .userInitiated) { [agentInput] in
             if discoverImages, runner.toolbox.images == nil {
                 runner.toolbox.images = await AgentImageService.discover(profile: profile, env: env)
             }
@@ -582,11 +599,7 @@ final class AIPane: Widget {
             case .roundLimit: entry.steps.append(AgentStepRow(id: "limit", text: "Stopped at the step limit", state: .note))
             case .repeatedFailure, .answered: break
             }
-            let seconds = Date().timeIntervalSince(streamStartedAt)
-            let files = Set(result.changes.map(\.path)).count
-            connectionStatusText = String(format: "Agent: %d steps · %.0f s", result.rounds, seconds)
-                + (files > 0 ? " · \(files) file\(files == 1 ? "" : "s") changed" : "")
-            statusBanner.string = connectionStatusText
+
         }
         entries[index] = entry
         return finished
@@ -622,10 +635,8 @@ final class AIPane: Widget {
         thinkingPill.title = settings.chatThinking ? "Thinking" : "No thinking"
         let hasKey = !profile.resolvedAPIKey(env: envProvider()).isEmpty || !profile.baseURL.contains("deepseek.com")
         if connectionOK == nil {
-            let label = profile.modelID.isEmpty ? profile.name : profile.modelID
-            connectionStatusText = hasKey
-                ? "\(label) ready"
-                : "API key missing (set in Settings or .env)"
+            connectionStatusText = hasKey ? "" : "API key missing (set in Settings or .env)"
+
         }
         statusBanner.string = connectionStatusText
         refreshContextPill()
@@ -634,18 +645,27 @@ final class AIPane: Widget {
 
     func refreshContextPill() {
         let ctx = contextProvider()
+        let enabled = aiSettings.includeActiveFileContext
+        let selection = enabled ? ctx?.selectedText ?? "" : ""
         let nextTitle: String
-        if !aiSettings.includeActiveFileContext {
-            nextTitle = "Context: Off"
+        if !enabled {
+            nextTitle = ctx.map { "\($0.fileName) · Off" } ?? "Context: Off"
         } else if let ctx {
-            if let sel = ctx.selectedText, !sel.isEmpty {
-                let lineCount = sel.split(separator: "\n", omittingEmptySubsequences: false).count
-                nextTitle = "\(ctx.fileName) · \(lineCount)L sel"
-            } else {
-                nextTitle = ctx.fileName
-            }
+            nextTitle = ctx.fileName + (ctx.selectedLines.map { " · " + $0 } ?? "")
         } else {
             nextTitle = "No file"
+        }
+        let selected = !selection.isEmpty
+        if selected != hasSelection {
+            hasSelection = selected
+            setNeedsLayout()
+        }
+        if !selected { showingSelection = false }
+        previewPill.title = showingSelection ? "Hide" : "Preview"
+        let preview = showingSelection ? String(selection.prefix(1200)) : ""
+        if selectionPreview.string != preview {
+            selectionPreview.string = preview
+            setNeedsLayout()
         }
         if nextTitle != lastContextBadge {
             lastContextBadge = nextTitle
@@ -655,13 +675,61 @@ final class AIPane: Widget {
         }
     }
 
-    func clearChat() {
-        stopStreaming()
+    private struct Chat {
+        let title: String
+        let entries: [AIMessageEntry]
+        let runner: AgentRunner?
+        let root: URL?
+        let draft: String
+        let files: [AIFileCandidate]
+        let agentMode: Bool
+    }
+
+    private var previousChats: [Chat] = []
+
+    private func showChatHistory() {
+        let (anchor, top) = menuAnchor(historyButton)
+        var items: [DropdownMenuOverlay.Item] = [
+            .action(icon: .plus, title: "New chat") { [weak self] in self?.switchChat(to: nil) },
+            .separator,
+            .action(icon: .check, title: String(topic.prefix(36))) {}
+        ]
+        for (index, chat) in previousChats.enumerated() {
+            items.append(.action(icon: nil, title: String(chat.title.prefix(36))) { [weak self] in
+                self?.switchChat(to: index)
+            })
+        }
+        items.append(.separator)
+        items.append(.action(icon: .refresh, title: "Test AI connection") { [weak self] in self?.testConnection() })
+        onShowMenu(anchor, top, 300, items)
+    }
+
+    private func switchChat(to index: Int?) {
+        guard !isStreaming else {
+            connectionStatusText = "Stop generation before switching chats."
+            return
+        }
+        let target = index.map { previousChats.remove(at: $0) }
+        if !entries.isEmpty || !promptField.text.isEmpty || !attachedFiles.isEmpty {
+            let title = entries.isEmpty ? "Draft · " + Self.conversationTitle(promptField.text) : topic
+            previousChats.insert(Chat(title: title, entries: entries, runner: agentRunner, root: agentRoot,
+                                      draft: promptField.text, files: attachedFiles, agentMode: agentMode), at: 0)
+        }
         dismissMentions()
-        clearAttachedFiles()
-        agentRunner?.reset()
-        entries.removeAll()
+        showingSelection = false
+        transcript.setMessages([])
+        entries = target?.entries ?? []
+        agentRunner = target?.runner
+        agentRoot = target?.root
+        attachedFiles = target?.files ?? []
+        rebuildAttachedFilePills()
+        promptField.text = target?.draft ?? ""
+        promptField.moveCursor(by: Int.max)
+        if let target { setAgentMode(target.agentMode) }
+        connectionStatusText = ""
+        refreshContextPill()
         rebuildTranscript(scrollToBottom: true)
+        setNeedsLayout()
     }
 
     func stopStreaming() {
@@ -729,7 +797,7 @@ final class AIPane: Widget {
 
         if agentQuestions.isWaiting {
             promptField.text = ""
-            entries.insert(AIMessageEntry(isUser: true, title: "You", content: text, reasoning: "", metrics: nil, error: nil),
+            entries.insert(AIMessageEntry(isUser: true, content: text, reasoning: "", metrics: nil, error: nil),
                            at: max(0, entries.count - 1))
             agentQuestions.answer(text)
             rebuildTranscript(scrollToBottom: true)
@@ -754,8 +822,9 @@ final class AIPane: Widget {
             return AIAttachedFile(relativePath: file.relativePath, language: lang, content: content)
         }
 
-        entries.append(AIMessageEntry(isUser: true, title: "You", content: text, reasoning: "", metrics: nil, error: nil))
-        entries.append(AIMessageEntry(isUser: false, title: profile.name, content: "", reasoning: "", metrics: nil, error: nil))
+        connectionStatusText = ""
+        entries.append(AIMessageEntry(isUser: true, content: text, reasoning: "", metrics: nil, error: nil))
+        entries.append(AIMessageEntry(isUser: false, content: "", reasoning: "", metrics: nil, error: nil))
 
         let history: [AIChatMessage] = entries.dropLast().map { entry in
             AIChatMessage(role: entry.isUser ? .user : .assistant, content: entry.content)
@@ -850,18 +919,8 @@ final class AIPane: Widget {
             isStreaming = false
             streamTask = nil
             connectionOK = snap.error == nil
-            if let err = snap.error {
-                connectionStatusText = err
-                statusBanner.string = err
-            } else if let metrics = snap.metrics {
-                connectionStatusText = String(
-                    format: "%.1f tok/s · %d tok · %.1fs",
-                    metrics.tokensPerSecond,
-                    metrics.completionTokens,
-                    metrics.elapsedSeconds
-                )
-                statusBanner.string = connectionStatusText
-            }
+            connectionStatusText = ""
+
             updateSendButton()
         }
 
@@ -905,7 +964,7 @@ final class AIPane: Widget {
             sendButton.symbol = .stop
         } else {
             sendButton.accessibilityLabel = "Send prompt"
-            sendButton.symbol = .play
+            sendButton.symbol = .arrowUp
         }
         setNeedsLayout()
     }
@@ -913,16 +972,15 @@ final class AIPane: Widget {
     private func rebuildTranscript(scrollToBottom: Bool) {
         let lastAgent = entries.lastIndex { $0.isAgent }
         let items = entries.enumerated().map { index, entry in
-            let live = isStreaming && entry.isAgent && index == lastAgent
+            let live = isStreaming && (entry.isAgent ? index == lastAgent : index == entries.count - 1)
             var model = AITranscriptContent.MessageModel(
                 isUser: entry.isUser,
-                title: entry.title,
                 content: entry.content,
                 reasoning: entry.reasoning,
                 metrics: entry.isAgent ? nil : entry.metrics,
                 error: entry.error,
-                isStreaming: entry.isAgent ? live : isStreaming && entry.content.isEmpty && !entry.isUser && entry.error == nil,
-                waitingSeconds: !entry.isAgent && isStreaming && entry.content.isEmpty && entry.reasoning.isEmpty && !entry.isUser
+                isStreaming: live && !entry.isUser && entry.error == nil,
+                waitingSeconds: !entry.isAgent && live && entry.content.isEmpty && entry.reasoning.isEmpty && !entry.isUser
                     && entry.error == nil ? max(0, lastWaitSecond) : nil
             )
             if entry.isAgent {
@@ -945,6 +1003,8 @@ final class AIPane: Widget {
             }
             return model
         }
+        topic = Self.conversationTitle(entries.first?.content ?? "")
+        transcript.onResize = { [weak self] in self?.layoutTranscript(scrollToBottom: false) }
         transcript.setMessages(items)
         layoutTranscript(scrollToBottom: scrollToBottom)
     }
@@ -983,10 +1043,10 @@ final class AIPane: Widget {
         let pad: CGFloat = 10
         let w = max(0, bounds.width)
 
-        // Header: connection state on the left, actions on the right.
-        let row1H: CGFloat = 34
+        let row1H: CGFloat = connectionStatusText.isEmpty ? 40 : 60
+
         let dotSize: CGFloat = 7
-        statusDot.frame = CGRect(x: pad, y: ((row1H - dotSize) / 2).rounded(), width: dotSize, height: dotSize)
+        statusDot.frame = CGRect(x: pad, y: ((40 - dotSize) / 2).rounded(), width: dotSize, height: dotSize)
         statusDot.cornerRadius = 3.5
         statusDot.color = switch connectionOK {
         case true?: palette.success
@@ -994,19 +1054,24 @@ final class AIPane: Widget {
         case nil: palette.accent
         }
         var ax = w - pad - 24
-        for btn in [settingsButton, editButton, testButton, newChatButton] {
-            btn.frame = CGRect(x: ax, y: 5, width: 24, height: 24)
+        for btn in [settingsButton, editButton, historyButton, newChatButton] {
+            btn.frame = CGRect(x: ax, y: 8, width: 24, height: 24)
             btn.layout()
             ax -= 28
         }
         let statusX = pad + dotSize + 7
+        let titleW = max(0, ax + 18 - statusX)
+        chatTitle.setString(topic, truncatingTo: titleW)
+        chatTitle.frame = CGRect(x: statusX, y: 0, width: titleW, height: 40)
+        chatTitle.layout()
         statusBanner.wrapsContent = false
-        statusBanner.setString(connectionStatusText, truncatingTo: max(0, ax + 24 - statusX - 6))
-        statusBanner.frame = CGRect(x: statusX, y: 0, width: max(0, ax + 24 - statusX - 6), height: row1H)
+        statusBanner.setString(connectionStatusText, truncatingTo: max(0, w - 2 * pad))
+        statusBanner.frame = CGRect(x: pad, y: 37, width: max(0, w - 2 * pad), height: row1H - 40)
+
         statusBanner.layout()
         topDivider.frame = CGRect(x: 0, y: row1H, width: w, height: 1)
         topDivider.layout()
-        contextPill.frame = .zero
+        previewPill.frame = .zero
 
         // Composer card at the bottom: what is attached, the prompt, then mode, model and options.
         let inner = max(40, w - pad * 2 - 16)
@@ -1021,56 +1086,59 @@ final class AIPane: Widget {
             }
             return placed
         }
-        let attachPills: [AIActionPill] = (agentMode ? [planPill, processPill, webPill] : [contextPill]) + [addFilePill] + attachedFilePills
+        let attachPills = [contextPill] + (hasSelection ? [previewPill] : []) + [addFilePill] + attachedFilePills
+        let permissions = agentMode ? flow([planPill, processPill, webPill], width: inner) : []
+        let permissionH = (permissions.last?.1.maxY ?? -4) + 4
+        let previewH: CGFloat = showingSelection ? min(136, selectionPreview.layoutSize(CGSize(width: inner, height: 136)).height + 8) : 0
         let toolPills: [AIActionPill] = [modePill, thinkingPill, modelPill]
         let attached = flow(attachPills, width: inner)
         let tools = flow(toolPills, width: inner - 36)
         let attachH = (attached.map(\.1.maxY).max() ?? 0)
         let toolsH = max(28, tools.map(\.1.maxY).max() ?? 0)
         let fieldW = max(40, w - pad * 2 - 12)
-        let fieldH = min(120, max(34, ceil(promptField.sizeThatFits(CGSize(width: fieldW, height: 120)).height)))
-        let cardH = 8 + attachH + 7 + fieldH + 4 + toolsH + 8
-        let suggestions = !agentMode && entries.isEmpty ? flow(quickButtons, width: w - pad * 2) : []
-        let suggestionsH = suggestions.isEmpty ? 0 : (suggestions.map(\.1.maxY).max() ?? 0) + 8
+        let fieldH = min(120, max(32, ceil(promptField.sizeThatFits(CGSize(width: fieldW, height: 120)).height)))
+        let cardH = attachH + fieldH + toolsH + 16 + permissionH + previewH
         let cardTop = max(row1H + 60, bounds.height - pad - cardH)
         let card = CGRect(x: pad, y: cardTop, width: w - pad * 2, height: cardH)
 
         composerBorder.frame = card
-        composerBorder.cornerRadius = 10
+        composerBorder.cornerRadius = 14
         composerBorder.color = promptFocused ? palette.tabSelectedBorder : palette.border
         composerBg.frame = card.insetBy(dx: 1, dy: 1)
-        composerBg.cornerRadius = 9
-        composerBg.color = palette.islandAlt
+        composerBg.cornerRadius = 13
+        composerBg.color = palette.island
 
         for pill in [contextPill, planPill, processPill, webPill] where !attachPills.contains(where: { $0 === pill }) { pill.frame = .zero }
-        var y = card.minY + 8
+        var y = card.minY + 6
         for (pill, frame) in attached {
             pill.frame = frame.offsetBy(dx: card.minX + 8, dy: y)
             pill.layout()
         }
-        y += attachH + 3
-        attachDivider.frame = CGRect(x: card.minX + 8, y: y, width: card.width - 16, height: 1)
-        attachDivider.layout()
-        y += 4
+        y += attachH + 2
+        selectionPreview.frame = CGRect(x: card.minX + 10, y: y, width: inner - 4, height: previewH)
+        selectionPreview.layout()
+        y += previewH
+        for (pill, frame) in permissions {
+            pill.frame = frame.offsetBy(dx: card.minX + 8, dy: y)
+            pill.layout()
+        }
+        y += permissionH
         promptField.frame = CGRect(x: card.minX + 6, y: y, width: card.width - 12, height: fieldH)
         promptField.layout()
-        y += fieldH + 4
+        y += fieldH + 2
         for (pill, frame) in tools {
             pill.frame = frame.offsetBy(dx: card.minX + 8, dy: y + (toolsH > 28 ? 0 : 3))
             pill.layout()
         }
-        sendButton.frame = CGRect(x: card.maxX - 8 - 28, y: card.maxY - 8 - 28, width: 28, height: 28)
+        sendButton.frame = CGRect(x: card.maxX - 8 - 28, y: card.maxY - 6 - 28, width: 28, height: 28)
+        sendSurface.frame = sendButton.frame
+        sendSurface.cornerRadius = 14
+        sendSurface.color = palette.accent
+        sendButton.iconTint = palette.onAccent
         sendButton.layout()
 
-        let suggestionsTop = cardTop - suggestionsH
-        for pill in quickButtons { pill.frame = .zero }
-        for (pill, frame) in suggestions {
-            pill.frame = frame.offsetBy(dx: pad, dy: suggestionsTop)
-            pill.layout()
-        }
-
         let listTop = row1H + 1
-        scroll.frame = CGRect(x: 0, y: listTop, width: w, height: max(0, suggestionsTop - listTop - 4))
+        scroll.frame = CGRect(x: 0, y: listTop, width: w, height: max(0, cardTop - listTop - 4))
         scroll.layout()
 
         if mentionCandidates.isEmpty {
@@ -1294,7 +1362,6 @@ private final class AIActionPill: Widget {
 
     private let prominent: Bool
     private let bg = RectangleWidget()
-    private let border = RectangleWidget()
     private let label: Label
     private var hovered = false { didSet { if hovered != oldValue { setNeedsLayout() } } }
 
@@ -1306,7 +1373,7 @@ private final class AIActionPill: Widget {
         clipsToBounds = true
         cursor = .pointingHand
         accessibilityLabel = title
-        for w in [border, bg, label] as [Widget] {
+        for w in [bg, label] as [Widget] {
             w.isHitTestVisible = false
             addChild(w)
         }
@@ -1324,17 +1391,14 @@ private final class AIActionPill: Widget {
 
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
-        border.frame = bounds
-        border.cornerRadius = 6
-        border.color = isActiveTint ? palette.tabSelectedBorder : palette.border
-        bg.frame = bounds.insetBy(dx: 1, dy: 1)
+        bg.frame = bounds
         bg.cornerRadius = 5
         bg.color = if hovered {
             palette.hover
-        } else if isActiveTint || prominent {
-            palette.tabSelected
-        } else {
+        } else if prominent || isActiveTint {
             palette.islandAlt
+        } else {
+            .zero
         }
         label.role = (prominent || isActiveTint) ? .primary : .secondary
         let maxTextW = max(0, bounds.width - 12 - (showsChevron ? 13 : 0))
@@ -1362,7 +1426,6 @@ private final class AIActionPill: Widget {
 private final class AITranscriptContent: Widget {
     struct MessageModel {
         let isUser: Bool
-        let title: String
         let content: String
         let reasoning: String
         let metrics: AIStreamMetrics?
@@ -1396,16 +1459,17 @@ private final class AITranscriptContent: Widget {
     private let monoRenderer: TextRenderer
     private let emptyTitle: Label
     private let emptyDetail: Label
+    var onResize: () -> Void = {}
     private var cards: [AIMessageCard] = []
 
     init(renderer: TextRenderer, boldRenderer: TextRenderer, monoRenderer: TextRenderer) {
         self.renderer = renderer
         self.boldRenderer = boldRenderer
         self.monoRenderer = monoRenderer
-        emptyTitle = Label(boldRenderer, "ChillIt AI Assistant", size: 13, role: .primary)
+        emptyTitle = Label(boldRenderer, "What are you working on?", size: 17, role: .primary)
         emptyDetail = Label(
             renderer,
-            "Ask about the open file, pick a quick action below, switch to Agent mode to edit files, or press \(KeyHint.primary("k")) in the editor for inline edits.",
+            "Ask about your code, attach a file with @ or switch to Agent to make changes.",
             size: 12,
             role: .muted
         )
@@ -1430,6 +1494,7 @@ private final class AITranscriptContent: Widget {
             let position = cards.count
             card.onUndo = { [weak self] in self?.onUndo(position) }
             card.onOpenImage = { [weak self] in self?.onOpenImage($0) }
+            card.onResize = { [weak self] in self?.setNeedsLayout(); self?.onResize() }
             cards.append(card)
             addChild(card)
         }
@@ -1449,7 +1514,7 @@ private final class AITranscriptContent: Widget {
         var y: CGFloat = pad
         for card in cards {
             let s = card.sizeThatFits(CGSize(width: cardW, height: .greatestFiniteMagnitude))
-            y += s.height + 8
+            y += s.height + 16
         }
         return CGSize(width: proposed.width, height: y + 4)
     }
@@ -1471,9 +1536,9 @@ private final class AITranscriptContent: Widget {
         var y: CGFloat = pad
         for card in cards {
             let s = card.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude))
-            card.frame = CGRect(x: pad, y: y, width: w, height: s.height)
+            card.frame = CGRect(x: pad + w - s.width, y: y, width: s.width, height: s.height)
             card.layout()
-            y += s.height + 8
+            y += s.height + 16
         }
     }
 }
@@ -1490,9 +1555,7 @@ private final class AIMessageCard: Widget {
     private let boldRenderer: TextRenderer
     private let monoRenderer: TextRenderer
 
-    private let border = RectangleWidget()
     private let bg = RectangleWidget()
-    private let headerLabel: Label
     private let metricsLabel: Label
     private let reasoningLabel: Label
     private var bodyWidgets: [Widget] = []
@@ -1511,7 +1574,6 @@ private final class AIMessageCard: Widget {
         self.renderer = renderer
         self.boldRenderer = boldRenderer
         self.monoRenderer = monoRenderer
-        headerLabel = Label(boldRenderer, "", size: 11, role: .secondary)
         metricsLabel = Label(renderer, "", size: 10, role: .muted)
         reasoningLabel = Label(renderer, "", size: 11, role: .muted)
         reasoningLabel.wrapsContent = true
@@ -1525,13 +1587,33 @@ private final class AIMessageCard: Widget {
         changesLabel.wrapsContent = true
         undoPill = AIActionPill(renderer: renderer, title: "Undo changes", prominent: false)
         super.init()
-        for w in [border, bg, headerLabel, metricsLabel, reasoningLabel, planLabel, stepsLabel, questionLabel, changesLabel] as [Widget] {
+        for w in [bg, metricsLabel, reasoningLabel, planLabel, stepsLabel, questionLabel, changesLabel] as [Widget] {
             w.isHitTestVisible = false
             addChild(w)
+        }
+        addChild(details)
+        addChild(copyReply)
+        copyReply.onPress = { [weak self] in
+            guard let self else { return }
+            onCopy(reply)
+        }
+        details.onPress = { [weak self] in
+            guard let self else { return }
+            expanded.toggle()
+            details.isOn = expanded
+            setNeedsLayout()
+            onResize()
         }
         addChild(undoPill)
         undoPill.onPress = { [weak self] in self?.onUndo() }
     }
+
+    private let details = IconButton(.info, side: 24, iconSize: 14, accessibility: "Response details") {}
+    private let copyReply = IconButton(.file, glyph: "copy", side: 24, iconSize: 14, accessibility: "Copy response") {}
+    private var reply = ""
+    private var expanded = false
+    private var hasDetails = false
+    var onResize: () -> Void = {}
 
     private func configureAgent(_ model: AITranscriptContent.AgentModel?) {
         agent = model
@@ -1559,7 +1641,7 @@ private final class AIMessageCard: Widget {
         func label(_ l: Label) -> (Widget, CGFloat)? {
             l.string.isEmpty ? nil : (l, l.layoutSize(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
         }
-        let before = [label(planLabel), label(stepsLabel)].compactMap { $0 }
+        let before = [label(planLabel), !hasDetails ? label(stepsLabel) : nil].compactMap { $0 }
         var after = [label(questionLabel), label(changesLabel)].compactMap { $0 }
         for item in imageWidgets { after.append((item.widget, min(260, width / max(0.2, item.widget.ratio)))) }
         if agent.canUndo { after.append((undoPill, 22)) }
@@ -1568,34 +1650,19 @@ private final class AIMessageCard: Widget {
 
     func configure(_ model: AITranscriptContent.MessageModel) {
         isUser = model.isUser
-        headerLabel.string = model.title
         configureAgent(model.agent)
         if let status = model.agent?.status {
             metricsLabel.string = status
-        } else if let m = model.metrics {
+        } else if !model.isStreaming, let m = model.metrics {
             metricsLabel.string = String(format: "%.0f tok/s · %d tok", m.tokensPerSecond, m.completionTokens)
-        } else if model.waitingSeconds != nil {
-            metricsLabel.string = "Reading context…"
-        } else if model.isStreaming {
-            metricsLabel.string = "Thinking…"
         } else {
             metricsLabel.string = ""
         }
 
-        if !model.reasoning.isEmpty {
-            let preview = model.reasoning.trimmingCharacters(in: .whitespacesAndNewlines)
-            if model.isStreaming {
-                // While thinking, the latest thoughts show progress better than the first ones.
-                let tail = preview.count > 220 ? "…" + String(preview.suffix(220)) : preview
-                reasoningLabel.string = "Thinking: " + tail.replacingOccurrences(of: "\n", with: " ")
-            } else {
-                let flat = preview.replacingOccurrences(of: "```", with: "").split(whereSeparator: \.isNewline).joined(separator: " ")
-                let clipped = flat.count > 160 ? String(flat.prefix(160)) + "…" : flat
-                reasoningLabel.string = "Thought (\(preview.count) chars): \(clipped)"
-            }
-        } else {
-            reasoningLabel.string = ""
-        }
+        reasoningLabel.string = model.reasoning.trimmingCharacters(in: .whitespacesAndNewlines)
+        reply = model.isUser || model.isStreaming ? "" : model.content
+        hasDetails = !model.isStreaming && (!reasoningLabel.string.isEmpty || !metricsLabel.string.isEmpty
+            || model.agent?.steps.isEmpty == false)
 
         let displayBody: String
         if let err = model.error {
@@ -1603,7 +1670,7 @@ private final class AIMessageCard: Widget {
         } else if let seconds = model.waitingSeconds {
             displayBody = seconds < 1 ? "Sending…" : "Reading the context… \(seconds) s"
         } else if model.content.isEmpty && model.isStreaming {
-            displayBody = model.agent == nil ? "Generating…" : ""
+            displayBody = model.agent == nil ? "Thinking…" : ""
         } else {
             displayBody = model.content
         }
@@ -1619,7 +1686,7 @@ private final class AIMessageCard: Widget {
         bodyWidgets.removeAll(keepingCapacity: true)
 
         if model.isUser {
-            let label = Label(renderer, displayBody, size: 12, role: .primary)
+            let label = Label(renderer, displayBody, size: 13, role: .primary)
             label.wrapsContent = true
             label.isHitTestVisible = false
             bodyWidgets.append(label)
@@ -1657,12 +1724,19 @@ private final class AIMessageCard: Widget {
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        let pad: CGFloat = 10
-        let innerW = max(80, proposed.width - pad * 2)
-        var y: CGFloat = pad + 18
-        if !reasoningLabel.string.isEmpty {
-            let rs = reasoningLabel.layoutSize(CGSize(width: innerW, height: 64))
-            y += min(64, rs.height) + 6
+        let pad: CGFloat = isUser ? 12 : 5
+        var width = proposed.width
+        if isUser, let label = bodyWidgets.first as? Label {
+            width = min(width - 24, max(40, ceil(label.width(of: label.string)) + 26))
+        }
+        let innerW = max(1, width - pad * 2)
+        var y: CGFloat = isUser ? 8 : 0
+        if hasDetails || !reply.isEmpty { y += 24 }
+        if !metricsLabel.string.isEmpty && (!hasDetails || expanded) { y += 22 }
+        if expanded && hasDetails {
+            for label in [stepsLabel, reasoningLabel] where !label.string.isEmpty {
+                y += label.layoutSize(CGSize(width: innerW, height: .greatestFiniteMagnitude)).height + 6
+            }
         }
         let sections = agentSections(width: innerW)
         for (_, h) in sections.before + sections.after { y += h + 6 }
@@ -1675,7 +1749,7 @@ private final class AIMessageCard: Widget {
             }
             y += s.height + 6
         }
-        return CGSize(width: proposed.width, height: max(44, y + 4))
+        return CGSize(width: width, height: y + (isUser ? 2 : 0))
     }
 
     override func environmentDidChange() {
@@ -1685,37 +1759,19 @@ private final class AIMessageCard: Widget {
 
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
-        let pad: CGFloat = 10
-        let innerW = max(80, bounds.width - pad * 2)
-
-        border.frame = bounds
-        border.cornerRadius = 8
-        border.color = isUser ? palette.tabSelectedBorder : palette.border
-        bg.frame = bounds.insetBy(dx: 1, dy: 1)
-        bg.cornerRadius = 7
-        bg.color = isUser ? palette.tabSelected : palette.islandAlt
-
-        let metricsW = metricsLabel.string.isEmpty ? 0 : min(130, ceil(metricsLabel.width(of: metricsLabel.string)) + 4)
-        headerLabel.frame = CGRect(x: pad, y: pad - 2, width: max(40, innerW - metricsW - 6), height: 16)
-        headerLabel.layout()
-
-        if metricsW > 0 {
-            metricsLabel.frame = CGRect(x: bounds.width - pad - metricsW, y: pad - 2, width: metricsW, height: 16)
+        let pad: CGFloat = isUser ? 12 : 5
+        let innerW = max(1, bounds.width - pad * 2)
+        bg.frame = isUser ? bounds : .zero
+        bg.cornerRadius = 15
+        bg.color = palette.tabSelected
+        var y: CGFloat = isUser ? 8 : 0
+        metricsLabel.frame = .zero
+        reasoningLabel.frame = .zero
+        if !hasDetails && !metricsLabel.string.isEmpty {
+            metricsLabel.frame = CGRect(x: pad, y: y, width: innerW, height: 16)
             metricsLabel.layout()
-        } else {
-            metricsLabel.frame = .zero
+            y += 22
         }
-
-        var y: CGFloat = pad + 18
-        if !reasoningLabel.string.isEmpty {
-            let rs = reasoningLabel.layoutSize(CGSize(width: innerW, height: 64))
-            reasoningLabel.frame = CGRect(x: pad, y: y, width: innerW, height: min(64, rs.height))
-            reasoningLabel.layout()
-            y += reasoningLabel.frame.height + 6
-        } else {
-            reasoningLabel.frame = .zero
-        }
-
         let sections = agentSections(width: innerW)
         for w in [planLabel, stepsLabel, questionLabel, changesLabel, undoPill] as [Widget] { w.frame = .zero }
         for item in imageWidgets { item.widget.frame = .zero }
@@ -1740,6 +1796,24 @@ private final class AIMessageCard: Widget {
             y += h + 6
         }
         for (w, h) in sections.after { place(w, h) }
+        copyReply.frame = .zero
+        details.frame = .zero
+        if !reply.isEmpty {
+            copyReply.frame = CGRect(x: pad - 4, y: y, width: 24, height: 24)
+            copyReply.layout()
+        }
+        if hasDetails {
+            details.frame = CGRect(x: pad - 4 + (reply.isEmpty ? 0 : 26), y: y, width: 24, height: 24)
+            details.layout()
+            y += 24
+            if expanded {
+                if !metricsLabel.string.isEmpty { place(metricsLabel, 16) }
+                for label in [stepsLabel, reasoningLabel] where !label.string.isEmpty {
+                    let size = label.layoutSize(CGSize(width: innerW, height: .greatestFiniteMagnitude))
+                    place(label, size.height)
+                }
+            }
+        }
     }
 }
 
@@ -1789,10 +1863,7 @@ private final class AICodeBlockWidget: Widget {
 
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
-        border.frame = bounds
-        border.cornerRadius = 6
-        border.color = palette.border
-        bg.frame = bounds.insetBy(dx: 1, dy: 1)
+        bg.frame = bounds
         bg.cornerRadius = 5
         bg.color = palette.island
 
@@ -1819,7 +1890,7 @@ private final class AICodeBlockWidget: Widget {
 }
 
 /// Markdown prose of an answer: headings, paragraphs and list items stacked, with strong and
-/// inline-code runs colored. Fenced code blocks are separate `AICodeBlockWidget`s.
+/// inline code using the paragraph color. Fenced code blocks are separate widgets.
 private final class AIMarkdownTextWidget: Widget {
     private struct Row {
         let label: TextWidget
@@ -1844,19 +1915,19 @@ private final class AIMarkdownTextWidget: Widget {
                 pendingGap = true
             case .heading(let runs):
                 let label = TextWidget(textRenderer: FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer)
-                label.fontSize = 13
+                label.fontSize = 15
                 addRow(label, runs: runs, heading: true, marker: nil, indent: 0, gap: pendingGap ? 8 : 4)
                 pendingGap = false
             case .paragraph(let runs):
                 addRow(TextWidget(textRenderer: renderer), runs: runs, heading: false, marker: nil, indent: 0,
-                       gap: pendingGap ? 8 : 2)
+                       gap: pendingGap ? 11 : 6)
                 pendingGap = false
             case .listItem(let marker, let level, let runs):
                 let markerLabel = TextWidget(textRenderer: renderer)
                 markerLabel.string = marker
                 markerLabel.fontSize = 12
                 addRow(TextWidget(textRenderer: renderer), runs: runs, heading: false, marker: markerLabel,
-                       indent: CGFloat(level) * 14 + (marker == "•" ? 14 : 20), gap: pendingGap ? 8 : 2)
+                       indent: CGFloat(level) * 14 + (marker == "•" ? 14 : 20), gap: pendingGap ? 11 : 6)
                 pendingGap = false
             }
         }
@@ -1866,7 +1937,7 @@ private final class AIMarkdownTextWidget: Widget {
 
     private func addRow(_ label: TextWidget, runs: [AIMarkdown.Run], heading: Bool, marker: TextWidget?,
                         indent: CGFloat, gap: CGFloat) {
-        if !heading { label.fontSize = 12 }
+        if !heading { label.fontSize = 13 }
         label.wrapsContent = true
         label.isHitTestVisible = false
         runsByLabel[ObjectIdentifier(label)] = (runs, heading)
@@ -1887,7 +1958,7 @@ private final class AIMarkdownTextWidget: Widget {
                 switch run {
                 case .plain(let text): TextSpan(text, color: base)
                 case .strong(let text): TextSpan(text, color: palette.textHeading)
-                case .code(let text): TextSpan(text, color: palette.syntax[.function] ?? palette.link)
+                case .code(let text): TextSpan(text, color: base)
                 }
             }
             row.marker?.color = palette.textSecondary

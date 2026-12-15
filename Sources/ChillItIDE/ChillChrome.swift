@@ -1483,6 +1483,7 @@ final class Label: TextWidget {
 
 /// A square, borderless icon button with hover and pressed states.
 final class IconButton: Widget {
+    var iconTint: SIMD4<Float>? { didSet { if iconTint != oldValue { setNeedsLayout() } } }
     var symbol: IconSymbol {
         didSet {
             assetIcon?.source = .glyph(ChillIcons.glyphName(for: symbol))
@@ -1559,7 +1560,7 @@ final class IconButton: Widget {
         } else {
             background.color = .zero
         }
-        let fg = isOn ? theme.accent : (hovered || pressed ? theme.textPrimary : theme.textSecondary)
+        let fg = iconTint ?? (isOn ? theme.accent : (hovered || pressed ? theme.textPrimary : theme.textSecondary))
         if let assetIcon {
             assetIcon.color = fg
             let size = assetIcon.sizeThatFits(bounds.size)

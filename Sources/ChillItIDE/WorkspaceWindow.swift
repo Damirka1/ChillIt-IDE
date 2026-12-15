@@ -2585,7 +2585,7 @@ final class WorkspaceWindow {
         pane.onOpenInlineEdit = { [weak self] in self?.presentAIInlineEdit() }
         pane.onCopyCode = { [weak self] code in
             self?.input.platform.clipboardString = code
-            self?.notifications.post(kind: .info, title: "AI Assistant", message: "Code copied to clipboard")
+            self?.notifications.post(kind: .info, title: "AI Assistant", message: "Copied to clipboard")
         }
         pane.onInsertCode = { [weak self] code in
             self?.insertCodeFromAI(code, replaceSelection: false)

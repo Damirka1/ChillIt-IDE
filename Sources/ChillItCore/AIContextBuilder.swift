@@ -29,6 +29,24 @@ public struct AIEditorContext: Equatable, Sendable {
     public var selectionStartLine: Int?
     public var selectionEndLine: Int?
 
+    public var selectedLines: String? {
+        guard let text = selectedText, !text.isEmpty, let start = selectionStartLine, let end = selectionEndLine else { return nil }
+        let last = max(start, end - (text.last?.isNewline == true ? 1 : 0))
+        return last == start ? "\(start + 1)" : "\(start + 1)–\(last + 1)"
+    }
+
+    /// Agents can read files on demand. Include the live selection even before the file is saved.
+    public func agentContext(maxBytes: Int) -> String {
+        var context = "Active editor: \(relativePath), cursor line \(cursorLine + 1)."
+        if let text = selectedText, !text.isEmpty {
+            let excerpt = AIContextBuilder.clipHead(text, maxBytes: maxBytes)
+            let location = selectedLines.map { " (\($0))" } ?? ""
+            let note = excerpt == text ? "" : " (truncated)"
+            context += "\nSelected code\(location)\(note):\n```\(language)\n\(excerpt)\n```"
+        }
+        return context
+    }
+
     public init(
         fileName: String,
         relativePath: String,
@@ -95,7 +113,8 @@ public enum AIContextBuilder {
     public static func clipHead(_ text: String, maxBytes: Int) -> String {
         guard text.utf8.count > maxBytes, maxBytes > 0 else { return text }
         let idx = text.utf8.index(text.utf8.startIndex, offsetBy: maxBytes)
-        let aligned = String.Index(idx, within: text) ?? text.endIndex
+        var aligned = idx
+        while String.Index(aligned, within: text) == nil { text.utf8.formIndex(before: &aligned) }
         var slice = text[..<aligned]
         if let newline = slice.lastIndex(of: "\n") {
             slice = slice[..<newline]

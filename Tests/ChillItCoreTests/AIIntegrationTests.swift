@@ -4,6 +4,24 @@ import Testing
 
 @Suite("AIIntegrationTests")
 struct AIIntegrationTests {
+    @Test func activeSelectionForAgent() {
+        var ctx = AIEditorContext(fileName: "TestService.cs", relativePath: "Services/TestService.cs",
+                                  language: "csharp", fullText: "unselected", cursorLine: 210)
+        #expect(ctx.selectedLines == nil)
+        #expect(ctx.agentContext(maxBytes: 100).contains("Services/TestService.cs"))
+        #expect(!ctx.agentContext(maxBytes: 100).contains("unselected"))
+        ctx.selectedText = "привет"
+        ctx.selectionStartLine = 210
+        ctx.selectionEndLine = 210
+        #expect(ctx.selectedLines == "211")
+        #expect(ctx.agentContext(maxBytes: 100).contains("привет"))
+        #expect(ctx.agentContext(maxBytes: 5).contains("(truncated)"))
+        ctx.selectedText = String(repeating: "line\n", count: 8)
+        ctx.selectionEndLine = 218
+        #expect(ctx.selectedLines == "211–218")
+        #expect(ctx.agentContext(maxBytes: 100).contains("211–218"))
+    }
+
     @Test func defaultProfilesIncludeDeepSeekQwenAndGemma() {
         let settings = AISettings()
         #expect(settings.profiles.count == 3)
