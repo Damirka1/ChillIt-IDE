@@ -1,10 +1,26 @@
-# ChillIt IDE
+# Just Chill It — ChillIt IDE
 
 [Русская версия](README.ru.md)
 
 ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written in Swift and uses [AlloyUI](https://github.com/Damirka1/AlloyUI) for its window, controls, and editor (Metal on macOS, Vulkan on Windows). The goal is to open local projects quickly and keep typing responsive during loading, indexing, and builds.
 
 ## Screenshots
+
+**OpenProject Kanban board**: status lanes loaded per status, with workflow checks before a move
+
+![Kanban board with New, In progress, In review, On hold and Closed lanes of OpenProject tasks](docs/Screenshots/openproject-kanban.png)
+
+**Dragging a card**: the card lifts, the target lane opens a slot, and the move waits for confirmation in the editor
+
+![A lifted task card over the In progress lane, which shows a dashed drop slot](docs/Screenshots/openproject-kanban-drag.png)
+
+**Gantt chart** with frozen task columns, week zoom, dependency arrows and a bar being moved by three days
+
+![Gantt chart in week zoom with a bar dragged to new dates and a tooltip showing them](docs/Screenshots/openproject-gantt.png)
+
+**Gantt in day zoom** in the dark theme, with weekends, today's line and task details on hover
+
+![Dark-theme Gantt chart in day zoom with a tooltip listing dates, progress and relations of a task](docs/Screenshots/openproject-gantt-dark.png)
 
 **AI assistant** answering about the selected method, streamed from a self-hosted Qwen model
 
