@@ -12,6 +12,8 @@ public enum OPError: String, LocalizedError {
     case missing = "Item not found."
     case conflict = "Changed on server. Reopen the task and review your changes."
     case invalid = "Check required fields, dates and workflow permissions."
+    case transition = "The workflow does not allow this status change for you."
+    case schedule = "OpenProject schedules these dates automatically (relations or child tasks). Change them in the task or switch it to manual scheduling."
     case uncertain = "Save result unknown. Check OpenProject before trying again."
     case busy = "Too many requests. Try again later."
     case network = "Connection failed. Check the network and TLS certificate."

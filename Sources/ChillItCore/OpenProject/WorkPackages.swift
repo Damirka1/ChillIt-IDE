@@ -143,6 +143,11 @@ public struct OPPage: Sendable {
     public let items: [OPTask]
     public let total: Int
     public let size: Int
+    public init(items: [OPTask], total: Int, size: Int) {
+        self.items = items
+        self.total = total
+        self.size = size
+    }
 }
 
 extension OpenProjectClient {
