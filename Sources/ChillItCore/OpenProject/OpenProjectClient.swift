@@ -259,6 +259,12 @@ public actor OpenProjectClient {
         }
     }
 
+    /// A signed-in client for tests.
+    func useForTests(access token: String) {
+        access = token
+        expiry = .distantFuture
+    }
+
     func api(_ path: String, query: [String: String] = [:], method: String = "GET",
              payload: JSONValue? = nil, writing: Bool = false) async throws -> JSONValue {
         if Date() >= expiry {

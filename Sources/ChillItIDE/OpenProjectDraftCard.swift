@@ -44,7 +44,8 @@ final class OpenProjectDraftCard: Widget {
         if let plan, let agent {
             header.string = "OpenProject plan · \(agent.project.name)"
             title.string = "#\(plan.parent.id)  \(plan.parent.subject)"
-            let work = plan.totalMinutes > 0 ? "  ·  \(OPFocusTime.text(plan.totalMinutes * 60))" : ""
+            let points = plan.totalPoints > 0 ? "  ·  \(plan.totalPoints) points" : ""
+            let work = points + (plan.totalMinutes > 0 ? "  ·  \(OPFocusTime.text(plan.totalMinutes * 60))" : "")
             summary.string = "\(plan.items.count) subtask\(plan.items.count == 1 ? "" : "s")\(work)  ·  " + plan.items.prefix(2).map(\.subject).joined(separator: ", ")
             setNeedsLayout()
             return true

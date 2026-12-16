@@ -84,6 +84,7 @@ public struct OPTask: Sendable {
         data["dueDate"] = .string(due)
         if full {
             data["description"] = .string(String(details.prefix(8000)))
+            data["parent"] = parent
             for key in OPDraft.planning { data[key] = properties[key] }
         }
         return .object(data)
@@ -254,7 +255,7 @@ extension OpenProjectClient {
     // while embedded resource references are relative to OpenProject's API root.
     private var prefix: String { "/api/v3" }
 
-    private func formFor(_ draft: OPDraft) async throws -> JSONValue {
+    func formFor(_ draft: OPDraft) async throws -> JSONValue {
         let path = draft.original.id == 0 ? "work_packages" : "work_packages/\(draft.original.id)"
         let form = try await api(path + "/form", method: "POST", payload: draft.payload(prefix: prefix))
         guard let embedded = form["_embedded"] else { throw OPError.response }
@@ -297,7 +298,7 @@ extension OpenProjectClient {
         return result
     }
 
-    private func assignees(_ project: Int) async throws -> [OPChoice] {
+    func assignees(_ project: Int) async throws -> [OPChoice] {
         var choices = [OPChoice]()
         for page in 1...100 {
             let users = try await api("projects/\(project)/available_assignees", query: ["pageSize": "100", "offset": String(page)])
@@ -317,6 +318,11 @@ extension OpenProjectClient {
         guard !draft.task.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw OPError.invalid }
         let form = try await formFor(draft)
         guard Self.parseValidationErrors(form).isEmpty else { throw OPError.invalid }
+        return try await submit(draft)
+    }
+
+    /// Saves without asking the server's form first; for drafts that were just validated.
+    public func submit(_ draft: OPDraft) async throws -> Int {
         let create = draft.original.id == 0
         let result = try await api(create ? "work_packages" : "work_packages/\(draft.original.id)",
                                    method: create ? "POST" : "PATCH", payload: draft.payload(prefix: prefix), writing: true)

@@ -12,6 +12,7 @@ enum OPWorkEvent: Sendable {
     case timeLogged(Int, day: String, minutes: Int)
     case timeFailed(Int, String)
     case breakdown(OPBreakdownResult)
+    case breakdownProgress(OPBreakdown, done: Int, of: Int)
     case calendar(OPWorkCalendar)
     case standup(OPStandup)
     case standupFailed(String)
@@ -168,6 +169,7 @@ extension OpenProjectOverlay {
                 onNotice("Time logged", "\(OPFocusTime.text(minutes * 60)) on #\(id), \(opDisplayDates(day))", false)
                 if let draft, draft.original.id == id, !draft.hasChanges { reopen(id) } else { render() }
             case .breakdown(let result): finishBreakdown(result)
+            case let .breakdownProgress(plan, done, all): breakdownView?.advance(plan, done: done, of: all)
             case .calendar(let days): workCalendar = days
             case .standup(let report): standupView?.show(report)
             case .standupFailed(let message): standupView?.fail(message)

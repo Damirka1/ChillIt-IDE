@@ -847,3 +847,32 @@ func opDescriptionPreview(_ raw: String, attachments: [OPAttachment]) -> String 
     for file in images where !used.contains(file.id) { out.append("![](\(path(file)))") }
     return out.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
 }
+
+/// A bar running along an edge while the server works for an unknown time.
+final class OPBusyLine: Widget {
+    private let runner = RectangleWidget()
+    private var phase: Float = 0
+
+    override init() {
+        super.init()
+        isHitTestVisible = false
+        clipsToBounds = true
+        runner.cornerRadius = 1.5
+        addChild(runner)
+    }
+
+    override func layoutSubviews() {
+        let length = max(60, bounds.width * 0.25)
+        runner.color = ChillPalette.of(theme).accent
+        runner.frame = CGRect(x: CGFloat(phase) * (bounds.width + length) - length, y: 0, width: length, height: bounds.height)
+        runner.layout()
+        requestAnimationTick()
+    }
+
+    override func updateAnimation(dt: Float) {
+        super.updateAnimation(dt: dt)
+        phase = (phase + min(dt, 0.1) * 0.8).truncatingRemainder(dividingBy: 1)
+        setNeedsLayout()
+        requestAnimationTick()
+    }
+}

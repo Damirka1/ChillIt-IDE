@@ -18,8 +18,10 @@ enum AgentSchema {
         return .object(o)
     }
 
-    static func boundedInteger(_ minimum: Int, _ maximum: Int) -> JSONValue {
-        ["type": "integer", "minimum": .number(Double(minimum)), "maximum": .number(Double(maximum))]
+    static func boundedInteger(_ minimum: Int, _ maximum: Int, _ description: String? = nil) -> JSONValue {
+        var o: [String: JSONValue] = ["type": "integer", "minimum": .number(Double(minimum)), "maximum": .number(Double(maximum))]
+        if let description { o["description"] = .string(description) }
+        return .object(o)
     }
 
     static func boolean(_ description: String? = nil) -> JSONValue {

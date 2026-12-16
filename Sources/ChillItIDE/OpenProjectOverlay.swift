@@ -838,7 +838,7 @@ final class OpenProjectOverlay: Widget {
             let validationErrors = try await client.validate(draft)
             if !validationErrors.isEmpty { return .validationFailed(validationErrors) }
             do {
-                return .saved(try await client.save(draft))
+                return .saved(try await client.submit(draft))
             } catch let err as OPError where err == .conflict && draft.original.id > 0 {
                 let latest = try await client.task(draft.original.id)
                 return .conflict(OPConflict(localDraft: draft, serverTask: latest))
@@ -1698,7 +1698,7 @@ final class OpenProjectOverlay: Widget {
 
             // Description section (Preview by default, compact & natural height)
             var y: CGFloat = inlineMeta ? max(98, 70 + metaH) : 100 + metaH
-            let parent = value.originalText("parent")
+            let parent = value.parentID.map { "#\($0)" } ?? value.originalText("parent")
             if !parent.isEmpty {
                 caption("↳   " + value.fieldName("parent") + "   ·   " + parent, pad, y, span, .accent, 12, true)
                 y += 32
@@ -1984,7 +1984,9 @@ final class OpenProjectOverlay: Widget {
             panel.render()
         }
         if !frozen && !value.writable.isEmpty {
-            button(reviewing ? "Apply AI draft" : "Save task", w - 162, h - 44, 140, true, 30) { $0.save() }
+            let busyTitle = saving ? "Saving…" : reviewing ? "Apply AI draft" : "Save task"
+            if saving { place(OPBusyLine(), 0, h - 60, w, 3) }
+            button(busyTitle, w - 162, h - 44, 140, true, 30) { $0.save() }
         }
     }
 

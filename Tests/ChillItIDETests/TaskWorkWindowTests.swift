@@ -106,13 +106,16 @@ struct TaskWorkWindowTests {
         #expect(waits)
         panel.asking = false
 
-        let plan = OPBreakdown(parent: task.original, items: [
-            .init(subject: "Create the employee_time_logs table", details: "A migration with indexes on user and date.", minutes: 240),
-            .init(subject: "Move historical entries", details: "A repeatable script, checked on a copy.", minutes: 600, after: [0]),
-            .init(subject: "Calculate absences in their own service", details: "Without reading time entries.", minutes: 960, after: [0]),
-            .init(subject: "Switch the reports over", minutes: 300, after: [1, 2]),
-            .init(subject: "Remove the old columns", minutes: 60, after: [3])
+        let story = OPChoice(2, "User story"), chore = OPChoice(1, "Task")
+        var plan = OPBreakdown(parent: task.original, items: [
+            .init(subject: "Create the employee_time_logs table", details: "A migration with indexes on user and date.\nRuns without locking the old table.", minutes: 240, points: 3, type: story),
+            .init(subject: "Move historical entries", details: "A repeatable script, checked on a copy.", minutes: 600, after: [0], points: 5, type: story),
+            .init(subject: "Calculate absences in their own service", details: "Without reading time entries.", minutes: 960, after: [0], points: 8, type: story),
+            .init(subject: "Switch the reports over", minutes: 300, after: [1, 2], points: 3, type: story),
+            .init(subject: "Remove the old columns", minutes: 60, after: [3], type: chore)
         ])
+        plan.types = [chore, story]
+        plan.pointTypes = [2]
         panel.reviewBreakdown(plan)
         harness.step()
         harness.shot("plan-2-review")
@@ -125,9 +128,15 @@ struct TaskWorkWindowTests {
         view.submit()
         let chosen = created?.chosen
         #expect(chosen == [0, 2, 3, 4])
+        harness.step()
+        view.advance(view.plan, done: 1, of: 8)
+        for _ in 0..<30 { harness.step() }
+        harness.shot("plan-3-creating")
         view.stopped(OPBreakdownResult(breakdown: view.plan, error: "Connection failed", missingRelations: 0))
         harness.step()
-        harness.shot("plan-3-stopped")
+        view.expand(0)
+        harness.step()
+        harness.shot("plan-4-stopped")
     }
 
     @Test(.timeLimit(.minutes(5))) func draggingShowsWhatElseMoves() throws {
