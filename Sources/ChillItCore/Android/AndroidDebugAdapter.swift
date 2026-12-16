@@ -38,6 +38,8 @@ final class AndroidDebugAdapter: @unchecked Sendable {
 
     // Everything below belongs to `queue`.
     private var machine: JDWPMachine?
+    /// Events that came before `machine` was ready. The first one reports the paused start of the app, which must be resumed.
+    private var early: [(event: JDWPReader, resuming: Bool)] = []
     private var files: [String: File] = [:]
     private var packages: Set<String> = []
     private var stepRequest: Int?
@@ -80,6 +82,9 @@ final class AndroidDebugAdapter: @unchecked Sendable {
                     $0.u8(1)
                 }
                 self.machine = machine
+                let waiting = early
+                early = []
+                for item in waiting { happened(item.event, resuming: item.resuming) }
             }
             return
         }
@@ -305,7 +310,11 @@ final class AndroidDebugAdapter: @unchecked Sendable {
     }
 
     private func happened(_ packet: JDWPReader, resuming: Bool) {
-        guard let machine, !isOver else { return }
+        guard !isOver else { return }
+        guard let machine else {
+            early.append((packet, resuming))
+            return
+        }
         var reader = packet
         let policy = reader.u8()
         var happenings: [Happening] = []
