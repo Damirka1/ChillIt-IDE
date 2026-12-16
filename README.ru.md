@@ -201,6 +201,12 @@ swift run -c release ChillItIDE ./Sources
 swift test
 ```
 
+Если вы меняете IDE и сами в ней работаете, на macOS запускайте её этим скриптом. Он подписывает сборку сертификатом Apple Development, который создаёт Xcode: достаточно один раз нажать **«Всегда разрешать»**, и Связка ключей узнает следующие сборки. Без подписи она спрашивает пароль после каждого изменения.
+
+```bash
+Scripts/run-macos.sh
+```
+
 На macOS вместо `Ctrl` в сочетаниях клавиш используется `Cmd`.
 
 ### Приложение для macOS
@@ -218,7 +224,7 @@ Scripts/package-macos.sh --dmg
 На Windows (с Visual Studio 2022 Build Tools, Windows SDK и Vulkan SDK) скрипт ниже собирает релизный `ChillItIDE.exe` со встроенной иконкой `.ico` и ресурсом версии, добавляет `Assets` и `ChillItTools`, упаковывает портативный `.zip` и собирает установщик Inno Setup (если установлен `ISCC.exe`):
 
 ```powershell
-.\Scripts\package-windows.ps1 -Version 0.5.1
+.\Scripts\package-windows.ps1 -Version 0.6.0
 ```
 
 ## Дальнейшие планы

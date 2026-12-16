@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 — 2026-12-16
 
 ### Added
 
@@ -20,11 +20,12 @@
 - The time you work on a task's branch is measured on your computer, without pauses over five minutes. **Log time** on the task offers it day by day; nothing is sent until you press the button.
 - **Break down with AI** splits an OpenProject task into subtasks with estimates and an order of work, based on the project's code. The list is reviewed first: subject, type, story points, estimate and description can be edited, subtasks can be left out, and dates follow from the order. Confirming creates them together with their relations, shows the progress, and opens them on the Gantt chart.
 - Dragging a task on the Gantt chart shows which other tasks move with it and by how many days, and which ones scheduled by hand would overlap. The same list stands above the task before it is saved.
-- **Write with AI** in the Commit panel writes the message from the selected changes, in the style of the recent commits. Contents of files that usually hold secrets (`.env`, keys, credentials) are not sent.
+- **Write with AI**, the bulb next to the commit buttons, writes the message from the selected changes, in the style of the recent commits. Contents of files that usually hold secrets (`.env`, keys, credentials) are not sent.
 - **Today** in the OpenProject tab gathers what to say at the daily meeting: your tasks for today, late ones, ones waiting for unfinished tasks, your commits since the last working day, and measured time that is not logged yet. A text for the team chat stands next to it; it can be edited, rewritten by AI, and copied.
 - The AI agent finds OpenProject tasks by parent or any ancestor, status, type, assignee and dates, lists a whole project without a search word, and reads up to 20 tasks at once. Results name the parent, progress, story points and the place where the words were found.
 - A right click on a task in the Gantt chart or on the board opens a menu: start work, log time, break down with AI, open in the browser.
 - OpenProject sign-in in the browser through OpenProject's own OAuth server, without Keycloak.
+- `Scripts/run-macos.sh` builds the IDE, signs it with your Apple Development certificate and starts it, so the Keychain does not ask for the password after every build.
 - The OpenProject sign-in survives a restart: the refresh token is kept in the macOS Keychain or Windows Credential Manager.
 
 ### Changed

@@ -201,6 +201,12 @@ swift run -c release ChillItIDE ./Sources
 swift test
 ```
 
+On macOS, use this script when you change the IDE and work in it. It signs the build with the Apple Development certificate that Xcode creates for you; after one **Always Allow** the Keychain knows the next builds too. Unsigned builds make it ask for the password again after every change.
+
+```bash
+Scripts/run-macos.sh
+```
+
 On macOS the shortcuts use `Cmd` instead of `Ctrl`.
 
 ### macOS app
@@ -218,7 +224,7 @@ ChillIt renders with Metal on macOS. It needs an AlloyUI `dev` checkout that inc
 On Windows (with Visual Studio 2022 Build Tools, Windows SDK, and Vulkan SDK), the script below builds a release `ChillItIDE.exe` with the embedded `.ico` and version info, bundles `Assets` and `ChillItTools`, creates a portable `.zip`, and builds an Inno Setup installer if `ISCC.exe` is installed:
 
 ```powershell
-.\Scripts\package-windows.ps1 -Version 0.5.1
+.\Scripts\package-windows.ps1 -Version 0.6.0
 ```
 
 ## Roadmap
