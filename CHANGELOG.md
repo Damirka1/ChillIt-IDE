@@ -4,7 +4,7 @@
 
 ### Added
 
-- The interface speaks Russian as well as English. By default it follows the language of the computer; **Settings → Appearance → Interface language** chooses one, from the next start.
+- The interface speaks Russian as well as English. By default it follows the language of the computer; **Settings → Appearance → Interface language** chooses one, and a button next to it restarts the IDE with the same project.
 - Text in the AI chat can be selected with the mouse and copied, across messages too. Every message can be copied and deleted, an answer can be asked for again, and a question can be edited and sent again. The model no longer sees what was deleted. When the agent changed files, asking again offers to undo them first.
 - Buttons explain themselves when the pointer rests on them, with their shortcut.
 - Run configurations for Swift packages, Gradle builds and CMake projects below the opened folder, named with their path.

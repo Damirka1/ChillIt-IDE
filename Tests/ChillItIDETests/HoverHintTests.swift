@@ -67,4 +67,31 @@ import Testing
         #expect(right)
         harness.shot("hint-stripe")
     }
+
+    @Test(.timeLimit(.minutes(5))) func anotherLanguageOffersARestart() throws {
+        let harness = try #require(try WindowHarness(size: CGSize(width: 1100, height: 740)))
+        let window = harness.window
+        defer { window.shutdown() }
+        func button(in widget: AlloyUI.Widget) -> PrimaryButton? {
+            if let found = widget as? PrimaryButton, found.accessibilityLabel == "Restart ChillIt" { return found }
+            return widget.children.lazy.compactMap { button(in: $0) }.first
+        }
+        window.settings.language = .english
+        window.presentSettings()
+        window.settingsOverlay?.showImmediately()
+        harness.step()
+        #expect(button(in: window.root) == nil)
+        window.dismissSettings()
+        _ = harness.run(until: { window.settingsOverlay == nil }, limit: 3)
+
+        window.settings.language = .russian
+        window.presentSettings()
+        window.settingsOverlay?.showImmediately()
+        harness.step()
+        harness.shot("restart")
+        var quits = 0
+        harness.context.onRequestQuit = { quits += 1 }
+        try #require(button(in: window.root)).onPress()
+        #expect(quits == 1 && window.restartsAfterQuit)
+    }
 }

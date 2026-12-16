@@ -526,6 +526,7 @@ final class SettingsOverlay: Widget {
          shortcuts: [Shortcut] = [], category: Int = 0,
          onRebuild: @escaping (_ scrollToEnd: Bool) -> Void = { _ in },
          onShowMenu: @escaping (_ anchor: CGPoint, _ anchorTop: CGFloat, _ width: CGFloat, _ items: [DropdownMenuOverlay.Item]) -> Void = { _, _, _, _ in },
+         onRestart: @escaping () -> Void = {},
          onDismiss: @escaping () -> Void) {
         self.onDismiss = onDismiss
         heading = Label(renderer, "", size: 15, role: .primary)
@@ -589,8 +590,18 @@ final class SettingsOverlay: Widget {
             })
 
         section(L("Language"))
-        choice(L("Interface language"), L("Used after ChillIt restarts"),
-               [(L("System language"), .system), ("English", .english), ("Русский", .russian)], \.language)
+        let interfaceLanguages: [(String, InterfaceLanguage)] = [(L("System language"), .system), ("English", .english), ("Русский", .russian)]
+        row(L("Interface language"), nil,
+            ChoiceControl(renderer, options: interfaceLanguages.map(\.0),
+                          selectedIndex: interfaceLanguages.firstIndex { $0.1 == settings.language } ?? 0) { index in
+                update { $0.language = interfaceLanguages[index].1 }
+                onRebuild(false)
+            })
+        // Widgets keep the text they were made with.
+        if InterfaceLanguage.resolved(settings.language) != Localization.language {
+            row(L("Restart to change the language"), L("The project opens again. Terminals and running programs stop."),
+                PrimaryButton(renderer, title: L("Restart ChillIt"), style: .primary, onPress: onRestart))
+        }
 
         // View
         page(L("View"))

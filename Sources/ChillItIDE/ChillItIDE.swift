@@ -140,7 +140,12 @@ struct ChillItIDE {
                 }
             },
             // Close shells, running programs, language servers, emulators and the debugger.
-            onTerminate: { MainActor.assumeIsolated { window?.shutdown() } }
+            onTerminate: {
+                MainActor.assumeIsolated {
+                    window?.shutdown()
+                    if window?.restartsAfterQuit == true { WorkspaceWindow.launchAgain() }
+                }
+            }
         )
         if result != 0 { exit(result) }
     }

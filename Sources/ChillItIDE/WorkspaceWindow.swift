@@ -2757,6 +2757,7 @@ final class WorkspaceWindow {
             onShowMenu: { [weak self] anchor, top, width, items in
                 self?.presentDropdown(anchor: anchor, width: width, items: items, anchorTop: top)
             },
+            onRestart: { [weak self] in self?.restart() },
             onDismiss: { [weak self] in self?.dismissSettings() }
         )
         settingsOverlay = overlay
@@ -4202,6 +4203,34 @@ final class WorkspaceWindow {
     }
 
     /// Ends every child process the IDE started.
+    /// Set by `restart()`: the app starts itself again when it has shut down.
+    private(set) var restartsAfterQuit = false
+
+    private func restart() {
+        let unsaved = documents.values.filter(\.isDirty).map(\.saved.url.lastPathComponent).sorted()
+        guard unsaved.isEmpty else {
+            dismissSettings()
+            notifications.post(kind: .warning, title: L("Save files before restarting"), message: unsaved.joined(separator: ", "),
+                               actions: [.init(title: L("Dismiss")) {}])
+            return
+        }
+        restartsAfterQuit = true
+        context.requestQuit()
+    }
+
+    /// Starts a new copy of the app, which opens the saved session.
+    static func launchAgain() {
+        guard let executable = Bundle.main.executableURL else { return }
+        let process = Process()
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            process.arguments = ["-n", Bundle.main.bundlePath]
+        } else {
+            process.executableURL = executable
+        }
+        FileIOGate.withLock { try? process.run() }
+    }
+
     func shutdown() {
         io.monitor(ide: nil, app: nil, id: UUID(), wake: {})
         if sessionDirtySince != nil { saveSession() }
