@@ -180,6 +180,7 @@ final class AIPane: Widget {
     private var agentRunner: AgentRunner?
     private var agentRoot: URL?
     private var agentTask: Task<Void, Never>?
+    private var lastAgentTask: Task<Void, Never>?
     private let agentBuffer = AgentEventBuffer()
     private let agentQuestions = AgentQuestionBox()
     private let modePill: AIActionPill
@@ -212,6 +213,11 @@ final class AIPane: Widget {
 
     private struct AIMessageEntry {
         let isUser: Bool
+        /// A question and everything that answers it.
+        let turn: UUID
+        /// What was attached to the question, to send it again.
+        var files: [AIFileCandidate] = []
+        var task: AIAttachedTask?
         var content: String
         var reasoning: String
         var metrics: AIStreamMetrics?
@@ -319,6 +325,29 @@ final class AIPane: Widget {
         }
         transcript.onUndo = { [weak self] index in self?.undoAgentChanges(at: index) }
         transcript.onOpenImage = { [weak self] url in self?.onOpenAgentFile(url) }
+        transcript.onCopyMessage = { [weak self] index in self?.copyMessage(at: index) }
+        transcript.onEdit = { [weak self] index in self?.editMessage(at: index) }
+        transcript.onAgain = { [weak self] index, button in
+            guard let self else { return }
+            let (anchor, top) = menuAnchor(button)
+            answerAgain(at: index, anchor: anchor, anchorTop: top)
+        }
+        transcript.onDelete = { [weak self] index, button in
+            guard let self else { return }
+            let (anchor, top) = menuAnchor(button)
+            showDeleteMenu(at: index, anchor: anchor, anchorTop: top)
+        }
+        transcript.onMenu = { [weak self] index, anchor, selected in self?.showMessageMenu(at: index, anchor: anchor, selected: selected) }
+        transcript.onTyping = { [weak self] event in
+            guard let self else { return false }
+            onFocusComposer()
+            return promptField.handleKey(event)
+        }
+        transcript.onDragPast = { [weak self] distance in
+            guard let self else { return }
+            _ = scroll.scroll(by: CGPoint(x: 0, y: distance))
+        }
+        transcript.viewport = { [weak self] in self?.scroll.absoluteFrame ?? .zero }
 
         modelPill.onPress = { [weak self] in self?.showModelMenu() }
         newChatButton.onPress = { [weak self] in self?.switchChat(to: nil) }
@@ -516,7 +545,7 @@ final class AIPane: Widget {
         setNeedsLayout()
     }
 
-    private func sendAgentPrompt(_ text: String, attachedFiles: [AIFileCandidate] = []) {
+    private func sendAgentPrompt(_ text: String, files: [AIFileCandidate], task: AIAttachedTask?) {
         guard let root = workspaceRootProvider() else {
             connectionStatusText = "Open a project folder to use the agent."
             statusBanner.string = connectionStatusText
@@ -541,8 +570,9 @@ final class AIPane: Widget {
         runner.toolbox.askUser = { _, _ in await questions.wait() }
 
         connectionStatusText = ""
-        entries.append(AIMessageEntry(isUser: true, content: text, reasoning: "", metrics: nil, error: nil))
-        var reply = AIMessageEntry(isUser: false, content: "", reasoning: "", metrics: nil, error: nil)
+        let turn = UUID()
+        entries.append(AIMessageEntry(isUser: true, turn: turn, files: files, task: task, content: text, reasoning: "", metrics: nil, error: nil))
+        var reply = AIMessageEntry(isUser: false, turn: turn, content: "", reasoning: "", metrics: nil, error: nil)
         reply.isAgent = true
         entries.append(reply)
         isStreaming = true
@@ -551,28 +581,33 @@ final class AIPane: Widget {
         updateSendButton()
         rebuildTranscript(scrollToBottom: true)
 
-        let missingRefs = attachedFiles.map(\.relativePath).filter { !text.contains($0) }
+        let missingRefs = files.map(\.relativePath).filter { !text.contains($0) }
         var agentInput = missingRefs.isEmpty ? text : "Referenced files: \(missingRefs.joined(separator: ", "))\n\n\(text)"
         if aiSettings.includeActiveFileContext, let ctx = contextProvider() {
             let budget = min(48_000, max(2048, min(aiSettings.fileContextKB * 1024, profile.contextWindow - profile.maxOutputTokens)))
             agentInput = ctx.agentContext(maxBytes: budget) + "\n\nUser request:\n" + agentInput
         }
-        if let attachedTask { agentInput = attachedTask.text + "\n\n" + agentInput }
+        if let task { agentInput = task.text + "\n\n" + agentInput }
         let gen = agentBuffer.reset()
         let buffer = agentBuffer
         let wake = self.wake
         let permissions = agentPermissions
-        agentTask = Task.detached(priority: .userInitiated) { [agentInput] in
+        let previous = lastAgentTask
+        let run = Task.detached(priority: .userInitiated) { [agentInput] in
+            // A stopped run still writes to the same conversation until it ends.
+            await previous?.value
             if discoverImages, runner.toolbox.images == nil {
                 runner.toolbox.images = await AgentImageService.discover(profile: profile)
             }
-            let result = await runner.run(agentInput, permissions: permissions) { event in
+            let result = await runner.run(agentInput, turn: turn, permissions: permissions) { event in
                 buffer.append(event, generation: gen)
                 wake()
             }
             buffer.finish(result, generation: gen)
             wake()
         }
+        agentTask = run
+        lastAgentTask = run
     }
 
     /// Applies agent events to the reply being written; returns true when the run ended.
@@ -754,6 +789,7 @@ final class AIPane: Widget {
             connectionStatusText = "Stop generation before switching chats."
             return
         }
+        cancelEditing()
         let target = index.map { previousChats.remove(at: $0) }
         if !entries.isEmpty || !promptField.text.isEmpty || !attachedFiles.isEmpty {
             let title = entries.isEmpty ? "Draft · " + Self.conversationTitle(promptField.text) : topic
@@ -762,6 +798,7 @@ final class AIPane: Widget {
         }
         dismissMentions()
         showingSelection = false
+        transcript.clearSelection()
         transcript.setMessages([])
         entries = target?.entries ?? []
         agentRunner = target?.runner
@@ -842,7 +879,7 @@ final class AIPane: Widget {
 
         if agentQuestions.isWaiting {
             promptField.text = ""
-            entries.insert(AIMessageEntry(isUser: true, content: text, reasoning: "", metrics: nil, error: nil),
+            entries.insert(AIMessageEntry(isUser: true, turn: entries.last?.turn ?? UUID(), content: text, reasoning: "", metrics: nil, error: nil),
                            at: max(0, entries.count - 1))
             agentQuestions.answer(text)
             rebuildTranscript(scrollToBottom: true)
@@ -853,14 +890,23 @@ final class AIPane: Widget {
         let files = attachedFiles
         clearAttachedFiles()
         promptField.text = ""
+        if let turn = editingTurn {
+            editingTurn = nil
+            draftBeforeEditing = ""
+            forget(from: turn)
+        }
+        send(text, files: files, task: attachedTask)
+    }
+
+    private func send(_ text: String, files: [AIFileCandidate], task: AIAttachedTask?) {
         if agentMode {
-            sendAgentPrompt(text, attachedFiles: files)
+            sendAgentPrompt(text, files: files, task: task)
             return
         }
 
         let profile = aiSettings.activeChatProfile
         let ctx = contextProvider()
-        let taskPayload = attachedTask.map { [AIAttachedFile(relativePath: "OpenProject task #\($0.id)", language: "text", content: $0.text)] } ?? []
+        let taskPayload = task.map { [AIAttachedFile(relativePath: "OpenProject task #\($0.id)", language: "text", content: $0.text)] } ?? []
         let attachedPayloads: [AIAttachedFile] = taskPayload + files.compactMap { file in
             guard let content = fileContentProvider(file.url) else { return nil }
             let lang = SourceLanguage(fileName: file.name).rawValue
@@ -868,11 +914,15 @@ final class AIPane: Widget {
         }
 
         connectionStatusText = ""
-        entries.append(AIMessageEntry(isUser: true, content: text, reasoning: "", metrics: nil, error: nil))
-        entries.append(AIMessageEntry(isUser: false, content: "", reasoning: "", metrics: nil, error: nil))
+        let turn = UUID()
+        entries.append(AIMessageEntry(isUser: true, turn: turn, files: files, task: task, content: text, reasoning: "", metrics: nil, error: nil))
+        entries.append(AIMessageEntry(isUser: false, turn: turn, content: "", reasoning: "", metrics: nil, error: nil))
 
-        let history: [AIChatMessage] = entries.dropLast().map { entry in
-            AIChatMessage(role: entry.isUser ? .user : .assistant, content: entry.content)
+        // A question whose answer was deleted or failed is left out together with it.
+        let answered = Set(entries.filter { !$0.isUser && !$0.content.isEmpty }.map(\.turn))
+        let history: [AIChatMessage] = entries.dropLast().compactMap { entry in
+            guard entry.turn == turn || (answered.contains(entry.turn) && !entry.content.isEmpty) else { return nil }
+            return AIChatMessage(role: entry.isUser ? .user : .assistant, content: entry.content)
         }
         let messages = AIContextBuilder.buildChatMessages(
             profile: profile,
@@ -899,6 +949,135 @@ final class AIPane: Widget {
             buffer.append(event, generation: gen)
             wake()
         }
+    }
+
+    // MARK: - Messages
+
+    /// The question being edited: sending replaces it and everything after it.
+    private(set) var editingTurn: UUID? {
+        didSet {
+            guard editingTurn != oldValue else { return }
+            editingPill?.removeFromParent()
+            editingPill = editingTurn.map { _ in
+                let pill = AIActionPill(renderer: renderer, title: "Editing a message  ✕", prominent: false)
+                pill.isActiveTint = true
+                pill.onPress = { [weak self] in self?.cancelEditing() }
+                addChild(pill)
+                return pill
+            }
+            setNeedsLayout()
+        }
+    }
+    private var editingPill: AIActionPill?
+    private var draftBeforeEditing = ""
+
+    private func cancelEditing() {
+        guard editingTurn != nil else { return }
+        editingTurn = nil
+        promptField.text = draftBeforeEditing
+        promptField.moveCursor(by: Int.max)
+        draftBeforeEditing = ""
+        clearAttachedFiles()
+    }
+
+    private func isQuestion(_ index: Int) -> Bool {
+        entries[index].isUser && entries.firstIndex { $0.turn == entries[index].turn } == index
+    }
+
+    func copyMessage(at index: Int) {
+        guard entries.indices.contains(index) else { return }
+        onCopyCode(entries[index].content.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    func editMessage(at index: Int) {
+        guard !isStreaming, entries.indices.contains(index), isQuestion(index) else { return }
+        if editingTurn == nil { draftBeforeEditing = promptField.text }
+        editingTurn = entries[index].turn
+        attachedFiles = entries[index].files
+        rebuildAttachedFilePills()
+        focusComposer(prefill: entries[index].content)
+        dismissMentions()
+        onFocusComposer()
+    }
+
+    /// Deletes an answer, or a question together with its answer.
+    func deleteMessage(at index: Int) {
+        guard !isStreaming, entries.indices.contains(index) else { return }
+        let turn = entries[index].turn
+        if isQuestion(index) { entries.removeAll { $0.turn == turn } } else { entries.remove(at: index) }
+        agentRunner?.forget(turn)
+        if editingTurn == turn { cancelEditing() }
+        transcript.clearSelection()
+        rebuildTranscript(scrollToBottom: false)
+    }
+
+    /// Removes a question and everything after it, also from what the agent remembers.
+    private func forget(from turn: UUID) {
+        guard let first = entries.firstIndex(where: { $0.turn == turn }) else { return }
+        for entry in entries[first...] { agentRunner?.forget(entry.turn) }
+        entries.removeSubrange(first...)
+        transcript.clearSelection()
+    }
+
+    /// Asks the question of a message again. `anchor` is where a choice opens when more than the
+    /// answer is at stake: later messages, or files that the agent changed.
+    func answerAgain(at index: Int, anchor: CGPoint, anchorTop: CGFloat) {
+        guard !isStreaming, entries.indices.contains(index) else { return }
+        let turn = entries[index].turn
+        guard let first = entries.firstIndex(where: { $0.turn == turn }), entries[first].isUser else { return }
+        let question = entries[first]
+        let later = entries[first...].filter { $0.turn != turn }.count
+        let changed = entries.indices.filter { $0 >= first && !entries[$0].undone && !entries[$0].changes.isEmpty }
+        let again: (Bool) -> Void = { [weak self] undo in
+            guard let self, !isStreaming, entries.contains(where: { $0.turn == turn }) else { return }
+            if undo { for index in changed.reversed() { undoAgentChanges(at: index) } }
+            if let editingTurn, entries.drop(while: { $0.turn != turn }).contains(where: { $0.turn == editingTurn }) { cancelEditing() }
+            forget(from: turn)
+            send(question.content, files: question.files, task: question.task)
+        }
+        if later == 0, changed.isEmpty { again(false); return }
+        let rest = later == 0 ? "" : " · removes \(later) later \(later == 1 ? "message" : "messages")"
+        let items: [DropdownMenuOverlay.Item] = changed.isEmpty
+            ? [.action(icon: .refresh, title: "Answer again" + rest) { again(false) }]
+            : [.action(icon: .refresh, title: "Undo file changes and answer again" + rest) { again(true) },
+               .action(icon: nil, title: "Keep file changes and answer again" + rest) { again(false) }]
+        onShowMenu(anchor, anchorTop, later == 0 ? 300 : 460, items)
+    }
+
+    private func showDeleteMenu(at index: Int, anchor: CGPoint, anchorTop: CGFloat) {
+        guard !isStreaming, entries.indices.contains(index) else { return }
+        onShowMenu(anchor, anchorTop, 260, [
+            .action(icon: .trash, title: isQuestion(index) ? "Delete question and answer" : "Delete this answer") { [weak self] in
+                self?.deleteMessage(at: index)
+            }
+        ])
+    }
+
+    private func showMessageMenu(at index: Int, anchor: CGPoint, selected: String) {
+        guard entries.indices.contains(index) else { return }
+        let entry = entries[index], question = isQuestion(index)
+        var items: [DropdownMenuOverlay.Item] = []
+        if !selected.isEmpty {
+            items.append(.action(icon: .file, title: "Copy selection", shortcut: KeyHint.primary("c")) { [weak self] in self?.onCopyCode(selected) })
+        }
+        if !entry.content.isEmpty {
+            items.append(.action(icon: .file, title: "Copy message") { [weak self] in self?.copyMessage(at: index) })
+        }
+        if !isStreaming, question || !entry.isUser {
+            if !items.isEmpty { items.append(.separator) }
+            if question {
+                items.append(.action(icon: .pencil, title: "Edit and send again") { [weak self] in self?.editMessage(at: index) })
+            }
+            items.append(.action(icon: .refresh, title: "Answer again") { [weak self] in
+                self?.answerAgain(at: index, anchor: anchor, anchorTop: anchor.y)
+            })
+            items.append(.separator)
+            items.append(.action(icon: .trash, title: question ? "Delete question and answer" : "Delete this answer") { [weak self] in
+                self?.deleteMessage(at: index)
+            })
+        }
+        guard !items.isEmpty else { return }
+        onShowMenu(anchor, anchor.y, 260, items)
     }
 
     /// Called from the IDE's frame loop. Flushes buffered streaming deltas at <=30 Hz so
@@ -1037,6 +1216,14 @@ final class AIPane: Widget {
                 waitingSeconds: !entry.isAgent && live && entry.content.isEmpty && entry.reasoning.isEmpty && !entry.isUser
                     && entry.error == nil ? max(0, lastWaitSecond) : nil
             )
+            if !live, !entry.content.isEmpty { model.actions.insert(.copy) }
+            if !isStreaming {
+                let question = isQuestion(index)
+                if question { model.actions.insert(.edit) }
+                if question || !entry.isUser { model.actions.insert(.delete) }
+                // A question that lost its answer can be asked again.
+                if !entry.isUser || (question && !entries.contains { $0.turn == entry.turn && !$0.isUser }) { model.actions.insert(.again) }
+            }
             if entry.isAgent {
                 model.agent = AITranscriptContent.AgentModel(
                     steps: entry.steps.map(\.line) + (live && !entry.draft.isEmpty ? ["… writing " + entry.draft] : []),
@@ -1159,7 +1346,7 @@ final class AIPane: Widget {
             }
             return placed
         }
-        let attachPills = [contextPill] + (hasSelection ? [previewPill] : []) + [taskPill].compactMap { $0 } + [addFilePill] + attachedFilePills
+        let attachPills = [contextPill] + (hasSelection ? [previewPill] : []) + [editingPill, taskPill].compactMap { $0 } + [addFilePill] + attachedFilePills
         let permissions = agentMode ? flow([planPill, processPill, webPill], width: inner) : []
         let permissionH = (permissions.last?.1.maxY ?? -4) + 4
         let previewH: CGFloat = showingSelection ? min(136, selectionPreview.layoutSize(CGSize(width: inner, height: 136)).height + 8) : 0
@@ -1503,7 +1690,7 @@ private final class AIActionPill: Widget {
     }
 }
 
-private final class AITranscriptContent: Widget {
+private final class AITranscriptContent: Widget, KeyInputReceiver {
     struct MessageModel {
         let isUser: Bool
         let content: String
@@ -1514,7 +1701,10 @@ private final class AITranscriptContent: Widget {
         /// Seconds without any token yet (the server is reading the prompt).
         var waitingSeconds: Int? = nil
         var agent: AgentModel? = nil
+        var actions: Set<Action> = []
     }
+
+    enum Action { case copy, edit, again, delete }
 
     /// What an agent reply shows besides its text.
     struct AgentModel: Equatable {
@@ -1532,6 +1722,17 @@ private final class AITranscriptContent: Widget {
     var onReplace: (String) -> Void = { _ in }
     var onUndo: (Int) -> Void = { _ in }
     var onOpenImage: (URL) -> Void = { _ in }
+    var onCopyMessage: (Int) -> Void = { _ in }
+    var onEdit: (Int) -> Void = { _ in }
+    var onAgain: (Int, Widget) -> Void = { _, _ in }
+    var onDelete: (Int, Widget) -> Void = { _, _ in }
+    /// A right click on a message: its index, the place in the window and the selected text.
+    var onMenu: (Int, CGPoint, String) -> Void = { _, _, _ in }
+    /// Keys typed while the transcript has the focus belong to the composer.
+    var onTyping: (KeyEvent) -> Bool = { _ in false }
+    /// The selection is dragged past the edge of what is shown.
+    var onDragPast: (CGFloat) -> Void = { _ in }
+    var viewport: () -> CGRect = { .zero }
     var imageStore: UIImageStore?
 
     private let renderer: TextRenderer
@@ -1559,7 +1760,213 @@ private final class AITranscriptContent: Widget {
         emptyDetail.isHitTestVisible = false
         addChild(emptyTitle)
         addChild(emptyDetail)
+        selectionLayer.isHitTestVisible = false
+        addChild(selectionLayer)
     }
+
+    // MARK: - Selection
+
+    struct Place: Comparable {
+        var card: Int
+        var key: Int
+        var offset: Int
+        static func < (a: Place, b: Place) -> Bool { (a.card, a.key, a.offset) < (b.card, b.key, b.offset) }
+    }
+
+    private let selectionLayer = Widget()
+    private var highlights: [RectangleWidget] = []
+    private var anchorPlace: Place?
+    private var headPlace: Place?
+    private var isSelecting = false
+    private var dragPoint: CGPoint = .zero
+
+    private var selection: (from: Place, to: Place)? {
+        guard let anchorPlace, let headPlace, anchorPlace != headPlace else { return nil }
+        return (min(anchorPlace, headPlace), max(anchorPlace, headPlace))
+    }
+
+    private func texts() -> [(card: Int, text: SelectableText)] {
+        cards.enumerated().flatMap { index, card in card.texts.map { (index, $0) } }
+    }
+
+    private func frame(of text: SelectableText) -> CGRect {
+        let own = absoluteFrame.origin
+        return text.widget.absoluteFrame.offsetBy(dx: -own.x, dy: -own.y)
+    }
+
+    private func place(at point: CGPoint) -> Place? {
+        let all = texts()
+        guard let (card, text) = all.first(where: { frame(of: $0.text).maxY >= point.y }) ?? all.last else { return nil }
+        let origin = frame(of: text).origin
+        let offset = TextGeometry(text.widget).offset(at: CGPoint(x: point.x - origin.x, y: point.y - origin.y))
+        return Place(card: card, key: text.key, offset: offset)
+    }
+
+    /// The part of a piece of text inside the selection.
+    private func selectedRange(_ card: Int, _ text: SelectableText) -> Range<Int>? {
+        guard let selection else { return nil }
+        let count = text.widget.string.count, here = (card, text.key)
+        guard here >= (selection.from.card, selection.from.key), here <= (selection.to.card, selection.to.key) else { return nil }
+        let from = here == (selection.from.card, selection.from.key) ? min(count, selection.from.offset) : 0
+        let to = here == (selection.to.card, selection.to.key) ? min(count, selection.to.offset) : count
+        return from < to ? from..<to : nil
+    }
+
+    var selectedText: String {
+        var result = "", lastCard = -1
+        for (card, text) in texts() {
+            guard let range = selectedRange(card, text) else { continue }
+            if !result.isEmpty { result += card != lastCard || text.startsParagraph ? "\n\n" : "\n" }
+            if range.lowerBound == 0 { result += text.prefix }
+            result += String(Array(text.widget.string)[range])
+            lastCard = card
+        }
+        return result
+    }
+
+    func clearSelection() {
+        anchorPlace = nil
+        headPlace = nil
+        isSelecting = false
+        showSelection()
+    }
+
+    func selectAll() {
+        let all = texts()
+        guard let first = all.first, let last = all.last else { return }
+        anchorPlace = Place(card: first.card, key: first.text.key, offset: 0)
+        headPlace = Place(card: last.card, key: last.text.key, offset: last.text.widget.string.count)
+        showSelection()
+    }
+
+    private func showSelection() {
+        var rects: [CGRect] = []
+        if selection != nil {
+            for (card, text) in texts() {
+                guard let range = selectedRange(card, text) else { continue }
+                let origin = frame(of: text).origin
+                rects += TextGeometry(text.widget).rects(for: range).map { $0.offsetBy(dx: origin.x, dy: origin.y) }
+            }
+        }
+        var color = ChillPalette.of(theme).accent
+        color.w = 0.28
+        while highlights.count < rects.count {
+            let mark = RectangleWidget()
+            mark.isHitTestVisible = false
+            highlights.append(mark)
+            selectionLayer.addChild(mark)
+        }
+        for (index, mark) in highlights.enumerated() {
+            mark.frame = index < rects.count ? rects[index] : .zero
+            mark.color = color
+        }
+    }
+
+    override var preventsScrollSteal: Bool { true }
+
+    override func cursor(at localPoint: CGPoint) -> UICursor? {
+        isSelecting || texts().contains { frame(of: $0.text).contains(localPoint) } ? .iBeam : nil
+    }
+
+    override func pointerDown(_ event: PointerEvent) -> Bool {
+        guard event.kind != .touch, !cards.isEmpty else { return false }
+        if event.button == .secondary {
+            guard let index = cards.lastIndex(where: { $0.frame.minY <= event.position.y }) else { return false }
+            let own = absoluteFrame.origin
+            onMenu(index, CGPoint(x: own.x + event.position.x, y: own.y + event.position.y), selectedText)
+            return true
+        }
+        guard event.button == .primary else { return false }
+        resolvedInputHandler?.becomeFirstResponder(self)
+        guard let place = place(at: event.position) else { return true }
+        if event.modifiers.contains(.shift), anchorPlace != nil {
+            headPlace = place
+        } else if event.clickCount >= 2, let text = texts().first(where: { $0.card == place.card && $0.text.key == place.key }) {
+            let string = text.text.widget.string
+            let range = event.clickCount == 2 ? TextGeometry.word(in: string, at: place.offset) : 0..<string.count
+            anchorPlace = Place(card: place.card, key: place.key, offset: range.lowerBound)
+            headPlace = Place(card: place.card, key: place.key, offset: range.upperBound)
+            showSelection()
+            return true
+        } else {
+            anchorPlace = place
+            headPlace = place
+        }
+        isSelecting = true
+        dragPoint = viewPoint(event.position)
+        showSelection()
+        return true
+    }
+
+    override func pointerMoved(_ event: PointerEvent) -> Bool {
+        guard isSelecting else { return true }
+        dragPoint = viewPoint(event.position)
+        extendSelection()
+        if dragDistance != 0 { requestAnimationTick() }
+        return true
+    }
+
+    override func pointerUp(_ event: PointerEvent) -> Bool {
+        isSelecting = false
+        return true
+    }
+
+    override func touchCancelled() { isSelecting = false }
+
+    /// In window coordinates, which stay put while the transcript scrolls under the pointer.
+    private func viewPoint(_ point: CGPoint) -> CGPoint {
+        let own = absoluteFrame.origin
+        return CGPoint(x: own.x + point.x, y: own.y + point.y)
+    }
+
+    private func extendSelection() {
+        let own = absoluteFrame.origin
+        guard let place = place(at: CGPoint(x: dragPoint.x - own.x, y: dragPoint.y - own.y)) else { return }
+        headPlace = place
+        showSelection()
+    }
+
+    /// How far the pointer is above or below what is shown.
+    private var dragDistance: CGFloat {
+        let shown = viewport()
+        return dragPoint.y < shown.minY ? dragPoint.y - shown.minY : max(0, dragPoint.y - shown.maxY)
+    }
+
+    override func updateAnimation(dt: Float) {
+        super.updateAnimation(dt: dt)
+        guard isSelecting, dragDistance != 0 else { return }
+        requestAnimationTick()
+        onDragPast(max(-40, min(40, dragDistance)) * CGFloat(min(dt, 0.05)) * 14)
+        extendSelection()
+    }
+
+    // MARK: - Keyboard
+
+    var isMultiline: Bool { true }
+    func didResignFirstResponder() { clearSelection() }
+
+    func handleKey(_ event: KeyEvent) -> Bool {
+        guard event.phase == .down else { return false }
+        if event.modifiers.contains(.primary) {
+            switch event.physicalKey {
+            case .character("c"):
+                let text = selectedText
+                if !text.isEmpty { resolvedInputHandler?.platform.clipboardString = text }
+            case .character("a"): selectAll()
+            default: return false
+            }
+            return true
+        }
+        guard case .character = event.key, event.modifiers.intersection([.control, .command]).isEmpty else { return false }
+        return onTyping(event)
+    }
+
+    func insertCharacter(_ char: Character) { _ = onTyping(KeyEvent(key: .character(char), characters: String(char))) }
+    func deleteBackward() {}
+    func moveCursor(by delta: Int) {}
+    func moveCursorUp() {}
+    func moveCursorDown() {}
+    func submit() {}
 
     struct Anchor {
         let card: Int
@@ -1593,10 +2000,17 @@ private final class AITranscriptContent: Widget {
             card.onReplace = { [weak self] in self?.onReplace($0) }
             let position = cards.count
             card.onUndo = { [weak self] in self?.onUndo(position) }
+            card.onCopyMessage = { [weak self] in self?.onCopyMessage(position) }
+            card.onEdit = { [weak self] in self?.onEdit(position) }
+            card.onAgain = { [weak self] in self?.onAgain(position, $0) }
+            card.onDelete = { [weak self] in self?.onDelete(position, $0) }
             card.onOpenImage = { [weak self] in self?.onOpenImage($0) }
             card.onResize = { [weak self] in self?.setNeedsLayout(); self?.onResize() }
             cards.append(card)
             addChild(card)
+            // Above every message.
+            selectionLayer.removeFromParent()
+            addChild(selectionLayer)
         }
         for (index, model) in models.enumerated() {
             cards[index].imageStore = imageStore
@@ -1640,6 +2054,8 @@ private final class AITranscriptContent: Widget {
             card.layout()
             y += s.height + 16
         }
+        selectionLayer.frame = bounds
+        showSelection()
     }
 }
 
@@ -1648,6 +2064,10 @@ private final class AIMessageCard: Widget {
     var onInsert: (String) -> Void = { _ in }
     var onReplace: (String) -> Void = { _ in }
     var onUndo: () -> Void = {}
+    var onCopyMessage: () -> Void = {}
+    var onEdit: () -> Void = {}
+    var onAgain: (Widget) -> Void = { _ in }
+    var onDelete: (Widget) -> Void = { _ in }
     var onOpenImage: (URL) -> Void = { _ in }
     var imageStore: UIImageStore?
 
@@ -1691,11 +2111,16 @@ private final class AIMessageCard: Widget {
             w.isHitTestVisible = false
             addChild(w)
         }
-        addChild(details)
-        addChild(copyReply)
-        copyReply.onPress = { [weak self] in
+        for button in [copyReply, edit, again, details, delete] { addChild(button) }
+        copyReply.onPress = { [weak self] in self?.onCopyMessage() }
+        edit.onPress = { [weak self] in self?.onEdit() }
+        again.onPress = { [weak self] in
             guard let self else { return }
-            onCopy(reply)
+            onAgain(again)
+        }
+        delete.onPress = { [weak self] in
+            guard let self else { return }
+            onDelete(delete)
         }
         details.onPress = { [weak self] in
             guard let self else { return }
@@ -1709,11 +2134,40 @@ private final class AIMessageCard: Widget {
     }
 
     private let details = IconButton(.info, side: 24, iconSize: 14, accessibility: "Response details") {}
-    private let copyReply = IconButton(.file, glyph: "copy", side: 24, iconSize: 14, accessibility: "Copy response") {}
-    private var reply = ""
+    private let copyReply = IconButton(.file, glyph: "copy", side: 24, iconSize: 14, accessibility: "Copy message") {}
+    private let edit = IconButton(.pencil, side: 24, iconSize: 14, accessibility: "Edit and send again") {}
+    private let again = IconButton(.refresh, side: 24, iconSize: 14, accessibility: "Answer again") {}
+    private let delete = IconButton(.trash, side: 24, iconSize: 14, accessibility: "Delete message") {}
+    private var actions: Set<AITranscriptContent.Action> = []
+
+    /// The buttons below the message.
+    private var buttons: [IconButton] {
+        [actions.contains(.copy) ? copyReply : nil, actions.contains(.edit) ? edit : nil, actions.contains(.again) ? again : nil,
+         hasDetails ? details : nil, actions.contains(.delete) ? delete : nil].compactMap { $0 }
+    }
+
+    /// The text of the message from top to bottom.
+    var texts: [SelectableText] {
+        var result = [SelectableText(widget: planLabel, key: 0)]
+        if !hasDetails { result.append(SelectableText(widget: stepsLabel, key: 1)) }
+        for (index, widget) in bodyWidgets.enumerated() {
+            let key = 1000 * (index + 1)
+            switch widget {
+            case let prose as AIMarkdownTextWidget: result += prose.texts(from: key)
+            case let block as AICodeBlockWidget: result.append(SelectableText(widget: block.codeLabel, key: key, startsParagraph: true))
+            case let label as Label: result.append(SelectableText(widget: label, key: key))
+            default: break
+            }
+        }
+        result += [questionLabel, changesLabel].enumerated().map { SelectableText(widget: $1, key: .max - 10 + $0, startsParagraph: true) }
+        if hasDetails { result += [stepsLabel, reasoningLabel].enumerated().map { SelectableText(widget: $1, key: .max - 5 + $0, startsParagraph: true) } }
+        return result.filter { !$0.widget.frame.isEmpty && !$0.widget.string.isEmpty }
+    }
+
     private var expanded = false
     private var hasDetails = false
     private(set) var bodyTop: CGFloat = 0
+    private var bubbleWidth: CGFloat = 0
     var onResize: () -> Void = {}
 
     private func configureAgent(_ model: AITranscriptContent.AgentModel?) {
@@ -1761,7 +2215,7 @@ private final class AIMessageCard: Widget {
         }
 
         reasoningLabel.string = model.reasoning.trimmingCharacters(in: .whitespacesAndNewlines)
-        reply = model.isUser || model.isStreaming ? "" : model.content
+        actions = model.actions
         hasDetails = !model.isStreaming && (!reasoningLabel.string.isEmpty || !metricsLabel.string.isEmpty
             || model.agent?.steps.isEmpty == false)
 
@@ -1829,10 +2283,12 @@ private final class AIMessageCard: Widget {
         var width = proposed.width
         if isUser, let label = bodyWidgets.first as? Label {
             width = min(width - 24, max(40, ceil(label.width(of: label.string)) + 26))
+            bubbleWidth = width
         }
         let innerW = max(1, width - pad * 2)
         var y: CGFloat = isUser ? 8 : 0
-        if hasDetails || !reply.isEmpty { y += 24 }
+        let row = CGFloat(buttons.count) * 26
+        if row > 0 { y += isUser ? 28 : 24 }
         if !metricsLabel.string.isEmpty && (!hasDetails || expanded) { y += 22 }
         if expanded && hasDetails {
             for label in [stepsLabel, reasoningLabel] where !label.string.isEmpty {
@@ -1850,7 +2306,8 @@ private final class AIMessageCard: Widget {
             }
             y += s.height + 6
         }
-        return CGSize(width: width, height: y + (isUser ? 2 : 0))
+        // The buttons below a short question are wider than it.
+        return CGSize(width: isUser ? max(width, row) : width, height: y + (isUser ? 2 : 0))
     }
 
     override func environmentDidChange() {
@@ -1860,9 +2317,12 @@ private final class AIMessageCard: Widget {
 
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
-        let pad: CGFloat = isUser ? 12 : 5
-        let innerW = max(1, bounds.width - pad * 2)
-        bg.frame = isUser ? bounds : .zero
+        let buttons = buttons
+        let bubble = CGRect(x: bounds.width - bubbleWidth, y: 0, width: bubbleWidth,
+                            height: bounds.height - (buttons.isEmpty ? 0 : 28))
+        let pad: CGFloat = isUser ? bubble.minX + 12 : 5
+        let innerW = max(1, isUser ? bubble.width - 24 : bounds.width - pad * 2)
+        bg.frame = isUser ? bubble : .zero
         bg.cornerRadius = 15
         bg.color = palette.tabSelected
         var y: CGFloat = isUser ? 8 : 0
@@ -1898,15 +2358,14 @@ private final class AIMessageCard: Widget {
             y += h + 6
         }
         for (w, h) in sections.after { place(w, h) }
-        copyReply.frame = .zero
-        details.frame = .zero
-        if !reply.isEmpty {
-            copyReply.frame = CGRect(x: pad - 4, y: y, width: 24, height: 24)
-            copyReply.layout()
+        for button in [copyReply, edit, again, details, delete] where !buttons.contains(where: { $0 === button }) { button.frame = .zero }
+        var x = isUser ? bounds.width - CGFloat(buttons.count) * 26 + 2 : pad - 4
+        for button in buttons {
+            button.frame = CGRect(x: x, y: isUser ? bounds.height - 24 : y, width: 24, height: 24)
+            button.layout()
+            x += 26
         }
         if hasDetails {
-            details.frame = CGRect(x: pad - 4 + (reply.isEmpty ? 0 : 26), y: y, width: 24, height: 24)
-            details.layout()
             y += 24
             if expanded {
                 if !metricsLabel.string.isEmpty { place(metricsLabel, 16) }
@@ -1931,7 +2390,7 @@ private final class AICodeBlockWidget: Widget {
     private let copyBtn: AIActionPill
     private let insertBtn: AIActionPill
     private let replaceBtn: AIActionPill
-    private let codeLabel: Label
+    let codeLabel: Label
 
     init(renderer: TextRenderer, monoRenderer: TextRenderer, language: String, code: String) {
         langLabel = Label(renderer, language.isEmpty ? "code" : language, size: 10, role: .muted)
@@ -2049,6 +2508,14 @@ private final class AIMarkdownTextWidget: Widget {
             addChild(marker)
         }
         rows.append(Row(label: label, marker: marker, indent: indent, spacingBefore: rows.isEmpty ? 0 : gap))
+    }
+
+    func texts(from key: Int) -> [SelectableText] {
+        rows.enumerated().map { index, row in
+            let indent = String(repeating: "  ", count: max(0, Int((row.indent - 14) / 14)))
+            return SelectableText(widget: row.label, key: key + index, prefix: row.marker.map { indent + $0.string + " " } ?? "",
+                                  startsParagraph: index == 0 || row.spacingBefore >= 8)
+        }
     }
 
     private func applyColors() {

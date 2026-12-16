@@ -67,6 +67,10 @@ public final class AgentRunner: @unchecked Sendable {
     private let client: AIClient
     public private(set) var transcript: [AgentMessage] = []
     private var systemMessage: AgentMessage?
+    /// Where each request begins in the transcript.
+    private var turns: [(id: UUID, start: Int)] = []
+    private let lock = NSLock()
+    private var forgotten: Set<UUID> = []
 
     static let repeatedFailureStop = 3
     static let repeatedResultNotice = 3
@@ -83,7 +87,24 @@ public final class AgentRunner: @unchecked Sendable {
 
     public func reset() {
         transcript = []
+        turns = []
         systemMessage = nil
+    }
+
+    /// Leaves a request, its tool calls and its answer out of the conversation from the next request on.
+    public func forget(_ turn: UUID) { lock.withLock { _ = forgotten.insert(turn) } }
+
+    private func dropForgottenTurns() {
+        let dropped = lock.withLock { defer { forgotten = [] }; return forgotten }
+        guard !dropped.isEmpty else { return }
+        var kept: [AgentMessage] = [], starts: [(id: UUID, start: Int)] = []
+        for (index, turn) in turns.enumerated() where !dropped.contains(turn.id) {
+            let end = index + 1 < turns.count ? turns[index + 1].start : transcript.count
+            starts.append((turn.id, kept.count))
+            kept += transcript[turn.start..<end]
+        }
+        transcript = kept
+        turns = starts
     }
 
     /// The system message is built once per conversation, so the server's prompt cache covers it on every round.
@@ -99,7 +120,7 @@ public final class AgentRunner: @unchecked Sendable {
     }
 
     /// Runs one user request to its end. Cancelling the calling task stops the model and the tools.
-    public func run(_ request: String, permissions: AgentPermissions, onEvent: @escaping @Sendable (AgentEvent) -> Void) async -> AgentTurnResult {
+    public func run(_ request: String, turn: UUID = UUID(), permissions: AgentPermissions, onEvent: @escaping @Sendable (AgentEvent) -> Void) async -> AgentTurnResult {
         toolbox.startRun()
         defer { toolbox.finishRun() }
         let modelID = (try? await client.resolveModelID(profile: configuration.profile)) ?? configuration.profile.modelID
@@ -110,6 +131,8 @@ public final class AgentRunner: @unchecked Sendable {
         let offeredNames = Set(offered.map(\.name))
         let enabled = Set(offered.filter { permissions.allows($0.effect) }.map(\.name))
         let system = system(profile: profile, offered: offered)
+        dropForgottenTurns()
+        turns.append((turn, transcript.count))
         transcript.append(AgentMessage(role: .user, content: request + "\n\n" + AgentPrompts.turnNote(permissions, offered: offered, enabled: enabled)))
 
         var changes: [AgentFileChange] = []
