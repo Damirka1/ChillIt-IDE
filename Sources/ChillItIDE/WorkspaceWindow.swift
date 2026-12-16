@@ -75,6 +75,7 @@ final class WorkspaceWindow {
     /// A remembered configuration that background detection (Xcode, Android, Swift products) has not found yet.
     private var awaitedRunName: String?
     private var androidConfigurations: [RunConfiguration] = []
+    private var androidProjectsRead = false
     /// nil until read, or without an Android SDK.
     private var androidDevices: [AndroidDevice]?
     private var androidDevicesRead = false
@@ -1315,6 +1316,7 @@ final class WorkspaceWindow {
             case .androidProjects(let projectFolder, let configs):
                 guard projectFolder == folder else { continue }
                 androidConfigurations = configs
+                androidProjectsRead = true
                 refreshRunConfigurations()
                 updateToolPanelVisibility()
                 if !configs.isEmpty { readAndroidDevices() }
@@ -1867,6 +1869,7 @@ final class WorkspaceWindow {
             swiftProducts = nil
             xcodeConfigurations = []
             androidConfigurations = []
+            androidProjectsRead = false
             androidDeviceID = nil
             awaitedRunName = nil
             io.readSwiftProducts(url)
@@ -2677,9 +2680,11 @@ final class WorkspaceWindow {
         notificationsStripeButton.isHidden = !settings.showNotificationsPanelButton
         structureStripeButton.isHidden = !settings.showStructurePanelButton
         monitoringStripeButton.isHidden = !settings.showMonitoringPanelButton
-        let showAndroid = settings.showAndroidPanelButton && androidSDK != nil
+        let showAndroid = androidSDK != nil && settings.isAndroidVisible(hasAndroidModule: !androidConfigurations.isEmpty)
+        // A panel restored with the session stays until the project has been read.
+        let closesAndroid = !showAndroid && (androidProjectsRead || folder == nil || settings.androidPanels == .hide)
         androidStripeButton.isHidden = !showAndroid
-        logcatStripeButton.isHidden = !showAndroid || androidConfigurations.isEmpty
+        logcatStripeButton.isHidden = !showAndroid
         rightPanel.androidPane.hidesEmulator = settings.showAndroidInIDE
         aiStripeButton.isHidden = !settings.showAIPanelButton
 
@@ -2695,7 +2700,7 @@ final class WorkspaceWindow {
             case .tests: !settings.showTestsPanelButton
             case .terminal: !settings.showTerminalPanelButton
             case .problems: !settings.showProblemsPanelButton
-            case .logcat: !showAndroid
+            case .logcat: closesAndroid
             }
             if currentHidden { setBottomPanel(visible: false) }
         }
@@ -2705,7 +2710,7 @@ final class WorkspaceWindow {
             case .notifications: !settings.showNotificationsPanelButton
             case .structure: !settings.showStructurePanelButton
             case .monitoring: !settings.showMonitoringPanelButton
-            case .android: !showAndroid
+            case .android: closesAndroid
             }
             if currentHidden { setRightPanel(visible: false) }
         }

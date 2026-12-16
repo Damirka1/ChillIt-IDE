@@ -686,10 +686,11 @@ final class DeviceScreenPanel: Widget {
             }
         }
         let textWidth = max(0, area.width - 40)
-        let size = message.layoutSize(CGSize(width: textWidth, height: 160))
+        let messageWidth = min(textWidth, ceil(message.width(of: message.string)) + 2)
+        let size = message.layoutSize(CGSize(width: messageWidth, height: 160))
         let top = max(20, area.height * 0.38)
         message.frame = message.string.isEmpty ? .zero
-            : CGRect(x: ((area.width - min(size.width, textWidth)) / 2).rounded(), y: top, width: min(size.width, textWidth), height: size.height)
+            : CGRect(x: ((area.width - messageWidth) / 2).rounded(), y: top, width: messageWidth, height: size.height)
         let button = startButton.sizeThatFits(CGSize(width: 160, height: 28))
         startButton.frame = showsStart
             ? CGRect(x: ((area.width - button.width) / 2).rounded(), y: top + size.height + 12, width: button.width, height: 28) : .zero

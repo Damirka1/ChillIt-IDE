@@ -107,7 +107,11 @@ struct EditorSettingsCategoriesTests {
         #expect(defaults.isGitVisible(in: [.git]))
         #expect(!defaults.isGitVisible(in: [.swift]))
 
+        #expect(defaults.isAndroidVisible(hasAndroidModule: true) && !defaults.isAndroidVisible(hasAndroidModule: false))
+
         var custom = defaults
+        custom.androidPanels = .show
+        #expect(custom.isAndroidVisible(hasAndroidModule: false))
         custom.nugetPanel = .show
         custom.gitPanels = .hide
         #expect(custom.isNuGetVisible(in: [.swift]))

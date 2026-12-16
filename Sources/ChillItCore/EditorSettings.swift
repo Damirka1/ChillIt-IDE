@@ -137,6 +137,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     // View — tool panel visibility
     public var nugetPanel: PanelVisibility = .auto
     public var gitPanels: PanelVisibility = .auto
+    public var androidPanels: PanelVisibility = .auto
     public var showDebugPanelButton = true
     public var showTestsPanelButton = true
     public var showProblemsPanelButton = true
@@ -144,7 +145,6 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var showRunPanelButton = true
     public var showStructurePanelButton = true
     public var showMonitoringPanelButton = true
-    public var showAndroidPanelButton = true
     public var showNotificationsPanelButton = true
     public var showAIPanelButton = true
 
@@ -187,6 +187,15 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public func isNuGetVisible(in ecosystem: ProjectEcosystem) -> Bool {
         switch nugetPanel {
         case .auto: ecosystem.usesNuGet
+        case .show: true
+        case .hide: false
+        }
+    }
+
+    /// The Android panel and Logcat.
+    public func isAndroidVisible(hasAndroidModule: Bool) -> Bool {
+        switch androidPanels {
+        case .auto: hasAndroidModule
         case .show: true
         case .hide: false
         }
@@ -267,7 +276,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         showRunPanelButton = value(.showRunPanelButton, d.showRunPanelButton)
         showStructurePanelButton = value(.showStructurePanelButton, d.showStructurePanelButton)
         showMonitoringPanelButton = value(.showMonitoringPanelButton, d.showMonitoringPanelButton)
-        showAndroidPanelButton = value(.showAndroidPanelButton, d.showAndroidPanelButton)
+        androidPanels = value(.androidPanels, d.androidPanels)
         showNotificationsPanelButton = value(.showNotificationsPanelButton, d.showNotificationsPanelButton)
         showAIPanelButton = value(.showAIPanelButton, d.showAIPanelButton)
         ai = value(.ai, d.ai)
@@ -283,10 +292,10 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, localHistoryEnabled, localHistoryRetentionDays, localHistoryMaxFileMB, largeFileModeEnabled, largeFileThresholdMB, excludedFolders
         case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showAndroidInIDE, showDebugPanelOnStart, showInlineDebugValues, showTestGutterIcons
         case disabledLanguageServers
-        case nugetPanel, gitPanels
+        case nugetPanel, gitPanels, androidPanels
         case showDebugPanelButton, showTestsPanelButton, showProblemsPanelButton
         case showTerminalPanelButton, showRunPanelButton
-        case showStructurePanelButton, showMonitoringPanelButton, showAndroidPanelButton, showNotificationsPanelButton, showAIPanelButton
+        case showStructurePanelButton, showMonitoringPanelButton, showNotificationsPanelButton, showAIPanelButton
         case ai
     }
 
@@ -351,7 +360,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(showRunPanelButton, forKey: .showRunPanelButton)
         try c.encode(showStructurePanelButton, forKey: .showStructurePanelButton)
         try c.encode(showMonitoringPanelButton, forKey: .showMonitoringPanelButton)
-        try c.encode(showAndroidPanelButton, forKey: .showAndroidPanelButton)
+        try c.encode(androidPanels, forKey: .androidPanels)
         try c.encode(showNotificationsPanelButton, forKey: .showNotificationsPanelButton)
         try c.encode(showAIPanelButton, forKey: .showAIPanelButton)
         try c.encode(ai, forKey: .ai)

@@ -596,6 +596,7 @@ final class SettingsOverlay: Widget {
         ]
         choice("NuGet", "Auto shows NuGet only in C# / F# (.NET) projects", visibilityOptions, \.nugetPanel)
         choice("Git (Commit & Log)", "Auto shows Git panels only inside Git repositories", visibilityOptions, \.gitPanels)
+        choice("Android & Logcat", "Auto shows the device's screen, files and log only in Android projects", visibilityOptions, \.androidPanels)
         section("Tool window buttons")
         toggle("Run", "Show Run output button in the left stripe", \.showRunPanelButton)
         toggle("Debug", "Show Debugger button in the left stripe", \.showDebugPanelButton)
@@ -605,7 +606,6 @@ final class SettingsOverlay: Widget {
         toggle("Notifications", "Show Notifications button in the right stripe", \.showNotificationsPanelButton)
         toggle("Structure", "Show File Structure button in the right stripe", \.showStructurePanelButton)
         toggle("Monitoring", "Show Monitoring button in the right stripe", \.showMonitoringPanelButton)
-        toggle("Android", "Show Android button in the right stripe when the Android SDK is found", \.showAndroidPanelButton)
         toggle("AI Assistant", "Show AI Assistant button in the right stripe", \.showAIPanelButton)
 
         // Editor

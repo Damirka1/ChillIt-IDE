@@ -75,7 +75,8 @@ struct ChillItIDE {
                 fontSource: fontSource,
                 clearColor: palette.clearColor,
                 redrawPolicy: capturePath == nil && benchmark == nil && qaDir == nil ? .onDemand : .automatic,
-                splash: capturePath == nil && benchmark == nil && qaDir == nil ? Self.splash : nil
+                splash: capturePath == nil && benchmark == nil && qaDir == nil ? Self.splash : nil,
+                titleBarHeight: 40
             ),
             buildRoot: { context in
                 StartupProfile.mark("renderer ready")
