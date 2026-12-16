@@ -64,7 +64,7 @@ final class WorkspaceWindow {
         return all
     }
     let runPane: RunPane
-    private var runConfigurations: [RunConfiguration] = []
+    private(set) var runConfigurations: [RunConfiguration] = []
     private var customRunConfigurations: [CustomRunConfiguration] = []
     private var runConfigOverlay: RunConfigurationOverlay?
     private var selectedRunName: String?
@@ -75,6 +75,7 @@ final class WorkspaceWindow {
     /// A remembered configuration that background detection (Xcode, Android, Swift products) has not found yet.
     private var awaitedRunName: String?
     private var androidConfigurations: [RunConfiguration] = []
+    private var nestedProjects: [NestedProject] = []
     private var androidProjectsRead = false
     /// nil until read, or without an Android SDK.
     private var androidDevices: [AndroidDevice]?
@@ -1292,6 +1293,7 @@ final class WorkspaceWindow {
                 let projects = index.entries.filter { $0.name.hasSuffix(".csproj") }.map(\.url)
                 packagesPane.setProjects(projects, relativeTo: index.root, visible: bottomVisible && bottomHost.tool == .packages)
                 io.readXcodeProjects(index, wake: { [weak context] in context?.wakeFromBackground() })
+                io.readNestedProjects(index, wake: { [weak context] in context?.wakeFromBackground() })
                 io.readAndroidProjects(index, wake: { [weak context] in context?.wakeFromBackground() })
                 refreshRunConfigurations()
                 if let overlay = searchOverlay { runQuickSearch(overlay.mode, overlay.field.text) }
@@ -1313,6 +1315,10 @@ final class WorkspaceWindow {
                 xcodeConfigurations = configs
                 refreshRunConfigurations()
                 for error in errors { bottomPanel.recordProblem(error) }
+            case .nestedProjects(let projectFolder, let projects):
+                guard projectFolder == folder else { continue }
+                nestedProjects = projects
+                refreshRunConfigurations()
             case .androidProjects(let projectFolder, let configs):
                 guard projectFolder == folder else { continue }
                 androidConfigurations = configs
@@ -1869,6 +1875,7 @@ final class WorkspaceWindow {
             swiftProducts = nil
             xcodeConfigurations = []
             androidConfigurations = []
+            nestedProjects = []
             androidProjectsRead = false
             androidDeviceID = nil
             awaitedRunName = nil
@@ -4388,6 +4395,7 @@ final class WorkspaceWindow {
                                                 dotnetProjects: dotnetProjects,
                                                 packageManifests: fileIndex?.entries.filter { $0.name == "package.json" }.map(\.relativePath)) + xcodeConfigurations
         let all = RunConfigurations.merge(android: androidConfigurations, detected: detected, in: folder)
+            + nestedProjects.flatMap { $0.runConfigurations(activeFile: active) }
         runConfigurations = CustomRunConfigurations.merge(custom: customRunConfigurations, detected: all, in: folder)
         if let awaited = awaitedRunName, runConfigurations.contains(where: { $0.name == awaited }) { selectRun(awaited) }
         if selectedRunName == nil || !runConfigurations.contains(where: { $0.name == selectedRunName }) {
@@ -4408,7 +4416,7 @@ final class WorkspaceWindow {
         runConfigurations.first { $0.name == selectedRunName } ?? runConfigurations.first
     }
 
-    private func toggleRunMenu() {
+    func toggleRunMenu() {
         if dropdownOverlay != nil {
             dismissDropdown()
             return

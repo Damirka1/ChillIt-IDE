@@ -357,19 +357,7 @@ public enum RunConfigurations {
             }
         }
 
-        if exists("Package.swift") {
-            let products = swiftExecutables ?? []
-            if products.isEmpty {
-                result.append(RunConfiguration(name: "swift run", kind: .swiftPackage, command: ["swift", "run"], directory: folder))
-            } else {
-                for product in products {
-                    result.append(RunConfiguration(name: product, kind: .swiftPackage,
-                                                   command: ["swift", "run", product], directory: folder))
-                }
-            }
-            result.append(RunConfiguration(name: "swift build", kind: .swiftPackage, command: ["swift", "build"], directory: folder))
-            result.append(RunConfiguration(name: "swift test", kind: .swiftPackage, command: ["swift", "test"], directory: folder))
-        }
+        if exists("Package.swift") { result += swift(in: folder, products: swiftExecutables ?? []) }
 
         let entries = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
         let projects = dotnetProjects ?? entries.filter { $0.hasSuffix(".csproj") }
@@ -386,24 +374,10 @@ public enum RunConfigurations {
 
         if ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "gradlew", "gradlew.bat"]
             .contains(where: exists) {
-            let command = gradleCommand(in: folder)
-            let source = activeFile.flatMap { file -> URL? in
-                switch SourceLanguage(fileName: file.lastPathComponent) {
-                case .java, .kotlin: file
-                default: nil
-                }
-            }
-            result.append(RunConfiguration(name: "gradle run", kind: .gradle,
-                                           command: command + ["run"], directory: folder, file: source))
-            result.append(RunConfiguration(name: "gradle build", kind: .gradle, command: command + ["build"], directory: folder))
+            result += gradle(in: folder, activeFile: activeFile)
         }
 
-        if exists("CMakeLists.txt") {
-            result.append(RunConfiguration(name: "cmake run", kind: .cmake,
-                                           command: ["cmake", "--build", "build"], directory: folder))
-            result.append(RunConfiguration(name: "cmake build", kind: .cmake,
-                                           command: ["cmake", "-S", ".", "-B", "build"], directory: folder))
-        }
+        if exists("CMakeLists.txt") { result += cmake(in: folder) }
 
         if let file = activeFile {
             switch SourceLanguage(fileName: file.lastPathComponent) {

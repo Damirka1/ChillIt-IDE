@@ -16,6 +16,7 @@ final class WorkspaceIO: Sendable {
         case metrics(UUID, ProcessMetrics?, ProcessTreeMetrics?)
         case nuget(UUID, Result<NuGetResult, any Error>)
         case xcodeProjects(URL, configs: [RunConfiguration], errors: [String])
+        case nestedProjects(URL, [NestedProject])
         case androidProjects(URL, configs: [RunConfiguration])
         /// Phones, emulators and virtual devices; nil without an Android SDK.
         case androidDevices([AndroidDevice]?)
@@ -180,6 +181,14 @@ final class WorkspaceIO: Sendable {
             wake()
         }
         #endif
+    }
+
+    func readNestedProjects(_ index: WorkspaceFileIndex, wake: @escaping @Sendable () -> Void) {
+        searchQueue.async {
+            let projects = NestedProject.find(in: index)
+            self.completions.withLock { $0.append(.nestedProjects(index.root, projects)) }
+            wake()
+        }
     }
 
     func readAndroidProjects(_ index: WorkspaceFileIndex, wake: @escaping @Sendable () -> Void) {

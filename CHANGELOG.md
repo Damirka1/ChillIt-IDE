@@ -4,6 +4,7 @@
 
 ### Added
 
+- Run configurations for Swift packages, Gradle builds and CMake projects below the opened folder, named with their path.
 - Android apps run from the toolbar: the IDE finds the application modules of a Gradle project, builds the debug APK, starts the chosen emulator if it is off, installs and opens the app, and shows its log in the Run panel. The device is chosen next to the run configuration and remembered per project.
 - The **Android** panel on the right shows the screen of the emulator or of a phone connected over USB. The mouse touches, the wheel scrolls, the right button is Back, and the keyboard types English text. Buttons below it are Back, Home, recent apps, volume, rotation, and power. Nothing is installed on the device. The emulator starts without its own window and turns off with the IDE; a switch in **Settings → Run and Debug** brings the separate window back.
 - The device's screen opens in its own window with the button at the bottom right of the Android panel, and returns with the same button or when that window closes.
