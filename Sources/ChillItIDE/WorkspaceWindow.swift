@@ -1898,7 +1898,9 @@ final class WorkspaceWindow {
         rebuildTree()
         let name = url.lastPathComponent
         projectWidget.projectName = name
-        projectWidget.hoverHint = (url.path as NSString).abbreviatingWithTildeInPath
+        // Foundation on Windows cannot abbreviate the home folder.
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        projectWidget.hoverHint = url.path.hasPrefix(home + "/") ? "~" + url.path.dropFirst(home.count) : url.path
         topBar.projectName = name
         runToolbarGroup.targetName = name
         updateTreePicker()
