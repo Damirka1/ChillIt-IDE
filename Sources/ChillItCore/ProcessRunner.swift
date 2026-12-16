@@ -16,7 +16,7 @@ public enum ProcessRunner {
 
         public var errorDescription: String? {
             switch self {
-            case .toolNotFound(let name): "\(name) was not found on PATH."
+            case .toolNotFound(let name): L("\(name) was not found on PATH.")
             }
         }
     }

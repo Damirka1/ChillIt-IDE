@@ -38,22 +38,22 @@ final class BreakpointPopup: Widget {
         titleLabel.fontSize = 12
         titleLabel.isHitTestVisible = false
         titleLabel.spans = [
-            TextSpan("Breakpoint  ", color: palette.textHeading),
+            TextSpan(L("Breakpoint  "), color: palette.textHeading),
             TextSpan("\(fileName):\(breakpoint.line + 1)", color: palette.textMuted)
         ]
-        closeBtn = IconButton(.close, side: 22, iconSize: 12, accessibility: "Close") {}
+        closeBtn = IconButton(.close, side: 22, iconSize: 12, accessibility: L("Close")) {}
         enabledBox = CheckboxWidget(textRenderer: renderer, isOn: breakpoint.isEnabled)
-        enabledBox.label = "Enabled"
+        enabledBox.label = L("Enabled")
         enabledBox.boxSize = 15
-        conditionLabel = Label(renderer, "Condition", size: 11, role: .secondary)
-        hitLabel = Label(renderer, "Hit count", size: 11, role: .secondary)
-        logLabel = Label(renderer, "Log message", size: 11, role: .secondary)
-        logHint = Label(renderer, "Prints instead of stopping · {expression} is evaluated", size: 10.5, role: .muted)
+        conditionLabel = Label(renderer, L("Condition"), size: 11, role: .secondary)
+        hitLabel = Label(renderer, L("Hit count"), size: 11, role: .secondary)
+        logLabel = Label(renderer, L("Log message"), size: 11, role: .secondary)
+        logHint = Label(renderer, L("Prints instead of stopping · {expression} is evaluated"), size: 10.5, role: .muted)
         conditionField = TextField(textRenderer: mono, placeholder: "i == 3")
         hitField = TextField(textRenderer: mono, placeholder: "3   or   >= 10")
         logField = TextField(textRenderer: mono, placeholder: "count = {count}")
-        removeButton = PrimaryButton(renderer, title: "Remove", style: .secondary) {}
-        doneButton = PrimaryButton(renderer, title: "Done") {}
+        removeButton = PrimaryButton(renderer, title: L("Remove"), style: .secondary) {}
+        doneButton = PrimaryButton(renderer, title: L("Done")) {}
         super.init()
 
         for field in [conditionField, hitField, logField] {

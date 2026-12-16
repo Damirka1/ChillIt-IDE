@@ -285,8 +285,8 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
         let mono = FontRegistry.shared.renderer(for: .mono) ?? renderer
         self.tree = TreeViewWidget(textRenderer: mono, rowHeight: 22)
         self.textViewer = CodeEditorWidget(textRenderer: mono, text: "")
-        self.editField = TextField(textRenderer: mono, placeholder: "New value…")
-        self.editCancelBtn = IconButton(.close, side: 20, iconSize: 10, accessibility: "Cancel") {}
+        self.editField = TextField(textRenderer: mono, placeholder: L("New value…"))
+        self.editCancelBtn = IconButton(.close, side: 20, iconSize: 10, accessibility: L("Cancel")) {}
         super.init()
 
         tree.indentPerLevel = 14
@@ -472,10 +472,10 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
         // An object opens straight onto its fields; the header already names it.
         if rootVariable.reference > 0 {
             if childrenByRef[rootVariable.reference] == nil {
-                tree.nodes = [TreeViewWidget.Node(id: AnyHashable("loading"), title: "Loading…",
+                tree.nodes = [TreeViewWidget.Node(id: AnyHashable("loading"), title: L("Loading…"),
                                                   titleColor: palette.textMuted)]
             } else if rootNode.children.isEmpty {
-                tree.nodes = [TreeViewWidget.Node(id: AnyHashable("empty"), title: "No members",
+                tree.nodes = [TreeViewWidget.Node(id: AnyHashable("empty"), title: L("No members"),
                                                   titleColor: palette.textMuted)]
             } else {
                 tree.nodes = rootNode.children
@@ -556,7 +556,7 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
                loadedCount < total {
                 let moreKey = "\(nodeKey)/__more__\(loadedCount)"
                 nodeMetaByID[moreKey] = NodeMeta(
-                    variable: DebugVariable(name: "Load more", value: ""),
+                    variable: DebugVariable(name: L("Load more"), value: ""),
                     expressionPath: expressionPath,
                     parentReference: variable.reference,
                     isLoadMore: true,
@@ -566,7 +566,7 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
                 )
                 childNodes.append(TreeViewWidget.Node(
                     id: AnyHashable(moreKey),
-                    title: "Load more… (\(loadedCount) / \(total))",
+                    title: L("Load more… (\(loadedCount) / \(total))"),
                     titleColor: palette.accent,
                     isExpandable: false
                 ))
@@ -588,19 +588,19 @@ private final class DebugValueInspectorBody: Widget, @unchecked Sendable {
         let caps = MainActor.assumeIsolated { controller?.capabilities ?? DebugCapabilities() }
         let canSet = (meta.parentReference != nil && caps.supportsSetVariable) || caps.supportsSetExpression
         var items: [DropdownMenuOverlay.Item] = [
-            .action(icon: .file, title: "Copy Value") { [weak self] in
+            .action(icon: .file, title: L("Copy Value")) { [weak self] in
                 self?.onCopy(meta.variable.value)
             },
-            .action(icon: .code, title: "Copy Expression (\(meta.expressionPath))") { [weak self] in
+            .action(icon: .code, title: L("Copy Expression (\(meta.expressionPath))")) { [weak self] in
                 self?.onCopy(meta.expressionPath)
             },
-            .action(icon: .plus, title: "Add to Watches") { [weak self] in
+            .action(icon: .plus, title: L("Add to Watches")) { [weak self] in
                 self?.onAddWatch(meta.expressionPath)
             }
         ]
         if canSet {
             items.append(.separator)
-            items.append(.action(icon: .pencil, title: "Set Value…") { [weak self] in
+            items.append(.action(icon: .pencil, title: L("Set Value…")) { [weak self] in
                 self?.beginEdit(meta)
             })
         }
@@ -684,7 +684,7 @@ final class DebugModeTabs: Widget {
         if tabs.map(\.mode) != modes {
             for item in tabs { item.tab.removeFromParent() }
             tabs = modes.map { mode in
-                let tab = DebugModeTab(title: mode.rawValue)
+                let tab = DebugModeTab(title: Localization.text(mode.rawValue))
                 tab.onPress = { [weak self] in self?.onSelect(mode) }
                 addChild(tab)
                 return (mode, tab)
@@ -827,8 +827,8 @@ private final class DebugValuePopupWidget: Widget {
             onContextMenu: onContextMenu,
             onValueEdited: onValueEdited
         )
-        self.pinBtn = IconButton(.plus, glyph: "pin", side: 22, iconSize: 14, accessibility: "Pin in a Window") {}
-        self.closeBtn = IconButton(.close, side: 22, iconSize: 12, accessibility: "Close") {}
+        self.pinBtn = IconButton(.plus, glyph: "pin", side: 22, iconSize: 14, accessibility: L("Pin in a Window")) {}
+        self.closeBtn = IconButton(.close, side: 22, iconSize: 12, accessibility: L("Close")) {}
         super.init()
 
         chrome.install(in: self)
@@ -953,8 +953,8 @@ private final class DebugValueFloatingWindow: Widget {
             onContextMenu: onContextMenu,
             onValueEdited: onValueEdited
         )
-        self.pinBtn = IconButton(.plus, glyph: "pin", side: 24, iconSize: 14, accessibility: "Keep After Stepping") {}
-        self.closeBtn = IconButton(.close, side: 24, iconSize: 12, accessibility: "Close Window") {}
+        self.pinBtn = IconButton(.plus, glyph: "pin", side: 24, iconSize: 14, accessibility: L("Keep After Stepping")) {}
+        self.closeBtn = IconButton(.close, side: 24, iconSize: 12, accessibility: L("Close Window")) {}
         super.init()
 
         chrome.install(in: self)

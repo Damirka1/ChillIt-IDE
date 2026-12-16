@@ -15,8 +15,8 @@ public enum AndroidEmulator {
 
     /// With `hidden` the emulator has no window: its screen is shown in the IDE.
     static func start(_ device: AndroidDevice, sdk: AndroidSDK, hidden: Bool) throws {
-        guard let avd = device.avd else { throw DebugPreparation.Failure("\(device.title) is off.") }
-        guard sdk.hasEmulator else { throw DebugPreparation.Failure("The Android emulator is not installed. Add it in Android Studio's SDK Manager.") }
+        guard let avd = device.avd else { throw DebugPreparation.Failure(L("\(device.title) is off.")) }
+        guard sdk.hasEmulator else { throw DebugPreparation.Failure(L("The Android emulator is not installed. Add it in Android Studio's SDK Manager.")) }
         try running.withLock { running in
             if let current = running[avd], current.process.isRunning { return }
             let log = FileManager.default.temporaryDirectory.appendingPathComponent("chillit-emulator-\(avd).log")
@@ -44,7 +44,7 @@ public enum AndroidEmulator {
     static func waitUntilBooted(_ device: AndroidDevice, sdk: AndroidSDK, run: ([String]) throws -> String,
                                 pause: (Double) throws -> Void, waiting: () -> Void) throws -> String {
         guard let avd = device.avd else {
-            guard let serial = device.serial else { throw DebugPreparation.Failure("\(device.title) is not connected.") }
+            guard let serial = device.serial else { throw DebugPreparation.Failure(L("\(device.title) is not connected.")) }
             return serial
         }
         let deadline = Date().addingTimeInterval(240)
@@ -65,7 +65,7 @@ public enum AndroidEmulator {
             if !announced { waiting(); announced = true }
             try pause(1)
         }
-        throw DebugPreparation.Failure("\(device.title) did not boot in time.")
+        throw DebugPreparation.Failure(L("\(device.title) did not boot in time."))
     }
 
     /// Switches a running virtual device off; it saves its state for a quick start next time.

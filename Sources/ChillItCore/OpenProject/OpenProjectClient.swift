@@ -21,7 +21,7 @@ public enum OPError: String, LocalizedError {
     case busy = "Too many requests. Try again later."
     case network = "Connection failed. Check the network and TLS certificate."
     case consent = "OpenProject AI access is off or expired."
-    public var errorDescription: String? { rawValue }
+    public var errorDescription: String? { Localization.text(rawValue) }
 }
 
 public struct OPProfile: Sendable {

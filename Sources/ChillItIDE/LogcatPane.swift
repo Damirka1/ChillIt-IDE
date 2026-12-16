@@ -35,9 +35,9 @@ final class LogcatPane: Widget {
     private let appPill: RunConfigPill
     private let levelPill: RunConfigPill
     let search: TextField
-    private let endButton = IconButton(.arrowDown, side: 24, iconSize: 14, accessibility: "Scroll to the End") {}
-    private let clearButton = IconButton(.trash, side: 24, iconSize: 14, accessibility: "Clear Logcat") {}
-    private let collapseButton = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide Logcat") {}
+    private let endButton = IconButton(.arrowDown, side: 24, iconSize: 14, accessibility: L("Scroll to the End")) {}
+    private let clearButton = IconButton(.trash, side: 24, iconSize: 14, accessibility: L("Clear Logcat")) {}
+    private let collapseButton = IconButton(.minus, side: 24, iconSize: 14, accessibility: L("Hide Logcat")) {}
     let list: LogcatList
     private let message: Label
     private let divider = Surface(.divider)
@@ -50,9 +50,9 @@ final class LogcatPane: Widget {
 
     init(renderer: TextRenderer) {
         title = Label(renderer, "Logcat", size: 13)
-        appPill = RunConfigPill(label: Label(renderer, "", size: 12), purpose: "Logcat App")
-        levelPill = RunConfigPill(label: Label(renderer, "", size: 12), purpose: "Logcat Level", showsDot: false)
-        search = TextField(textRenderer: renderer, placeholder: "Search: text, tag:Name, -word to hide")
+        appPill = RunConfigPill(label: Label(renderer, "", size: 12), purpose: L("Logcat App"))
+        levelPill = RunConfigPill(label: Label(renderer, "", size: 12), purpose: L("Logcat Level"), showsDot: false)
+        search = TextField(textRenderer: renderer, placeholder: L("Search: text, tag:Name, -word to hide"))
         search.fontSize = 12
         list = LogcatList(renderer: FontRegistry.shared.renderer(for: .mono) ?? renderer)
         message = Label(renderer, "", size: 12, role: .muted)
@@ -135,9 +135,9 @@ final class LogcatPane: Widget {
     }
 
     private func showFilter() {
-        appPill.title = filter.package ?? "All Apps"
+        appPill.title = filter.package ?? L("All Apps")
         appPill.isActive = device?.state == .ready
-        levelPill.title = level == .verbose ? "All Levels" : level.title + (level == .fatal ? "" : " and Above")
+        levelPill.title = level == .verbose ? L("All Levels") : level.title + (level == .fatal ? "" : L(" and Above"))
         list.highlight = AndroidLogFilter.Query(search.text).phrase
         showMessage()
         setNeedsLayout()
@@ -202,12 +202,12 @@ final class LogcatPane: Widget {
     private func showMessage() {
         let text: String
         if !list.lines.isEmpty { text = "" }
-        else if sdk == nil { text = "Android SDK not found. Set its folder in Settings → SDKs." }
+        else if sdk == nil { text = L("Android SDK not found. Set its folder in Settings → SDKs.") }
         else if let failure { text = failure }
-        else if device?.state != .ready { text = device.map { "\($0.title) is not running" } ?? "No device" }
-        else if isAppMissing, let app = filter.package { text = "\(app) is not installed on \(device?.title ?? "the device") yet" }
-        else if !search.text.isEmpty || level != .verbose { text = "No line matches the filter" }
-        else { text = "No lines yet" }
+        else if device?.state != .ready { text = device.map { L("\($0.title) is not running") } ?? L("No device") }
+        else if isAppMissing, let app = filter.package { text = L("\(app) is not installed on \(device?.title ?? "the device") yet") }
+        else if !search.text.isEmpty || level != .verbose { text = L("No line matches the filter") }
+        else { text = L("No lines yet") }
         guard text != message.string else { return }
         message.string = text
         setNeedsLayout()
@@ -220,9 +220,9 @@ final class LogcatPane: Widget {
             .action(icon: self.scope == scope ? .check : nil, title: title, shortcut: note) { [weak self] in self?.show(scope) }
         }
         var items: [DropdownMenuOverlay.Item] = []
-        if let projectApp { items.append(item(projectApp, .project, "This project")) }
+        if let projectApp { items.append(item(projectApp, .project, L("This project"))) }
         let everything: Scope = projectApp == nil && scope == .project ? .project : .everything
-        items.append(item("All Apps", everything, "With Android's own lines"))
+        items.append(item(L("All Apps"), everything, L("With Android's own lines")))
         let others = installed.filter { $0 != projectApp }
         if !others.isEmpty { items.append(.separator) }
         items += others.map { item($0, .app($0)) }
@@ -232,7 +232,7 @@ final class LogcatPane: Widget {
 
     private func presentLevels() {
         let items = AndroidLogLine.Level.allCases.map { level in
-            DropdownMenuOverlay.Item.action(icon: level == self.level ? .check : nil, title: level == .verbose ? "All Levels" : level.title) { [weak self] in
+            DropdownMenuOverlay.Item.action(icon: level == self.level ? .check : nil, title: level == .verbose ? L("All Levels") : level.title) { [weak self] in
                 guard let self else { return }
                 self.show(self.scope, level: level)
             }
@@ -249,12 +249,12 @@ final class LogcatPane: Widget {
         // A tag is one word of the search, so only its first word can be used.
         let tag = line.tag.split(separator: " ").first.map(String.init) ?? ""
         var items: [DropdownMenuOverlay.Item] = [
-            .action(title: "Copy", shortcut: ShortcutText.copy) { [weak self] in self?.list.copySelection() }
+            .action(title: L("Copy"), shortcut: ShortcutText.copy) { [weak self] in self?.list.copySelection() }
         ]
         if !tag.isEmpty {
             items.append(.separator)
-            items.append(.action(title: "Show Only \(tag)") { add("tag:" + tag) })
-            items.append(.action(title: "Hide \(tag)") { add("-" + tag) })
+            items.append(.action(title: L("Show Only \(tag)")) { add("tag:" + tag) })
+            items.append(.action(title: L("Hide \(tag)")) { add("-" + tag) })
         }
         onMenu(point, items)
     }
@@ -331,7 +331,7 @@ final class LogcatList: Widget, KeyInputReceiver {
         detail.wrapsContent = true
         super.init()
         clipsToBounds = true
-        accessibilityLabel = "Logcat Lines"
+        accessibilityLabel = L("Logcat Lines")
         detail.isHitTestVisible = false
         detailBackground.isHitTestVisible = false
         for widget in [list, detailBackground, detail] as [Widget] { addChild(widget) }

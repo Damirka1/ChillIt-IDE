@@ -296,7 +296,7 @@ public final class AIClient: @unchecked Sendable {
         var base = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         while base.hasSuffix("/") { base.removeLast() }
         guard !base.isEmpty, let url = URL(string: "\(base)/\(path)") else {
-            throw AIClientError("Invalid AI Base URL: \"\(baseURL)\"")
+            throw AIClientError(L("Invalid AI Base URL: \"\(baseURL)\""))
         }
         return url
     }
@@ -319,7 +319,7 @@ public final class AIClient: @unchecked Sendable {
         if let cached = resolvedModels.withLock({ $0[key] }) { return cached }
         let models = try await fetchModels(profile: profile).models
         guard let chosen = Self.pickModel(models, contextWindow: profile.contextWindow) else {
-            throw AIClientError("The server at \(base) lists no models. Set a model ID in Settings → AI.")
+            throw AIClientError(L("The server at \(base) lists no models. Set a model ID in Settings → AI."))
         }
         resolvedModels.withLock { $0[key] = chosen }
         return chosen
@@ -376,7 +376,7 @@ public final class AIClient: @unchecked Sendable {
 
     func validateHTTP(response: URLResponse, data: Data) throws {
         guard let http = response as? HTTPURLResponse else {
-            throw AIClientError("Unexpected non-HTTP response.")
+            throw AIClientError(L("Unexpected non-HTTP response."))
         }
         guard (200..<300).contains(http.statusCode) else {
             if let json = try? JSONDecoder().decode(JSONValue.self, from: data),
@@ -433,7 +433,7 @@ public final class AIClient: @unchecked Sendable {
             switch part {
             case .response(let response):
                 guard let http = response as? HTTPURLResponse else {
-                    throw AIClientError("Unexpected non-HTTP response.")
+                    throw AIClientError(L("Unexpected non-HTTP response."))
                 }
                 if !(200..<300).contains(http.statusCode) { errorBody = Data() }
             case .data(let data):
@@ -461,7 +461,7 @@ public final class AIClient: @unchecked Sendable {
         #else
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw AIClientError("Unexpected non-HTTP response.")
+            throw AIClientError(L("Unexpected non-HTTP response."))
         }
         guard (200..<300).contains(http.statusCode) else {
             var errData = Data()
@@ -520,7 +520,7 @@ public final class AIClient: @unchecked Sendable {
                     } else if let data, let response {
                         continuation.resume(returning: (data, response))
                     } else {
-                        continuation.resume(throwing: AIClientError("Empty network response."))
+                        continuation.resume(throwing: AIClientError(L("Empty network response.")))
                     }
                 }
                 box.set(task)

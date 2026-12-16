@@ -129,7 +129,7 @@ final class OPKanbanCard: Widget {
         box(0, 0, width, h, selected ? p.accent : p.border, 8)
         box(1, 1, width - 2, h - 2, p.island, 7)
         box(1, 10, 3, 20, style.dot, 1.5)
-        let type = task.links["type"]?.name ?? "Task"
+        let type = task.links["type"]?.name ?? L("Task")
         var head = type.uppercased()
         if let points = task.storyPoints { head += "  ·  \(points) SP" }
         text(head, 12, 9, width - 86, OPVisualStyle.typeDotColor(for: type, theme: theme), 10, strong: true)
@@ -149,10 +149,10 @@ final class OPKanbanCard: Widget {
         box(12, 100, 20, 20, person.map(opAvatarColor(for:)) ?? p.textMuted, 10)
         text(person.map(opInitials(for:)) ?? "–", 12, 101, 20, p.onAccent, 8, strong: true)
         if let label = host.children.last { label.frame.origin.x = 12 + ((20 - label.frame.width) / 2).rounded() }
-        text(person ?? "Unassigned", 38, 101, width - 130, p.textSecondary)
+        text(person ?? L("Unassigned"), 38, 101, width - 130, p.textSecondary)
         let priority = task.links["priority"]?.name ?? ""
         if pending {
-            text("Awaiting confirmation", width - 152, 101, 140, p.accent, 11, strong: true, right: true)
+            text(L("Awaiting confirmation"), width - 152, 101, 140, p.accent, 11, strong: true, right: true)
         } else if !priority.isEmpty {
             text(priority, width - 96, 101, 84, OPVisualStyle.priorityColor(for: priority, theme: theme), 11, strong: true, right: true)
         }
@@ -359,20 +359,20 @@ final class OPKanbanBoard: Widget {
             var foot: (Widget, CGFloat)?
             let footY = 8 + CGFloat(lane.tasks.count) * (OPKanbanCard.height + gap)
             if lane.failed {
-                let retry = PrimaryButton(font, title: "Retry", style: .secondary) { [weak self] in self?.onRetry(lane.status.id) }
+                let retry = PrimaryButton(font, title: L("Retry"), style: .secondary) { [weak self] in self?.onRetry(lane.status.id) }
                 retry.frame = CGRect(x: x + 6, y: footY, width: cardW, height: 30)
                 canvas.addChild(retry)
                 foot = (retry, footY)
             } else if lane.loading {
-                foot = (label(canvas, "Loading…", CGRect(x: x + 14, y: footY + 4, width: cardW - 16, height: 20), p.textMuted), footY + 4)
+                foot = (label(canvas, L("Loading…"), CGRect(x: x + 14, y: footY + 4, width: cardW - 16, height: 20), p.textMuted), footY + 4)
             } else if lane.tasks.count < lane.total {
-                let more = PrimaryButton(font, title: "Load \(min(OPPlanningStore.lanePageSize, lane.total - lane.tasks.count)) more",
+                let more = PrimaryButton(font, title: L("Load \(min(OPPlanningStore.lanePageSize, lane.total - lane.tasks.count)) more"),
                                          style: .secondary) { [weak self] in self?.onLoadMore(lane.status.id) }
                 more.frame = CGRect(x: x + 6, y: footY, width: cardW, height: 30)
                 canvas.addChild(more)
                 foot = (more, footY)
             } else if lane.tasks.isEmpty {
-                foot = (label(canvas, "No tasks", CGRect(x: x + 14, y: footY + 4, width: cardW - 16, height: 20), p.textMuted), footY + 4)
+                foot = (label(canvas, L("No tasks"), CGRect(x: x + 14, y: footY + 4, width: cardW - 16, height: 20), p.textMuted), footY + 4)
             }
             laneFoot.append(foot)
         }
@@ -591,7 +591,7 @@ final class OPKanbanBoard: Widget {
                 let text = TextWidget(textRenderer: bold)
                 text.fontSize = 12
                 text.color = p.danger
-                text.setString("Not allowed by the workflow", truncatingTo: cardW - 24)
+                text.setString(L("Not allowed by the workflow"), truncatingTo: cardW - 24)
                 let tw = ceil(text.width(of: text.string))
                 text.frame = CGRect(x: ((cardW - tw) / 2).rounded(), y: 12, width: tw + 1, height: 20)
                 blockedNote.addChild(text)

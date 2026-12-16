@@ -49,6 +49,9 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public static let autoSaveDelays: [TimeInterval] = [0.5, 1, 2, 5]
     public static let defaultExcludedFolders = WorkspaceFileIndex.skippedFolders.sorted()
 
+    /// Language of the interface, used from the next start.
+    public var language = InterfaceLanguage.system
+
     // Editor
     public var fontSize: Int
     public var tabWidth: Int
@@ -225,6 +228,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         )
         wrapLines = value(.wrapLines, d.wrapLines)
         lineSpacing = value(.lineSpacing, d.lineSpacing)
+        language = value(.language, d.language)
         tabOverflow = value(.tabOverflow, d.tabOverflow)
         showLineNumbers = value(.showLineNumbers, d.showLineNumbers)
         showUsageCounts = value(.showUsageCounts, d.showUsageCounts)
@@ -284,7 +288,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case syntaxColors
+        case language, syntaxColors
         case rainbowBrackets, highlightBracketPair, highlightOccurrences, highlightTasks
         case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave, wrapLines
         case lineSpacing, showLineNumbers, showUsageCounts, showCodeAuthor, showTypeInlayHints, showParameterInlayHints, stickyScroll, showMinimap, showGitGutterMarkers, showInlineGitBlame, highlightCurrentLine, showInlineProblems, tabOverflow
@@ -309,6 +313,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(autoSave, forKey: .autoSave)
         try c.encode(wrapLines, forKey: .wrapLines)
         try c.encode(lineSpacing, forKey: .lineSpacing)
+        try c.encode(language, forKey: .language)
         try c.encode(tabOverflow, forKey: .tabOverflow)
         try c.encode(showLineNumbers, forKey: .showLineNumbers)
         try c.encode(showUsageCounts, forKey: .showUsageCounts)

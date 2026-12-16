@@ -615,7 +615,7 @@ public final class LanguageServerClient: @unchecked Sendable {
         process.terminationHandler = { [weak self] proc in
             guard let self else { return }
             let wasStopped = self.state.withLock { $0.stopped }
-            if !wasStopped { self.onExit?("\(self.name) stopped (exit code \(proc.terminationStatus)).") }
+            if !wasStopped { self.onExit?(L("\(self.name) stopped (exit code \(proc.terminationStatus)).")) }
         }
         let pipes = try FileIOGate.launch(process, input: true, captureError: false)
         input = pipes.input
@@ -801,12 +801,12 @@ public final class LanguageServerClient: @unchecked Sendable {
             let files = items.compactMap(LSPLocation.parse)
             if !files.isEmpty { return completion(.files(files)) }
             guard let self, let target = items.lazy.compactMap(MetadataSource.Target.init).first else {
-                return completion(.unavailable("No declaration found"))
+                return completion(.unavailable(L("No declaration found")))
             }
             let params: JSONValue = ["textDocument": ["uri": .string(target.uri)]]
             self.sendRequestWithError("csharp/metadata", params) { response, error in
                 guard let source = MetadataSource(target: target, response: response) else {
-                    return completion(.unavailable(error ?? "Could not load C# metadata from the language server"))
+                    return completion(.unavailable(error ?? L("Could not load C# metadata from the language server")))
                 }
                 completion(.metadata(source))
             }
@@ -860,7 +860,7 @@ public final class LanguageServerClient: @unchecked Sendable {
         sendRequestWithError("textDocument/rename", params) { result, error in
             if let error { return completion(.failure(LSPRequestError(message: error))) }
             guard let edit = LSPWorkspaceEdit.parse(result), edit.editCount > 0 else {
-                return completion(.failure(LSPRequestError(message: "Nothing to rename here.")))
+                return completion(.failure(LSPRequestError(message: L("Nothing to rename here."))))
             }
             completion(.success(edit))
         }
@@ -872,7 +872,7 @@ public final class LanguageServerClient: @unchecked Sendable {
 
     /// Runs a Command (`{command, arguments}`); edits it makes arrive through `onApplyEdit`.
     public func execute(_ command: JSONValue, completion: @escaping @Sendable (LSPRequestError?) -> Void) {
-        guard let name = command["command"]?.stringValue else { return completion(LSPRequestError(message: "Invalid command.")) }
+        guard let name = command["command"]?.stringValue else { return completion(LSPRequestError(message: L("Invalid command."))) }
         sendRequestWithError("workspace/executeCommand",
                              ["command": .string(name), "arguments": command["arguments"] ?? []]) { _, error in
             completion(error.map(LSPRequestError.init(message:)))
@@ -1073,7 +1073,7 @@ public final class LanguageServerClient: @unchecked Sendable {
         guard let id = message["id"]?.intValue else { return }
         let reply = state.withLock { $0.pending.removeValue(forKey: id) }
         if let error = message["error"] {
-            reply?(nil, error["message"]?.stringValue ?? "The language server reported an error.")
+            reply?(nil, error["message"]?.stringValue ?? L("The language server reported an error."))
         } else {
             reply?(message["result"], nil)
         }
@@ -1096,31 +1096,31 @@ public enum LanguageServerCatalog {
         switch language {
         case .swift:
             return Entry(name: "SourceKit-LSP", languageID: "swift", commands: [["sourcekit-lsp"]],
-                         installHint: "sourcekit-lsp comes with the Swift toolchain. Set it in Settings → SDKs.")
+                         installHint: L("sourcekit-lsp comes with the Swift toolchain. Set it in Settings → SDKs."))
         case .cpp:
             let isC = fileName.lowercased().hasSuffix(".c")
             return Entry(name: "clangd", languageID: isC ? "c" : "cpp",
                          commands: [Toolchain.clangdCommand(), ["clangd"]].compactMap { $0 },
-                         installHint: "The bundled clangd is missing. Run Scripts/fetch-tools.swift.")
+                         installHint: L("The bundled clangd is missing. Run Scripts/fetch-tools.swift."))
         case .python:
             return Entry(name: "Pyright", languageID: "python",
                          commands: [Toolchain.pyrightCommand(), ["pyright-langserver", "--stdio"],
                                     ["basedpyright-langserver", "--stdio"], ["pylsp"]].compactMap { $0 },
-                         installHint: "The bundled Pyright is missing. Run Scripts/fetch-tools.swift.")
+                         installHint: L("The bundled Pyright is missing. Run Scripts/fetch-tools.swift."))
         case .csharp:
             return Entry(name: "C# (csharp-ls)", languageID: "csharp",
                          commands: [Toolchain.csharpCommand(), ["csharp-ls"]].compactMap { $0 },
-                         installHint: "C# analysis runs on the .NET SDK. Set it in Settings → SDKs.")
+                         installHint: L("C# analysis runs on the .NET SDK. Set it in Settings → SDKs."))
         case .kotlin:
             return Entry(name: "Kotlin Language Server", languageID: "kotlin",
                          commands: [Toolchain.kotlinServerCommand(), ["kotlin-language-server"]].compactMap { $0 },
-                         installHint: "The bundled Kotlin Language Server is missing. Run Scripts/fetch-tools.swift.")
+                         installHint: L("The bundled Kotlin Language Server is missing. Run Scripts/fetch-tools.swift."))
         case .java:
             let custom = ProcessInfo.processInfo.environment["CHILLIT_JDTLS"]
             let bundled = Toolchain.jdtlsCommand(data: URL(fileURLWithPath: workspaceDataToken))
             return Entry(name: "Eclipse JDT LS", languageID: "java",
                          commands: [custom.map { [$0] }, bundled, ["jdtls"]].compactMap { $0 },
-                         installHint: "The bundled JDT LS is missing. Run Scripts/fetch-tools.swift.")
+                         installHint: L("The bundled JDT LS is missing. Run Scripts/fetch-tools.swift."))
         case .javascript, .typescript:
             let ext = (fileName as NSString).pathExtension.lowercased()
             let id = language == .typescript ? (ext == "tsx" ? "typescriptreact" : "typescript")
@@ -1128,7 +1128,7 @@ public enum LanguageServerCatalog {
             return Entry(name: "TypeScript Language Server", languageID: id,
                          commands: [Toolchain.typescriptServerCommand(),
                                     ["typescript-language-server", "--stdio"]].compactMap { $0 },
-                         installHint: "The bundled TypeScript server is missing. Run Scripts/fetch-tools.swift.")
+                         installHint: L("The bundled TypeScript server is missing. Run Scripts/fetch-tools.swift."))
         case .html:
             let ext = (fileName as NSString).pathExtension.lowercased()
             // Vue and Svelte are highlighted like HTML but need their own servers.
@@ -1136,14 +1136,14 @@ public enum LanguageServerCatalog {
             return Entry(name: "HTML Language Server", languageID: "html",
                          commands: [Toolchain.htmlServerCommand(),
                                     ["vscode-html-language-server", "--stdio"]].compactMap { $0 },
-                         installHint: "The bundled HTML server is missing. Run Scripts/fetch-tools.swift.")
+                         installHint: L("The bundled HTML server is missing. Run Scripts/fetch-tools.swift."))
         case .css, .scss:
             let ext = (fileName as NSString).pathExtension.lowercased()
             guard ext != "sass" else { return nil }
             return Entry(name: "CSS Language Server", languageID: ext == "less" ? "less" : (language == .scss ? "scss" : "css"),
                          commands: [Toolchain.cssServerCommand(),
                                     ["vscode-css-language-server", "--stdio"]].compactMap { $0 },
-                         installHint: "The bundled CSS server is missing. Run Scripts/fetch-tools.swift.")
+                         installHint: L("The bundled CSS server is missing. Run Scripts/fetch-tools.swift."))
         case .json, .markdown, .plainText:
             return nil
         }
@@ -1158,7 +1158,7 @@ public enum LanguageServerCatalog {
         return [Entry(name: "Tailwind CSS Language Server", languageID: main.languageID,
                       commands: [Toolchain.tailwindServerCommand(),
                                  ["tailwindcss-language-server", "--stdio"]].compactMap { $0 },
-                      installHint: "The bundled Tailwind CSS server is missing. Run Scripts/fetch-tools.swift.")]
+                      installHint: L("The bundled Tailwind CSS server is missing. Run Scripts/fetch-tools.swift."))]
     }
 
     /// A Tailwind config file, or tailwindcss among the root package.json dependencies.

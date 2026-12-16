@@ -51,10 +51,10 @@ final class OPBreakdownView: Widget {
             self.renderer = renderer
             tick = Label(bold, "✓", size: 12, role: .primary)
             number = Label(bold, "\(index + 1)", size: 12, role: .muted)
-            subject = TextField(textRenderer: renderer, placeholder: "Subject")
+            subject = TextField(textRenderer: renderer, placeholder: L("Subject"))
             points = TextField(textRenderer: renderer, placeholder: "—")
             estimate = TextField(textRenderer: renderer, placeholder: "—")
-            details = TextField(textRenderer: renderer, placeholder: "Description in Markdown…")
+            details = TextField(textRenderer: renderer, placeholder: L("Description in Markdown…"))
             details.isMultiline = true
             dates = Label(renderer, "", size: 12, role: .secondary)
             after = Label(renderer, "", size: 11, role: .accent)
@@ -62,13 +62,13 @@ final class OPBreakdownView: Widget {
             type = OPSelectButton(renderer, title: "")
             super.init()
             subject.text = item.subject
-            subject.accessibilityLabel = "Subject \(index + 1)"
+            subject.accessibilityLabel = L("Subject \(index + 1)")
             points.text = item.points.map(String.init) ?? ""
-            points.accessibilityLabel = "Story points \(index + 1)"
+            points.accessibilityLabel = L("Story points \(index + 1)")
             estimate.text = item.minutes > 0 ? OPFocusTime.text(item.minutes * 60) : ""
-            estimate.accessibilityLabel = "Estimate \(index + 1)"
+            estimate.accessibilityLabel = L("Estimate \(index + 1)")
             details.text = item.details
-            details.accessibilityLabel = "Description \(index + 1)"
+            details.accessibilityLabel = L("Description \(index + 1)")
             for w in rings + [check, tick, dates, after, detail, number, line] as [Widget] {
                 w.isHitTestVisible = false
                 w.clipsToBounds = true
@@ -159,13 +159,13 @@ final class OPBreakdownView: Widget {
         self.plan = plan
         self.calendar = calendar
         self.first = first
-        title = Label(bold, "Subtasks for #\(plan.parent.id)  \(plan.parent.subject)", size: 15, role: .primary)
+        title = Label(bold, L("Subtasks for #\(plan.parent.id)  \(plan.parent.subject)"), size: 15, role: .primary)
         summary = Label(renderer, "", size: 12, role: .secondary)
         status = Label(renderer, "", size: 12, role: .danger)
-        heads = ["SUBTASK", "TYPE", "POINTS", "ESTIMATE", "DATES"].map { Label(bold, $0, size: 11, role: .muted) }
-        back = PrimaryButton(renderer, title: "← Tasks", style: .secondary) {}
-        create = PrimaryButton(renderer, title: "Create", style: .primary) {}
-        discard = PrimaryButton(renderer, title: "Discard", style: .secondary) {}
+        heads = [L("SUBTASK"), L("TYPE"), L("POINTS"), L("ESTIMATE"), L("DATES")].map { Label(bold, $0, size: 11, role: .muted) }
+        back = PrimaryButton(renderer, title: L("← Tasks"), style: .secondary) {}
+        create = PrimaryButton(renderer, title: L("Create"), style: .primary) {}
+        discard = PrimaryButton(renderer, title: L("Discard"), style: .secondary) {}
         super.init()
         progress.isHitTestVisible = false
         for w in [title, summary, status, progress] as [Widget] + lines + heads { w.isHitTestVisible = false; w.clipsToBounds = true; addChild(w) }
@@ -225,13 +225,13 @@ final class OPBreakdownView: Widget {
         func refuse(_ text: String) { status.role = .danger; status.string = text; setNeedsLayout() }
         for index in plan.chosen where plan.items[index].created == nil {
             if plan.items[index].subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return refuse("Subtask \(index + 1) needs a subject.")
+                return refuse(L("Subtask \(index + 1) needs a subject."))
             }
             if !rows[index].estimate.text.isEmpty, plan.items[index].minutes == 0 {
-                return refuse("Subtask \(index + 1): enter the estimate as 4h or 1h 30m.")
+                return refuse(L("Subtask \(index + 1): enter the estimate as 4h or 1h 30m."))
             }
             if plan.allowsPoints(index), !rows[index].points.text.isEmpty, plan.items[index].points == nil {
-                return refuse("Subtask \(index + 1): story points are a whole number.")
+                return refuse(L("Subtask \(index + 1): story points are a whole number."))
             }
         }
         sending = true
@@ -240,7 +240,7 @@ final class OPBreakdownView: Widget {
         progress.progress = 0
         progress.animated = true
         status.role = .secondary
-        status.string = "Asking the server which fields it allows…"
+        status.string = L("Asking the server which fields it allows…")
         refresh(types: true)
         onCreate(plan, dates)
     }
@@ -253,7 +253,7 @@ final class OPBreakdownView: Widget {
         progress.progress = Float(done) / Float(steps.all)
         let left = plan.chosen.filter { plan.items[$0].created == nil }.count
         if done > 0 {
-            status.string = left > 0 ? "Creating subtasks: \(plan.chosen.count - left) of \(plan.chosen.count)" : "Linking subtasks in order…"
+            status.string = left > 0 ? L("Creating subtasks: \(plan.chosen.count - left) of \(plan.chosen.count)") : L("Linking subtasks in order…")
         }
         refresh()
     }
@@ -281,26 +281,26 @@ final class OPBreakdownView: Widget {
             row.details.isEnabled = open
             row.points.isEnabled = open && plan.allowsPoints(index)
             row.points.placeholder = plan.allowsPoints(index) ? "—" : ""
-            if types { row.setType(item.type?.name ?? "Default", enabled: open) }
+            if types { row.setType(item.type?.name ?? L("Default"), enabled: open) }
             row.opacity = item.included ? 1 : 0.5
             let range = dates[index]
             row.dates.role = item.created != nil || index == current ? .accent : .secondary
-            row.dates.string = item.created.map { "✓ Created  #\($0)" } ?? (index == current ? "Creating…" : nil)
-                ?? range.map { $0.lowerBound == $0.upperBound ? OPDay.display($0.lowerBound) : "\(OPDay.display($0.lowerBound)) → \(OPDay.display($0.upperBound))" } ?? "Left out"
+            row.dates.string = item.created.map { L("✓ Created  #\($0)") } ?? (index == current ? L("Creating…") : nil)
+                ?? range.map { $0.lowerBound == $0.upperBound ? OPDay.display($0.lowerBound) : "\(OPDay.display($0.lowerBound)) → \(OPDay.display($0.upperBound))" } ?? L("Left out")
             let after = item.included ? plan.predecessors(of: index) : []
-            row.after.string = after.isEmpty ? "" : "After " + after.map { String($0 + 1) }.joined(separator: ", ")
+            row.after.string = after.isEmpty ? "" : L("After ") + after.map { String($0 + 1) }.joined(separator: ", ")
             let text = item.details.split(whereSeparator: \.isNewline).joined(separator: " ")
-            row.detail.string = row.expanded ? "Hide description" : text.isEmpty ? "Add a description…" : text
+            row.detail.string = row.expanded ? L("Hide description") : text.isEmpty ? L("Add a description…") : text
             row.setNeedsLayout()
         }
         let left = plan.chosen.filter { plan.items[$0].created == nil }.count
         let total = plan.totalMinutes
-        var parts = ["\(plan.chosen.count) subtask\(plan.chosen.count == 1 ? "" : "s")"]
-        if !plan.pointTypes.isEmpty { parts.append("\(plan.totalPoints) story points") }
-        if total > 0 { parts.append("\(OPFocusTime.text(total * 60)) of work") }
-        if let last = dates.values.map(\.upperBound).max() { parts.append("done by \(OPDay.display(last)) at 8 hours a day") }
+        var parts = [L("\(plan.chosen.count) subtask\(plan.chosen.count == 1 ? "" : "s")")]
+        if !plan.pointTypes.isEmpty { parts.append(L("\(plan.totalPoints) story points")) }
+        if total > 0 { parts.append(L("\(OPFocusTime.text(total * 60)) of work")) }
+        if let last = dates.values.map(\.upperBound).max() { parts.append(L("done by \(OPDay.display(last)) at 8 hours a day")) }
         summary.string = parts.joined(separator: "  ·  ")
-        create.title = sending ? "Creating…" : "Create \(left) subtask\(left == 1 ? "" : "s")"
+        create.title = sending ? L("Creating…") : L("Create \(left) subtask\(left == 1 ? "" : "s")")
         create.isEnabled = !sending && left > 0
         discard.isEnabled = !sending
         back.isEnabled = !sending
@@ -314,8 +314,8 @@ final class OPBreakdownView: Widget {
     override func layoutSubviews() {
         let w = bounds.width, h = bounds.height
         let palette = ChillPalette.of(theme)
-        back.frame = CGRect(x: 16, y: 10, width: 70, height: 28)
-        title.frame = CGRect(x: 100, y: 12, width: max(0, w - 120), height: 24)
+        back.frame = CGRect(x: 16, y: 10, width: 78, height: 28)
+        title.frame = CGRect(x: 108, y: 12, width: max(0, w - 128), height: 24)
         lines[0].frame = CGRect(x: 0, y: 48, width: w, height: 1)
         summary.frame = CGRect(x: 18, y: 60, width: max(0, w - 36), height: 20)
         let listW = max(0, w - 24)
@@ -396,9 +396,9 @@ extension OpenProjectOverlay {
         agent?.discard()
         breakdownView = nil
         let count = result.breakdown.createdIDs.count
-        var message = "Under #\(result.breakdown.parent.id) \(result.breakdown.parent.subject)"
-        if result.missingRelations > 0 { message += ". \(result.missingRelations) relations were refused by the server." }
-        onNotice("\(count) subtask\(count == 1 ? "" : "s") created", message, result.missingRelations > 0)
+        var message = L("Under #\(result.breakdown.parent.id) \(result.breakdown.parent.subject)")
+        if result.missingRelations > 0 { message += L(". \(result.missingRelations) relations were refused by the server.") }
+        onNotice(L("\(count) subtask\(count == 1 ? "" : "s") created"), message, result.missingRelations > 0)
         showOnTimeline(result.breakdown.parent.project)
     }
 }

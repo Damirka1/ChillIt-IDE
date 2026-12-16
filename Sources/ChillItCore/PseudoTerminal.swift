@@ -14,7 +14,7 @@ public final class PseudoTerminal: @unchecked Sendable {
 
         public var errorDescription: String? {
             switch self {
-            case .unsupported: "The terminal is not available on this platform yet."
+            case .unsupported: L("The terminal is not available on this platform yet.")
             case .system(let call, let code): "\(call) failed (error \(code))."
             }
         }

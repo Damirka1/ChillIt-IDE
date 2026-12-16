@@ -277,7 +277,7 @@ final class OPGanttChart: Widget {
     }
 
     private func persistZoom(_ value: CGFloat) {
-        Preferences.set(zoomMode?.rawValue ?? "custom", forKey: "op.gantt.zoom")
+        Preferences.set(zoomMode?.rawValue ?? L("custom"), forKey: "op.gantt.zoom")
         Preferences.set(Double(value), forKey: "op.gantt.px")
     }
 
@@ -394,18 +394,18 @@ final class OPGanttChart: Widget {
             toolbar.addChild(control)
             x += width + 4
         }
-        button("←", 32, "Earlier") { $0.page(-1) }
-        button("Today", 58, "Today") { $0.scrollToToday() }
-        button("→", 32, "Later") { $0.page(1) }
+        button("←", 32, L("Earlier")) { $0.page(-1) }
+        button(L("Today"), 72, L("Today")) { $0.scrollToToday() }
+        button("→", 32, L("Later")) { $0.page(1) }
         x += 10
-        button("−", 32, "Zoom out") { $0.zoom(to: $0.px.target / 1.4) }
-        button("+", 32, "Zoom in") { $0.zoom(to: $0.px.target * 1.4) }
+        button("−", 32, L("Zoom out")) { $0.zoom(to: $0.px.target / 1.4) }
+        button("+", 32, L("Zoom in")) { $0.zoom(to: $0.px.target * 1.4) }
         x += 10
         for mode in Zoom.allCases {
-            chip(mode.rawValue, mode == .quarter ? 70 : 56, active: zoomMode == mode) { $0.zoom(to: mode.pxPerDay, duration: 0.24, mode: mode) }
+            chip(Localization.text(mode.rawValue), mode == .quarter ? 70 : 56, active: zoomMode == mode) { $0.zoom(to: mode.pxPerDay, duration: 0.24, mode: mode) }
         }
         x += 6
-        chip("Fit", 44, active: false) { $0.fit() }
+        chip(L("Fit"), 44, active: false) { $0.fit() }
         let label = TextWidget(textRenderer: font)
         label.isHitTestVisible = false
         label.fontSize = 12
@@ -475,10 +475,10 @@ final class OPGanttChart: Widget {
         cornerRects.add(CGRect(x: 0, y: headerH - 1, width: leftW, height: 1), p.border)
         let cols = columns()
         cornerLabels.add("ID", x: 12, y: headerH - 26, width: 40, color: p.textSecondary, size: 11, strong: true)
-        cornerLabels.add("TASK", x: cols.title, y: headerH - 26, width: cols.titleW, color: p.textSecondary, size: 11, strong: true)
+        cornerLabels.add(L("TASK"), x: cols.title, y: headerH - 26, width: cols.titleW, color: p.textSecondary, size: 11, strong: true)
         if cols.dates {
-            cornerLabels.add("START", x: cols.start, y: headerH - 26, width: 76, color: p.textSecondary, size: 11, strong: true)
-            cornerLabels.add("DUE", x: cols.due, y: headerH - 26, width: 76, color: p.textSecondary, size: 11, strong: true)
+            cornerLabels.add(L("START"), x: cols.start, y: headerH - 26, width: 76, color: p.textSecondary, size: 11, strong: true)
+            cornerLabels.add(L("DUE"), x: cols.due, y: headerH - 26, width: 76, color: p.textSecondary, size: 11, strong: true)
         }
 
         // Header background and units.
@@ -517,19 +517,19 @@ final class OPGanttChart: Widget {
                 let ink = isToday ? p.onAccent : weekendDay ? p.danger : p.text
                 if pxv >= 30 {
                     headerLabels.add(String(c.day), x: sx, y: 25, width: uw, color: ink, size: 12, strong: true, align: .center)
-                    headerLabels.add(OPDay.weekdayNames[OPDay.weekday(tick)], x: sx, y: 38, width: uw,
+                    headerLabels.add(Localization.text(OPDay.weekdayNames[OPDay.weekday(tick)]), x: sx, y: 38, width: uw,
                                      color: isToday ? p.onAccent : weekendDay ? p.danger : p.textSecondary, size: 10, align: .center)
                 } else {
                     headerLabels.add(String(c.day), x: sx, y: 31, width: uw, color: ink, size: 11, strong: isToday, align: .center)
                 }
             case .weekOfYear:
-                let text = uw >= 64 ? "W\(OPDay.isoWeek(tick)) · \(c.day)" : String(c.day)
+                let text = uw >= 64 ? L("W\(OPDay.isoWeek(tick)) · \(c.day)") : String(c.day)
                 headerLabels.add(text, x: sx + 4, y: 31, width: uw - 6, color: p.textSecondary, size: 11)
             case .month:
-                let name = OPDay.monthNames[c.month - 1]
+                let name = Localization.text(OPDay.monthNames[c.month - 1])
                 headerLabels.add(uw >= 80 ? name : String(name.prefix(3)), x: sx + 4, y: 31, width: uw - 6, color: p.textSecondary, size: 11)
             default:
-                headerLabels.add("Q\((c.month - 1) / 3 + 1)", x: sx + 4, y: 31, width: uw - 6, color: p.textSecondary, size: 11)
+                headerLabels.add(L("Q\((c.month - 1) / 3 + 1)"), x: sx + 4, y: 31, width: uw - 6, color: p.textSecondary, size: 11)
             }
             tick = next
         }
@@ -544,9 +544,9 @@ final class OPGanttChart: Widget {
             let c = OPDay.civil(tick)
             let text: String
             switch upper {
-            case .month: text = "\(OPDay.monthNames[c.month - 1]) \(c.year)"
-            case .weekOfYear: text = "W\(OPDay.isoWeek(tick)) · \(OPDay.display(tick))"
-            case .quarter: text = "Q\((c.month - 1) / 3 + 1) \(c.year)"
+            case .month: text = "\(Localization.text(OPDay.monthNames[c.month - 1])) \(c.year)"
+            case .weekOfYear: text = L("W\(OPDay.isoWeek(tick)) · \(OPDay.display(tick))")
+            case .quarter: text = L("Q\((c.month - 1) / 3 + 1) \(c.year)")
             default: text = String(c.year)
             }
             headerRects.add(CGRect(x: sx, y: 0, width: 1, height: 23), gridLine)
@@ -591,7 +591,7 @@ final class OPGanttChart: Widget {
             }
         }
         if rows.isEmpty {
-            barLabels.add(statusText.isEmpty ? "No tasks in this range." : statusText, x: 16, y: 16, width: tw - 32,
+            barLabels.add(statusText.isEmpty ? L("No tasks in this range.") : statusText, x: 16, y: 16, width: tw - 32,
                           color: p.textMuted, size: 13)
         }
         drawArrows(first: first, last: last, palette: p, hoverTask: hoverTask)
@@ -604,7 +604,7 @@ final class OPGanttChart: Widget {
                 // Day columns highlight today's cell; coarser scales get a label instead.
                 headerRects.add(CGRect(x: todayX - 1, y: headerH - 8, width: 2, height: 8), p.accent)
                 headerRects.add(CGRect(x: todayX - 24, y: 26, width: 48, height: 18), p.accent, radius: 9)
-                headerLabels.add("Today", x: todayX - 24, y: 26, width: 48, color: p.onAccent, size: 10, strong: true, align: .center)
+                headerLabels.add(L("Today"), x: todayX - 24, y: 26, width: 48, color: p.onAccent, size: 10, strong: true, align: .center)
             }
         }
 
@@ -669,7 +669,7 @@ final class OPGanttChart: Widget {
 
         switch g.kind {
         case .none:
-            barLabels.add("Unscheduled", x: max(8, 8), y: top + (rowH - 20) / 2 + 1, width: 120, color: p.textMuted, size: 11)
+            barLabels.add(L("Unscheduled"), x: max(8, 8), y: top + (rowH - 20) / 2 + 1, width: 120, color: p.textMuted, size: 11)
             return
         case .milestone:
             let cx = (g.x0 + g.x1) / 2, cy = top + rowH / 2
@@ -693,7 +693,7 @@ final class OPGanttChart: Widget {
                              SIMD4(style.dot.x, style.dot.y, style.dot.z, 0.55 - Float(i) * 0.12), radius: 1.5)
             }
             let date = OPDay.display(startOnly ? (row.schedule.start ?? 0) : (row.schedule.due ?? 0))
-            let note = startOnly ? "Starts \(date) · no due date" : "Due \(date) · no start date"
+            let note = startOnly ? L("Starts \(date) · no due date") : L("Due \(date) · no start date")
             let lx = startOnly ? ax + 64 : ax + 8
             barLabels.add(row.task.subject + "  ·  " + note, x: lx, y: top + (rowH - 20) / 2 + 1, width: 360,
                           color: overdue ? p.danger : p.textSecondary, size: 11)
@@ -721,7 +721,7 @@ final class OPGanttChart: Widget {
                     barRects.add(CGRect(x: v.x, y: g.y + barH - 3, width: v.w, height: 3), p.accent, radius: 1.5)
                 }
             }
-            let title = row.task.subject + (isPending ? "  ·  awaiting confirmation" : "")
+            let title = row.task.subject + (isPending ? L("  ·  awaiting confirmation") : "")
             let needed = barLabels.measure(title, size: 11, strong: true)
             // A bar that starts left of the view keeps its title readable at the view's edge.
             let inner = max(v.x, 0)
@@ -762,7 +762,7 @@ final class OPGanttChart: Widget {
 
     /// `+3 days`
     static func days(_ count: Int) -> String {
-        "\(count > 0 ? "+" : "−")\(abs(count)) day\(abs(count) == 1 ? "" : "s")"
+        L("\(count > 0 ? "+" : "−")\(abs(count)) day\(abs(count) == 1 ? "" : "s")")
     }
 
     private func relatedIDs() -> Set<Int> {
@@ -825,24 +825,24 @@ final class OPGanttChart: Widget {
             let delta = edit.kind == .end ? endShift : shift
             lines.append((rows[r].task.isMilestone ? OPDay.display(range.upperBound)
                           : "\(OPDay.display(range.lowerBound))  →  \(OPDay.display(range.upperBound))", p.text, true))
-            var detail = rows[r].task.isMilestone ? "Milestone" : "\(days) day\(days == 1 ? "" : "s")"
-            if delta != 0 { detail += "  ·  \(delta > 0 ? "+" : "−")\(abs(delta)) day\(abs(delta) == 1 ? "" : "s")" }
+            var detail = rows[r].task.isMilestone ? L("Milestone") : L("\(days) day\(days == 1 ? "" : "s")")
+            if delta != 0 { detail += L("  ·  \(delta > 0 ? "+" : "−")\(abs(delta)) day\(abs(delta) == 1 ? "" : "s")") }
             lines.append((detail, p.textSecondary, false))
             let moved = shifts.values.filter { $0.effect == .moves }.sorted { $0.start < $1.start }
             let blocked = shifts.values.filter { $0.effect == .overlaps }
             if !moved.isEmpty {
-                lines.append(("Also moves \(moved.count) task\(moved.count == 1 ? "" : "s")", p.accent, true))
+                lines.append((L("Also moves \(moved.count) task\(moved.count == 1 ? "" : "s")"), p.accent, true))
                 for shift in moved.prefix(4) {
                     let title = rowOf[shift.task].map { rows[$0].task.subject } ?? ""
                     lines.append(("#\(shift.task)  \(Self.days(shift.days))  ·  \(title.prefix(34))", p.text, false))
                 }
-                if moved.count > 4 { lines.append(("and \(moved.count - 4) more", p.textSecondary, false)) }
+                if moved.count > 4 { lines.append((L("and \(moved.count - 4) more"), p.textSecondary, false)) }
             }
             if !blocked.isEmpty {
                 let ids = blocked.map(\.task).sorted().prefix(4).map { "#\($0)" }.joined(separator: ", ")
-                lines.append(("Overlaps \(ids): scheduled by hand", p.warning, true))
+                lines.append((L("Overlaps \(ids): scheduled by hand"), p.warning, true))
             }
-            lines.append(("Release to review · Esc to cancel", p.textMuted, false))
+            lines.append((L("Release to review · Esc to cancel"), p.textMuted, false))
         } else if hoverOnBar, let r = hoverRow, rows.indices.contains(r), case .none = gesture {
             let row = rows[r]
             let g = geometry(row, top: CGFloat(r) * rowH - scrollY)
@@ -851,36 +851,36 @@ final class OPGanttChart: Widget {
             let task = row.task
             lines.append(("#\(task.id)  ·  \(task.links["type"]?.name ?? "Task")  ·  \(task.project.name)", p.textSecondary, false))
             lines.append((task.subject, p.text, true))
-            lines.append((task.links["status"]?.name ?? "No status", OPVisualStyle.statusBadge(for: task.links["status"]?.name ?? "", theme: theme).text, true))
+            lines.append((task.links["status"]?.name ?? L("No status"), OPVisualStyle.statusBadge(for: task.links["status"]?.name ?? "", theme: theme).text, true))
             let s = row.schedule
             switch (s.start, s.due) {
             case let (a?, b?) where !task.isMilestone:
                 let days = abs(b - a) + 1
-                lines.append(("\(OPDay.display(min(a, b)))  →  \(OPDay.display(max(a, b)))  ·  \(days) day\(days == 1 ? "" : "s")", p.text, false))
+                lines.append((L("\(OPDay.display(min(a, b)))  →  \(OPDay.display(max(a, b)))  ·  \(days) day\(days == 1 ? "" : "s")"), p.text, false))
             case let (a?, nil):
-                lines.append((task.isMilestone ? "Milestone  ·  \(OPDay.display(a))" : "Starts \(OPDay.display(a))  ·  no due date", p.text, false))
+                lines.append((task.isMilestone ? L("Milestone  ·  \(OPDay.display(a))") : L("Starts \(OPDay.display(a))  ·  no due date"), p.text, false))
             case let (_, b?):
-                lines.append((task.isMilestone ? "Milestone  ·  \(OPDay.display(b))" : "Due \(OPDay.display(b))  ·  no start date", p.text, false))
+                lines.append((task.isMilestone ? L("Milestone  ·  \(OPDay.display(b))") : L("Due \(OPDay.display(b))  ·  no start date"), p.text, false))
             default: break
             }
             var meta: [String] = []
-            if let pct = task.percentageDone { meta.append("\(pct)% done") }
-            meta.append(task.links["assignee"]?.name ?? "Unassigned")
+            if let pct = task.percentageDone { meta.append(L("\(pct)% done")) }
+            meta.append(task.links["assignee"]?.name ?? L("Unassigned"))
             if let sp = task.storyPoints { meta.append("\(sp) SP") }
             lines.append((meta.joined(separator: "  ·  "), p.textSecondary, false))
             if task.isOverdue() && !opIsClosed(task), let due = s.due {
                 let late = today - due
-                lines.append(("Overdue by \(late) day\(late == 1 ? "" : "s")", p.danger, true))
+                lines.append((L("Overdue by \(late) day\(late == 1 ? "" : "s")"), p.danger, true))
             }
             let links = relatedAll.filter { $0.from == task.id || $0.to == task.id }.prefix(3).map { d -> String in
                 let other = d.from == task.id ? d.to : d.from
                 let verb: String
                 switch (d.kind, d.from == task.id) {
-                case ("follows", true), ("precedes", false): verb = "Follows"
-                case ("follows", false), ("precedes", true): verb = "Precedes"
-                case ("blocks", true), ("blocked", false): verb = "Blocks"
-                case ("blocks", false), ("blocked", true): verb = "Blocked by"
-                default: verb = "Related to"
+                case ("follows", true), ("precedes", false): verb = L("Follows")
+                case ("follows", false), ("precedes", true): verb = L("Precedes")
+                case ("blocks", true), ("blocked", false): verb = L("Blocks")
+                case ("blocks", false), ("blocked", true): verb = L("Blocked by")
+                default: verb = L("Related to")
                 }
                 return "\(verb) #\(other)"
             }

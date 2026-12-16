@@ -75,7 +75,7 @@ extension OPDraft {
     public func changeSummary() -> [OPDraftChange] {
         var result: [OPDraftChange] = []
         if task.subject != original.subject {
-            result.append(OPDraftChange(key: "subject", label: "Subject", before: original.subject, after: task.subject))
+            result.append(OPDraftChange(key: "subject", label: L("Subject"), before: original.subject, after: task.subject))
         }
         for key in OPTask.fields {
             let oldVal = original.links[key]?.name ?? ""
@@ -85,7 +85,7 @@ extension OPDraft {
             }
         }
         if task.due != original.due {
-            result.append(OPDraftChange(key: "dueDate", label: "Due date", before: original.due, after: task.due))
+            result.append(OPDraftChange(key: "dueDate", label: L("Due date"), before: original.due, after: task.due))
         }
         for key in changes.keys.sorted() {
             let oldVal = originalText(key)
@@ -97,7 +97,7 @@ extension OPDraft {
         if task.details != original.details {
             let oldPreview = original.details.isEmpty ? "" : "\(original.details.count) chars"
             let newPreview = task.details.isEmpty ? "" : "\(task.details.count) chars"
-            result.append(OPDraftChange(key: "description", label: "Description", before: oldPreview, after: newPreview))
+            result.append(OPDraftChange(key: "description", label: L("Description"), before: oldPreview, after: newPreview))
         }
         return result
     }
@@ -134,7 +134,7 @@ public struct OPConflict: Sendable {
                                         serverValue: serverVal, localValue: localVal, isTrueConflict: bothChanged))
         }
 
-        check("subject", "Subject", baseVal: base.subject, serverVal: serverTask.subject, localVal: local.subject)
+        check("subject", L("Subject"), baseVal: base.subject, serverVal: serverTask.subject, localVal: local.subject)
         for key in OPTask.fields {
             let b = base.links[key]?.name ?? ""
             let s = serverTask.links[key]?.name ?? ""
@@ -147,8 +147,8 @@ public struct OPConflict: Sendable {
                 }
             }
         }
-        check("dueDate", "Due date", baseVal: base.due, serverVal: serverTask.due, localVal: local.due)
-        check("description", "Description", baseVal: base.details, serverVal: serverTask.details, localVal: local.details)
+        check("dueDate", L("Due date"), baseVal: base.due, serverVal: serverTask.due, localVal: local.due)
+        check("description", L("Description"), baseVal: base.details, serverVal: serverTask.details, localVal: local.details)
 
         let extraKeys = Set(localDraft.changes.keys)
         for key in extraKeys.sorted() {

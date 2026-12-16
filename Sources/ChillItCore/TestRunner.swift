@@ -139,7 +139,7 @@ public enum TestRunner {
 
     public static func perform(_ action: TestAction, on target: TestTarget) throws -> TestRunReport {
         if case .rerun(let tests) = action, !tests.contains(where: { $0.status == .failed && $0.selector != nil }) {
-            return TestRunReport(tests: [], output: "", error: "There are no failed tests with a rerun selector.")
+            return TestRunReport(tests: [], output: "", error: L("There are no failed tests with a rerun selector."))
         }
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("chillit-tests-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
@@ -197,7 +197,7 @@ private struct TestRunSession {
         var issue = error
         if issue == nil, let output {
             if !output.succeeded && !allowsNoTests && !tests.contains(where: { $0.status == .failed }) {
-                issue = "\(target.title) exited with code \(output.status). See the run output."
+                issue = L("\(target.title) exited with code \(output.status). See the run output.")
             }
         }
         return TestRunReport(tests: TestRunner.sorted(tests), output: String(transcript.suffix(150_000)), error: issue)
@@ -306,7 +306,7 @@ private struct TestRunSession {
         let files = try reports(in: scratch, extension: "trx")
         let tests = try files.flatMap { try TestReportParser.trx($0) }
         let missing = files.isEmpty && result.succeeded
-            ? "No TRX report was produced. Check the run output for the .NET test adapter and discovery results."
+            ? L("No TRX report was produced. Check the run output for the .NET test adapter and discovery results.")
             : nil
         return report(tests, output: result, error: missing)
     }

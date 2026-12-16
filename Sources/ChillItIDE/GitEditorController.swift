@@ -361,7 +361,7 @@ final class GitEditorController {
         let now = Date()
         for (line, info) in blameByLine {
             if info.isUncommitted {
-                map[line] = "Uncommitted"
+                map[line] = L("Uncommitted")
             } else {
                 let shortAuthor = info.author.count > 12 ? String(info.author.prefix(11)) + "…" : info.author
                 let rel = GitBlameLine.relativeDate(from: info.date, to: now)
@@ -397,16 +397,16 @@ final class GitHunkPopup: Widget {
     init(renderer: TextRenderer, hunk: GitHunkChange, anchor: CGPoint) {
         self.anchor = anchor
         let kindTitle: String = switch hunk.kind {
-        case .added: "Added lines"
-        case .modified: "Modified lines"
-        case .deleted: "Deleted lines"
+        case .added: L("Added lines")
+        case .modified: L("Modified lines")
+        case .deleted: L("Deleted lines")
         }
         self.titleLabel = Label(renderer, kindTitle, size: 12, role: .primary)
-        self.rollbackBtn = PrimaryButton(renderer, title: "Rollback", style: .secondary) {}
-        self.stageBtn = PrimaryButton(renderer, title: "Stage Hunk") {}
-        self.prevBtn = IconButton(.arrowUp, side: 24, iconSize: 12, accessibility: "Previous Change") {}
-        self.nextBtn = IconButton(.arrowDown, side: 24, iconSize: 12, accessibility: "Next Change") {}
-        self.closeBtn = IconButton(.close, side: 24, iconSize: 12, accessibility: "Close") {}
+        self.rollbackBtn = PrimaryButton(renderer, title: L("Rollback"), style: .secondary) {}
+        self.stageBtn = PrimaryButton(renderer, title: L("Stage Hunk")) {}
+        self.prevBtn = IconButton(.arrowUp, side: 24, iconSize: 12, accessibility: L("Previous Change")) {}
+        self.nextBtn = IconButton(.arrowDown, side: 24, iconSize: 12, accessibility: L("Next Change")) {}
+        self.closeBtn = IconButton(.close, side: 24, iconSize: 12, accessibility: L("Close")) {}
 
         let mono = FontRegistry.shared.renderer(for: .mono) ?? renderer
         var previewLines: [String] = []

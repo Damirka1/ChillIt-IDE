@@ -41,6 +41,8 @@ struct ChillItIDE {
         #endif
         // Foundation on Windows reports GMT as the local zone; dates would show hours off.
         LocalTimeZone.install()
+        // Widgets and menus keep the text they are made with, so the language comes first.
+        Localization.language = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey)).language
         var window: WorkspaceWindow?
         let appearance = Appearance.saved
         let palette = ChillPalette.of(appearance)
@@ -187,7 +189,7 @@ struct ChillItIDE {
             imagePath: image.flatMap { FileManager.default.fileExists(atPath: $0.path) ? WorkspacePaths.display($0) : nil },
             title: "ChillIt IDE",
             subtitle: version,
-            tagline: "Calm, fast editing for every project",
+            tagline: L("Calm, fast editing for every project"),
             fontDirectory: fonts.map(WorkspacePaths.display))
     }
 

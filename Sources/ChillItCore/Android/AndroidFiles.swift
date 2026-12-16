@@ -79,14 +79,14 @@ public struct AndroidFiles: Sendable {
     private func adb(_ arguments: [String], failing: Bool = true) throws -> String {
         // An emulator's serial changes between starts, so it is looked up.
         guard let device = AndroidDevice.connected(sdk: sdk).first(where: { $0.id == deviceID }), device.state == .ready, let serial = device.serial else {
-            throw DebugPreparation.Failure("The device is not connected.")
+            throw DebugPreparation.Failure(L("The device is not connected."))
         }
         let result = try ProcessRunner.run(sdk.adb.path, ["-s", serial] + arguments)
         // `install` explains a failure in its output.
         if !failing { return result.stdoutText + result.stderrText }
         guard result.succeeded else {
             let text = (result.stderrText.isEmpty ? result.stdoutText : result.stderrText).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw DebugPreparation.Failure(text.isEmpty ? "adb failed (\(result.status))." : text)
+            throw DebugPreparation.Failure(text.isEmpty ? L("adb failed (\(result.status)).") : text)
         }
         return result.stdoutText
     }

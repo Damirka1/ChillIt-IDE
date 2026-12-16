@@ -179,13 +179,13 @@ final class OpenProjectOverlay: Widget {
             ?? planningStore.lanes.values.lazy.compactMap { $0.tasks.first { $0.id == id } }.first
         guard let task, let server = client?.profile.server else { return }
         let items: [DropdownMenuOverlay.Item] = [
-            .action(icon: .file, title: "Open #\(id)") { [weak self] in self?.planningSelection = id; self?.openTask(id) },
+            .action(icon: .file, title: L("Open #\(id)")) { [weak self] in self?.planningSelection = id; self?.openTask(id) },
             .separator,
-            .action(icon: .play, title: "Start work…") { [weak self] in self?.prepareWork(on: id) },
-            .action(icon: .check, title: "Log time…") { [weak self] in self?.presentTimeCard(task) },
-            .action(icon: .code, title: "Break down with AI…") { [weak self] in self?.breakDown(task) },
+            .action(icon: .play, title: L("Start work…")) { [weak self] in self?.prepareWork(on: id) },
+            .action(icon: .check, title: L("Log time…")) { [weak self] in self?.presentTimeCard(task) },
+            .action(icon: .code, title: L("Break down with AI…")) { [weak self] in self?.breakDown(task) },
             .separator,
-            .action(title: "Open in browser ↗") { [weak self] in self?.open(server.appendingPathComponent("work_packages/\(id)")) }
+            .action(title: L("Open in browser ↗")) { [weak self] in self?.open(server.appendingPathComponent("work_packages/\(id)")) }
         ]
         onShowMenu(point, point.y, 240, items)
     }
@@ -256,13 +256,13 @@ final class OpenProjectOverlay: Widget {
         self.monoRenderer = FontRegistry.shared.renderer(for: .mono) ?? renderer
         issuer = TextField(textRenderer: renderer, placeholder: "https://sso.example.org/realms/company")
         server = TextField(textRenderer: renderer, placeholder: "https://projects.example.org")
-        clientID = TextField(textRenderer: renderer, placeholder: "Client ID from your administrator")
-        projectFilter = TextField(textRenderer: renderer, placeholder: "Filter projects…")
-        subject = TextField(textRenderer: renderer, placeholder: "Task subject")
-        details = TextField(textRenderer: renderer, placeholder: "Add a description in Markdown…")
+        clientID = TextField(textRenderer: renderer, placeholder: L("Client ID from your administrator"))
+        projectFilter = TextField(textRenderer: renderer, placeholder: L("Filter projects…"))
+        subject = TextField(textRenderer: renderer, placeholder: L("Task subject"))
+        details = TextField(textRenderer: renderer, placeholder: L("Add a description in Markdown…"))
         details.isMultiline = true
         due = DateTextField(textRenderer: renderer, placeholder: "YYYY.MM.DD")
-        search = TextField(textRenderer: renderer, placeholder: "Search by subject or #ID…")
+        search = TextField(textRenderer: renderer, placeholder: L("Search by subject or #ID…"))
         status = Label(renderer, "", size: 12, role: .accent)
         super.init()
         fillConnection(OpenProjectConnection.saved)
@@ -294,7 +294,7 @@ final class OpenProjectOverlay: Widget {
                 previewExtras = true
                 var sample = fixture
                 if UserDefaults.standard.bool(forKey: "previewAttachment") {
-                    sample.task.details = "Attachment preview"
+                    sample.task.details = L("Attachment preview")
                 }
                 edit(sample)
             } else if UserDefaults.standard.bool(forKey: "previewList") {
@@ -316,7 +316,7 @@ final class OpenProjectOverlay: Widget {
         guard !busy else { return }
         busy = true
         status.role = .accent
-        status.string = saving ? "Validating and saving…" : "Loading…"
+        status.string = saving ? L("Validating and saving…") : L("Loading…")
         let box = OPInbox()
         inbox = box
         let wake = self.wake
@@ -369,10 +369,10 @@ final class OpenProjectOverlay: Widget {
                 }
             case let .commentAdded(act):
                 taskExtras.activities.append(act)
-                status.string = "Comment added."
+                status.string = L("Comment added.")
                 needsExtrasRefresh = true
             case let .failed(err):
-                status.string = err.rawValue
+                status.string = Localization.text(err.rawValue)
                 needsExtrasRefresh = true
             default: break
             }
@@ -383,7 +383,7 @@ final class OpenProjectOverlay: Widget {
                 deviceCode = code ?? ""
                 deviceURL = url
                 copiedCode = false
-                status.string = code == nil ? "Waiting for OpenProject…" : "Waiting for Keycloak…"
+                status.string = code == nil ? L("Waiting for OpenProject…") : L("Waiting for Keycloak…")
                 render()
                 open(url)
                 continue
@@ -421,11 +421,11 @@ final class OpenProjectOverlay: Widget {
             case .conflict(let value):
                 conflict = value
                 conflictUseLocal = Set(value.fields.filter { !$0.isTrueConflict }.map(\.key))
-                status.string = "Conflict detected — choose which changes to keep."
+                status.string = L("Conflict detected — choose which changes to keep.")
             case .validationFailed(let errors):
                 draft?.validationErrors = errors
                 let summary = errors.sorted(by: { $0.key < $1.key }).map { "\($0.key): \($0.value)" }.joined(separator: "  ·  ")
-                status.string = summary.isEmpty ? OPError.invalid.rawValue : summary
+                status.string = summary.isEmpty ? Localization.text(OPError.invalid.rawValue) : summary
             case .saved(let id):
                 if reviewing { agent?.discard() }
                 settlePlan(accepted: true)
@@ -450,7 +450,7 @@ final class OpenProjectOverlay: Widget {
                     frozen = true
                     if reviewing { agent?.discard() }
                 }
-                status.string = error.rawValue
+                status.string = Localization.text(error.rawValue)
             case .verify, .imageLoaded, .extras, .commentAdded: break
             }
             render()
@@ -655,7 +655,7 @@ final class OpenProjectOverlay: Widget {
             let api = OpenProjectClient(profile, store: tokens)
             client = api
             run { post in try await Self.connected(api, try await api.login { post(.verify($0, $1)) }) }
-        } catch { status.role = .danger; status.string = OPError.address.rawValue; render() }
+        } catch { status.role = .danger; status.string = Localization.text(OPError.address.rawValue); render() }
     }
 
     private func reload(_ number: Int) {
@@ -800,8 +800,8 @@ final class OpenProjectOverlay: Widget {
 
     private func filterTint(_ title: String, _ name: String) -> SIMD4<Float> {
         switch title {
-        case "Type": return OPVisualStyle.typeDotColor(for: name, theme: theme)
-        case "Priority": return OPVisualStyle.priorityColor(for: name, theme: theme)
+        case L("Type"): return OPVisualStyle.typeDotColor(for: name, theme: theme)
+        case L("Priority"): return OPVisualStyle.priorityColor(for: name, theme: theme)
         default: return OPVisualStyle.statusBadge(for: name, theme: theme).dot
         }
     }
@@ -810,7 +810,7 @@ final class OpenProjectOverlay: Widget {
                                        onPick: @escaping (OPChoice?) -> Void) {
         let frame = anchor.absoluteFrame
         var items: [DropdownMenuOverlay.Item] = [
-            .action(title: "Any " + title.lowercased(), shortcut: current == nil ? "✓" : "") { onPick(nil) }
+            .action(title: L("Any ") + title.lowercased(), shortcut: current == nil ? "✓" : "") { onPick(nil) }
         ]
         for choice in choices {
             items.append(.action(dot: filterTint(title, choice.name), title: choice.name, shortcut: current?.id == choice.id ? "✓" : "") { onPick(choice) })
@@ -827,9 +827,9 @@ final class OpenProjectOverlay: Widget {
     private func save() {
         capture()
         guard let draft, let client, !busy, !frozen else { return }
-        if reviewing && agent?.draft == nil { status.string = "Draft expired. Request a new proposal."; render(); return }
+        if reviewing && agent?.draft == nil { status.string = L("Draft expired. Request a new proposal."); render(); return }
         guard !draft.task.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            status.string = "Subject is required."
+            status.string = L("Subject is required.")
             render()
             return
         }
@@ -883,9 +883,9 @@ final class OpenProjectOverlay: Widget {
     }
 
     private func breadcrumbTitle() -> String {
-        if selectedProjectIDs.isEmpty { return "All projects" }
+        if selectedProjectIDs.isEmpty { return L("All projects") }
         if selectedProjectIDs.count == 1, let p = primaryProject { return p.name }
-        return "\(selectedProjectIDs.count) projects"
+        return L("\(selectedProjectIDs.count) projects")
     }
 
     private func presentFieldDropdown(for key: String, value: OPDraft, api: OpenProjectClient, anchorWidget: Widget) {
@@ -896,7 +896,7 @@ final class OpenProjectOverlay: Widget {
 
         if OPTask.fields.contains(key) {
             var options = value.choices[key] ?? []
-            if key == "assignee" { options.insert(OPChoice(0, "Unassigned"), at: 0) }
+            if key == "assignee" { options.insert(OPChoice(0, L("Unassigned")), at: 0) }
             let currentID = value.task.links[key]?.id ?? 0
             for opt in options {
                 let mark = opt.id == currentID ? "✓" : ""
@@ -918,7 +918,7 @@ final class OpenProjectOverlay: Widget {
             }
         } else if value.kind(key) == "Boolean" {
             let current = value.text(key)
-            for (raw, label) in [("true", "Yes"), ("false", "No")] {
+            for (raw, label) in [("true", L("Yes")), ("false", L("No"))] {
                 items.append(.action(title: label, shortcut: current == raw ? "✓" : "") { [weak self] in
                     self?.draft?.changes[key] = raw
                     self?.render()
@@ -927,7 +927,7 @@ final class OpenProjectOverlay: Widget {
         } else if let options = value.options(key) {
             let current = value.text(key)
             if !value.required(key) {
-                items.append(.action(title: "None", shortcut: current.isEmpty ? "✓" : "") { [weak self] in
+                items.append(.action(title: L("None"), shortcut: current.isEmpty ? "✓" : "") { [weak self] in
                     self?.draft?.changes[key] = ""
                     self?.render()
                 })
@@ -1101,26 +1101,26 @@ final class OpenProjectOverlay: Widget {
             let cy = max(24, ((h - cardH) / 2).rounded())
             block(cx, cy, cardW, cardH, palette.border, 12)
             block(cx + 1, cy + 1, cardW - 2, cardH - 2, palette.islandAlt, 11)
-            caption("Connect OpenProject", cx + 24, cy + 22, cardW - 48, .primary, 17, bold: true)
+            caption(L("Connect OpenProject"), cx + 24, cy + 22, cardW - 48, .primary, 17, bold: true)
             if restore != .idle {
                 let failed = restore == .failed
-                caption(failed ? "You are still signed in, but the server could not be reached." : "Continuing your previous sign-in…",
+                caption(failed ? L("You are still signed in, but the server could not be reached.") : L("Continuing your previous sign-in…"),
                         cx + 24, cy + 48, cardW - 48, .secondary, 12)
-                if failed { button("Try again", cx + 24, cy + 92, 110, true) { $0.restoreSession() } }
-                button(failed ? "Sign in again" : "Cancel", cx + (failed ? 144 : 24), cy + 92, 120) { $0.disconnect(forget: false) }
+                if failed { button(L("Try again"), cx + 24, cy + 92, 110, true) { $0.restoreSession() } }
+                button(failed ? L("Sign in again") : L("Cancel"), cx + (failed ? 144 : 24), cy + 92, 120) { $0.disconnect(forget: false) }
                 place(status, cx + 24, cy + cardH + 10, cardW - 48, 22)
                 return
             }
-            caption(usesKeycloak ? "Sign in with your corporate Keycloak account via Device Authorization."
-                        : "Sign in on your OpenProject page. The browser returns you here.", cx + 24, cy + 48, cardW - 48, .secondary, 12)
+            caption(usesKeycloak ? L("Sign in with your corporate Keycloak account via Device Authorization.")
+                        : L("Sign in on your OpenProject page. The browser returns you here."), cx + 24, cy + 48, cardW - 48, .secondary, 12)
             if busy && !usesKeycloak {
-                caption("Allow access for ChillIt IDE in the browser window.", cx + 24, cy + 84, cardW - 48, .primary, 13)
-                button("Cancel sign-in", cx + 24, cy + 130, 132) { $0.disconnect() }
+                caption(L("Allow access for ChillIt IDE in the browser window."), cx + 24, cy + 84, cardW - 48, .primary, 13)
+                button(L("Cancel sign-in"), cx + 24, cy + 130, 132) { $0.disconnect() }
                 if let url = deviceURL {
-                    button("Open page again ↗", cx + 166, cy + 130, 152) { $0.open(url) }
+                    button(L("Open page again ↗"), cx + 166, cy + 130, 152) { $0.open(url) }
                 }
             } else if busy {
-                caption("Enter only the code shown here on your Keycloak page:", cx + 24, cy + 92, cardW - 48, .primary, 13)
+                caption(L("Enter only the code shown here on your Keycloak page:"), cx + 24, cy + 92, cardW - 48, .primary, 13)
                 let codeText = deviceCode.isEmpty ? "…" : deviceCode
                 let codeLabel = Label(monoRenderer, codeText, size: 22, role: .accent)
                 let codeW = max(130, ceil(codeLabel.width(of: codeText)) + 28)
@@ -1129,7 +1129,7 @@ final class OpenProjectOverlay: Widget {
                 placeVerticallyCentered(codeLabel, x: cx + 38, width: codeW - 28, in: 40)
                 codeLabel.frame.origin.y += cy + 122
                 container.addChild(codeLabel)
-                let copyBtn = IconButton(.file, glyph: copiedCode ? "check" : "copy", side: 34, iconSize: 16, accessibility: "Copy code") { [weak self] in
+                let copyBtn = IconButton(.file, glyph: copiedCode ? "check" : "copy", side: 34, iconSize: 16, accessibility: L("Copy code")) { [weak self] in
                     guard let self, !self.deviceCode.isEmpty else { return }
                     self.onCopy(self.deviceCode)
                     self.copiedCode = true
@@ -1138,27 +1138,27 @@ final class OpenProjectOverlay: Widget {
                 if copiedCode { copyBtn.iconTint = palette.success }
                 place(copyBtn, cx + 24 + codeW + 8, cy + 125, 34, 34)
                 caption(client?.profile.issuer?.absoluteString ?? "", cx + 24, cy + 176, cardW - 48, .secondary, 11)
-                caption("Never approve a code someone else sent you.", cx + 24, cy + 200, cardW - 48, .muted, 11)
-                button("Cancel sign-in", cx + 24, cy + 242, 132) { $0.disconnect() }
+                caption(L("Never approve a code someone else sent you."), cx + 24, cy + 200, cardW - 48, .muted, 11)
+                button(L("Cancel sign-in"), cx + 24, cy + 242, 132) { $0.disconnect() }
                 if let url = deviceURL {
-                    button("Open Keycloak ↗", cx + 166, cy + 242, 152) { $0.open(url) }
+                    button(L("Open Keycloak ↗"), cx + 166, cy + 242, 152) { $0.open(url) }
                 }
             } else {
                 chip("OpenProject", cx + 24, cy + 80, 110, active: !usesKeycloak) { $0.usesKeycloak = false; $0.render() }
                 chip("Keycloak", cx + 142, cy + 80, 96, active: usesKeycloak) { $0.usesKeycloak = true; $0.render() }
-                let fields = (usesKeycloak ? [("Keycloak issuer", issuer)] : []) + [("OpenProject URL", server), ("Public client ID", clientID)]
+                let fields = (usesKeycloak ? [(L("Keycloak issuer"), issuer)] : []) + [(L("OpenProject URL"), server), (L("Public client ID"), clientID)]
                 for (i, pair) in fields.enumerated() {
                     let y = cy + 120 + CGFloat(i * 64)
                     caption(pair.0, cx + 24, y, cardW - 48, .secondary, 12)
                     place(pair.1, cx + 24, y + 22, cardW - 48, 32)
                 }
                 if usesKeycloak {
-                    caption("Use trusted company addresses only. OpenProject receives your access token.", cx + 24, cy + 318, cardW - 48, .muted, 11)
-                    button("Sign in with Keycloak", cx + 24, cy + 352, 190, true, height: 32) { $0.connect() }
+                    caption(L("Use trusted company addresses only. OpenProject receives your access token."), cx + 24, cy + 318, cardW - 48, .muted, 11)
+                    button(L("Sign in with Keycloak"), cx + 24, cy + 352, 190, true, height: 32) { $0.connect() }
                 } else {
-                    caption("Redirect URI to register in OpenProject:", cx + 24, cy + 252, cardW - 48, .muted, 11)
+                    caption(L("Redirect URI to register in OpenProject:"), cx + 24, cy + 252, cardW - 48, .muted, 11)
                     caption(OPProfile.redirectURI, cx + 24, cy + 270, cardW - 90, .secondary, 12)
-                    let copy = IconButton(.file, glyph: copiedCode ? "check" : "copy", side: 28, iconSize: 14, accessibility: "Copy redirect URI") { [weak self] in
+                    let copy = IconButton(.file, glyph: copiedCode ? "check" : "copy", side: 28, iconSize: 14, accessibility: L("Copy redirect URI")) { [weak self] in
                         guard let self else { return }
                         self.onCopy(OPProfile.redirectURI)
                         self.copiedCode = true
@@ -1166,7 +1166,7 @@ final class OpenProjectOverlay: Widget {
                     }
                     if copiedCode { copy.iconTint = palette.success }
                     place(copy, cx + cardW - 52, cy + 264, 28, 28)
-                    button("Sign in with OpenProject", cx + 24, cy + 310, 200, true, height: 32) { $0.connect() }
+                    button(L("Sign in with OpenProject"), cx + 24, cy + 310, 200, true, height: 32) { $0.connect() }
                 }
             }
             place(status, cx + 24, cy + cardH + 10, cardW - 48, 22)
@@ -1175,14 +1175,14 @@ final class OpenProjectOverlay: Widget {
 
         // MARK: - Conflict Resolution View
         if let activeConflict = conflict {
-            caption("Tasks", 20, 12, 54, .primary, 15, bold: true)
-            caption("/   #\(activeConflict.serverTask.id)   ·   Conflict", 74, 14, max(120, w - 240), .warning, 13)
+            caption(L("Tasks"), 20, 12, 70, .primary, 15, bold: true)
+            caption(L("/   #\(activeConflict.serverTask.id)   ·   Conflict"), 74, 14, max(120, w - 240), .warning, 13)
             renderConflict(activeConflict, w: w, h: h, palette: palette)
             return
         }
 
         if let timeCard {
-            caption("Tasks   /   #\(timeCard.taskID)", 20, 14, w - 40, .secondary, 13)
+            caption(L("Tasks   /   #\(timeCard.taskID)"), 20, 14, w - 40, .secondary, 13)
             place(timeCard, 0, 0, w, h)
             return
         }
@@ -1190,18 +1190,18 @@ final class OpenProjectOverlay: Widget {
         // MARK: - AI Consent Prompt
         if asking {
             caption("OpenProject", 20, 12, 120, .primary, 15, bold: true)
-            caption("/   AI Assistant access", 132, 14, max(120, w - 200), .secondary, 13)
+            caption(L("/   AI Assistant access"), 132, 14, max(120, w - 200), .secondary, 13)
             let target = askingFor?.project ?? primaryProject ?? projects.first
             let cardW = min(560, w - 48)
             let cx = ((w - cardW) / 2).rounded()
             let cy: CGFloat = 92
             block(cx, cy, cardW, 210, palette.border, 12)
             block(cx + 1, cy + 1, cardW - 2, 208, palette.islandAlt, 11)
-            caption("Allow AI access to " + (target?.name ?? "") + " for 30 minutes?", cx + 24, cy + 22, cardW - 48, .primary, 15, bold: true)
-            caption("Task data, including descriptions, may be sent to your AI provider and stored in chat history.", cx + 24, cy + 56, cardW - 48)
-            caption("AI can read tasks and draft changes in this window. You review and save them.", cx + 24, cy + 84, cardW - 48, .muted)
-            button("Cancel", cx + 24, cy + 144, 100) { $0.asking = false; $0.askingFor = nil; $0.render() }
-            button("Allow access", cx + 136, cy + 144, 140, true) { panel in
+            caption(L("Allow AI access to ") + (target?.name ?? "") + L(" for 30 minutes?"), cx + 24, cy + 22, cardW - 48, .primary, 15, bold: true)
+            caption(L("Task data, including descriptions, may be sent to your AI provider and stored in chat history."), cx + 24, cy + 56, cardW - 48)
+            caption(L("AI can read tasks and draft changes in this window. You review and save them."), cx + 24, cy + 84, cardW - 48, .muted)
+            button(L("Cancel"), cx + 24, cy + 144, 100) { $0.asking = false; $0.askingFor = nil; $0.render() }
+            button(L("Allow access"), cx + 136, cy + 144, 140, true) { panel in
                 guard let client = panel.client, let target else { return }
                 panel.revokeAI()
                 panel.agent = OpenProjectAgent(client: client, project: target)
@@ -1234,22 +1234,24 @@ final class OpenProjectOverlay: Widget {
         guard let api = client else { return }
 
         // MARK: - Main Workspace Header (Clean — NO Sign out button, it's in the OP profile menu!)
-        caption("Tasks", 20, 12, 54, .primary, 15, bold: true)
+        let tasksW = opFittingWidth(renderer, L("Tasks"), 44, size: 15, padding: 14)
+        caption(L("Tasks"), 20, 12, tasksW, .primary, 15, bold: true)
         let stackedViews = w < 580
-        caption("/   " + breadcrumbTitle(), 74, 14, max(0, w - (stackedViews ? 255 : 566)), .secondary, 13)
-        var viewX: CGFloat = stackedViews ? 12 : w - 400
+        let newTaskW = opFittingWidth(renderer, L("New task"), 112, size: 13, padding: 50)
+        caption("/   " + breadcrumbTitle(), 20 + tasksW, 14, max(0, w - newTaskW - tasksW - (stackedViews ? 89 : 400)), .secondary, 13)
+        var viewX: CGFloat = stackedViews ? 12 : w - 288 - newTaskW
         for view in OPWorkspaceView.allCases {
             let width: CGFloat = view == .kanban ? 80 : 64
-            chip(view.rawValue, viewX, stackedViews ? 46 : 11, width, active: workspaceView == view) { panel in
+            chip(Localization.text(view.rawValue), viewX, stackedViews ? 46 : 11, width, active: workspaceView == view) { panel in
                 panel.switchView(to: view)
             }
             viewX += width + 5
         }
 
-        chip("Today", stackedViews ? viewX + 4 : w - 474, stackedViews ? 46 : 11, 64, active: false) { $0.presentStandup() }
+        chip(L("Today"), stackedViews ? viewX + 4 : w - 362 - newTaskW, stackedViews ? 46 : 11, 64, active: false) { $0.presentStandup() }
 
         weak var newTaskBtn: PrimaryButton?
-        let newTask = PrimaryButton(renderer, title: "New task", style: .primary, icon: "plus") { [weak self] in
+        let newTask = PrimaryButton(renderer, title: L("New task"), style: .primary, icon: "plus") { [weak self] in
             guard let panel = self else { return }
             if let p = panel.primaryProject {
                 panel.startNewTask(in: p)
@@ -1260,16 +1262,16 @@ final class OpenProjectOverlay: Widget {
             }
         }
         newTask.clipsToBounds = true
-        place(newTask, w - 128, 9, 112, 30)
+        place(newTask, w - 16 - newTaskW, 9, newTaskW, 30)
         newTaskBtn = newTask
-        let reload = button("↻", w - 170, 9, 34) { panel in
+        let reload = button("↻", w - 58 - newTaskW, 9, 34) { panel in
             if panel.workspaceView != .table {
                 panel.planningStore.invalidate()
                 panel.allowedStatuses.removeAll()
             }
             panel.reload(panel.offset)
         }
-        reload.accessibilityLabel = "Refresh tasks"
+        reload.accessibilityLabel = L("Refresh tasks")
 
         // MARK: - Sidebar Project Tree + Pixel-Aligned Task Table
         let showSidebar = w >= 680
@@ -1284,7 +1286,7 @@ final class OpenProjectOverlay: Widget {
             block(0, h - 2 * r, sideW, 2 * r, palette.islandAlt, Self.islandRadius)
             block(r, h - 2 * r, sideW - r, 2 * r, palette.islandAlt)
             block(sideW, bodyTop, 1, h - bodyTop, palette.border)
-            caption("PROJECTS", 14, bodyTop + 10, sideW - 28, .muted, 11, bold: true)
+            caption(L("PROJECTS"), 14, bodyTop + 10, sideW - 28, .muted, 11, bold: true)
             place(projectFilter, 12, bodyTop + 32, sideW - 24, 28)
 
             let treeRows = OPProjectTree.build(projects: projects, favorites: favoriteProjects,
@@ -1295,7 +1297,7 @@ final class OpenProjectOverlay: Widget {
                 guard let self else { return Widget() }
                 if idx == 0 {
                     let isAll = self.selectedProjectIDs.isEmpty
-                    return OPProjectRow(self.renderer, title: "All projects", depth: 0, hasChildren: false,
+                    return OPProjectRow(self.renderer, title: L("All projects"), depth: 0, hasChildren: false,
                                         isExpanded: false, isFavorite: false, showStar: false, selected: isAll,
                                         onSelect: { [weak self] _ in
                                             guard let self, !self.busy else { return }
@@ -1329,11 +1331,11 @@ final class OpenProjectOverlay: Widget {
 
             block(0, h - footerH, sideW, 1, palette.border)
             if agent?.active == true {
-                button("Disable AI · " + (agent?.project.name ?? ""), 12, h - 36, sideW - 24) { $0.revokeAI(); $0.refreshView() }
+                button(L("Disable AI · ") + (agent?.project.name ?? ""), 12, h - 36, sideW - 24) { $0.revokeAI(); $0.refreshView() }
             } else if primaryProject != nil {
-                button("Allow AI task access…", 12, h - 36, sideW - 24) { $0.asking = true; $0.render() }
+                button(L("Allow AI task access…"), 12, h - 36, sideW - 24) { $0.asking = true; $0.render() }
             } else {
-                caption("Select 1 project for AI", 14, h - 31, sideW - 28, .muted, 11)
+                caption(L("Select 1 project for AI"), 14, h - 31, sideW - 28, .muted, 11)
             }
         }
 
@@ -1346,11 +1348,11 @@ final class OpenProjectOverlay: Widget {
         let groupW: CGFloat = 96
         let searchW = max(120, mainW - sortW - groupW - 16)
         place(search, mainX, bodyTop + 12, searchW, 30)
-        chip(groupByProject ? "By project ▾" : "Flat list", mainX + searchW + 8, bodyTop + 14, groupW, active: groupByProject) {
+        chip(groupByProject ? L("By project ▾") : L("Flat list"), mainX + searchW + 8, bodyTop + 14, groupW, active: groupByProject) {
             $0.groupByProject.toggle()
             $0.reload(1)
         }
-        let sortTitle = sort == "updatedAt" ? "Updated ↓" : sort == "dueDate" ? "Due date ↑" : "ID ↑"
+        let sortTitle = sort == "updatedAt" ? L("Updated ↓") : sort == "dueDate" ? L("Due date ↑") : "ID ↑"
         chip(sortTitle, mainX + searchW + groupW + 16, bodyTop + 14, sortW, active: sort != "updatedAt") { panel in
             panel.sort = panel.sort == "updatedAt" ? "dueDate" : panel.sort == "dueDate" ? "id" : "updatedAt"
             panel.reload(1)
@@ -1358,13 +1360,14 @@ final class OpenProjectOverlay: Widget {
 
         // Row 2: Quick Filter Chips + Type / Status / Priority Filter Dropdowns
         let filterDefs: [(String, String, CGFloat)] = [
-            ("all", "All", 42), ("mine", "Mine", 52), ("open", "Open", 54),
-            ("closed", "Closed", 60), ("overdue", "Overdue", 70), ("unassigned", "Unassigned", 86)
+            ("all", L("All"), 42), ("mine", L("Mine"), 52), ("open", L("Open", context: "filter"), 54),
+            ("closed", L("Closed", context: "filter"), 60), ("overdue", L("Overdue"), 70), ("unassigned", L("Unassigned"), 86)
         ]
         var fx = mainX
         let filterY = bodyTop + 50
         let rightReserve: CGFloat = (hasPendingAIDraft || saved != nil) ? 150 : 0
-        for (key, title, chipW) in filterDefs {
+        for (key, title, minimum) in filterDefs {
+            let chipW = opFittingWidth(renderer, title, minimum)
             if fx + chipW > mainX + mainW - rightReserve { break }
             chip(title, fx, filterY, chipW, active: state == key, accentDanger: key == "overdue" && state == key) { panel in
                 panel.state = key
@@ -1376,9 +1379,9 @@ final class OpenProjectOverlay: Widget {
         // Dropdown filters: Type, Status, Priority
         fx += 6
         let filterDropdowns: [(String, [OPChoice], OPChoice?, (OpenProjectOverlay, OPChoice?) -> Void)] = [
-            ("Type", filterCatalog.types, selectedType, { $0.selectedType = $1; $0.reload(1) }),
-            ("Status", filterCatalog.statuses, selectedStatus, { $0.selectedStatus = $1; $0.reload(1) }),
-            ("Priority", filterCatalog.priorities, selectedPriority, { $0.selectedPriority = $1; $0.reload(1) })
+            (L("Type"), filterCatalog.types, selectedType, { $0.selectedType = $1; $0.reload(1) }),
+            (L("Status"), filterCatalog.statuses, selectedStatus, { $0.selectedStatus = $1; $0.reload(1) }),
+            (L("Priority"), filterCatalog.priorities, selectedPriority, { $0.selectedPriority = $1; $0.reload(1) })
         ]
         var menuY = filterY
         for (name, choices, current, apply) in filterDropdowns where !choices.isEmpty {
@@ -1402,8 +1405,9 @@ final class OpenProjectOverlay: Widget {
             fx += btnW + 6
         }
         if selectedType != nil || selectedStatus != nil || selectedPriority != nil {
-            if fx + 62 <= mainX + mainW - (menuY == filterY ? rightReserve : 0) {
-                chip("✕ Clear", fx, menuY, 62, active: false, accentDanger: true) { panel in
+            let clear = L("✕ Clear"), clearW = opFittingWidth(renderer, clear, 62)
+            if fx + clearW <= mainX + mainW - (menuY == filterY ? rightReserve : 0) {
+                chip(clear, fx, menuY, clearW, active: false, accentDanger: true) { panel in
                     panel.selectedType = nil
                     panel.selectedStatus = nil
                     panel.selectedPriority = nil
@@ -1413,11 +1417,11 @@ final class OpenProjectOverlay: Widget {
         }
 
         if agent?.breakdown != nil {
-            button("Review AI plan", mainX + mainW - 142, filterY - 2, 142, true, height: 28) { $0.reviewAIDraft() }
+            button(L("Review AI plan"), mainX + mainW - 142, filterY - 2, 142, true, height: 28) { $0.reviewAIDraft() }
         } else if let proposal = agent?.draft {
-            button("Review AI draft", mainX + mainW - 142, filterY - 2, 142, true, height: 28) { $0.reviewing = true; $0.edit(proposal) }
+            button(L("Review AI draft"), mainX + mainW - 142, filterY - 2, 142, true, height: 28) { $0.reviewing = true; $0.edit(proposal) }
         } else if let saved {
-            button("Saved #\(saved) ↗", mainX + mainW - 134, filterY - 2, 134, height: 28) {
+            button(L("Saved #\(saved) ↗"), mainX + mainW - 134, filterY - 2, 134, height: 28) {
                 $0.open(api.profile.server.appendingPathComponent("work_packages/\(saved)"))
             }
         }
@@ -1430,12 +1434,12 @@ final class OpenProjectOverlay: Widget {
             refreshPlanning()
             updatePlanningViews()
         } else if busy && page == nil {
-            caption("Loading tasks from OpenProject…", mainX + 4, tableTop + 12, mainW - 8, .secondary, 13)
+            caption(L("Loading tasks from OpenProject…"), mainX + 4, tableTop + 12, mainW - 8, .secondary, 13)
         } else if let page {
             if page.items.isEmpty {
-                caption(projects.isEmpty ? "No accessible projects found." : "No tasks match this view.", mainX + 4, tableTop + 14, mainW - 8, .secondary, 13)
+                caption(projects.isEmpty ? L("No accessible projects found.") : L("No tasks match this view."), mainX + 4, tableTop + 14, mainW - 8, .secondary, 13)
                 if state != "all" || !search.text.isEmpty || !selectedProjectIDs.isEmpty {
-                    button("Reset filters", mainX + 4, tableTop + 44, 118) { panel in
+                    button(L("Reset filters"), mainX + 4, tableTop + 44, 132) { panel in
                         panel.state = "all"
                         panel.search.text = ""
                         panel.selectedProjectIDs.removeAll()
@@ -1472,12 +1476,12 @@ final class OpenProjectOverlay: Widget {
         } else if let page {
             let start = page.items.isEmpty ? 0 : (offset - 1) * page.size + 1
             let end = min(page.total, start + page.items.count - 1)
-            footerText = page.items.isEmpty ? "0 tasks" : "\(start)–\(end) of \(page.total)   ·   Page \(offset)"
+            footerText = page.items.isEmpty ? L("0 tasks") : L("\(start)–\(end) of \(page.total)   ·   Page \(offset)")
             if let ts = lastUpdatedAt {
                 let fmt = DateFormatter()
                 fmt.dateFormat = "HH:mm"
                 fmt.timeZone = LocalTimeZone.resolved
-                footerText += "   ·   Updated \(fmt.string(from: ts))"
+                footerText += L("   ·   Updated \(fmt.string(from: ts))")
             }
         }
         if !status.string.isEmpty {
@@ -1486,8 +1490,8 @@ final class OpenProjectOverlay: Widget {
             caption(footerText, mainX, h - 31, max(120, mainW - 210), .secondary, 12)
         }
         if let page, workspaceView == .table {
-            if offset > 1 { button("Previous", w - 188, h - 35, 86, height: 28) { $0.reload($0.offset - 1) } }
-            if offset * page.size < page.total { button("Next", w - 94, h - 35, 78, height: 28) { $0.reload($0.offset + 1) } }
+            if offset > 1 { button(L("Previous"), w - 188, h - 35, 86, height: 28) { $0.reload($0.offset - 1) } }
+            if offset * page.size < page.total { button(L("Next"), w - 94, h - 35, 78, height: 28) { $0.reload($0.offset + 1) } }
         }
     }
 
@@ -1538,18 +1542,18 @@ final class OpenProjectOverlay: Widget {
 
         let item = comparing ? value.original : value.task
         let locked = comparing || value.writable.isEmpty
-        let idTitle = item.id == 0 ? "New task" : "#\(item.id)"
+        let idTitle = item.id == 0 ? L("New task") : "#\(item.id)"
 
         // Single clean top bar (no redundant second breadcrumb!)
-        button("← Tasks", 16, 10, 70, false, 28) { $0.escape() }
-        caption("/   " + item.project.name + "   /   " + idTitle, 96, 14, max(120, w - 290), .secondary, 13, false)
+        button(L("← Tasks"), 16, 10, 78, false, 28) { $0.escape() }
+        caption("/   " + item.project.name + "   /   " + idTitle, 104, 14, max(120, w - 298), .secondary, 13, false)
         if reviewing {
-            caption("AI Proposal", w - 310, 13, 110, .accent, 12, true)
+            caption(L("AI Proposal"), w - 310, 13, 110, .accent, 12, true)
         } else if comparing {
-            caption("Original", w - 310, 13, 110, .warning, 12, true)
+            caption(L("Original"), w - 310, 13, 110, .warning, 12, true)
         }
         if item.id > 0 {
-            button("Open in browser ↗", w - 156, 10, 140, false, 28) {
+            button(L("Open in browser ↗"), w - 156, 10, 140, false, 28) {
                 $0.open(api.profile.server.appendingPathComponent("work_packages/\(item.id)"))
             }
         }
@@ -1568,16 +1572,16 @@ final class OpenProjectOverlay: Widget {
             let moved = effects.filter { $0.effect == .moves }.count
             block(0, 49, w, bannerH, SIMD4(palette.accent.x, palette.accent.y, palette.accent.z, 0.1))
             block(0, 49 + bannerH - 1, w, 1, palette.border)
-            caption(moved > 0 ? "Saving also moves \(moved) task\(moved == 1 ? "" : "s")" : "Tasks scheduled by hand would overlap",
+            caption(moved > 0 ? L("Saving also moves \(moved) task\(moved == 1 ? "" : "s")") : L("Tasks scheduled by hand would overlap"),
                     18, 56, w - 36, .primary, 13, true)
             for (row, shift) in effects.prefix(bannerRows).enumerated() {
                 let name = "#\(shift.task)  " + (planningStore.timeline[shift.task]?.subject ?? "")
                 let what = shift.effect == .moves
                     ? "\(OPGanttChart.days(shift.days))   ·   \(OPDay.display(shift.start)) → \(OPDay.display(shift.due))"
-                    : "stays, begins \(OPGanttChart.days(shift.days).dropFirst()) too early"
+                    : L("stays, begins \(OPGanttChart.days(shift.days).dropFirst()) too early")
                 let y = 78 + CGFloat(row) * 18
                 caption(what, 18, y, 260, shift.effect == .moves ? .accent : .warning, 12, false)
-                let more = row == bannerRows - 1 && effects.count > bannerRows ? "   ·   and \(effects.count - bannerRows) more" : ""
+                let more = row == bannerRows - 1 && effects.count > bannerRows ? L("   ·   and \(effects.count - bannerRows) more") : ""
                 caption(name + more, 286, y, w - 300, .secondary, 12, false)
             }
         }
@@ -1641,7 +1645,7 @@ final class OpenProjectOverlay: Widget {
             }
 
             // Row 1: Compact Type badge dropdown + Subject on ONE line
-            let typeName = item.links["type"]?.name ?? "Task"
+            let typeName = item.links["type"]?.name ?? L("Task")
             let canPickType = !locked && value.choices["type"]?.isEmpty == false
             let typeW: CGFloat = 112
             let typeBtn = OPSelectButton(boldRenderer, title: typeName.uppercased(),
@@ -1657,9 +1661,9 @@ final class OpenProjectOverlay: Widget {
             details.isEnabled = !comparing && value.writable.contains("description")
             due.isEnabled = !comparing && value.writable.contains("dueDate")
             subject.fontSize = 14
-            subject.accessibilityLabel = "Subject"
-            details.accessibilityLabel = "Description"
-            due.accessibilityLabel = "Due date"
+            subject.accessibilityLabel = L("Subject")
+            details.accessibilityLabel = L("Description")
+            due.accessibilityLabel = L("Due date")
             place(subject, pad + typeW + 8, 12, span - typeW - 8, 30)
 
             // Row 2: Compact Status dropdown pill + Author/Updated meta strip on ONE line
@@ -1678,7 +1682,7 @@ final class OpenProjectOverlay: Widget {
             let priorityButton = OPSelectButton(boldRenderer, title: priority, dotColor: ink,
                 fill: SIMD4(ink.x, ink.y, ink.z, 0.12), textColor: ink,
                 enabled: !locked && value.choices["priority"]?.isEmpty == false)
-            priorityButton.accessibilityLabel = "Priority · " + priority
+            priorityButton.accessibilityLabel = L("Priority · ") + priority
             priorityButton.onPress = { [weak self] sender in
                 self?.presentFieldDropdown(for: "priority", value: value, api: api, anchorWidget: sender)
             }
@@ -1711,7 +1715,7 @@ final class OpenProjectOverlay: Widget {
             let count = max(1, min(metrics.count, Int(span / 84)))
             let unit = span / CGFloat(count)
             let compact = unit < 155
-            let shortNames = ["percentageDone":"Done", "storyPoints":"Points", "estimatedTime":"Estimate", "spentTime":"Spent", "remainingTime":"Left"]
+            let shortNames = ["percentageDone":L("Done"), "storyPoints":L("Points"), "estimatedTime":L("Estimate"), "spentTime":L("Spent"), "remainingTime":L("Left")]
             func metricText(_ key: String, _ raw: String) -> String {
                 raw.isEmpty ? "—" : raw + (key == "percentageDone" ? "%" : "")
             }
@@ -1731,12 +1735,12 @@ final class OpenProjectOverlay: Widget {
                 }
             }
             y += CGFloat((metrics.count + count - 1) / count) * 88 + 8
-            caption("Description", pad, y + 2, span - 140, .primary, 14, true)
-            chip("Edit", pad + span - 126, y, 56, !previewingMarkdown, false) {
+            caption(L("Description"), pad, y + 2, span - 140, .primary, 14, true)
+            chip(L("Edit", context: "tab"), pad + span - 126, y, 56, !previewingMarkdown, false) {
                 $0.previewingMarkdown = false
                 $0.render()
             }
-            chip("Preview", pad + span - 66, y, 66, previewingMarkdown, false) {
+            chip(L("Preview"), pad + span - 66, y, 66, previewingMarkdown, false) {
                 $0.capture()
                 $0.previewingMarkdown = true
                 $0.render()
@@ -1752,7 +1756,7 @@ final class OpenProjectOverlay: Widget {
                 mdBody.openLink = { [weak self] url in self?.open(url) }
                 let rawText = comparing ? value.original.details : details.text
                 let preview = opDescriptionPreview(rawText, attachments: taskExtras.attachments)
-                mdBody.update(preview.isEmpty ? "_No description — click Edit to add details._" : preview)
+                mdBody.update(preview.isEmpty ? L("_No description — click Edit to add details._") : preview)
                 let measured = mdBody.sizeThatFits(CGSize(width: max(120, span - 16), height: .greatestFiniteMagnitude)).height
                 let descH = max(88, measured + 16)
                 _ = block(pad, y, span, descH, palette.border, 7)
@@ -1815,7 +1819,7 @@ final class OpenProjectOverlay: Widget {
             func renderCompactCell(_ key: String, _ x: CGFloat, _ ry: CGFloat) {
                 let fieldErr = value.validationErrors[key]
                 if key == "assignee" || key == "priority" {
-                    let name = item.links[key]?.name ?? (key == "assignee" ? "Unassigned" : "—")
+                    let name = item.links[key]?.name ?? (key == "assignee" ? L("Unassigned") : "—")
                     let canPick = !locked && value.choices[key]?.isEmpty == false
                     cellLabel(value.fieldName(key) + (value.required(key) ? " *" : ""), x, ry, fieldErr != nil ? .danger : .secondary)
                     let btn: OPSelectButton
@@ -1832,7 +1836,7 @@ final class OpenProjectOverlay: Widget {
                     return
                 }
                 if key == "dueDate" {
-                    cellLabel("Due date" + (value.required("dueDate") ? " *" : ""), x, ry, fieldErr != nil ? .danger : .secondary)
+                    cellLabel(L("Due date") + (value.required("dueDate") ? " *" : ""), x, ry, fieldErr != nil ? .danger : .secondary)
                     due.fontSize = 12
                     dateInput(due, key, x + labelW + 8, ry)
                     return
@@ -1845,8 +1849,8 @@ final class OpenProjectOverlay: Widget {
                 if !locked && value.supportsEditing(key) {
                     if value.options(key) != nil || value.kind(key) == "Boolean" {
                         let displayVal = value.kind(key) == "Boolean"
-                            ? (current == "true" ? "Yes" : current == "false" ? "No" : "—")
-                            : (current.isEmpty ? "None" : current)
+                            ? (current == "true" ? L("Yes") : current == "false" ? L("No") : "—")
+                            : (current.isEmpty ? L("None") : current)
                         let btn = OPSelectButton(renderer, title: displayVal, enabled: true)
                         btn.onPress = { [weak self] sender in
                             self?.presentFieldDropdown(for: key, value: value, api: api, anchorWidget: sender)
@@ -1872,7 +1876,7 @@ final class OpenProjectOverlay: Widget {
                     }
                 } else {
                     let displayVal = value.kind(key) == "Boolean"
-                        ? (current == "true" ? "Yes" : current == "false" ? "No" : "—")
+                        ? (current == "true" ? L("Yes") : current == "false" ? L("No") : "—")
                         : (current.isEmpty ? "—" : (["Date","DateTime"].contains(value.kind(key)) ? opDisplayDates(current) : current) + (key == "percentageDone" ? "%" : ""))
                     caption(displayVal, x + labelW + 8, ry + 5, ctrlW, current.isEmpty ? .muted : .primary, 12, false)
                 }
@@ -1908,10 +1912,10 @@ final class OpenProjectOverlay: Widget {
             let customKeys = otherKeys.filter { $0.hasPrefix("customField") && $0 != "customFields" && (value.supportsEditing($0) || !value.text($0).isEmpty) }
             let extraKeys = otherKeys.filter { !$0.hasPrefix("customField") && (value.supportsEditing($0) || !value.text($0).isEmpty) }
 
-            renderCompactGroup("Assignment", peopleKeys)
-            renderCompactGroup("Schedule & estimates", Array(detailKeys.prefix(2)) + estimateKeys + detailKeys.dropFirst(2))
-            renderCompactGroup("Project Fields", customKeys)
-            renderCompactGroup("Additional", extraKeys)
+            renderCompactGroup(L("Assignment"), peopleKeys)
+            renderCompactGroup(L("Schedule & estimates"), Array(detailKeys.prefix(2)) + estimateKeys + detailKeys.dropFirst(2))
+            renderCompactGroup(L("Project Fields"), customKeys)
+            renderCompactGroup(L("Additional"), extraKeys)
 
             panel.height = max(available, descriptionEnd, y + 18)
             container = content
@@ -1928,11 +1932,11 @@ final class OpenProjectOverlay: Widget {
         // Bottom inspector action bar
         var leftActionX: CGFloat = 18
         if comparing {
-            button("Back to proposal", leftActionX, h - 44, 156, true, 30) { $0.escape() }
+            button(L("Back to proposal"), leftActionX, h - 44, 156, true, 30) { $0.escape() }
             return
         }
         if reviewing && item.id > 0 {
-            button("View original", leftActionX, h - 44, 130, false, 30) { panel in
+            button(L("View original"), leftActionX, h - 44, 130, false, 30) { panel in
                 panel.capture()
                 panel.comparing = true
                 panel.subject.text = value.original.subject
@@ -1944,13 +1948,14 @@ final class OpenProjectOverlay: Widget {
         } else if item.id > 0 {
             var actions: [(title: String, width: CGFloat, primary: Bool, run: (OpenProjectOverlay) -> Void)] = []
             if branchTask != item.id {
-                actions.append(("Start work", 100, true, { $0.prepareWork(on: item.id) }))
+                actions.append((L("Start work"), 100, true, { $0.prepareWork(on: item.id) }))
             }
             let tracked = trackedDays(item.id).reduce(0) { $0 + $1.seconds }
-            let timeTitle = tracked > 0 ? "Log time · " + OPFocusTime.text(tracked) : "Log time"
+            let timeTitle = tracked > 0 ? L("Log time · ") + OPFocusTime.text(tracked) : L("Log time")
             actions.append((timeTitle, tracked > 0 ? 148 : 90, false, { $0.capture(); $0.presentTimeCard(item) }))
-            actions.append(("Break down with AI", 152, false, { $0.breakDown(item) }))
-            actions.append(("Discuss with AI", 136, false, { $0.onDiscussWithAI(item) }))
+            actions.append((L("Break down with AI"), 152, false, { $0.breakDown(item) }))
+            actions.append((L("Discuss with AI"), 136, false, { $0.onDiscussWithAI(item) }))
+            actions = actions.map { ($0.title, opFittingWidth(renderer, $0.title, $0.width, size: 13, padding: 28), $0.primary, $0.run) }
             // Whatever does not fit beside the status line goes into a menu.
             let limit = w - 310 - 90
             var shown = actions.count
@@ -1964,7 +1969,7 @@ final class OpenProjectOverlay: Widget {
             }
             if shown < actions.count {
                 let hidden = actions.dropFirst(shown)
-                let more = OPSelectButton(renderer, title: "More")
+                let more = OPSelectButton(renderer, title: L("More"))
                 more.onPress = { [weak self] anchor in
                     let frame = anchor.absoluteFrame
                     self?.onShowMenu(CGPoint(x: frame.minX, y: frame.maxY + 4), frame.minY - 4, 220, hidden.map { action in
@@ -1976,7 +1981,7 @@ final class OpenProjectOverlay: Widget {
             }
         }
         place(status, leftActionX, h - 40, max(0, w - leftActionX - 310), 22)
-        button(reviewing ? "Discard draft" : "Cancel", w - 294, h - 44, 122, false, 30) { panel in
+        button(reviewing ? L("Discard draft") : L("Cancel"), w - 294, h - 44, 122, false, 30) { panel in
             if panel.reviewing { panel.agent?.discard() }
             panel.reviewing = false
             panel.previewingMarkdown = false
@@ -1985,7 +1990,7 @@ final class OpenProjectOverlay: Widget {
             panel.render()
         }
         if !frozen && !value.writable.isEmpty {
-            let busyTitle = saving ? "Saving…" : reviewing ? "Apply AI draft" : "Save task"
+            let busyTitle = saving ? L("Saving…") : reviewing ? L("Apply AI draft") : L("Save task")
             if saving { place(OPBusyLine(), 0, h - 60, w, 3) }
             button(busyTitle, w - 162, h - 44, 140, true, 30) { $0.save() }
         }
@@ -2016,13 +2021,13 @@ final class OpenProjectOverlay: Widget {
         }
 
         let pad: CGFloat = 24
-        caption("Conflict on #\(active.serverTask.id) — updated on server (v\(active.serverTask.version ?? 0))", pad, 64, w - 48, .warning, 15, true)
-        caption("Choose which value to keep for each field, then merge onto the latest server version.", pad, 90, w - 48, .secondary, 12, false)
+        caption(L("Conflict on #\(active.serverTask.id) — updated on server (v\(active.serverTask.version ?? 0))"), pad, 64, w - 48, .warning, 15, true)
+        caption(L("Choose which value to keep for each field, then merge onto the latest server version."), pad, 90, w - 48, .secondary, 12, false)
 
         let colW = max(120, (w - pad * 2 - 260) / 2)
-        caption("FIELD", pad + 8, 122, 130, .muted, 11, true)
-        caption("ON SERVER", pad + 148, 122, colW, .muted, 11, true)
-        caption("YOUR VERSION", pad + 158 + colW, 122, colW, .muted, 11, true)
+        caption(L("FIELD"), pad + 8, 122, 130, .muted, 11, true)
+        caption(L("ON SERVER"), pad + 148, 122, colW, .muted, 11, true)
+        caption(L("YOUR VERSION"), pad + 158 + colW, 122, colW, .muted, 11, true)
 
         let rows = VirtualListWidget(itemCount: active.fields.count, rowHeight: 48, rowSpacing: 4) { [weak self] i in
             guard let self, active.fields.indices.contains(i) else { return Widget() }
@@ -2039,11 +2044,11 @@ final class OpenProjectOverlay: Widget {
 
         block(0, h - 60, w, 1, palette.border)
         place(status, pad, h - 40, max(0, w - 340), 22)
-        button("Discard my edits", w - 316, h - 44, 142, false) { panel in
+        button(L("Discard my edits"), w - 316, h - 44, 142, false) { panel in
             panel.conflict = nil
             panel.edit(OPDraft(active.serverTask))
         }
-        button("Merge & review", w - 164, h - 44, 142, true) { panel in
+        button(L("Merge & review"), w - 164, h - 44, 142, true) { panel in
             let merged = active.resolve(useLocal: panel.conflictUseLocal)
             panel.conflict = nil
             if let api = panel.client {
@@ -2190,8 +2195,8 @@ extension OpenProjectOverlay {
 
     private func ganttStatus() -> String {
         if let error = planningStore.timelineError { return error }
-        if planningStore.timelineLoading { return "Loading tasks for these dates…" }
-        if planningStore.truncated { return "Showing the first \(OPPlanningStore.rangePageSize * OPPlanningStore.rangePageLimit) tasks per range. Narrow the filters to see the rest." }
+        if planningStore.timelineLoading { return L("Loading tasks for these dates…") }
+        if planningStore.truncated { return L("Showing the first \(OPPlanningStore.rangePageSize * OPPlanningStore.rangePageLimit) tasks per range. Narrow the filters to see the rest.") }
         return ""
     }
 
@@ -2199,15 +2204,15 @@ extension OpenProjectOverlay {
         switch workspaceView {
         case .kanban:
             let lanes = boardStatuses.compactMap { planningStore.lanes[$0.id] }
-            if lanes.contains(where: { $0.loading && $0.tasks.isEmpty }) { return "Loading the board…" }
+            if lanes.contains(where: { $0.loading && $0.tasks.isEmpty }) { return L("Loading the board…") }
             let shown = lanes.reduce(0) { $0 + $1.tasks.count }, total = lanes.reduce(0) { $0 + $1.total }
-            return "\(shown) of \(total) tasks on the board   ·   \(OPPlanningStore.lanePageSize) per status, load more at the end of a lane"
+            return L("\(shown) of \(total) tasks on the board   ·   \(OPPlanningStore.lanePageSize) per status, load more at the end of a lane")
         case .gantt:
             let scheduled = planningStore.timeline.count
-            var text = "\(scheduled) scheduled task\(scheduled == 1 ? "" : "s") loaded"
-            if let covered = planningStore.covered { text += " for \(OPDay.display(covered.lowerBound)) – \(OPDay.display(covered.upperBound))" }
-            if planningStore.unscheduledTotal > 0 { text += "   ·   \(planningStore.unscheduledTotal) unscheduled" }
-            return text + "   ·   Ctrl + wheel to zoom"
+            var text = L("\(scheduled) scheduled task\(scheduled == 1 ? "" : "s") loaded")
+            if let covered = planningStore.covered { text += L(" for \(OPDay.display(covered.lowerBound)) – \(OPDay.display(covered.upperBound))") }
+            if planningStore.unscheduledTotal > 0 { text += L("   ·   \(planningStore.unscheduledTotal) unscheduled") }
+            return text + L("   ·   Ctrl + wheel to zoom")
         case .table: return ""
         }
     }

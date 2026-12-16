@@ -64,7 +64,7 @@ final class TerminalView: Widget, KeyInputReceiver {
         super.init()
         cursor = .iBeam
         clipsToBounds = true
-        accessibilityLabel = "Terminal"
+        accessibilityLabel = L("Terminal")
         addChild(list)
     }
 
@@ -114,7 +114,7 @@ final class TerminalView: Widget, KeyInputReceiver {
             self.terminal = terminal
             hasExited = false
         } catch {
-            screen.feed("\u{1B}[31mCould not start: \(error.localizedDescription)\u{1B}[0m\r\n")
+            screen.feed(L("\u{1B}[31mCould not start: \(error.localizedDescription)\u{1B}[0m\r\n"))
             reload()
             hasExited = true
             onExit(1)
@@ -128,7 +128,7 @@ final class TerminalView: Widget, KeyInputReceiver {
         terminal = nil
         // Closing the console does not always deliver an exit code, so say it here.
         if wasRunning, programCommandLine != nil {
-            screen.feed("\r\n\u{1B}[90mProcess stopped by user\u{1B}[0m\r\n")
+            screen.feed(L("\r\n\u{1B}[90mProcess stopped by user\u{1B}[0m\r\n"))
             stopAnnounced = true
             reload()
             if isFollowingOutput { scrollToBottom() }
@@ -153,13 +153,13 @@ final class TerminalView: Widget, KeyInputReceiver {
             hasExited = true
             terminal = nil
             if programCommandLine == nil {
-                screen.feed("\r\n\u{1B}[90m[Process exited with code \(exited). Press Enter to start a new shell.]\u{1B}[0m\r\n")
+                screen.feed(L("\r\n\u{1B}[90m[Process exited with code \(exited). Press Enter to start a new shell.]\u{1B}[0m\r\n"))
             } else if stopRequested {
                 // The hang-up signal ends the program with a nonzero code; that is not a failure.
-                if !stopAnnounced { screen.feed("\r\n\u{1B}[90mProcess stopped by user\u{1B}[0m\r\n") }
+                if !stopAnnounced { screen.feed(L("\r\n\u{1B}[90mProcess stopped by user\u{1B}[0m\r\n")) }
             } else {
                 let color = exited == 0 ? "32" : "31"
-                screen.feed("\r\n\u{1B}[\(color)mProcess finished with exit code \(exited)\u{1B}[0m\r\n")
+                screen.feed(L("\r\n\u{1B}[\(color)mProcess finished with exit code \(exited)\u{1B}[0m\r\n"))
             }
             stopRequested = false
             stopAnnounced = false
@@ -452,9 +452,9 @@ final class TerminalPane: Widget {
 
     init(renderer: TextRenderer) {
         terminal = TerminalView(renderer: renderer)
-        title = Label(renderer, "Terminal", size: 13, role: .primary)
-        restart = IconButton(.refresh, side: 24, iconSize: 14, accessibility: "Restart shell") {}
-        collapse = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide terminal") {}
+        title = Label(renderer, L("Terminal"), size: 13, role: .primary)
+        restart = IconButton(.refresh, side: 24, iconSize: 14, accessibility: L("Restart shell")) {}
+        collapse = IconButton(.minus, side: 24, iconSize: 14, accessibility: L("Hide terminal")) {}
         super.init()
         clipsToBounds = true
         title.isHitTestVisible = false
@@ -465,7 +465,7 @@ final class TerminalPane: Widget {
 
     /// Swaps in another project's terminal; the one taken out keeps its shell and history.
     func show(_ next: TerminalView, project: String?) {
-        title.string = project.map { "Terminal: \($0)" } ?? "Terminal"
+        title.string = project.map { L("Terminal: \($0)") } ?? L("Terminal")
         guard next !== terminal else {
             setNeedsLayout()
             return
@@ -534,7 +534,7 @@ final class RunPane: Widget {
     var onCollapse: () -> Void = {}
     var onRerun: () -> Void = {}
     var onStop: () -> Void = {}
-    var title: String = "Run" { didSet { titleLabel.string = title; setNeedsLayout() } }
+    var title: String = L("Run") { didSet { titleLabel.string = title; setNeedsLayout() } }
     var isRunning = false { didSet { stopButton.isEnabled = isRunning } }
     private let titleLabel: Label
     private let rerunButton: IconButton
@@ -543,10 +543,10 @@ final class RunPane: Widget {
 
     init(renderer: TextRenderer) {
         terminal = TerminalView(renderer: renderer)
-        titleLabel = Label(renderer, "Run", size: 13, role: .primary)
-        rerunButton = IconButton(.refresh, side: 24, iconSize: 14, accessibility: "Rerun") {}
-        stopButton = IconButton(.stop, side: 24, iconSize: 14, accessibility: "Stop") {}
-        collapseButton = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide Run") {}
+        titleLabel = Label(renderer, L("Run"), size: 13, role: .primary)
+        rerunButton = IconButton(.refresh, side: 24, iconSize: 14, accessibility: L("Rerun")) {}
+        stopButton = IconButton(.stop, side: 24, iconSize: 14, accessibility: L("Stop")) {}
+        collapseButton = IconButton(.minus, side: 24, iconSize: 14, accessibility: L("Hide Run")) {}
         super.init()
         clipsToBounds = true
         titleLabel.isHitTestVisible = false

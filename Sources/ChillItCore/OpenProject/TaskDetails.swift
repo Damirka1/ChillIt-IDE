@@ -23,7 +23,7 @@ public struct OPActivity: Sendable, Equatable {
         let user = json["_links"]?["user"]
         let userID = user?["href"]?.stringValue?.split(separator: "/").last.flatMap { Int($0) }
         // No linked user at all means OpenProject itself made the change.
-        let author = user?["title"]?.stringValue ?? (userID == nil ? "System" : "")
+        let author = user?["title"]?.stringValue ?? (userID == nil ? L("System") : "")
         let rawDate = json["createdAt"]?.stringValue ?? ""
         let formattedDate = Self.formatDate(rawDate)
         let comment = json["comment"]?["raw"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -210,12 +210,12 @@ extension OpenProjectClient {
             for id in missing {
                 group.addTask { (id, try? await self.api("users/\(id)")["name"]?.stringValue) }
             }
-            for await (id, name) in group { userNames[id] = name ?? "User #\(id)" }
+            for await (id, name) in group { userNames[id] = name ?? L("User #\(id)") }
         }
         return list.map { item in
             guard item.author.isEmpty else { return item }
             var named = item
-            named.author = item.authorID.flatMap { userNames[$0] } ?? "System"
+            named.author = item.authorID.flatMap { userNames[$0] } ?? L("System")
             return named
         }
     }

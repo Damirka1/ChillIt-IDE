@@ -73,12 +73,12 @@ final class AndroidPane: Widget {
     private var watcher: AndroidDeviceWatcher?
 
     // Files
-    private let upButton = IconButton(.arrowUp, glyph: "arrow-up-folder", side: 26, accessibility: "Parent Folder") {}
+    private let upButton = IconButton(.arrowUp, glyph: "arrow-up-folder", side: 26, accessibility: L("Parent Folder")) {}
     private let pathLabel: Label
-    private let newFolderButton = IconButton(.plus, glyph: "new-folder", side: 26, accessibility: "New Folder on Device") {}
-    private let uploadButton = IconButton(.arrowUp, glyph: "push", side: 26, accessibility: "Copy to Device") {}
-    private let downloadButton = IconButton(.arrowDown, glyph: "pull", side: 26, accessibility: "Copy to Computer") {}
-    private let refreshButton = IconButton(.refresh, side: 26, accessibility: "Refresh Files") {}
+    private let newFolderButton = IconButton(.plus, glyph: "new-folder", side: 26, accessibility: L("New Folder on Device")) {}
+    private let uploadButton = IconButton(.arrowUp, glyph: "push", side: 26, accessibility: L("Copy to Device")) {}
+    private let downloadButton = IconButton(.arrowDown, glyph: "pull", side: 26, accessibility: L("Copy to Computer")) {}
+    private let refreshButton = IconButton(.refresh, side: 26, accessibility: L("Refresh Files")) {}
     private let list: VirtualListWidget
     private let filesMessage: Label
     private let dropFill = RectangleWidget()
@@ -94,11 +94,11 @@ final class AndroidPane: Widget {
 
     init(renderer: TextRenderer) {
         self.renderer = renderer
-        tabs = PaneTabs(renderer: renderer, titles: ["Screen", "Files"])
-        devicePill = RunConfigPill(label: Label(renderer, "", size: 12), purpose: "Device")
+        tabs = PaneTabs(renderer: renderer, titles: [L("Screen"), L("Files")])
+        devicePill = RunConfigPill(label: Label(renderer, "", size: 12), purpose: L("Device"))
         screenPanel = DeviceScreenPanel(renderer: renderer)
-        detachedNote = Label(renderer, "The screen is in its own window", size: 12, role: .muted)
-        attachButton = PrimaryButton(renderer, title: "Return It Here", style: .secondary) {}
+        detachedNote = Label(renderer, L("The screen is in its own window"), size: 12, role: .muted)
+        attachButton = PrimaryButton(renderer, title: L("Return It Here"), style: .secondary) {}
         pathLabel = Label(renderer, "", size: 12, role: .secondary)
         filesMessage = Label(renderer, "", size: 12, role: .muted)
         filesMessage.wrapsContent = true
@@ -141,16 +141,16 @@ final class AndroidPane: Widget {
         newFolderButton.onPress = { [weak self] in
             guard let self else { return }
             let folder = self.path
-            self.onAskName("New Folder on \(self.device?.title ?? "Device")") { [weak self] name in
-                self?.perform("Creating \(name)…", done: nil) { try $0.makeFolder(AndroidFiles.join(folder, name)) }
+            self.onAskName(L("New Folder on \(self.device?.title ?? "Device")")) { [weak self] name in
+                self?.perform(L("Creating \(name)…"), done: nil) { try $0.makeFolder(AndroidFiles.join(folder, name)) }
             }
         }
         uploadButton.onPress = { [weak self] in
             guard let self else { return }
             let frame = self.uploadButton.absoluteFrame
             self.onMenu(CGPoint(x: frame.minX, y: frame.maxY + 2), [
-                .action(icon: .file, title: "Copy File to Device…") { [weak self] in self?.pickFile().map { self?.upload([$0]) } },
-                .action(icon: .folder, title: "Copy Folder to Device…") { [weak self] in self?.pickFolder().map { self?.upload([$0]) } }
+                .action(icon: .file, title: L("Copy File to Device…")) { [weak self] in self?.pickFile().map { self?.upload([$0]) } },
+                .action(icon: .folder, title: L("Copy Folder to Device…")) { [weak self] in self?.pickFolder().map { self?.upload([$0]) } }
             ])
         }
         downloadButton.onPress = { [weak self] in
@@ -184,7 +184,7 @@ final class AndroidPane: Widget {
     }
 
     private func showDevice(isKnown: Bool = true) {
-        devicePill.title = device?.title ?? (isKnown ? "No devices" : "Devices…")
+        devicePill.title = device?.title ?? (isKnown ? L("No devices") : L("Devices…"))
         devicePill.isActive = device?.state == .ready
         reloadRows()
         showLink()
@@ -215,7 +215,7 @@ final class AndroidPane: Widget {
         guard let sdk, let device, device.isUsable || device.avd != nil, screen == nil else { return }
         let id = UUID()
         screenID = id
-        link = .connecting(device.state == .off ? "Starting \(device.title)…" : "Connecting to \(device.title)…")
+        link = .connecting(device.state == .off ? L("Starting \(device.title)…") : L("Connecting to \(device.title)…"))
         let screen = AndroidScreen(deviceID: device.id, sdk: sdk, hidesEmulator: hidesEmulator) { [inbox, wake] event in
             inbox.post(.screen(id, event))
             wake()
@@ -318,7 +318,7 @@ final class AndroidPane: Widget {
                     self.path = path
                     self.files = files
                     if let selected = selectedFile, !files.contains(where: { $0.name == selected }) { selectedFile = nil }
-                    filesMessage.string = files.isEmpty ? "This folder is empty" : ""
+                    filesMessage.string = files.isEmpty ? L("This folder is empty") : ""
                 case .failure(let error):
                     // The folder that was open stays open.
                     if files.isEmpty { filesMessage.string = error.localizedDescription } else { onMessage(error.localizedDescription) }
@@ -341,20 +341,20 @@ final class AndroidPane: Widget {
         switch link {
         case .none:
             switch device?.state {
-            case .off: message.string = "\(device?.title ?? "") is off"
-            case .unauthorized: message.string = "Allow USB debugging on the phone's screen"
-            case .offline: message.string = "\(device?.title ?? "") is offline"
+            case .off: message.string = L("\(device?.title ?? "") is off")
+            case .unauthorized: message.string = L("Allow USB debugging on the phone's screen")
+            case .offline: message.string = L("\(device?.title ?? "") is offline")
             case .ready: message.string = ""
             case nil:
-                message.string = sdk == nil ? "Android SDK not found. Set its folder in Settings → SDKs."
-                    : "Connect a phone with USB debugging on, or create a virtual device in Android Studio."
+                message.string = sdk == nil ? L("Android SDK not found. Set its folder in Settings → SDKs.")
+                    : L("Connect a phone with USB debugging on, or create a virtual device in Android Studio.")
             }
-            startButton.title = "Start"
+            startButton.title = L("Start")
         case .connecting(let text): message.string = text
         case .live: message.string = ""
         case .failed(let text):
             message.string = text
-            startButton.title = "Retry"
+            startButton.title = L("Retry")
         }
         screenPanel.isLive = link == .live
         screenPanel.showsStart = showsStart
@@ -390,13 +390,13 @@ final class AndroidPane: Widget {
     func open(_ path: String) {
         guard let sdk, let device, device.state == .ready else {
             files = []
-            filesMessage.string = device.map { "\($0.title) is not running" } ?? "No device"
+            filesMessage.string = device.map { L("\($0.title) is not running") } ?? L("No device")
             reloadRows()
             return
         }
         let id = UUID()
         listing = id
-        if files.isEmpty { filesMessage.string = "Reading files…" }
+        if files.isEmpty { filesMessage.string = L("Reading files…") }
         let files = AndroidFiles(sdk: sdk, deviceID: device.id)
         queue.async { [inbox, wake] in
             inbox.post(.listed(id, path, Result { try files.list(path) }))
@@ -408,7 +408,7 @@ final class AndroidPane: Widget {
     private func perform(_ title: String, done: String?, _ body: @escaping @Sendable (AndroidFiles) throws -> Void) {
         guard let sdk, let device, device.state == .ready else { return }
         guard work == nil else {
-            onMessage("Wait until the current copy is done")
+            onMessage(L("Wait until the current copy is done"))
             return
         }
         let id = UUID()
@@ -426,19 +426,19 @@ final class AndroidPane: Widget {
     /// Copies files and folders into `folder`, by default the open one; asks before replacing anything.
     func upload(_ paths: [String], to folder: String? = nil, replacing: Bool = false) {
         guard !paths.isEmpty, work == nil || device?.state != .ready else {
-            if work != nil { onMessage("Wait until the current copy is done") }
+            if work != nil { onMessage(L("Wait until the current copy is done")) }
             return
         }
         let urls = paths.map { URL(fileURLWithPath: $0) }, folder = folder ?? path
-        let what = urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) items"
+        let what = urls.count == 1 ? urls[0].lastPathComponent : L("\(urls.count) items")
         pendingUpload = (paths, folder)
-        perform("Copying \(what) to the device…", done: "\(what) copied to \(folder)") { try $0.push(urls, to: folder, replacing: replacing) }
+        perform(L("Copying \(what) to the device…"), done: L("\(what) copied to \(folder)")) { try $0.push(urls, to: folder, replacing: replacing) }
     }
 
     private func askToReplace(_ names: [String], _ paths: [String], in folder: String) {
-        let what = names.count == 1 ? names[0] : "\(names.count) items"
+        let what = names.count == 1 ? names[0] : L("\(names.count) items")
         let list = names.prefix(5).joined(separator: ", ") + (names.count > 5 ? "…" : "")
-        onConfirm("Replace \(what) on \(device?.title ?? "the device")?", "\(folder) already has \(list).", "Replace") { [weak self] in
+        onConfirm(L("Replace \(what) on \(device?.title ?? "the device")?"), L("\(folder) already has \(list)."), L("Replace")) { [weak self] in
             self?.upload(paths, to: folder, replacing: true)
         }
     }
@@ -451,9 +451,9 @@ final class AndroidPane: Widget {
             return
         }
         let urls = apps.map { URL(fileURLWithPath: $0) }
-        let what = urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) apps"
+        let what = urls.count == 1 ? urls[0].lastPathComponent : L("\(urls.count) apps")
         let others = paths.count - apps.count
-        perform("Installing \(what)…", done: "\(what) installed" + (others > 0 ? "; drop the other files separately" : "")) { files in
+        perform(L("Installing \(what)…"), done: L("\(what) installed") + (others > 0 ? L("; drop the other files separately") : "")) { files in
             for url in urls { try files.install(url) }
         }
     }
@@ -480,11 +480,11 @@ final class AndroidPane: Widget {
         let files = AndroidFiles(sdk: sdk, deviceID: device.id), source = AndroidFiles.join(path, file.name)
         row.resolvedInputHandler?.beginFileDrag([UIFilePromise(name: file.name, isDirectory: file.isDirectory) { [inbox, wake] target in
             defer { wake() }
-            inbox.post(.message("Copying \(file.name)…"))
+            inbox.post(.message(L("Copying \(file.name)…")))
             wake()
             do {
                 try files.pull(source, to: target)
-                inbox.post(.message("\(target.lastPathComponent) copied to \(WorkspacePaths.display(target.deletingLastPathComponent()))"))
+                inbox.post(.message(L("\(target.lastPathComponent) copied to \(WorkspacePaths.display(target.deletingLastPathComponent()))")))
             } catch {
                 inbox.post(.message(error.localizedDescription))
                 throw error
@@ -495,13 +495,13 @@ final class AndroidPane: Widget {
     private func download(_ name: String) {
         guard let folder = pickFolder() else { return }
         let source = AndroidFiles.join(path, name)
-        perform("Copying \(name)…", done: "\(name) copied to \(folder)") { try $0.pull(source, to: URL(fileURLWithPath: folder)) }
+        perform(L("Copying \(name)…"), done: L("\(name) copied to \(folder)")) { try $0.pull(source, to: URL(fileURLWithPath: folder)) }
     }
 
     private func delete(_ name: String) {
         let target = AndroidFiles.join(path, name)
-        onConfirm("Delete \(name) from \(device?.title ?? "the device")?", "\(target) is deleted for good: Android has no trash here.", "Delete") { [weak self] in
-            self?.perform("Deleting \(name)…", done: "\(name) deleted") { try $0.delete(target) }
+        onConfirm(L("Delete \(name) from \(device?.title ?? "the device")?"), L("\(target) is deleted for good: Android has no trash here."), L("Delete")) { [weak self] in
+            self?.perform(L("Deleting \(name)…"), done: L("\(name) deleted")) { try $0.delete(target) }
         }
     }
 
@@ -534,14 +534,14 @@ final class AndroidPane: Widget {
                 self.reloadRows()
                 var items: [DropdownMenuOverlay.Item] = []
                 if file.isDirectory {
-                    items.append(.action(icon: .folderOpen, title: "Open") { [weak self] in
+                    items.append(.action(icon: .folderOpen, title: L("Open")) { [weak self] in
                         guard let self else { return }
                         self.open(AndroidFiles.join(self.path, file.name))
                     })
                 }
-                items.append(.action(icon: .arrowDown, title: "Copy to Computer…") { [weak self] in self?.download(file.name) })
+                items.append(.action(icon: .arrowDown, title: L("Copy to Computer…")) { [weak self] in self?.download(file.name) })
                 items.append(.separator)
-                items.append(.action(icon: .trash, title: "Delete…") { [weak self] in self?.delete(file.name) })
+                items.append(.action(icon: .trash, title: L("Delete…")) { [weak self] in self?.delete(file.name) })
                 self.onMenu(point, items)
             }
             return row
@@ -635,8 +635,8 @@ final class DeviceScreenPanel: Widget {
     let startButton: PrimaryButton
     /// Back, home, recent apps, volume down and up, rotate, power.
     let keys: [IconButton]
-    private let detachButton = IconButton(.arrowUp, glyph: "window-detach", side: 28, accessibility: "Open in Its Own Window") {}
-    private let attachButton = IconButton(.arrowDown, glyph: "window-attach", side: 28, accessibility: "Return to the IDE") {}
+    private let detachButton = IconButton(.arrowUp, glyph: "window-detach", side: 28, accessibility: L("Open in Its Own Window")) {}
+    private let attachButton = IconButton(.arrowDown, glyph: "window-attach", side: 28, accessibility: L("Return to the IDE")) {}
     var windowButton: IconButton { isDetached ? attachButton : detachButton }
 
     var isLive = false
@@ -653,15 +653,15 @@ final class DeviceScreenPanel: Widget {
     init(renderer: TextRenderer) {
         message = Label(renderer, "", size: 12, role: .muted)
         message.wrapsContent = true
-        startButton = PrimaryButton(renderer, title: "Start") {}
+        startButton = PrimaryButton(renderer, title: L("Start")) {}
         keys = [
-            IconButton(.chevronDown, glyph: "device-back", side: 28, accessibility: "Android Back (Esc)") {},
-            IconButton(.chevronDown, glyph: "device-home", side: 28, accessibility: "Android Home") {},
-            IconButton(.chevronDown, glyph: "device-overview", side: 28, accessibility: "Recent Apps") {},
-            IconButton(.minus, glyph: "volume-down", side: 28, accessibility: "Volume Down") {},
-            IconButton(.plus, glyph: "volume-up", side: 28, accessibility: "Volume Up") {},
-            IconButton(.refresh, glyph: "device-rotate", side: 28, accessibility: "Rotate Emulator") {},
-            IconButton(.stop, glyph: "device-power", side: 28, accessibility: "Power Button") {}
+            IconButton(.chevronDown, glyph: "device-back", side: 28, accessibility: L("Android Back (Esc)")) {},
+            IconButton(.chevronDown, glyph: "device-home", side: 28, accessibility: L("Android Home")) {},
+            IconButton(.chevronDown, glyph: "device-overview", side: 28, accessibility: L("Recent Apps")) {},
+            IconButton(.minus, glyph: "volume-down", side: 28, accessibility: L("Volume Down")) {},
+            IconButton(.plus, glyph: "volume-up", side: 28, accessibility: L("Volume Up")) {},
+            IconButton(.refresh, glyph: "device-rotate", side: 28, accessibility: L("Rotate Emulator")) {},
+            IconButton(.stop, glyph: "device-power", side: 28, accessibility: L("Power Button")) {}
         ]
         super.init()
         message.isHitTestVisible = false
@@ -762,7 +762,7 @@ final class DeviceScreenView: Widget, KeyInputReceiver {
 
     override init() {
         super.init()
-        accessibilityLabel = "Android Screen"
+        accessibilityLabel = L("Android Screen")
         image.contentMode = .stretch
         image.cornerRadius = 10
         for widget in [focusRing, image] as [Widget] {
@@ -903,7 +903,7 @@ final class DeviceScreenView: Widget, KeyInputReceiver {
 
     private func type(_ text: String) {
         guard let input = input(), !input.type(text) else { return }
-        onMessage("Android takes only English letters, digits and signs from here. Use the phone's own keyboard for the rest.")
+        onMessage(L("Android takes only English letters, digits and signs from here. Use the phone's own keyboard for the rest."))
     }
 
     func insertCharacter(_ char: Character) { type(String(char)) }

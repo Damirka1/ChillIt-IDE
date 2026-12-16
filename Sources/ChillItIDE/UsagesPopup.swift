@@ -38,13 +38,13 @@ final class UsagesPopup: Widget {
         titleLabel.isHitTestVisible = false
         let mono = FontRegistry.shared.renderer(for: .mono) ?? renderer
         list = TreeViewWidget(textRenderer: mono, rowHeight: 24)
-        showAllBtn = IconButton(.search, side: 22, iconSize: 13, accessibility: "Show in Find Usages") {}
-        closeBtn = IconButton(.close, side: 22, iconSize: 12, accessibility: "Close") {}
+        showAllBtn = IconButton(.search, side: 22, iconSize: 13, accessibility: L("Show in Find Usages")) {}
+        closeBtn = IconButton(.close, side: 22, iconSize: 12, accessibility: L("Close")) {}
         super.init()
 
         let count = items.count
         titleLabel.spans = [
-            TextSpan("\(count) \(count == 1 ? "usage" : "usages") of ", color: palette.textSecondary),
+            TextSpan(L("\(count) usage\(count == 1 ? "" : "s") of "), color: palette.textSecondary),
             TextSpan(symbol, color: palette.textHeading)
         ]
         list.fontSize = 12

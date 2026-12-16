@@ -1,3 +1,4 @@
+import ChillItCore
 import AlloyApp
 import Foundation
 
@@ -10,7 +11,7 @@ final class OpenProjectAccountButton: Widget {
             let words = name.split(whereSeparator: \.isWhitespace)
             let letters = [words.first?.first, words.count > 1 ? words.last?.first : nil]
             initials.string = name.isEmpty ? "OP" : String(letters.compactMap { $0 }).uppercased()
-            accessibilityLabel = name.isEmpty ? "Sign in to OpenProject" : "OpenProject profile · " + name
+            accessibilityLabel = name.isEmpty ? L("Sign in to OpenProject") : L("OpenProject profile · ") + name
             setNeedsLayout()
         }
     }
@@ -25,7 +26,7 @@ final class OpenProjectAccountButton: Widget {
         initials.string = "OP"
         super.init()
         cursor = .pointingHand
-        accessibilityLabel = "Sign in to OpenProject"
+        accessibilityLabel = L("Sign in to OpenProject")
         for part in [circle, initials, dot] as [Widget] {
             part.isHitTestVisible = false
             addChild(part)

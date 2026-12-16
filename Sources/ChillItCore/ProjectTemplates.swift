@@ -16,7 +16,7 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .swiftPackage: "Swift Package"
+        case .swiftPackage: L("Swift Package")
         case .python: "Python"
         case .csharpConsole: "C# Console (.NET)"
         case .cppCMake: "C++ (CMake)"
@@ -26,23 +26,23 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
         case .react: "React (Vite)"
         case .angular: "Angular"
         case .vanillaTS: "Vanilla TypeScript (Vite)"
-        case .empty: "Empty Project"
+        case .empty: L("Empty Project")
         }
     }
 
     public var summary: String {
         switch self {
-        case .swiftPackage: "Executable package with Package.swift"
-        case .python: "pyproject.toml with a src layout and main.py"
-        case .csharpConsole: "SDK-style console app in a .slnx solution"
-        case .cppCMake: "CMakeLists.txt and src/main.cpp"
-        case .kotlinGradle: "JVM application with the Kotlin plugin"
-        case .javaGradle: "JVM application with the application plugin"
-        case .xcodeMacApp: "SwiftUI app in an .xcodeproj"
-        case .react: "Vite app with React and TypeScript"
-        case .angular: "Application generated with Angular CLI"
-        case .vanillaTS: "Vite app with TypeScript"
-        case .empty: "Just a folder; add files from the Project tree"
+        case .swiftPackage: L("Executable package with Package.swift")
+        case .python: L("pyproject.toml with a src layout and main.py")
+        case .csharpConsole: L("SDK-style console app in a .slnx solution")
+        case .cppCMake: L("CMakeLists.txt and src/main.cpp")
+        case .kotlinGradle: L("JVM application with the Kotlin plugin")
+        case .javaGradle: L("JVM application with the application plugin")
+        case .xcodeMacApp: L("SwiftUI app in an .xcodeproj")
+        case .react: L("Vite app with React and TypeScript")
+        case .angular: L("Application generated with Angular CLI")
+        case .vanillaTS: L("Vite app with TypeScript")
+        case .empty: L("Just a folder; add files from the Project tree")
         }
     }
 
@@ -52,8 +52,8 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
 
         public var errorDescription: String? {
             switch self {
-            case .invalidName: "Use letters, digits, '-' or '_', starting with a letter."
-            case .folderNotEmpty(let path): "\(path) already exists and is not empty."
+            case .invalidName: L("Use letters, digits, '-' or '_', starting with a letter.")
+            case .folderNotEmpty(let path): L("\(path) already exists and is not empty.")
             }
         }
     }
@@ -85,7 +85,7 @@ public enum ProjectTemplate: String, CaseIterable, Sendable {
             let output = try ProcessRunner.run(command[0], Array(command.dropFirst()) + generator.arguments, in: location,
                                                input: Data())
             guard output.succeeded, fm.fileExists(atPath: root.appendingPathComponent("package.json").path) else {
-                throw DebugPreparation.Failure("Project generation failed. " + (output.stderrText + output.stdoutText).suffix(1000))
+                throw DebugPreparation.Failure(L("Project generation failed. ") + (output.stderrText + output.stdoutText).suffix(1000))
             }
             return root
         }

@@ -23,9 +23,9 @@ public struct SystemSecretStore: SecretStore {
     public static let aiKeys = SystemSecretStore(service: "ChillIt IDE AI key")
 
     #if os(Windows)
-    public static let name = "Windows Credential Manager"
+    public static let name = L("Windows Credential Manager")
     #else
-    public static let name = "macOS Keychain"
+    public static let name = L("macOS Keychain")
     #endif
 
     #if os(Windows)

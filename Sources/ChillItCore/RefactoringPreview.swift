@@ -22,13 +22,13 @@ public struct RefactoringFileChange: Sendable, Equatable, Identifiable {
     public var displayTitle: String {
         switch kind {
         case .textEdit:
-            "\(url.lastPathComponent) (\(edits.count) edit\(edits.count == 1 ? "" : "s"))"
+            L("\(url.lastPathComponent) (\(edits.count) edit\(edits.count == 1 ? "" : "s"))")
         case .createFile:
-            "Create \(url.lastPathComponent)"
+            L("Create \(url.lastPathComponent)")
         case .renameFile(let to):
-            "Rename \(url.lastPathComponent) → \(to.lastPathComponent)"
+            L("Rename \(url.lastPathComponent) → \(to.lastPathComponent)")
         case .deleteFile:
-            "Delete \(url.lastPathComponent)"
+            L("Delete \(url.lastPathComponent)")
         }
     }
 

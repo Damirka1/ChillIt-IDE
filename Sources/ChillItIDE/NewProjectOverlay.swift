@@ -37,15 +37,15 @@ final class NewProjectOverlay: Widget {
         self.wake = wake
         self.renderer = renderer
         nameField = TextField(textRenderer: renderer, placeholder: "MyApp")
-        locationField = TextField(textRenderer: renderer, placeholder: "Folder")
-        title = Label(renderer, "New Project", size: 15, role: .primary)
-        nameLabel = Label(renderer, "Name", size: 12, role: .secondary)
-        locationLabel = Label(renderer, "Location", size: 12, role: .secondary)
+        locationField = TextField(textRenderer: renderer, placeholder: L("Folder"))
+        title = Label(renderer, L("New Project"), size: 15, role: .primary)
+        nameLabel = Label(renderer, L("Name"), size: 12, role: .secondary)
+        locationLabel = Label(renderer, L("Location"), size: 12, role: .secondary)
         errorLabel = Label(renderer, "", size: 12, role: .accent)
         pathPreview = Label(renderer, "", size: 12, role: .muted)
-        browseButton = TextButton(renderer, "Browse…") {}
-        createButton = PrimaryButton(renderer, title: "Create") {}
-        cancelButton = TextButton(renderer, "Cancel") {}
+        browseButton = TextButton(renderer, L("Browse…")) {}
+        createButton = PrimaryButton(renderer, title: L("Create")) {}
+        cancelButton = TextButton(renderer, L("Cancel")) {}
         super.init()
         _ = title.font(.custom("semibold"))
         nameField.fontSize = 13
@@ -88,7 +88,7 @@ final class NewProjectOverlay: Widget {
     private func refresh() {
         for row in templateRows { row.isSelected = row.template == selected }
         let name = nameField.text.trimmingCharacters(in: .whitespaces)
-        pathPreview.string = name.isEmpty ? "" : "Creates " + WorkspacePaths.display(projectURL)
+        pathPreview.string = name.isEmpty ? "" : L("Creates ") + WorkspacePaths.display(projectURL)
         errorLabel.string = name.isEmpty || ProjectTemplate.isValidName(name) ? "" : (ProjectTemplate.Failure.invalidName.errorDescription ?? "")
         createButton.isEnabled = !creating && ProjectTemplate.isValidName(name) && !locationField.text.trimmingCharacters(in: .whitespaces).isEmpty
         setNeedsLayout()
@@ -101,7 +101,7 @@ final class NewProjectOverlay: Widget {
         let template = selected
         creating = true
         refresh()
-        errorLabel.string = "Creating project..."
+        errorLabel.string = L("Creating project...")
         Thread { [result, wake] in
             let outcome = Result { try template.create(name: name, in: location) }
             result.value.withLock { $0 = outcome }
@@ -165,20 +165,20 @@ final class NewProjectOverlay: Widget {
             y += 40
         }
         y += 8
-        nameLabel.frame = CGRect(x: frame.minX + inset, y: y, width: 80, height: 28)
+        nameLabel.frame = CGRect(x: frame.minX + inset, y: y, width: 92, height: 28)
         nameLabel.layout()
-        nameField.frame = CGRect(x: frame.minX + inset + 84, y: y, width: width - 84, height: 28)
+        nameField.frame = CGRect(x: frame.minX + inset + 96, y: y, width: width - 96, height: 28)
         nameField.layout()
         y += 36
-        locationLabel.frame = CGRect(x: frame.minX + inset, y: y, width: 80, height: 28)
+        locationLabel.frame = CGRect(x: frame.minX + inset, y: y, width: 92, height: 28)
         locationLabel.layout()
         let browseSize = browseButton.sizeThatFits(.zero)
-        locationField.frame = CGRect(x: frame.minX + inset + 84, y: y, width: width - 84 - browseSize.width - 8, height: 28)
+        locationField.frame = CGRect(x: frame.minX + inset + 96, y: y, width: width - 96 - browseSize.width - 8, height: 28)
         locationField.layout()
         browseButton.frame = CGRect(x: frame.maxX - inset - browseSize.width, y: y + 2, width: browseSize.width, height: 24)
         browseButton.layout()
         y += 34
-        pathPreview.frame = CGRect(x: frame.minX + inset + 84, y: y, width: width - 84, height: 18)
+        pathPreview.frame = CGRect(x: frame.minX + inset + 96, y: y, width: width - 96, height: 18)
         pathPreview.layout()
         let createSize = createButton.sizeThatFits(.zero)
         createButton.frame = CGRect(x: frame.maxX - inset - createSize.width, y: frame.maxY - 44, width: createSize.width, height: 28)

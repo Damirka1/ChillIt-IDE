@@ -93,17 +93,17 @@ final class OPStandupView: Widget {
     init(renderer: TextRenderer, bold: TextRenderer) {
         self.renderer = renderer
         self.bold = bold
-        title = Label(bold, "Today", size: 15, role: .primary)
-        status = Label(renderer, "Loading your tasks…", size: 12, role: .secondary)
-        textTitle = Label(bold, "Text for the team chat", size: 13, role: .primary)
-        back = PrimaryButton(renderer, title: "← Tasks", style: .secondary) {}
+        title = Label(bold, L("Today"), size: 15, role: .primary)
+        status = Label(renderer, L("Loading your tasks…"), size: 12, role: .secondary)
+        textTitle = Label(bold, L("Text for the team chat"), size: 13, role: .primary)
+        back = PrimaryButton(renderer, title: L("← Tasks"), style: .secondary) {}
         refresh = PrimaryButton(renderer, title: "↻", style: .secondary) {}
-        refresh.accessibilityLabel = "Refresh"
-        write = PrimaryButton(renderer, title: "Write with AI", style: .secondary) {}
-        copy = PrimaryButton(renderer, title: "Copy", style: .primary) {}
+        refresh.accessibilityLabel = L("Refresh")
+        write = PrimaryButton(renderer, title: L("Write with AI"), style: .secondary) {}
+        copy = PrimaryButton(renderer, title: L("Copy"), style: .primary) {}
         message = TextField(textRenderer: renderer, placeholder: "")
         message.isMultiline = true
-        message.accessibilityLabel = "Text for the team chat"
+        message.accessibilityLabel = L("Text for the team chat")
         super.init()
         ring.isHitTestVisible = false
         for w in [title, status, textTitle] as [Widget] + lines { w.isHitTestVisible = false; w.clipsToBounds = true; addChild(w) }
@@ -135,7 +135,7 @@ final class OPStandupView: Widget {
     func loading() {
         stopWriting()
         status.role = .secondary
-        status.string = "Loading your tasks…"
+        status.string = L("Loading your tasks…")
     }
 
     // MARK: AI
@@ -147,7 +147,7 @@ final class OPStandupView: Widget {
             return
         }
         guard let report else { return }
-        guard let profile = profile() else { fail("Turn the AI assistant on in Settings to use this."); return }
+        guard let profile = profile() else { fail(L("Turn the AI assistant on in Settings to use this.")); return }
         rebuild()
         written = ""
         let buffer = stream, wake = self.wake, run = buffer.reset()
@@ -177,13 +177,13 @@ final class OPStandupView: Widget {
             message.text = report?.text ?? ""
             fail(error)
         } else if text.isEmpty {
-            fail("The AI returned no text.")
+            fail(L("The AI returned no text."))
         }
         updateButtons()
     }
 
     private func updateButtons() {
-        write.title = isWriting ? "Stop" : "Write with AI"
+        write.title = isWriting ? L("Stop") : L("Write with AI")
         write.isEnabled = report?.text.isEmpty == false
         copy.isEnabled = write.isEnabled && !isWriting
         message.isEnabled = !isWriting
@@ -207,31 +207,31 @@ final class OPStandupView: Widget {
         func row(_ task: OPTask, note: String? = nil) -> Row {
             let due = OPDay.parse(task.scheduledDue)
             let late = due.map { $0 < report.today } ?? false
-            let when = due.map { late ? "Due \(OPDay.display($0))" : $0 == report.today ? "Due today" : "Until \(OPDay.display($0))" }
+            let when = due.map { late ? L("Due \(OPDay.display($0))") : $0 == report.today ? L("Due today") : L("Until \(OPDay.display($0))") }
             let status = task.links["status"]?.name ?? ""
             let id = task.id
             return Row(renderer, title: "#\(id)  \(task.subject)", note: [note ?? status, when ?? "", task.project.name].filter { !$0.isEmpty }.joined(separator: "  ·  "),
                        dot: OPVisualStyle.statusBadge(for: status, theme: theme).dot, late: late) { [weak self] in self?.onOpen(id) }
         }
-        section("Overdue", report.overdue.map { row($0) })
-        section("Waiting for other tasks", report.blocked.map { item in
-            row(item.task, note: "Waits for " + item.by.map { "#\($0.id) \($0.subject)" }.joined(separator: ", "))
+        section(L("Overdue"), report.overdue.map { row($0) })
+        section(L("Waiting for other tasks"), report.blocked.map { item in
+            row(item.task, note: L("Waits for ") + item.by.map { "#\($0.id) \($0.subject)" }.joined(separator: ", "))
         })
-        section("Today", report.current.map { row($0) })
-        let sinceText = report.since == report.today - 1 ? "yesterday" : OPDay.display(report.since)
-        section("Your commits since \(sinceText)", report.commits.map {
-            Row(renderer, title: $0.subject, note: "\($0.hash.prefix(8))  ·  \($0.date.formatted(date: .abbreviated, time: .shortened))",
+        section(L("Today"), report.current.map { row($0) })
+        let sinceYesterday = report.since == report.today - 1
+        section(sinceYesterday ? L("Your commits since yesterday") : L("Your commits since \(OPDay.display(report.since))"), report.commits.map {
+            Row(renderer, title: $0.subject, note: "\($0.hash.prefix(8))  ·  \(Localization.dateAndTime($0.date))",
                 dot: palette.accent, late: false, onOpen: nil)
         })
         let names = Dictionary((report.overdue + report.current + report.blocked.map(\.task)).map { ($0.id, $0.subject) }, uniquingKeysWith: { a, _ in a })
-        section("Time on task branches since \(sinceText)", report.tracked.map { entry in
-            Row(renderer, title: "#\(entry.task)  \(names[entry.task] ?? "")", note: OPFocusTime.text(entry.seconds) + ", not logged yet", dot: palette.accent,
+        section(sinceYesterday ? L("Time on task branches since yesterday") : L("Time on task branches since \(OPDay.display(report.since))"), report.tracked.map { entry in
+            Row(renderer, title: "#\(entry.task)  \(names[entry.task] ?? "")", note: OPFocusTime.text(entry.seconds) + L(", not logged yet"), dot: palette.accent,
                 late: false) { [weak self] in self?.onOpen(entry.task) }
         })
         list.items = items
         status.role = .secondary
-        status.string = items.isEmpty ? "Nothing is planned for today, and there are no new commits."
-            : "\(OPDay.display(report.today))  ·  \(report.current.count) for today  ·  \(report.overdue.count) overdue  ·  \(report.blocked.count) waiting"
+        status.string = items.isEmpty ? L("Nothing is planned for today, and there are no new commits.")
+            : L("\(OPDay.display(report.today))  ·  \(report.current.count) for today  ·  \(report.overdue.count) overdue  ·  \(report.blocked.count) waiting")
         updateButtons()
         scroll.setNeedsLayout()
     }
@@ -242,9 +242,10 @@ final class OPStandupView: Widget {
         let w = bounds.width, h = bounds.height
         let palette = ChillPalette.of(theme)
         for line in lines { line.color = palette.border }
-        back.frame = CGRect(x: 16, y: 10, width: 70, height: 28)
-        title.frame = CGRect(x: 100, y: 12, width: 52, height: 24)
-        status.frame = CGRect(x: 156, y: 14, width: max(0, w - 220), height: 20)
+        back.frame = CGRect(x: 16, y: 10, width: 78, height: 28)
+        let titleWidth = ceil(title.layoutSize(CGSize(width: 200, height: 24)).width) + 4
+        title.frame = CGRect(x: 108, y: 12, width: titleWidth, height: 24)
+        status.frame = CGRect(x: 116 + titleWidth, y: 14, width: max(0, w - 180 - titleWidth), height: 20)
         refresh.frame = CGRect(x: w - 50, y: 9, width: 34, height: 30)
         lines[0].frame = CGRect(x: 0, y: 48, width: w, height: 1)
         // Side by side when there is room, the text under the list otherwise.
@@ -257,8 +258,8 @@ final class OPStandupView: Widget {
         let field = CGRect(x: side.minX + 18, y: side.minY + 42, width: max(0, side.width - 36), height: max(40, side.height - 42 - 62))
         message.frame = field
         opFieldBorder(ring, field, theme)
-        copy.frame = CGRect(x: side.maxX - 108, y: h - 46, width: 90, height: 30)
-        write.frame = CGRect(x: side.maxX - 236, y: h - 46, width: 120, height: 30)
+        copy.frame = CGRect(x: side.maxX - 118, y: h - 46, width: 100, height: 30)
+        write.frame = CGRect(x: side.maxX - 246, y: h - 46, width: 120, height: 30)
         for child in children { child.layout() }
     }
 }
@@ -273,7 +274,7 @@ extension OpenProjectOverlay {
         view.onRefresh = { [weak self] in self?.loadStandup() }
         view.onCopy = { [weak self] text in
             self?.resolvedInputHandler?.platform.clipboardString = text
-            self?.onNotice("Copied", "The text is ready to paste into the team chat.", false)
+            self?.onNotice(L("Copied"), L("The text is ready to paste into the team chat."), false)
         }
         standupView = view
         loadStandup()

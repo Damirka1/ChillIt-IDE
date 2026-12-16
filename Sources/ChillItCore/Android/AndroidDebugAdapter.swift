@@ -83,7 +83,7 @@ final class AndroidDebugAdapter: @unchecked Sendable {
             }
             return
         }
-        throw DebugPreparation.Failure("Could not connect to the app's debugger port. Close other debuggers, such as Android Studio, and try again.")
+        throw DebugPreparation.Failure(L("Could not connect to the app's debugger port. Close other debuggers, such as Android Studio, and try again."))
     }
 
     func close() { connectionBox.withLock { $0 }?.close() }
@@ -116,7 +116,7 @@ final class AndroidDebugAdapter: @unchecked Sendable {
     }
 
     private func answer(_ command: String, _ arguments: JSONValue) throws -> JSONValue? {
-        guard let machine else { throw DebugPreparation.Failure("The app is not connected.") }
+        guard let machine else { throw DebugPreparation.Failure(L("The app is not connected.")) }
         switch command {
         case "initialize":
             return ["supportsConfigurationDoneRequest": true, "supportsConditionalBreakpoints": true, "supportsHitConditionalBreakpoints": true,
@@ -137,7 +137,7 @@ final class AndroidDebugAdapter: @unchecked Sendable {
         case "setVariable":
             let name = arguments["name"]?.stringValue
             guard let (item, inspector) = try items(arguments["variablesReference"]).first(where: { $0.0.name == name }) else {
-                throw DebugPreparation.Failure("The variable was not found.")
+                throw DebugPreparation.Failure(L("The variable was not found."))
             }
             let value = try evaluating { try inspector.assign(arguments["value"]?.stringValue ?? "", to: item) }
             return ["value": .string(evaluating { inspector.describe(value) })]
@@ -155,7 +155,7 @@ final class AndroidDebugAdapter: @unchecked Sendable {
             try go(machine)
             return ["allThreadsContinued": true]
         case "next", "stepIn", "stepOut":
-            guard let thread = stoppedThread else { throw DebugPreparation.Failure("The app is not paused.") }
+            guard let thread = stoppedThread else { throw DebugPreparation.Failure(L("The app is not paused.")) }
             stepDepth = command == "next" ? 1 : command == "stepIn" ? 0 : 2
             stepRetries = 0
             stepStart = command == "next" ? place(of: thread, machine) : nil
@@ -171,7 +171,7 @@ final class AndroidDebugAdapter: @unchecked Sendable {
             isOver = true
             machine.connection.close()
             return nil
-        default: throw DebugPreparation.Failure("“\(command)” is not supported for Android apps.")
+        default: throw DebugPreparation.Failure(L("“\(command)” is not supported for Android apps."))
         }
     }
 
@@ -381,7 +381,7 @@ final class AndroidDebugAdapter: @unchecked Sendable {
                 do {
                     guard try evaluating({ try inspector.isTrue(condition) }) else { return false }
                 } catch {
-                    report("\(file.url.lastPathComponent):\(item.line + 1): the condition “\(condition)” could not be checked. \(error.localizedDescription)")
+                    report(L("\(file.url.lastPathComponent):\(item.line + 1): the condition “\(condition)” could not be checked. \(error.localizedDescription)"))
                 }
             }
             files[key]?.breakpoints[index].hits += 1
@@ -500,7 +500,7 @@ final class AndroidDebugAdapter: @unchecked Sendable {
     // MARK: - Looking inside
 
     private func stackTrace(_ arguments: JSONValue, _ machine: JDWPMachine) throws -> JSONValue {
-        guard let thread = stoppedThread, thread != 0 else { throw DebugPreparation.Failure("The app is not paused.") }
+        guard let thread = stoppedThread, thread != 0 else { throw DebugPreparation.Failure(L("The app is not paused.")) }
         let frames = try machine.frames(of: thread, limit: arguments["levels"]?.intValue ?? 50)
         inspectors = frames.enumerated().map { JDWPInspector(machine: machine, thread: thread, depth: $0, frame: $1.id, location: $1.location) }
         return ["stackFrames": .array(try frames.enumerated().map { index, frame in
@@ -515,17 +515,17 @@ final class AndroidDebugAdapter: @unchecked Sendable {
     }
 
     private func inspector(_ frame: JSONValue?) throws -> JDWPInspector {
-        guard let thread = stoppedThread, let machine else { throw DebugPreparation.Failure("The app is not paused.") }
+        guard let thread = stoppedThread, let machine else { throw DebugPreparation.Failure(L("The app is not paused.")) }
         if let index = frame?.intValue {
-            guard inspectors.indices.contains(index - 1) else { throw DebugPreparation.Failure("The frame is gone.") }
+            guard inspectors.indices.contains(index - 1) else { throw DebugPreparation.Failure(L("The frame is gone.")) }
             return inspectors[index - 1]
         }
-        guard let inspector = top(thread, machine) else { throw DebugPreparation.Failure("The thread runs no code.") }
+        guard let inspector = top(thread, machine) else { throw DebugPreparation.Failure(L("The thread runs no code.")) }
         return inspector
     }
 
     private func items(_ reference: JSONValue?) throws -> [(JDWPInspector.Item, JDWPInspector)] {
-        guard let index = reference?.intValue, references.indices.contains(index - 1) else { throw DebugPreparation.Failure("The value is gone.") }
+        guard let index = reference?.intValue, references.indices.contains(index - 1) else { throw DebugPreparation.Failure(L("The value is gone.")) }
         return try evaluating {
             switch references[index - 1] {
             case .frame(let inspector): try inspector.locals().map { ($0, inspector) }

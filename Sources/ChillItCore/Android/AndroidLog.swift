@@ -7,7 +7,7 @@ public struct AndroidLogLine: Sendable, Equatable {
         case verbose, debug, info, warning, error, fatal
 
         public var letter: String { ["V", "D", "I", "W", "E", "F"][rawValue] }
-        public var title: String { ["Verbose", "Debug", "Info", "Warning", "Error", "Fatal"][rawValue] }
+        public var title: String { Localization.text(["Verbose", "Debug", "Info", "Warning", "Error", "Fatal"][rawValue]) }
         public static func < (a: Level, b: Level) -> Bool { a.rawValue < b.rawValue }
 
         init?(letter: UInt8) {
@@ -286,7 +286,7 @@ public final class AndroidLog: Sendable {
 
     private func read() {
         guard let device = AndroidDevice.connected(sdk: sdk).first(where: { $0.id == deviceID }), device.state == .ready, let serial = device.serial else {
-            fail("The device is not connected.")
+            fail(L("The device is not connected."))
             return
         }
         queue.sync {
@@ -311,7 +311,7 @@ public final class AndroidLog: Sendable {
         guard let launched else { return }
         let reader = PipeReader(launched.output.fileHandleForReading) { process.isRunning }
         while let bytes = reader.next() { queue.sync { take(bytes) } }
-        fail("The device was disconnected.")
+        fail(L("The device was disconnected."))
     }
 
     private func fail(_ text: String) {

@@ -304,6 +304,11 @@ final class OPStatusPill: Widget {
     }
 }
 
+/// `minimum`, or more when the translated title needs it.
+func opFittingWidth(_ renderer: TextRenderer, _ title: String, _ minimum: CGFloat, size: Float = 12, padding: CGFloat = 20) -> CGFloat {
+    max(minimum, ceil(Label(renderer, title, size: size).layoutSize(CGSize(width: 1000, height: 30)).width) + padding)
+}
+
 final class OPChip: Widget {
     private let bg = RectangleWidget()
     private let border = RectangleWidget()
@@ -514,7 +519,7 @@ final class OPTaskRow: Widget {
             assigneeLabel = Label(renderer, name, size: 12, role: .primary)
         } else {
             avatarInitials = nil
-            assigneeLabel = Label(renderer, "Unassigned", size: 12, role: .muted)
+            assigneeLabel = Label(renderer, L("Unassigned"), size: 12, role: .muted)
         }
 
         startLabel = Label(mono, task.startDate.isEmpty ? "—" : opDisplayDates(task.startDate), size: 11, role: task.startDate.isEmpty ? .muted : .secondary)
@@ -674,15 +679,15 @@ final class OPTaskTable: Widget {
 
         let columns: [(String, CGFloat, CGFloat)] = [
             ("ID", cols.idX, cols.idW),
-            ("TYPE", cols.typeX, cols.typeW),
-            ("TASK", cols.subjectX, cols.subjectW),
-            ("STATUS", cols.statusX + 2, cols.statusW),
-            ("PRIORITY", cols.priorityX, cols.priorityW),
+            (L("TYPE"), cols.typeX, cols.typeW),
+            (L("TASK"), cols.subjectX, cols.subjectW),
+            (L("STATUS"), cols.statusX + 2, cols.statusW),
+            (L("PRIORITY"), cols.priorityX, cols.priorityW),
             ("SP", cols.spX, cols.spW),
-            ("ASSIGNEE", cols.assigneeX, cols.assigneeW),
-            ("START", cols.startX, cols.startW),
-            ("DUE", cols.dueX, cols.dueW),
-            ("DONE", cols.progressX, cols.progressW)
+            (L("ASSIGNEE"), cols.assigneeX, cols.assigneeW),
+            (L("START"), cols.startX, cols.startW),
+            (L("DUE"), cols.dueX, cols.dueW),
+            (L("DONE"), cols.progressX, cols.progressW)
         ]
         for (title, x, w) in columns {
             let lbl = Label(bold, title, size: 11, role: .muted)
@@ -772,7 +777,7 @@ final class OPConflictRow: Widget {
         fieldLabel = Label(bold, field.label + (field.isTrueConflict ? " !" : ""), size: 12, role: field.isTrueConflict ? .warning : .primary)
         serverLabel = Label(renderer, field.serverValue.isEmpty ? "—" : opDisplayDates(field.serverValue), size: 12, role: useLocal ? .muted : .primary)
         localLabel = Label(renderer, field.localValue.isEmpty ? "—" : opDisplayDates(field.localValue), size: 12, role: useLocal ? .accent : .muted)
-        toggleBtn = PrimaryButton(renderer, title: useLocal ? "Use mine" : "Keep server", style: useLocal ? .primary : .secondary, onPress: onToggle)
+        toggleBtn = PrimaryButton(renderer, title: useLocal ? L("Use mine") : L("Keep server"), style: useLocal ? .primary : .secondary, onPress: onToggle)
         super.init()
         clipsToBounds = true
         for w in [bg, fieldLabel, serverLabel, localLabel] as [Widget] { w.isHitTestVisible = false; w.clipsToBounds = true; addChild(w) }

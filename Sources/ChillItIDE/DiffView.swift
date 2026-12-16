@@ -139,14 +139,14 @@ final class DiffViewerWidget: Widget {
         self.removedPill = DiffStatPill(renderer: self.boldRenderer)
 
         self.hunkCounter = Label(renderer, "", size: 11, role: .secondary)
-        self.prevChangeButton = IconButton(.arrowUp, side: 24, iconSize: 13, useAsset: false, accessibility: "Previous Change") {}
-        self.nextChangeButton = IconButton(.arrowDown, side: 24, iconSize: 13, useAsset: false, accessibility: "Next Change") {}
+        self.prevChangeButton = IconButton(.arrowUp, side: 24, iconSize: 13, useAsset: false, accessibility: L("Previous Change")) {}
+        self.nextChangeButton = IconButton(.arrowDown, side: 24, iconSize: 13, useAsset: false, accessibility: L("Next Change")) {}
         self.modeControl = DiffModeToggle(renderer: renderer)
-        self.openFileButton = DiffToolbarButton(renderer: renderer, title: "Open File") {}
-        self.refreshButton = IconButton(.refresh, side: 24, iconSize: 14, accessibility: "Refresh Diff") {}
+        self.openFileButton = DiffToolbarButton(renderer: renderer, title: L("Open File")) {}
+        self.refreshButton = IconButton(.refresh, side: 24, iconSize: 14, accessibility: L("Refresh Diff")) {}
 
-        self.leftHeaderLabel = Label(renderer, "HEAD (Before)", size: 11, role: .secondary)
-        self.rightHeaderLabel = Label(renderer, "Working Tree (After)", size: 11, role: .secondary)
+        self.leftHeaderLabel = Label(renderer, L("HEAD (Before)"), size: 11, role: .secondary)
+        self.rightHeaderLabel = Label(renderer, L("Working Tree (After)"), size: 11, role: .secondary)
 
         self.list = DiffVirtualList(itemCount: 0, rowHeight: 22, rowSpacing: 0) { _ in Widget() }
         self.list.showsVerticalIndicator = false
@@ -237,11 +237,11 @@ final class DiffViewerWidget: Widget {
 
     private func updateHeaderStats() {
         if parsed.isNewFile {
-            statusBadge.configure(text: "New", kind: .added)
+            statusBadge.configure(text: L("New"), kind: .added)
         } else if parsed.isDeletedFile {
-            statusBadge.configure(text: "Deleted", kind: .removed)
+            statusBadge.configure(text: L("Deleted"), kind: .removed)
         } else if parsed.isBinary {
-            statusBadge.configure(text: "Binary", kind: .neutral)
+            statusBadge.configure(text: L("Binary"), kind: .neutral)
         } else {
             statusBadge.configure(text: "", kind: .neutral)
         }
@@ -249,8 +249,8 @@ final class DiffViewerWidget: Widget {
         addedPill.configure(text: parsed.addedCount > 0 ? "+\(parsed.addedCount)" : "", kind: .added)
         removedPill.configure(text: parsed.removedCount > 0 ? "-\(parsed.removedCount)" : "", kind: .removed)
 
-        leftHeaderLabel.string = parsed.isNewFile ? "No previous version" : "HEAD (Before)"
-        rightHeaderLabel.string = parsed.isDeletedFile ? "Deleted" : "Working Tree (After)"
+        leftHeaderLabel.string = parsed.isNewFile ? L("No previous version") : L("HEAD (Before)")
+        rightHeaderLabel.string = parsed.isDeletedFile ? L("Deleted") : L("Working Tree (After)")
 
         let hasHunks = !parsed.hunks.isEmpty
         prevChangeButton.isEnabled = hasHunks
@@ -259,12 +259,12 @@ final class DiffViewerWidget: Widget {
 
         if parsed.isBinary {
             emptyIcon.source = .file(fileName)
-            emptyTitle.string = "Binary file changed"
-            emptySubtitle.string = "Text diff is not available for binary files."
+            emptyTitle.string = L("Binary file changed")
+            emptySubtitle.string = L("Text diff is not available for binary files.")
         } else {
             emptyIcon.source = .status("inspection-ok")
-            emptyTitle.string = "No differences"
-            emptySubtitle.string = "Working tree matches HEAD."
+            emptyTitle.string = L("No differences")
+            emptySubtitle.string = L("Working tree matches HEAD.")
         }
     }
 
@@ -683,11 +683,11 @@ private final class DiffModeToggle: Widget {
     private var hoveredIndex: Int? { didSet { if hoveredIndex != oldValue { setNeedsLayout() } } }
 
     init(renderer: TextRenderer) {
-        splitLabel = Label(renderer, "Split", size: 11.5, role: .primary)
-        unifiedLabel = Label(renderer, "Unified", size: 11.5, role: .secondary)
+        splitLabel = Label(renderer, L("Split"), size: 11.5, role: .primary)
+        unifiedLabel = Label(renderer, L("Unified"), size: 11.5, role: .secondary)
         super.init()
         cursor = .pointingHand
-        accessibilityLabel = "Diff View Mode"
+        accessibilityLabel = L("Diff View Mode")
         for w in [track, pill, splitLabel, unifiedLabel] as [Widget] {
             w.isHitTestVisible = false
             addChild(w)
@@ -718,12 +718,12 @@ private final class DiffModeToggle: Widget {
         pill.cornerRadius = 4.5
         pill.color = palette.island
 
-        splitLabel.spans = [TextSpan("Split", color: selected == .split ? palette.textHeading : palette.textSecondary)]
+        splitLabel.spans = [TextSpan(L("Split"), color: selected == .split ? palette.textHeading : palette.textSecondary)]
         let sw = ceil(splitLabel.layoutSize(CGSize(width: segW, height: bounds.height)).width) + 2
         splitLabel.frame = CGRect(x: 2 + ((segW - sw) / 2).rounded(), y: 0, width: sw, height: bounds.height)
         splitLabel.layout()
 
-        unifiedLabel.spans = [TextSpan("Unified", color: selected == .unified ? palette.textHeading : palette.textSecondary)]
+        unifiedLabel.spans = [TextSpan(L("Unified"), color: selected == .unified ? palette.textHeading : palette.textSecondary)]
         let uw = ceil(unifiedLabel.layoutSize(CGSize(width: segW, height: bounds.height)).width) + 2
         unifiedLabel.frame = CGRect(x: 2 + segW + ((segW - uw) / 2).rounded(), y: 0, width: uw, height: bounds.height)
         unifiedLabel.layout()

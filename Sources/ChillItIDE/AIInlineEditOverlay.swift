@@ -74,26 +74,26 @@ final class AIInlineEditOverlay: Widget {
         self.wake = wake
 
         let bold = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
-        titleLabel = Label(bold, "Edit with AI · \(fileName) (\(lineRangeDescription))", size: 13, role: .primary)
+        titleLabel = Label(bold, L("Edit with AI · \(fileName) (\(lineRangeDescription))"), size: 13, role: .primary)
         modelBadge = Label(renderer, "\(profile.name) · \(profile.contextBadge)", size: 11, role: .muted)
-        closeButton = IconButton(.close, side: 24, iconSize: 12, accessibility: "Close AI Edit") {}
+        closeButton = IconButton(.close, side: 24, iconSize: 12, accessibility: L("Close AI Edit")) {}
 
-        field = TextField(textRenderer: renderer, placeholder: "Describe the edit… (Enter to generate)")
+        field = TextField(textRenderer: renderer, placeholder: L("Describe the edit… (Enter to generate)"))
         field.fontSize = 13
         field.showsBackground = false
-        generateButton = AIModalButton(renderer: bold, title: "Generate", primary: true)
+        generateButton = AIModalButton(renderer: bold, title: L("Generate"), primary: true)
 
-        previewLabel = Label(monoRenderer, selectedCode.isEmpty ? "Generated code will stream here…" : selectedCode, size: 12, role: .secondary)
+        previewLabel = Label(monoRenderer, selectedCode.isEmpty ? L("Generated code will stream here…") : selectedCode, size: 12, role: .secondary)
         previewLabel.wrapsContent = true
 
-        statusLabel = Label(renderer, "Press Enter to generate · \(KeyHint.of(.return, .primary)) to accept · Esc to cancel", size: 11, role: .muted)
-        acceptButton = AIModalButton(renderer: bold, title: "Accept", primary: true)
-        rejectButton = AIModalButton(renderer: renderer, title: "Cancel", primary: false)
+        statusLabel = Label(renderer, L("Press Enter to generate · \(KeyHint.of(.return, .primary)) to accept · Esc to cancel"), size: 11, role: .muted)
+        acceptButton = AIModalButton(renderer: bold, title: L("Accept"), primary: true)
+        rejectButton = AIModalButton(renderer: renderer, title: L("Cancel"), primary: false)
 
         super.init()
         opacity = 0
         requestAnimationTick()
-        accessibilityLabel = "AI Inline Edit"
+        accessibilityLabel = L("AI Inline Edit")
         acceptButton.isEnabled = false
 
         for w in [scrim, borderRect, cardBg, titleLabel, modelBadge, inputBorder, inputBg, previewBorder, previewBg, previewLabel, statusLabel] as [Widget] {
@@ -162,8 +162,8 @@ final class AIInlineEditOverlay: Widget {
 
         if let metrics = snap.metrics {
             statusLabel.string = String(
-                format: "%@ · %.1f tok/s · %d tok",
-                snap.finished ? "Ready" : "Generating",
+                format: L("%@ · %.1f tok/s · %d tok"),
+                snap.finished ? L("Ready") : L("Generating"),
                 metrics.tokensPerSecond,
                 metrics.completionTokens
             )
@@ -172,9 +172,9 @@ final class AIInlineEditOverlay: Widget {
         if snap.finished {
             isGenerating = false
             streamTask = nil
-            generateButton.title = "Regenerate"
+            generateButton.title = L("Regenerate")
             if let err = snap.error {
-                statusLabel.string = "Error: \(err)"
+                statusLabel.string = L("Error: \(err)")
                 acceptButton.isEnabled = false
             } else {
                 acceptButton.isEnabled = !generatedCode.isEmpty
@@ -202,7 +202,7 @@ final class AIInlineEditOverlay: Widget {
         _ = streamBuffer.reset()
         if isGenerating {
             isGenerating = false
-            generateButton.title = "Generate"
+            generateButton.title = L("Generate")
             setNeedsLayout()
         }
     }
@@ -226,10 +226,10 @@ final class AIInlineEditOverlay: Widget {
         rawBuffer = ""
         generatedCode = ""
         acceptButton.isEnabled = false
-        generateButton.title = "Stop"
+        generateButton.title = L("Stop")
         previewLabel.role = .muted
-        previewLabel.string = "Generating…"
-        statusLabel.string = "Streaming from \(profile.name)…"
+        previewLabel.string = L("Generating…")
+        statusLabel.string = L("Streaming from \(profile.name)…")
 
         let gen = streamBuffer.reset()
         lastFlush = .distantPast

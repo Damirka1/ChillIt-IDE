@@ -1,3 +1,4 @@
+import ChillItCore
 import AlloyApp
 import Foundation
 
@@ -113,7 +114,7 @@ final class ProjectWidget: Widget {
         self.nameLabel = Label(renderer, projectName, size: 13, role: .primary)
         super.init()
         cursor = .pointingHand
-        accessibilityLabel = "Project \(projectName)"
+        accessibilityLabel = L("Project \(projectName)")
         hoverBg.isHitTestVisible = false
         badgeBg.isHitTestVisible = false
         badgeLetter.isHitTestVisible = false
@@ -131,7 +132,7 @@ final class ProjectWidget: Widget {
         let initial = projectName.first.map { String($0).uppercased() } ?? "C"
         badgeLetter.string = initial
         nameLabel.string = projectName
-        accessibilityLabel = "Project \(projectName)"
+        accessibilityLabel = L("Project \(projectName)")
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
@@ -209,7 +210,7 @@ final class ProjectWidget: Widget {
 
 /// Toolbar VCS branch indicator (shown only when a git branch is active).
 final class BranchWidget: Widget {
-    override var hoverHintText: String? { branch.isEmpty ? nil : "Git branch: " + branch }
+    override var hoverHintText: String? { branch.isEmpty ? nil : L("Git branch: ") + branch }
     var branch: String = "" {
         didSet {
             guard branch != oldValue else { return }
@@ -246,7 +247,7 @@ final class BranchWidget: Widget {
         super.init()
         opacity = 0
         cursor = .pointingHand
-        accessibilityLabel = "Git branch"
+        accessibilityLabel = L("Git branch")
         background.isHitTestVisible = false
         addChild(background)
         icon.isHitTestVisible = false
@@ -421,7 +422,7 @@ final class HamburgerMenuButton: Widget {
         self.onPress = onPress
         super.init()
         cursor = .pointingHand
-        accessibilityLabel = "Main Menu"
+        accessibilityLabel = L("Main Menu")
         bg.isHitTestVisible = false
         addChild(bg)
         addChild(icon)
@@ -837,11 +838,11 @@ final class ChillStatusBar: Widget {
         breadcrumbRow.spacing = 6
         addChild(breadcrumbRow)
         for seg in rightSegments { addChild(seg) }
-        positionSeg.hoverHint = "Line and column"
-        lineEndingSeg.hoverHint = "Line endings"
-        encodingSeg.hoverHint = "Encoding"
-        indentSeg.hoverHint = "Indentation"
-        languageSeg.hoverHint = "Language"
+        positionSeg.hoverHint = L("Line and column")
+        lineEndingSeg.hoverHint = L("Line endings")
+        encodingSeg.hoverHint = L("Encoding")
+        indentSeg.hoverHint = L("Indentation")
+        languageSeg.hoverHint = L("Language")
     }
 
     func setBreadcrumbs(_ parts: [String], fileBadge: (badge: String?, color: SIMD4<Float>?)? = nil) {
@@ -1001,13 +1002,13 @@ final class BottomToolPanel: Widget {
     init(renderer: TextRenderer, onCollapse: @escaping () -> Void) {
         self.renderer = renderer
         self.onCollapse = onCollapse
-        self.titleLabel = Label(renderer, "Problems", size: 13, role: .primary)
-        self.codeTab = ToolPillTab(renderer, title: "Code Analysis", isSelected: true) {}
-        self.problemsTab = ToolPillTab(renderer, title: "File Errors", isSelected: false) {}
-        self.logTab = ToolPillTab(renderer, title: "Log", isSelected: false) {}
-        self.clearButton = IconButton(.trash, side: 24, iconSize: 14, accessibility: "Clear entries") {}
-        self.collapseButton = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide bottom panel") {}
-        self.emptyLabel = Label(renderer, "No problems detected.", size: 12, role: .muted)
+        self.titleLabel = Label(renderer, L("Problems"), size: 13, role: .primary)
+        self.codeTab = ToolPillTab(renderer, title: L("Code Analysis"), isSelected: true) {}
+        self.problemsTab = ToolPillTab(renderer, title: L("File Errors"), isSelected: false) {}
+        self.logTab = ToolPillTab(renderer, title: L("Log"), isSelected: false) {}
+        self.clearButton = IconButton(.trash, side: 24, iconSize: 14, accessibility: L("Clear entries")) {}
+        self.collapseButton = IconButton(.minus, side: 24, iconSize: 14, accessibility: L("Hide bottom panel")) {}
+        self.emptyLabel = Label(renderer, L("No problems detected."), size: 12, role: .muted)
         emptyLabel.isHitTestVisible = false
         self.list = VirtualListWidget(itemCount: 0, rowHeight: 24, rowSpacing: 0) { _ in Widget() }
         super.init()
@@ -1039,7 +1040,7 @@ final class BottomToolPanel: Widget {
     /// Replaces the language-server diagnostics shown on the Code Analysis tab.
     func setDiagnostics(_ entries: [Entry]) {
         diagnostics = entries
-        codeTab.title = entries.isEmpty ? "Code Analysis" : "Code Analysis \(entries.count)"
+        codeTab.title = entries.isEmpty ? L("Code Analysis") : L("Code Analysis \(entries.count)")
         if activeTab == .code { refreshList() }
         setNeedsLayout()
     }
@@ -1071,13 +1072,13 @@ final class BottomToolPanel: Widget {
         switch activeTab {
         case .code:
             items = diagnostics
-            emptyLabel.string = "No problems found by language servers in open files."
+            emptyLabel.string = L("No problems found by language servers in open files.")
         case .problems:
             items = problems
-            emptyLabel.string = "No problems detected."
+            emptyLabel.string = L("No problems detected.")
         case .log:
             items = logs
-            emptyLabel.string = "No background activity yet."
+            emptyLabel.string = L("No background activity yet.")
         }
         emptyLabel.opacity = items.isEmpty ? 1 : 0
         list.reloadData(itemCount: items.count) { [weak self] idx in
@@ -1291,7 +1292,7 @@ final class NotificationBalloon: Widget {
         self.titleLabel.fontSize = 13
         self.bodyLabel = Label(renderer, message, size: 13, role: .secondary)
         self.bodyLabel.wrapsContent = true
-        self.closeButton = IconButton(.close, side: 22, iconSize: 10, accessibility: "Dismiss notification",
+        self.closeButton = IconButton(.close, side: 22, iconSize: 10, accessibility: L("Dismiss notification"),
                                       onPress: onDismiss)
         self.actionButtons = actions.map { action in
             BalloonLinkButton(renderer, title: action.title) {
@@ -1740,9 +1741,9 @@ final class WindowCaptionButtons: Widget {
     }
 
     init(onMinimize: @escaping () -> Void, onToggleMaximize: @escaping () -> Void, onClose: @escaping () -> Void) {
-        minimizeButton = WindowCaptionButton(.minimize, accessibility: "Minimize", onPress: onMinimize)
-        maximizeButton = WindowCaptionButton(.maximize, accessibility: "Maximize", onPress: onToggleMaximize)
-        closeButton = WindowCaptionButton(.close, accessibility: "Close", onPress: onClose)
+        minimizeButton = WindowCaptionButton(.minimize, accessibility: L("Minimize"), onPress: onMinimize)
+        maximizeButton = WindowCaptionButton(.maximize, accessibility: L("Maximize"), onPress: onToggleMaximize)
+        closeButton = WindowCaptionButton(.close, accessibility: L("Close"), onPress: onClose)
         super.init()
         addChild(minimizeButton)
         addChild(maximizeButton)
@@ -2023,18 +2024,18 @@ final class WelcomeView: Widget {
         self.titleLabel = TextWidget(textRenderer: boldRenderer)
         self.titleLabel.string = "ChillIt IDE"
         self.titleLabel.fontSize = 24
-        self.subtitleLabel = Label(renderer, "Calm, fast editing for every project.", size: 13, role: .secondary)
-        self.recentHeader = Label(renderer, "Recent Projects", size: 12, role: .secondary)
-        self.emptyRecentLabel = Label(renderer, "No recent projects yet. Open a folder to get started.", size: 12, role: .muted)
-        self.actionsHeader = Label(renderer, "Get Started", size: 12, role: .secondary)
+        self.subtitleLabel = Label(renderer, L("Calm, fast editing for every project."), size: 13, role: .secondary)
+        self.recentHeader = Label(renderer, L("Recent Projects"), size: 12, role: .secondary)
+        self.emptyRecentLabel = Label(renderer, L("No recent projects yet. Open a folder to get started."), size: 12, role: .muted)
+        self.actionsHeader = Label(renderer, L("Get Started"), size: 12, role: .secondary)
         #if os(macOS)
-        let openSubtitle = "File or folder (\(KeyHint.primary("o")))"
+        let openSubtitle = L("File or folder (\(KeyHint.primary("o")))")
         #else
-        let openSubtitle = "File or folder (Ctrl+O)"
+        let openSubtitle = L("File or folder (Ctrl+O)")
         #endif
-        self.openCard = WelcomeActionCard(renderer, icon: .folder, title: "Open…",
+        self.openCard = WelcomeActionCard(renderer, icon: .folder, title: L("Open…"),
                                           subtitle: openSubtitle, enabled: true, onPress: onOpen)
-        self.newProjectCard = WelcomeActionCard(renderer, icon: .plus, title: "New Project",
+        self.newProjectCard = WelcomeActionCard(renderer, icon: .plus, title: L("New Project"),
                                                 subtitle: "Swift, Python, C#, C++, Kotlin, Java", enabled: true,
                                                 onPress: onNewProject)
         super.init()

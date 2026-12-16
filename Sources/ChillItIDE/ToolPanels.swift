@@ -27,9 +27,9 @@ final class RunToolbarGroup: Widget {
         didSet {
             guard showsRerun != oldValue else { return }
             if showsRerun {
-                runButton.setGlyph("restart", fallback: .refresh, accessibility: "Rerun (Shift+F10)")
+                runButton.setGlyph("restart", fallback: .refresh, accessibility: L("Rerun (Shift+F10)"))
             } else {
-                runButton.setGlyph("run", fallback: .play, accessibility: "Run (Shift+F10)")
+                runButton.setGlyph("run", fallback: .play, accessibility: L("Run (Shift+F10)"))
             }
         }
     }
@@ -70,10 +70,10 @@ final class RunToolbarGroup: Widget {
         self.configLabel = Label(renderer, targetName, size: 12, role: .primary)
         self.configButton = RunConfigPill(label: configLabel)
         configButton.title = targetName
-        self.deviceButton = RunConfigPill(label: Label(renderer, "", size: 12, role: .primary), purpose: "Android Device")
-        self.runButton = TintedGlyphButton(glyph: "run", fallback: .play, accessibility: "Run (Shift+F10)", tintRole: .success)
-        self.debugButton = TintedGlyphButton(glyph: "debug", fallback: .bug, accessibility: "Debug (Shift+F9)", tintRole: .success)
-        self.stopButton = TintedGlyphButton(glyph: "stop", fallback: .stop, accessibility: "Stop", tintRole: .danger)
+        self.deviceButton = RunConfigPill(label: Label(renderer, "", size: 12, role: .primary), purpose: L("Android Device"))
+        self.runButton = TintedGlyphButton(glyph: "run", fallback: .play, accessibility: L("Run (Shift+F10)"), tintRole: .success)
+        self.debugButton = TintedGlyphButton(glyph: "debug", fallback: .bug, accessibility: L("Debug (Shift+F9)"), tintRole: .success)
+        self.stopButton = TintedGlyphButton(glyph: "stop", fallback: .stop, accessibility: L("Stop"), tintRole: .danger)
         super.init()
         stopButton.isEnabled = false
         separator.isHitTestVisible = false
@@ -148,7 +148,7 @@ final class RunConfigPill: Widget {
     /// Room for the dot and its gap.
     private let dotSpace: CGFloat
 
-    init(label: Label, purpose: String = "Run Configuration", showsDot: Bool = true) {
+    init(label: Label, purpose: String = L("Run Configuration"), showsDot: Bool = true) {
         self.label = label
         dotSpace = showsDot ? 14 : 0
         self.purpose = purpose
@@ -319,10 +319,10 @@ final class RightToolPanel: Widget {
 
         var title: String {
             switch self {
-            case .ai: "AI Assistant"
-            case .notifications: "Notifications"
-            case .structure: "Structure"
-            case .monitoring: "Monitoring"
+            case .ai: L("AI Assistant")
+            case .notifications: L("Notifications")
+            case .structure: L("Structure")
+            case .monitoring: L("Monitoring")
             case .android: "Android"
             }
         }
@@ -367,22 +367,22 @@ final class RightToolPanel: Widget {
         let boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
         titleLabel = TextWidget(textRenderer: boldRenderer)
         titleLabel.fontSize = 13
-        collapseButton = IconButton(.minus, glyph: "minus", side: 24, iconSize: 14, accessibility: "Hide right panel") {}
+        collapseButton = IconButton(.minus, glyph: "minus", side: 24, iconSize: 14, accessibility: L("Hide right panel")) {}
         monitoringMessage = Label(boldRenderer, "", size: 13, role: .primary)
         monitoringSub = Label(renderer, "", size: 12, role: .muted)
         metricCards = [
-            MetricCard(renderer: renderer, title: "CPU / core"),
-            MetricCard(renderer: renderer, title: "Memory"),
-            MetricCard(renderer: renderer, title: "Threads"),
+            MetricCard(renderer: renderer, title: L("CPU / core")),
+            MetricCard(renderer: renderer, title: L("Memory")),
+            MetricCard(renderer: renderer, title: L("Threads")),
         ]
         appTitle = Label(boldRenderer, "", size: 13, role: .primary)
         appSub = Label(renderer, "", size: 12, role: .muted)
-        appHint = Label(renderer, "Run or debug a configuration to see its CPU and memory here.", size: 12, role: .muted)
+        appHint = Label(renderer, L("Run or debug a configuration to see its CPU and memory here."), size: 12, role: .muted)
         appHint.wrapsContent = true
         appCards = [
-            MetricCard(renderer: renderer, title: "CPU / core"),
-            MetricCard(renderer: renderer, title: "Memory"),
-            MetricCard(renderer: renderer, title: "Threads"),
+            MetricCard(renderer: renderer, title: L("CPU / core")),
+            MetricCard(renderer: renderer, title: L("Memory")),
+            MetricCard(renderer: renderer, title: L("Threads")),
         ]
         emptyTitle = Label(renderer, "", size: 13, role: .secondary)
         emptyDetail = Label(renderer, "", size: 12, role: .muted)
@@ -418,33 +418,33 @@ final class RightToolPanel: Widget {
         monitoredPID = pid
         monitoringMessage.string = "ChillIt IDE"
         monitoringSub.string = "PID \(pid)"
-        for card in metricCards { card.value = "Measuring…" }
+        for card in metricCards { card.value = L("Measuring…") }
         appPID = app?.pid
         appName = app?.name ?? ""
         appSub.string = app.map { "PID \($0.pid)" } ?? ""
-        for card in appCards { card.value = "Measuring…" }
+        for card in appCards { card.value = L("Measuring…") }
         setNeedsLayout()
     }
 
     func updateMetrics(ide metrics: ProcessMetrics?, app: ProcessTreeMetrics?) {
         if let monitoredPID {
-            monitoringSub.string = metrics == nil ? "PID \(monitoredPID) · unavailable" : "PID \(monitoredPID)"
+            monitoringSub.string = metrics == nil ? L("PID \(monitoredPID) · unavailable") : "PID \(monitoredPID)"
             metricCards[0].value = metrics?.cpuPercent.map { String(format: "%.1f%%", $0) }
-                ?? (metrics == nil ? "Unavailable" : "Measuring…")
-            metricCards[1].value = metrics?.residentBytes.map(Self.memory) ?? "Unavailable"
-            metricCards[2].value = metrics?.threadCount.map(String.init) ?? "Unavailable"
+                ?? (metrics == nil ? L("Unavailable") : L("Measuring…"))
+            metricCards[1].value = metrics?.residentBytes.map(Self.memory) ?? L("Unavailable")
+            metricCards[2].value = metrics?.threadCount.map(String.init) ?? L("Unavailable")
         }
         if let appPID {
             if let app {
                 var parts = ["PID \(appPID)"]
-                parts.append(app.processCount == 1 ? "1 process" : "\(app.processCount) processes")
+                parts.append(app.processCount == 1 ? L("1 process") : L("\(app.processCount) processes"))
                 if let main = app.mainProcess, !main.isEmpty { parts.append(main) }
                 appSub.string = parts.joined(separator: " · ")
-                appCards[0].value = app.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "Measuring…"
+                appCards[0].value = app.cpuPercent.map { String(format: "%.1f%%", $0) } ?? L("Measuring…")
                 appCards[1].value = Self.memory(app.residentBytes)
                 appCards[2].value = String(app.threadCount)
             } else {
-                appSub.string = "PID \(appPID) · exited"
+                appSub.string = L("PID \(appPID) · exited")
                 for card in appCards { card.value = "—" }
             }
         }
@@ -453,7 +453,7 @@ final class RightToolPanel: Widget {
 
     private static func memory(_ bytes: UInt64) -> String {
         let mib = Double(bytes) / 1_048_576
-        return mib >= 1024 ? String(format: "%.2f GiB", mib / 1024) : String(format: "%.1f MiB", mib)
+        return mib >= 1024 ? String(format: L("%.2f GiB"), mib / 1024) : String(format: L("%.1f MiB"), mib)
     }
 
     private func syncTool() {
@@ -465,12 +465,12 @@ final class RightToolPanel: Widget {
             break
         case .notifications:
             emptyIcon.source = .glyph("tool-notifications")
-            emptyTitle.string = "No notifications"
-            emptyDetail.string = "Build, Git, and runtime events appear here."
+            emptyTitle.string = L("No notifications")
+            emptyDetail.string = L("Build, Git, and runtime events appear here.")
         case .structure:
             emptyIcon.source = .glyph("tool-structure")
-            emptyTitle.string = "No structure"
-            emptyDetail.string = "Open a file to inspect its symbols."
+            emptyTitle.string = L("No structure")
+            emptyDetail.string = L("Open a file to inspect its symbols.")
         }
     }
 
@@ -637,7 +637,7 @@ final class PlaceholderToolPane: Widget {
         titleLabel = TextWidget(textRenderer: boldRenderer)
         titleLabel.string = title
         titleLabel.fontSize = 13
-        collapseButton = IconButton(.minus, glyph: "minus", side: 24, iconSize: 14, accessibility: "Hide \(title)") {}
+        collapseButton = IconButton(.minus, glyph: "minus", side: 24, iconSize: 14, accessibility: L("Hide \(title)")) {}
         icon = AssetIcon(.glyph(glyph), size: 16, fallbackSymbol: fallback)
         message = Label(renderer, emptyMessage, size: 12, role: .muted)
         super.init()

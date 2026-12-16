@@ -39,7 +39,7 @@ public enum SourceLanguage: String, Sendable, CaseIterable {
         case .scss: "SCSS"
         case .json: "JSON"
         case .markdown: "Markdown"
-        case .plainText: "Plain Text"
+        case .plainText: L("Plain Text")
         }
     }
 

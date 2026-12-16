@@ -164,7 +164,7 @@ extension OPDraft {
     }
 
     public func fieldName(_ key: String) -> String {
-        schema[key]?["name"]?.stringValue ?? Self.labels[key] ?? key
+        schema[key]?["name"]?.stringValue ?? Self.labels[key].map(Localization.text) ?? key
     }
 
     public func required(_ key: String) -> Bool { schema[key]?["required"]?.boolValue == true }

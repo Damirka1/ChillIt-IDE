@@ -371,7 +371,7 @@ public final class DebugSession: @unchecked Sendable {
                     port = Int(String(decoding: line, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                         .split(separator: ":").last ?? "")
                 }
-                guard let port else { throw DebugPreparation.Failure("Node debug server did not announce a port.") }
+                guard let port else { throw DebugPreparation.Failure(L("Node debug server did not announce a port.")) }
                 // A byte-transparent TCP connection using the bundled Node runtime on both platforms.
                 let relay = """
                 const socket = require('net').connect(Number(process.argv[1]), '127.0.0.1');
@@ -395,7 +395,7 @@ public final class DebugSession: @unchecked Sendable {
         process.currentDirectoryURL = launch.directory
 
         let pipes = try state.withLock { status in
-            guard !status.ended else { throw DebugPreparation.Failure("Debug session stopped.") }
+            guard !status.ended else { throw DebugPreparation.Failure(L("Debug session stopped.")) }
             let pipes = try FileIOGate.launch(process, input: true, captureError: false)
             writeLock.lock()
             input = pipes.input
@@ -422,12 +422,12 @@ public final class DebugSession: @unchecked Sendable {
                 result.withLock { ($0.app, $0.port) = (app, port) }
                 ready.signal()
             case .ended(let failure):
-                if result.withLock({ $0.failure = failure ?? "The app has ended."; return $0.isAttached }) { self?.finishAndroid() }
+                if result.withLock({ $0.failure = failure ?? L("The app has ended."); return $0.isAttached }) { self?.finishAndroid() }
                 ready.signal()
             }
         }
         try state.withLock { status in
-            guard !status.ended else { throw DebugPreparation.Failure("Debug session stopped.") }
+            guard !status.ended else { throw DebugPreparation.Failure(L("Debug session stopped.")) }
             android.withLock { $0.run = run }
         }
         run.start()
@@ -476,7 +476,7 @@ public final class DebugSession: @unchecked Sendable {
         ]) { [weak self] ok, body in
             guard let self else { return }
             guard ok else {
-                self.onEvent?(.failed("The debug adapter did not initialize."))
+                self.onEvent?(.failed(L("The debug adapter did not initialize.")))
                 self.stop()
                 return
             }
@@ -490,7 +490,7 @@ public final class DebugSession: @unchecked Sendable {
             }
             self.request(launchCommand, arguments) { [weak self] ok, body in
                 if !ok {
-                    self?.onEvent?(.failed(body?["message"]?.stringValue ?? "Debug launch failed."))
+                    self?.onEvent?(.failed(body?["message"]?.stringValue ?? L("Debug launch failed.")))
                     self?.stop()
                 }
             }
@@ -632,7 +632,7 @@ public final class DebugSession: @unchecked Sendable {
                 self.evaluateDetailed(expression, frame: frame, context: "repl", completion: completion)
                 return
             }
-            let message = body?["message"]?.stringValue ?? "Evaluation failed"
+            let message = body?["message"]?.stringValue ?? L("Evaluation failed")
             completion(.failure(DebugPreparation.Failure(message)))
         }
     }
@@ -653,7 +653,7 @@ public final class DebugSession: @unchecked Sendable {
             if ok {
                 completion(.success(body?["value"]?.stringValue ?? value))
             } else {
-                completion(.failure(DebugPreparation.Failure(body?["message"]?.stringValue ?? "Failed to set variable")))
+                completion(.failure(DebugPreparation.Failure(body?["message"]?.stringValue ?? L("Failed to set variable"))))
             }
         }
     }
@@ -674,7 +674,7 @@ public final class DebugSession: @unchecked Sendable {
             if ok {
                 completion(.success(body?["value"]?.stringValue ?? value))
             } else {
-                completion(.failure(DebugPreparation.Failure(body?["message"]?.stringValue ?? "Failed to set expression")))
+                completion(.failure(DebugPreparation.Failure(body?["message"]?.stringValue ?? L("Failed to set expression"))))
             }
         }
     }

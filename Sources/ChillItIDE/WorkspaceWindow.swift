@@ -177,14 +177,14 @@ final class WorkspaceWindow {
     /// Disk changes already announced, so one external edit raises one balloon.
     private var announcedDiskChange: [String: String] = [:]
     private var dropdownOverlay: DropdownMenuOverlay?
-    private var settingsOverlay: SettingsOverlay?
+    var settingsOverlay: SettingsOverlay?
     private let localHistory = LocalHistoryStore()
     private let localHistoryQueue = DispatchQueue(label: "ChillItIDE.localHistory", qos: .utility)
     private var localHistoryOverlay: LocalHistoryOverlay?
     private var refactoringPreviewOverlay: RefactoringPreviewOverlay?
     private var inlineRenamePopup: InlineRenamePopup?
     /// Last Settings category, so reopening returns to it.
-    private var settingsCategory = 0
+    var settingsCategory = 0
     private var keymap: [SettingsOverlay.Shortcut] = []
     private struct Usage {
         let url: URL
@@ -222,6 +222,8 @@ final class WorkspaceWindow {
     private var codeActionsRequest: (request: Int, id: String, anchor: CGPoint)?
     private var resolveRequest: (request: Int, id: String)?
     private var languageServersNeedRestart = false
+    /// What the running commit reports when it is done.
+    private var commitAction: String?
     private let aiKeys = AIKeyVault(store: SystemSecretStore.aiKeys)
     private var legacyAIKeys = false
     var settings = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey))
@@ -284,21 +286,21 @@ final class WorkspaceWindow {
         menuButton = HamburgerMenuButton {}
         projectWidget = ProjectWidget(renderer, projectName: "ChillIt") {}
         branchWidget = BranchWidget(renderer)
-        projectStripeButton = ToolStripeButton(.folder, glyph: "tool-project", accessibility: "Toggle Project Panel", isActive: true) {}
-        runStripeButton = ToolStripeButton(.play, glyph: "tool-run", accessibility: "Run", isActive: false) {}
-        debugStripeButton = ToolStripeButton(.bug, glyph: "tool-debug", accessibility: "Debug", isActive: false) {}
-        gitLogStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-git-log", accessibility: "Git Log", isActive: false) {}
-        testsStripeButton = ToolStripeButton(.check, glyph: "check", accessibility: "Test Runner", isActive: false) {}
+        projectStripeButton = ToolStripeButton(.folder, glyph: "tool-project", accessibility: L("Toggle Project Panel"), isActive: true) {}
+        runStripeButton = ToolStripeButton(.play, glyph: "tool-run", accessibility: L("Run"), isActive: false) {}
+        debugStripeButton = ToolStripeButton(.bug, glyph: "tool-debug", accessibility: L("Debug"), isActive: false) {}
+        gitLogStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-git-log", accessibility: L("Git Log"), isActive: false) {}
+        testsStripeButton = ToolStripeButton(.check, glyph: "check", accessibility: L("Test Runner"), isActive: false) {}
         packagesStripeButton = ToolStripeButton(.code, accessibility: "NuGet", isActive: false) {}
-        problemsStripeButton = ToolStripeButton(.warning, glyph: "tool-problems", accessibility: "Toggle Problems Panel", isActive: false) {}
-        terminalStripeButton = ToolStripeButton(.terminal, glyph: "tool-terminal", accessibility: "Terminal (Alt+F12)", isActive: false) {}
-        notificationsStripeButton = ToolStripeButton(.info, glyph: "tool-notifications", accessibility: "Notifications", isActive: false) {}
-        structureStripeButton = ToolStripeButton(.code, glyph: "tool-structure", accessibility: "Structure", isActive: false) {}
-        monitoringStripeButton = ToolStripeButton(.refresh, glyph: "history", accessibility: "Monitoring", isActive: false) {}
+        problemsStripeButton = ToolStripeButton(.warning, glyph: "tool-problems", accessibility: L("Toggle Problems Panel"), isActive: false) {}
+        terminalStripeButton = ToolStripeButton(.terminal, glyph: "tool-terminal", accessibility: L("Terminal (Alt+F12)"), isActive: false) {}
+        notificationsStripeButton = ToolStripeButton(.info, glyph: "tool-notifications", accessibility: L("Notifications"), isActive: false) {}
+        structureStripeButton = ToolStripeButton(.code, glyph: "tool-structure", accessibility: L("Structure"), isActive: false) {}
+        monitoringStripeButton = ToolStripeButton(.refresh, glyph: "history", accessibility: L("Monitoring"), isActive: false) {}
         logcatStripeButton = ToolStripeButton(.play, glyph: "tool-logcat", accessibility: "Logcat", isActive: false) {}
         logcatPane = LogcatPane(renderer: renderer)
         androidStripeButton = ToolStripeButton(.play, glyph: "tool-device", accessibility: "Android", isActive: false) {}
-        aiStripeButton = ToolStripeButton(.code, glyph: "bulb", accessibility: "AI Assistant", isActive: false) {}
+        aiStripeButton = ToolStripeButton(.code, glyph: "bulb", accessibility: L("AI Assistant"), isActive: false) {}
         terminalPane = TerminalPane(renderer: renderer)
         runPane = RunPane(renderer: renderer)
         debugPane = DebugPane(renderer: renderer)
@@ -306,10 +308,10 @@ final class WorkspaceWindow {
         testsPane = TestRunnerPane(renderer: renderer)
         packagesPane = NuGetPane(renderer: renderer)
         rightPanel = RightToolPanel(renderer: renderer)
-        commitStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-commit", accessibility: "Commit", isActive: false) {}
+        commitStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-commit", accessibility: L("Commit"), isActive: false) {}
         commitPane = CommitPane(renderer: renderer)
-        treePicker = Picker(textRenderer: renderer, label: "", items: ["Project"])
-        treePicker.accessibilityLabel = "Project view"
+        treePicker = Picker(textRenderer: renderer, label: "", items: [L("Project")])
+        treePicker.accessibilityLabel = L("Project view")
         treeMessage = Label(renderer, "", size: 12, role: .muted)
         treeMessage.isHitTestVisible = false
         browser = TreeViewWidget(textRenderer: renderer, rowHeight: 24)
@@ -319,9 +321,9 @@ final class WorkspaceWindow {
         notifications = NotificationStack(renderer: renderer, wake: { [weak context] in context?.wakeFromBackground() })
         runToolbarGroup = RunToolbarGroup(renderer: renderer, targetName: "ChillIt")
         #if os(macOS)
-        searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (\(KeyHint.primary("o")))") {}
+        searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: L("Search Everywhere (\(KeyHint.primary("o")))")) {}
         #else
-        searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: "Search Everywhere (\(ShortcutLabel.text("Ctrl+O")))") {}
+        searchButton = IconButton(.search, glyph: "search", side: 28, iconSize: 16, accessibility: L("Search Everywhere (\(ShortcutLabel.text("Ctrl+O")))")) {}
         #endif
 
         tabs.style = .pill
@@ -332,7 +334,7 @@ final class WorkspaceWindow {
         browser.fontSize = 13
         ChillIcons.shared.style(browser)
 
-        let up = IconButton(.arrowUp, side: 24, iconSize: 14, accessibility: "Return to workspace or open parent folder") {}
+        let up = IconButton(.arrowUp, side: 24, iconSize: 14, accessibility: L("Return to workspace or open parent folder")) {}
         #if os(Windows)
         let windowControls = WindowCaptionButtons(
             onMinimize: { [weak context] in context?.minimizeWindow() },
@@ -453,13 +455,13 @@ final class WorkspaceWindow {
         gitEditor.onOpenCommitInLog = { [weak self] hash in
             guard let self else { return }
             self.showBottomTool(.git)
-            self.status.setMessage("Git commit \(String(hash.prefix(7)))")
+            self.status.setMessage(L("Git commit \(String(hash.prefix(7)))"))
         }
         gitEditor.onStageHunk = { [weak self] hunk, relPath, root in
             guard let self else { return }
             let bufferText = self.displayedID.flatMap { self.documents[$0]?.editor.lines.joined(separator: "\n") }.map { $0 + "\n" } ?? ""
             let targetRange = hunk.newLineRange
-            self.io.git(root, action: "Staged hunk in \(relPath)") { git in
+            self.io.git(root, action: L("Staged hunk in \(relPath)")) { git in
                 let indexText = (try? git.fileContent(at: "", path: relPath)) ?? ""
                 guard let patch = GitInlineDiff.stagePatchAgainstIndex(
                     indexText: indexText,
@@ -494,7 +496,7 @@ final class WorkspaceWindow {
         openProject.open = { [weak self] in self?.input.platform.openURL($0) }
         openProject.onCopy = { [weak self] text in
             self?.input.platform.clipboardString = text
-            self?.notifications.post(kind: .info, title: "OpenProject", message: "Copied to clipboard")
+            self?.notifications.post(kind: .info, title: "OpenProject", message: L("Copied to clipboard"))
         }
         openProject.onShowMenu = { [weak self] anchor, top, width, items in
             self?.presentDropdown(anchor: anchor, width: width, items: items, anchorTop: top)
@@ -505,8 +507,8 @@ final class WorkspaceWindow {
         openProject.onDiscussWithAI = { [weak self] task in
             guard let self else { return }
             self.revealAI()
-            let statusName = task.links["status"]?.name ?? "Unknown"
-            let prompt = "Let's discuss OpenProject task #\(task.id) \"\(task.subject)\" (project: \(task.project.name), status: \(statusName)): "
+            let statusName = task.links["status"]?.name ?? L("Unknown")
+            let prompt = L("Let's discuss OpenProject task #\(task.id) \"\(task.subject)\" (project: \(task.project.name), status: \(statusName)): ")
             self.rightPanel.aiPane.focusComposer(prefill: prompt)
             self.input.becomeFirstResponder(self.rightPanel.aiPane.promptField)
         }
@@ -560,8 +562,8 @@ final class WorkspaceWindow {
         testGutter.onShowMenu = { [weak self] symbol, point in
             guard let self else { return }
             self.presentDropdown(anchor: point, width: 200, items: [
-                .action(icon: .play, title: "Run '\(symbol.name)'") { [weak self] in self?.runGutterTest(symbol) },
-                .action(icon: .bug, title: "Debug Tests") { [weak self] in self?.startDebugging() }
+                .action(icon: .play, title: L("Run '\(symbol.name)'")) { [weak self] in self?.runGutterTest(symbol) },
+                .action(icon: .bug, title: L("Debug Tests")) { [weak self] in self?.startDebugging() }
             ])
         }
         testsPane.onOpenSource = { [weak self] target, location in self?.openTestSource(location, in: target) }
@@ -591,7 +593,7 @@ final class WorkspaceWindow {
         runPane.terminal.onExit = { [weak self] code in
             self?.runToolbarGroup.isRunning = false
             self?.runPane.isRunning = false
-            self?.bottomPanel.recordLog("\(self?.runPane.title ?? "Run") finished with exit code \(code)")
+            self?.bottomPanel.recordLog(L("\(self?.runPane.title ?? "Run") finished with exit code \(code)"))
         }
         runToolbarGroup.onDebug = { [weak self] in self?.startDebugging() }
         debugController = DebugController(wake: { [weak context] in context?.wakeFromBackground() })
@@ -693,101 +695,101 @@ final class WorkspaceWindow {
         }
 
         let shortcuts = ShortcutManager()
-        shortcuts.register(id: "open", title: "Open Path", shortcut: KeyChord(.character("o"), modifiers: .primary)) {
+        shortcuts.register(id: "open", title: L("Open Path"), shortcut: KeyChord(.character("o"), modifiers: .primary)) {
             [weak self] in self?.presentSearchEverywhere()
         }
-        shortcuts.register(id: "save", title: "Save", shortcut: KeyChord(.character("s"), modifiers: .primary)) {
+        shortcuts.register(id: "save", title: L("Save"), shortcut: KeyChord(.character("s"), modifiers: .primary)) {
             [weak self] in self?.saveSelected()
         }
-        shortcuts.register(id: "settings", title: "Settings",
+        shortcuts.register(id: "settings", title: L("Settings"),
                            shortcut: KeyChord(.character("s"), modifiers: [.primary, .alt])) {
             [weak self] in self?.presentSettings()
         }
-        shortcuts.register(id: "findInFiles", title: "Find in Files",
+        shortcuts.register(id: "findInFiles", title: L("Find in Files"),
                            shortcut: KeyChord(.character("f"), modifiers: [.primary, .shift])) {
             [weak self] in self?.presentSearchEverywhere(.text)
         }
-        shortcuts.register(id: "terminal", title: "Terminal", shortcut: KeyChord(.f12, modifiers: .alt)) {
+        shortcuts.register(id: "terminal", title: L("Terminal"), shortcut: KeyChord(.f12, modifiers: .alt)) {
             [weak self] in self?.showBottomTool(.terminal)
         }
-        shortcuts.register(id: "stepOver", title: "Step Over", shortcut: KeyChord(.f8)) {
+        shortcuts.register(id: "stepOver", title: L("Step Over"), shortcut: KeyChord(.f8)) {
             [weak self] in self?.debugController.stepOver(); self?.handle(.continued)
         }
-        shortcuts.register(id: "stepInto", title: "Step Into", shortcut: KeyChord(.f7)) {
+        shortcuts.register(id: "stepInto", title: L("Step Into"), shortcut: KeyChord(.f7)) {
             [weak self] in self?.debugController.stepInto(); self?.handle(.continued)
         }
-        shortcuts.register(id: "stepOut", title: "Step Out", shortcut: KeyChord(.f8, modifiers: .shift)) {
+        shortcuts.register(id: "stepOut", title: L("Step Out"), shortcut: KeyChord(.f8, modifiers: .shift)) {
             [weak self] in self?.debugController.stepOut(); self?.handle(.continued)
         }
-        shortcuts.register(id: "resume", title: "Resume Program", shortcut: KeyChord(.f9)) {
+        shortcuts.register(id: "resume", title: L("Resume Program"), shortcut: KeyChord(.f9)) {
             [weak self] in self?.debugController.resume(); self?.handle(.continued)
         }
-        shortcuts.register(id: "complete", title: "Code Completion",
+        shortcuts.register(id: "complete", title: L("Code Completion"),
                            shortcut: KeyChord(.character(" "), modifiers: .primary)) {
             [weak self] in self?.requestCompletion()
         }
-        shortcuts.register(id: "definition", title: "Go to Declaration",
+        shortcuts.register(id: "definition", title: L("Go to Declaration"),
                            shortcut: KeyChord(.character("b"), modifiers: .primary)) {
             [weak self] in self?.goToDefinition()
         }
-        shortcuts.register(id: "definitionF12", title: "Go to Declaration", shortcut: KeyChord(.f12)) {
+        shortcuts.register(id: "definitionF12", title: L("Go to Declaration"), shortcut: KeyChord(.f12)) {
             [weak self] in self?.goToDefinition()
         }
-        shortcuts.register(id: "findUsages", title: "Find Usages", shortcut: KeyChord(.f7, modifiers: .alt)) {
+        shortcuts.register(id: "findUsages", title: L("Find Usages"), shortcut: KeyChord(.f7, modifiers: .alt)) {
             [weak self] in self?.findUsages()
         }
-        shortcuts.register(id: "findUsagesF12", title: "Find Usages", shortcut: KeyChord(.f12, modifiers: .shift)) {
+        shortcuts.register(id: "findUsagesF12", title: L("Find Usages"), shortcut: KeyChord(.f12, modifiers: .shift)) {
             [weak self] in self?.findUsages()
         }
-        shortcuts.register(id: "rename", title: "Rename Symbol", shortcut: KeyChord(.f6, modifiers: .shift)) {
+        shortcuts.register(id: "rename", title: L("Rename Symbol"), shortcut: KeyChord(.f6, modifiers: .shift)) {
             [weak self] in self?.promptRenameSymbol()
         }
-        shortcuts.register(id: "renameF2", title: "Rename Symbol", shortcut: KeyChord(.f2)) {
+        shortcuts.register(id: "renameF2", title: L("Rename Symbol"), shortcut: KeyChord(.f2)) {
             [weak self] in self?.promptRenameSymbol()
         }
-        shortcuts.register(id: "reformat", title: "Reformat File",
+        shortcuts.register(id: "reformat", title: L("Reformat File"),
                            shortcut: KeyChord(.character("l"), modifiers: [.primary, .alt])) {
             [weak self] in self?.reformatFile()
         }
-        shortcuts.register(id: "quickDoc", title: "Quick Documentation",
+        shortcuts.register(id: "quickDoc", title: L("Quick Documentation"),
                            shortcut: KeyChord(.character("q"), modifiers: .control)) {
             [weak self] in self?.showQuickDocumentation()
         }
-        shortcuts.register(id: "quickDocF1", title: "Quick Documentation", shortcut: KeyChord(.f1)) {
+        shortcuts.register(id: "quickDocF1", title: L("Quick Documentation"), shortcut: KeyChord(.f1)) {
             [weak self] in self?.showQuickDocumentation()
         }
         let lineCommands: [(String, String, KeyChord, () -> Void)] = [
-            ("commentLine", "Comment with Line Comment", KeyChord(.character("/"), modifiers: .primary),
+            ("commentLine", L("Comment with Line Comment"), KeyChord(.character("/"), modifiers: .primary),
              { [weak self] in self?.toggleLineComment() }),
-            ("duplicateLine", "Duplicate Line or Selection", KeyChord(.character("d"), modifiers: .primary),
+            ("duplicateLine", L("Duplicate Line or Selection"), KeyChord(.character("d"), modifiers: .primary),
              { [weak self] in self?.applyLineEdit { LineEditing.duplicate($0, range: $1) } }),
-            ("addNextOccurrence", "Add Next Occurrence", KeyChord(.character("j"), modifiers: .alt),
+            ("addNextOccurrence", L("Add Next Occurrence"), KeyChord(.character("j"), modifiers: .alt),
              { [weak self] in
                  guard let self, self.settings.multiCursorEnabled, let id = self.displayedID else { return }
                  self.documents[id]?.editor.addNextOccurrence()
              }),
-            ("selectAllOccurrences", "Select All Occurrences", KeyChord(.character("l"), modifiers: [.primary, .shift]),
+            ("selectAllOccurrences", L("Select All Occurrences"), KeyChord(.character("l"), modifiers: [.primary, .shift]),
              { [weak self] in
                  guard let self, self.settings.multiCursorEnabled, let id = self.displayedID else { return }
                  self.documents[id]?.editor.selectAllOccurrences()
              }),
-            ("addCursorAbove", "Add Cursor Above", KeyChord(.up, modifiers: [.control, .alt]),
+            ("addCursorAbove", L("Add Cursor Above"), KeyChord(.up, modifiers: [.control, .alt]),
              { [weak self] in
                  guard let self, self.settings.multiCursorEnabled, let id = self.displayedID else { return }
                  self.documents[id]?.editor.addCursorAbove()
              }),
-            ("addCursorBelow", "Add Cursor Below", KeyChord(.down, modifiers: [.control, .alt]),
+            ("addCursorBelow", L("Add Cursor Below"), KeyChord(.down, modifiers: [.control, .alt]),
              { [weak self] in
                  guard let self, self.settings.multiCursorEnabled, let id = self.displayedID else { return }
                  self.documents[id]?.editor.addCursorBelow()
              }),
-            ("deleteLine", "Delete Line", KeyChord(.backspace, modifiers: .primary),
+            ("deleteLine", L("Delete Line"), KeyChord(.backspace, modifiers: .primary),
              { [weak self] in self?.applyLineEdit { LineEditing.delete($0, range: $1) } }),
-            ("moveLineUp", "Move Line Up", KeyChord(.up, modifiers: [.alt, .shift]),
+            ("moveLineUp", L("Move Line Up"), KeyChord(.up, modifiers: [.alt, .shift]),
              { [weak self] in self?.applyLineEdit { LineEditing.move($0, range: $1, up: true) } }),
-            ("moveLineDown", "Move Line Down", KeyChord(.down, modifiers: [.alt, .shift]),
+            ("moveLineDown", L("Move Line Down"), KeyChord(.down, modifiers: [.alt, .shift]),
              { [weak self] in self?.applyLineEdit { LineEditing.move($0, range: $1, up: false) } }),
-            ("expandSelection", "Expand Selection",
+            ("expandSelection", L("Expand Selection"),
              {
                  #if os(macOS)
                  KeyChord(.up, modifiers: .alt)
@@ -801,7 +803,7 @@ final class WorkspaceWindow {
                  self.structuralSelection.expand(editor: doc.editor, documentID: id, language: lang,
                                                  services: self.languageServices, enabled: self.settings.structuralSelectionEnabled)
              }),
-            ("shrinkSelection", "Shrink Selection",
+            ("shrinkSelection", L("Shrink Selection"),
              {
                  #if os(macOS)
                  KeyChord(.down, modifiers: .alt)
@@ -818,60 +820,60 @@ final class WorkspaceWindow {
             shortcuts.register(id: id, title: title, shortcut: chord, handler: handler)
             editorOnlyChords.append(chord)
         }
-        shortcuts.register(id: "goToLine", title: "Go to Line",
+        shortcuts.register(id: "goToLine", title: L("Go to Line"),
                            shortcut: KeyChord(.character("l"), modifiers: .primary)) {
             [weak self] in self?.promptGoToLine()
         }
-        shortcuts.register(id: "recentFiles", title: "Recent Files",
+        shortcuts.register(id: "recentFiles", title: L("Recent Files"),
                            shortcut: KeyChord(.character("e"), modifiers: .primary)) {
             [weak self] in self?.presentSearchEverywhere(.recent)
         }
-        shortcuts.register(id: "goToSymbol", title: "Go to Symbol",
+        shortcuts.register(id: "goToSymbol", title: L("Go to Symbol"),
                            shortcut: KeyChord(.character("o"), modifiers: [.primary, .alt])) {
             [weak self] in self?.presentSearchEverywhere(.symbols)
         }
-        shortcuts.register(id: "parameterInfo", title: "Parameter Info",
+        shortcuts.register(id: "parameterInfo", title: L("Parameter Info"),
                            shortcut: KeyChord(.character("p"), modifiers: .primary)) {
             [weak self] in self?.requestSignatureHelp()
         }
-        shortcuts.register(id: "fileStructure", title: "File Structure",
+        shortcuts.register(id: "fileStructure", title: L("File Structure"),
                            shortcut: KeyChord(.f12, modifiers: .primary)) {
             [weak self] in self?.showFileStructure()
         }
-        shortcuts.register(id: "contextActions", title: "Show Context Actions",
+        shortcuts.register(id: "contextActions", title: L("Show Context Actions"),
                            shortcut: KeyChord(.return, modifiers: .alt)) {
             [weak self] in self?.showContextActions()
         }
-        shortcuts.register(id: "find", title: "Find", shortcut: KeyChord(.character("f"), modifiers: .primary)) {
+        shortcuts.register(id: "find", title: L("Find"), shortcut: KeyChord(.character("f"), modifiers: .primary)) {
             [weak self] in self?.openFind(replace: false)
         }
-        shortcuts.register(id: "replace", title: "Replace", shortcut: KeyChord(.character("h"), modifiers: .primary)) {
+        shortcuts.register(id: "replace", title: L("Replace"), shortcut: KeyChord(.character("h"), modifiers: .primary)) {
             [weak self] in self?.openFind(replace: true)
         }
-        shortcuts.register(id: "findNext", title: "Find Next", shortcut: KeyChord(.f3)) {
+        shortcuts.register(id: "findNext", title: L("Find Next"), shortcut: KeyChord(.f3)) {
             [weak self] in self?.findBar.findNext()
         }
-        shortcuts.register(id: "findPrevious", title: "Find Previous", shortcut: KeyChord(.f3, modifiers: .shift)) {
+        shortcuts.register(id: "findPrevious", title: L("Find Previous"), shortcut: KeyChord(.f3, modifiers: .shift)) {
             [weak self] in self?.findBar.findPrevious()
         }
-        shortcuts.register(id: "nextGitChange", title: "Next Git Change", shortcut: KeyChord(.down, modifiers: [.control, .alt, .shift])) {
+        shortcuts.register(id: "nextGitChange", title: L("Next Git Change"), shortcut: KeyChord(.down, modifiers: [.control, .alt, .shift])) {
             [weak self] in self?.gitEditor.navigateChange(forward: true)
         }
-        shortcuts.register(id: "prevGitChange", title: "Previous Git Change", shortcut: KeyChord(.up, modifiers: [.control, .alt, .shift])) {
+        shortcuts.register(id: "prevGitChange", title: L("Previous Git Change"), shortcut: KeyChord(.up, modifiers: [.control, .alt, .shift])) {
             [weak self] in self?.gitEditor.navigateChange(forward: false)
         }
-        shortcuts.register(id: "sidebar", title: "Toggle Sidebar", shortcut: KeyChord(.character("b"), modifiers: .primary)) {
+        shortcuts.register(id: "sidebar", title: L("Toggle Sidebar"), shortcut: KeyChord(.character("b"), modifiers: .primary)) {
             [weak self] in self?.toggleSidebar()
         }
-        shortcuts.register(id: "aiAssistant", title: "AI Assistant",
+        shortcuts.register(id: "aiAssistant", title: L("AI Assistant"),
                            shortcut: KeyChord(.character("i"), modifiers: [.primary, .shift])) {
             [weak self] in self?.showRightTool(.ai)
         }
-        shortcuts.register(id: "aiInlineEdit", title: "Edit with AI",
+        shortcuts.register(id: "aiInlineEdit", title: L("Edit with AI"),
                            shortcut: KeyChord(.character("k"), modifiers: .primary)) {
             [weak self] in self?.presentAIInlineEdit()
         }
-        shortcuts.register(id: "aiComplete", title: "Trigger AI Inline Completion",
+        shortcuts.register(id: "aiComplete", title: L("Trigger AI Inline Completion"),
                            shortcut: KeyChord(.character("\\"), modifiers: .alt)) {
             [weak self] in self?.aiCompletion.triggerNow()
         }
@@ -1020,7 +1022,7 @@ final class WorkspaceWindow {
         findBar.onClose = { [weak self] in self?.closeFind() }
         findBar.onBeforeReplaceAll = { [weak self] in
             guard let self, let id = self.displayedID, let doc = self.documents[id] else { return }
-            self.recordLocalHistory(url: doc.saved.url, text: doc.text, label: "Before Replace All")
+            self.recordLocalHistory(url: doc.saved.url, text: doc.text, label: L("Before Replace All"))
         }
         languageServices = LanguageServices(wake: { [weak context] in context?.wakeFromBackground() })
         languageServices.isEnabled = { [settings] in settings.languageServerEnabled($0) }
@@ -1034,7 +1036,7 @@ final class WorkspaceWindow {
         usageLenses.authorProvider = { [weak self] lines in
             guard let self, let change = self.gitEditor.lastChange(in: lines) else { return nil }
             let others = change.otherAuthors > 0 ? " +\(change.otherAuthors)" : ""
-            guard let author = change.author, let hash = change.hash else { return ("You\(others), uncommitted", nil) }
+            guard let author = change.author, let hash = change.hash else { return (L("You\(others), uncommitted"), nil) }
             return ("\(author)\(others), \(GitBlameLine.relativeDate(from: change.date))", hash)
         }
         usageLenses.onOpenCommit = { [weak self] hash in self?.gitEditor.onOpenCommitInLog?(hash) }
@@ -1045,9 +1047,9 @@ final class WorkspaceWindow {
             return true
         }
         languageServices.onMissingServer = { [weak self] entry in
-            self?.notifications.post(kind: .info, title: "\(entry.name) is not installed",
-                                     message: "Code analysis and completion need it. \(entry.installHint)",
-                                     actions: [.init(title: "Dismiss") {}])
+            self?.notifications.post(kind: .info, title: L("\(entry.name) is not installed"),
+                                     message: L("Code analysis and completion need it. \(entry.installHint)"),
+                                     actions: [.init(title: L("Dismiss")) {}])
         }
         bottomPanel.onOpenLocation = { [weak self] url, line, column in
             self?.reveal(url, line: line, column: column, length: 0)
@@ -1061,11 +1063,11 @@ final class WorkspaceWindow {
         if UserDefaults.standard.bool(forKey: "workspace.demoNotification") {
             notifications.post(
                 kind: .warning,
-                title: "File changed on disk",
-                message: "The open document was modified outside ChillIt IDE. Reload to keep changes in sync.",
+                title: L("File changed on disk"),
+                message: L("The open document was modified outside ChillIt IDE. Reload to keep changes in sync."),
                 actions: [
-                    .init(title: "Show Problems") { [weak self] in self?.setBottomPanel(visible: true) },
-                    .init(title: "Dismiss") {}
+                    .init(title: L("Show Problems")) { [weak self] in self?.setBottomPanel(visible: true) },
+                    .init(title: L("Dismiss")) {}
                 ]
             )
         }
@@ -1208,24 +1210,24 @@ final class WorkspaceWindow {
                 opening = false
                 switch result {
                 case .success(.directory(let url, let entries)):
-                    bottomPanel.recordLog("Opened folder \(url.lastPathComponent) (\(entries.count) items)")
+                    bottomPanel.recordLog(L("Opened folder \(url.lastPathComponent) (\(entries.count) items)"))
                     showFolder(url, entries: entries)
                 case .success(.pdf(let url)):
                     showPDF(url)
                 case .success(.largeFile(let url, let size)):
                     showLargeFile(url, size: size)
                 case .success(.document(let document)):
-                    bottomPanel.recordLog("Opened \(document.url.lastPathComponent)")
+                    bottomPanel.recordLog(L("Opened \(document.url.lastPathComponent)"))
                     showDocument(document)
                 case .failure(let error):
                     bottomPanel.recordProblem(error.localizedDescription)
                     notifications.post(
                         kind: .error,
-                        title: "Unable to open file",
+                        title: L("Unable to open file"),
                         message: error.localizedDescription,
                         actions: [
-                            .init(title: "Show Problems") { [weak self] in self?.setBottomPanel(visible: true) },
-                            .init(title: "Dismiss") {}
+                            .init(title: L("Show Problems")) { [weak self] in self?.setBottomPanel(visible: true) },
+                            .init(title: L("Dismiss")) {}
                         ]
                     )
                 }
@@ -1245,10 +1247,10 @@ final class WorkspaceWindow {
                     bottomPanel.recordProblem(error.localizedDescription)
                     notifications.post(
                         kind: .error,
-                        title: "Unable to read folder",
+                        title: L("Unable to read folder"),
                         message: error.localizedDescription,
                         actions: [
-                            .init(title: "Show Problems") { [weak self] in self?.setBottomPanel(visible: true) }
+                            .init(title: L("Show Problems")) { [weak self] in self?.setBottomPanel(visible: true) }
                         ]
                     )
                 }
@@ -1267,7 +1269,7 @@ final class WorkspaceWindow {
                     showLargeFile(url, size: size)
                     if pendingPinned.remove(Self.sessionPath(url)) != nil { tabs.setPinned(true, for: url.path(percentEncoded: false)) }
                 } else if case .failure(let error) = result {
-                    bottomPanel.recordProblem("Could not reopen \(url.lastPathComponent): \(error.localizedDescription)")
+                    bottomPanel.recordProblem(L("Could not reopen \(url.lastPathComponent): \(error.localizedDescription)"))
                 }
                 if restoreRemaining == 0, let active = restoreActive {
                     restoreActive = nil
@@ -1288,7 +1290,7 @@ final class WorkspaceWindow {
                 updateTreePicker()
                 if treeView.usesIndex {
                     rebuildTree()
-                    if index.isTruncated { status.setMessage("Project view limited to the first \(index.entries.count) indexed files") }
+                    if index.isTruncated { status.setMessage(L("Project view limited to the first \(index.entries.count) indexed files")) }
                 }
                 testsPane.setTargets(targets)
                 let projects = index.entries.filter { $0.name.hasSuffix(".csproj") }.map(\.url)
@@ -1361,8 +1363,8 @@ final class WorkspaceWindow {
                 switch result {
                 case .success(let diff): showDiff(diff, for: path)
                 case .failure(let error):
-                    notifications.post(kind: .error, title: "Unable to show diff", message: error.localizedDescription,
-                                       actions: [.init(title: "Dismiss") {}])
+                    notifications.post(kind: .error, title: L("Unable to show diff"), message: error.localizedDescription,
+                                       actions: [.init(title: L("Dismiss")) {}])
                 }
             case .gitDone(let action, let result):
                 switch result {
@@ -1370,17 +1372,17 @@ final class WorkspaceWindow {
                     bottomPanel.recordLog(action)
                     status.setMessage(action)
                     if let (started, plan) = startingWork, started == action { workStarted(plan) }
-                    if action.hasPrefix("Committed") { commitPane.clearMessage() }
-                    if action == "Initialized Git repository", let folder {
+                    if action == commitAction { commitPane.clearMessage() }
+                    if action == L("Initialized Git repository"), let folder {
                         projectEcosystem = ProjectEcosystem.detect(in: folder)
                         updateToolPanelVisibility()
                         showSidebarTool(.commit)
                     }
                     if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
                 case .failure(let error):
-                    bottomPanel.recordProblem("\(action) failed: \(error.localizedDescription)")
-                    notifications.post(kind: .error, title: "\(action) failed", message: error.localizedDescription,
-                                       actions: [.init(title: "Dismiss") {}])
+                    bottomPanel.recordProblem(L("\(action) failed: \(error.localizedDescription)"))
+                    notifications.post(kind: .error, title: L("\(action) failed"), message: error.localizedDescription,
+                                       actions: [.init(title: L("Dismiss")) {}])
                 }
                 if startingWork?.action == action { startingWork = nil }
                 refreshGit()
@@ -1389,25 +1391,25 @@ final class WorkspaceWindow {
             case .gitPull(let root, let result):
                 switch result {
                 case .success(.updated):
-                    bottomPanel.recordLog("Pulled latest changes")
-                    status.setMessage("Pulled latest changes")
+                    bottomPanel.recordLog(L("Pulled latest changes"))
+                    status.setMessage(L("Pulled latest changes"))
                     if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
                 case .success(.diverged(let details)):
-                    bottomPanel.recordProblem("Pull diverged: \(details)")
+                    bottomPanel.recordProblem(L("Pull diverged: \(details)"))
                     notifications.post(
                         kind: .warning,
-                        title: "Branch has diverged",
-                        message: "Fast-forward pull is not possible. Choose Merge or Rebase to reconcile with upstream.",
+                        title: L("Branch has diverged"),
+                        message: L("Fast-forward pull is not possible. Choose Merge or Rebase to reconcile with upstream."),
                         actions: [
                             .init(title: "Merge") { [weak self] in self?.gitPull(root: root, strategy: .merge) },
                             .init(title: "Rebase") { [weak self] in self?.gitPull(root: root, strategy: .rebase) },
-                            .init(title: "Cancel") {}
+                            .init(title: L("Cancel")) {}
                         ]
                     )
                 case .failure(let error):
-                    bottomPanel.recordProblem("Pull failed: \(error.localizedDescription)")
-                    notifications.post(kind: .error, title: "Pull failed", message: error.localizedDescription,
-                                       actions: [.init(title: "Dismiss") {}])
+                    bottomPanel.recordProblem(L("Pull failed: \(error.localizedDescription)"))
+                    notifications.post(kind: .error, title: L("Pull failed"), message: error.localizedDescription,
+                                       actions: [.init(title: L("Dismiss")) {}])
                 }
                 refreshGit()
                 checkOpenDocuments()
@@ -1424,17 +1426,17 @@ final class WorkspaceWindow {
                         documents[id]?.cleanRevision = savedRevision
                     }
                     updateTab(id)
-                    bottomPanel.recordLog("Saved \(document.url.lastPathComponent)")
+                    bottomPanel.recordLog(L("Saved \(document.url.lastPathComponent)"))
                     showStatus(for: document)
                 case .failure(let error):
                     debugAfterSaving = nil
-                    bottomPanel.recordProblem("Save failed: \(error.localizedDescription)")
+                    bottomPanel.recordProblem(L("Save failed: \(error.localizedDescription)"))
                     notifications.post(
                         kind: .error,
-                        title: "Unable to save file",
+                        title: L("Unable to save file"),
                         message: error.localizedDescription,
                         actions: [
-                            .init(title: "Show Problems") { [weak self] in self?.setBottomPanel(visible: true) }
+                            .init(title: L("Show Problems")) { [weak self] in self?.setBottomPanel(visible: true) }
                         ]
                     )
                 }
@@ -1456,7 +1458,7 @@ final class WorkspaceWindow {
     private func open(_ url: URL) {
         nextOpenRequest += 1
         opening = true
-        status.setMessage("Opening \(url.lastPathComponent)…")
+        status.setMessage(L("Opening \(url.lastPathComponent)…"))
         io.open(url, request: nextOpenRequest, largeFileThresholdBytes: largeFileThresholdBytes)
     }
 
@@ -1503,69 +1505,69 @@ final class WorkspaceWindow {
         let hasDirty = displayedID.flatMap { documents[$0]?.isDirty } ?? false
         let hasLanguageServer = displayedID.map { analyzedDocuments.contains($0) } ?? false
         var items: [DropdownMenuOverlay.Item] = [
-            .action(icon: .folder, title: "Open Folder…") { [weak self] in self?.openFolderDialog() },
-            .action(icon: .file, title: "Open File…") { [weak self] in self?.openFileDialog() },
-            .action(icon: .search, title: "Go to File…", shortcut: ShortcutLabel.text("Ctrl+O")) { [weak self] in self?.presentSearchEverywhere(.files) },
-            .action(icon: .search, title: "Find in Files…", shortcut: ShortcutLabel.text("Ctrl+Shift+F")) { [weak self] in
+            .action(icon: .folder, title: L("Open Folder…")) { [weak self] in self?.openFolderDialog() },
+            .action(icon: .file, title: L("Open File…")) { [weak self] in self?.openFileDialog() },
+            .action(icon: .search, title: L("Go to File…"), shortcut: ShortcutLabel.text("Ctrl+O")) { [weak self] in self?.presentSearchEverywhere(.files) },
+            .action(icon: .search, title: L("Find in Files…"), shortcut: ShortcutLabel.text("Ctrl+Shift+F")) { [weak self] in
                 self?.presentSearchEverywhere(.text)
             },
-            .action(icon: .check, title: "Save", shortcut: ShortcutLabel.text("Ctrl+S"), enabled: hasDirty) { [weak self] in self?.saveSelected() },
+            .action(icon: .check, title: L("Save"), shortcut: ShortcutLabel.text("Ctrl+S"), enabled: hasDirty) { [weak self] in self?.saveSelected() },
             .separator,
-            .action(icon: .search, title: "Find…", shortcut: ShortcutLabel.text("Ctrl+F"), enabled: displayedID != nil) { [weak self] in
+            .action(icon: .search, title: L("Find…"), shortcut: ShortcutLabel.text("Ctrl+F"), enabled: displayedID != nil) { [weak self] in
                 self?.openFind(replace: false)
             },
-            .action(icon: .pencil, title: "Replace…", shortcut: ShortcutLabel.text("Ctrl+H"), enabled: displayedID != nil) { [weak self] in
+            .action(icon: .pencil, title: L("Replace…"), shortcut: ShortcutLabel.text("Ctrl+H"), enabled: displayedID != nil) { [weak self] in
                 self?.openFind(replace: true)
             },
             .separator,
-            .action(icon: .search, title: "Find Usages", shortcut: ShortcutLabel.text("Alt+F7"), enabled: hasLanguageServer) {
+            .action(icon: .search, title: L("Find Usages"), shortcut: ShortcutLabel.text("Alt+F7"), enabled: hasLanguageServer) {
                 [weak self] in self?.findUsages()
             },
-            .action(icon: .pencil, title: "Rename Symbol…", shortcut: ShortcutLabel.text("Shift+F6"), enabled: hasLanguageServer) {
+            .action(icon: .pencil, title: L("Rename Symbol…"), shortcut: ShortcutLabel.text("Shift+F6"), enabled: hasLanguageServer) {
                 [weak self] in self?.promptRenameSymbol()
             },
-            .action(icon: .code, title: "Reformat File", shortcut: ShortcutLabel.text("Ctrl+Alt+L"), enabled: hasLanguageServer) {
+            .action(icon: .code, title: L("Reformat File"), shortcut: ShortcutLabel.text("Ctrl+Alt+L"), enabled: hasLanguageServer) {
                 [weak self] in self?.reformatFile()
             },
-            .action(icon: .warning, title: "Show Context Actions", shortcut: ShortcutLabel.text("Alt+Enter"), enabled: hasLanguageServer) {
+            .action(icon: .warning, title: L("Show Context Actions"), shortcut: ShortcutLabel.text("Alt+Enter"), enabled: hasLanguageServer) {
                 [weak self] in self?.showContextActions()
             },
-            .action(icon: .info, title: "Quick Documentation", shortcut: "F1", enabled: hasLanguageServer) {
+            .action(icon: .info, title: L("Quick Documentation"), shortcut: "F1", enabled: hasLanguageServer) {
                 [weak self] in self?.showQuickDocumentation()
             },
-            .action(icon: .file, title: "Recent Files…", shortcut: ShortcutLabel.text("Ctrl+E")) {
+            .action(icon: .file, title: L("Recent Files…"), shortcut: ShortcutLabel.text("Ctrl+E")) {
                 [weak self] in self?.presentSearchEverywhere(.recent)
             },
-            .action(icon: .chevronRight, title: "Go to Line…", shortcut: ShortcutLabel.text("Ctrl+L"), enabled: displayedID != nil) {
+            .action(icon: .chevronRight, title: L("Go to Line…"), shortcut: ShortcutLabel.text("Ctrl+L"), enabled: displayedID != nil) {
                 [weak self] in self?.promptGoToLine()
             },
-            .action(icon: .code, title: "Comment Line", shortcut: ShortcutLabel.text("Ctrl+/"), enabled: displayedID != nil) {
+            .action(icon: .code, title: L("Comment Line"), shortcut: ShortcutLabel.text("Ctrl+/"), enabled: displayedID != nil) {
                 [weak self] in self?.toggleLineComment()
             },
-            .action(icon: .search, title: "Go to Symbol…", shortcut: ShortcutLabel.text("Ctrl+Alt+O")) {
+            .action(icon: .search, title: L("Go to Symbol…"), shortcut: ShortcutLabel.text("Ctrl+Alt+O")) {
                 [weak self] in self?.presentSearchEverywhere(.symbols)
             },
-            .action(icon: .sidebar, title: "File Structure", shortcut: ShortcutLabel.text("Ctrl+F12"), enabled: hasLanguageServer) {
+            .action(icon: .sidebar, title: L("File Structure"), shortcut: ShortcutLabel.text("Ctrl+F12"), enabled: hasLanguageServer) {
                 [weak self] in self?.showFileStructure()
             },
             .separator,
-            .action(icon: .sidebar, title: sidebarVisible ? "Hide Project Panel" : "Show Project Panel", shortcut: ShortcutLabel.text("Ctrl+B")) { [weak self] in
+            .action(icon: .sidebar, title: sidebarVisible ? L("Hide Project Panel") : L("Show Project Panel"), shortcut: ShortcutLabel.text("Ctrl+B")) { [weak self] in
                 self?.toggleSidebar()
             },
-            .action(icon: .warning, title: bottomVisible ? "Hide Problems Panel" : "Show Problems Panel") { [weak self] in
+            .action(icon: .warning, title: bottomVisible ? L("Hide Problems Panel") : L("Show Problems Panel")) { [weak self] in
                 self?.toggleBottomPanel()
             },
-            .action(icon: .refresh, title: "Restart Language Servers", enabled: !documents.isEmpty) { [weak self] in
+            .action(icon: .refresh, title: L("Restart Language Servers"), enabled: !documents.isEmpty) { [weak self] in
                 self?.reattachLanguageServers(restart: true)
             },
-            .action(icon: .settings, title: "Settings…", shortcut: ShortcutLabel.text("Ctrl+Alt+S")) { [weak self] in
+            .action(icon: .settings, title: L("Settings…"), shortcut: ShortcutLabel.text("Ctrl+Alt+S")) { [weak self] in
                 self?.presentSettings()
             },
             .separator,
-            .action(icon: .close, title: "Exit") { [weak self] in self?.context.closeWindow() }
+            .action(icon: .close, title: L("Exit")) { [weak self] in self?.context.closeWindow() }
         ]
         if folder != nil && gitSnapshot == nil {
-            items.insert(.action(icon: .gitBranch, title: "Initialize Git Repository (master)") { [weak self] in
+            items.insert(.action(icon: .gitBranch, title: L("Initialize Git Repository (master)")) { [weak self] in
                 self?.initializeGitRepository()
             }, at: max(0, items.count - 3))
         }
@@ -1587,12 +1589,12 @@ final class WorkspaceWindow {
             })
         }
         if !items.isEmpty { items.append(.separator) }
-        items.append(.action(icon: .folder, title: "Open Folder…") { [weak self] in self?.openFolderDialog() })
-        items.append(.action(icon: .file, title: "Open File…") { [weak self] in self?.openFileDialog() })
-        items.append(.action(icon: .plus, title: "New Project…") { [weak self] in self?.presentNewProject() })
+        items.append(.action(icon: .folder, title: L("Open Folder…")) { [weak self] in self?.openFolderDialog() })
+        items.append(.action(icon: .file, title: L("Open File…")) { [weak self] in self?.openFileDialog() })
+        items.append(.action(icon: .plus, title: L("New Project…")) { [weak self] in self?.presentNewProject() })
         if folder != nil && gitSnapshot == nil {
             items.append(.separator)
-            items.append(.action(icon: .gitBranch, title: "Initialize Git Repository (master)") { [weak self] in
+            items.append(.action(icon: .gitBranch, title: L("Initialize Git Repository (master)")) { [weak self] in
                 self?.initializeGitRepository()
             })
         }
@@ -1644,8 +1646,8 @@ final class WorkspaceWindow {
             rebuildSettings(scrollToEnd: false)
         }
         if aiKeys.takeFailure() {
-            notifications.post(kind: .warning, title: "AI key not saved",
-                               message: "\(SystemSecretStore.name) refused it. The key works until ChillIt closes.")
+            notifications.post(kind: .warning, title: L("AI key not saved"),
+                               message: L("\(SystemSecretStore.name) refused it. The key works until ChillIt closes."))
         }
     }
 
@@ -1665,26 +1667,26 @@ final class WorkspaceWindow {
         let frame = accountButton.absoluteFrame
         let width: CGFloat = 295
         var items: [DropdownMenuOverlay.Item] = [
-            .action(badgeProject: openProject.account, title: openProject.account, shortcut: "Profile ↗", enabled: openProject.profileURL != nil) { [weak self] in
+            .action(badgeProject: openProject.account, title: openProject.account, shortcut: L("Profile ↗"), enabled: openProject.profileURL != nil) { [weak self] in
                 if let url = self?.openProject.profileURL { self?.input.platform.openURL(url) }
             },
             .action(title: openProject.serverName, enabled: false) {},
             .separator,
-            .action(icon: .check, title: "My tasks", enabled: openProject.canShowMine) { [weak self] in
+            .action(icon: .check, title: L("My tasks"), enabled: openProject.canShowMine) { [weak self] in
                 self?.openProject.showMine()
                 self?.openProjectButton.onPress()
             },
             .action(icon: .folder, title: "OpenProject") { [weak self] in self?.openProjectButton.onPress() }
         ]
         if let project = openProject.aiProject {
-            items.append(.action(icon: .code, title: "Disable AI · " + project) { [weak self] in self?.openProject.revokeAI() })
+            items.append(.action(icon: .code, title: L("Disable AI · ") + project) { [weak self] in self?.openProject.revokeAI() })
         }
         items.append(.separator)
-        items.append(.action(title: "Connection settings…") { [weak self] in
+        items.append(.action(title: L("Connection settings…")) { [weak self] in
             self?.presentSettings()
             if let panel = self?.settingsOverlay { panel.select(panel.openProjectCategoryIndex) }
         })
-        items.append(.action(title: "Sign out of OpenProject") { [weak self] in self?.openProject.disconnect() })
+        items.append(.action(title: L("Sign out of OpenProject")) { [weak self] in self?.openProject.disconnect() })
         presentDropdown(anchor: CGPoint(x: frame.maxX - width, y: frame.maxY + 5), width: width, items: items)
     }
 
@@ -1720,8 +1722,8 @@ final class WorkspaceWindow {
         switch mode {
         case .files:
             guard let index = fileIndex else {
-                overlay.setItems([], status: folder == nil ? "Type a file or folder path and press Enter"
-                                                         : "Indexing project files…")
+                overlay.setItems([], status: folder == nil ? L("Type a file or folder path and press Enter")
+                                                         : L("Indexing project files…"))
                 return
             }
             let results = index.search(trimmed, limit: 60)
@@ -1738,8 +1740,8 @@ final class WorkspaceWindow {
                 let badge = ChillPalette.fileBadge(for: name)
                 return .init(title: spans, detail: folderPath, badge: (badge.badge, badge.icon, badge.color))
             }, status: results.isEmpty
-                ? (trimmed.isEmpty ? "" : "No matching files · Enter opens it as a path")
-                : "\(index.entries.count) files\(index.isTruncated ? " (first \(index.entries.count) indexed)" : "")")
+                ? (trimmed.isEmpty ? "" : L("No matching files · Enter opens it as a path"))
+                : index.isTruncated ? L("First \(index.entries.count) files") : L("\(index.entries.count) files"))
         case .usages:
             showUsages(filter: trimmed)
         case .recent:
@@ -1750,15 +1752,15 @@ final class WorkspaceWindow {
             showSymbols(filter: trimmed)
         case .text:
             guard trimmed.count >= 2 else {
-                overlay.setItems([], status: "Type at least 2 characters")
+                overlay.setItems([], status: L("Type at least 2 characters"))
                 return
             }
             guard let index = fileIndex else {
-                overlay.setItems([], status: folder == nil ? "Open a folder to search its files" : "Indexing project files…")
+                overlay.setItems([], status: folder == nil ? L("Open a folder to search its files") : L("Indexing project files…"))
                 return
             }
             textSearchGeneration = io.searchText(query, caseSensitive: false, in: index)
-            overlay.setItems([], status: "Searching…")
+            overlay.setItems([], status: L("Searching…"))
             root.requestAnimationTick()
         }
     }
@@ -1778,7 +1780,7 @@ final class WorkspaceWindow {
             let name = hit.url.lastPathComponent
             let badge = ChillPalette.fileBadge(for: name)
             return .init(title: spans, detail: "\(hit.relativePath):\(hit.line + 1)", badge: (badge.badge, badge.icon, badge.color))
-        }, status: hits.isEmpty ? "No results" : "\(hits.count)\(isTruncated ? "+" : "") matches")
+        }, status: hits.isEmpty ? L("No results") : L("\(hits.count)\(isTruncated ? "+" : "") matches"))
     }
 
     private func activateQuickSearch(_ mode: QuickSearchOverlay.Mode, _ index: Int?) {
@@ -2012,7 +2014,7 @@ final class WorkspaceWindow {
             }
         }
         if kept > 0 {
-            status.setMessage("\(kept) tab\(kept == 1 ? " has" : "s have") unsaved changes and stayed open")
+            status.setMessage(L("\(kept) tab\(kept == 1 ? " has" : "s have") unsaved changes and stayed open"))
         }
         editorPane.setNeedsLayout()
         root.requestAnimationTick()
@@ -2029,33 +2031,33 @@ final class WorkspaceWindow {
         let right = unpinned(all[(index + 1)...])
         let url = documents[id]?.saved.url ?? pdfPanes[id]?.url
         var items: [DropdownMenuOverlay.Item] = [
-            .action(icon: .close, title: "Close", enabled: !tab.isPinned) { [weak self] in self?.closeTabs([id]) },
-            .action(icon: .close, title: "Close Other Tabs", enabled: !others.isEmpty) { [weak self] in self?.closeTabs(others) },
-            .action(icon: .close, title: "Close Tabs to the Left", enabled: !left.isEmpty) { [weak self] in self?.closeTabs(left) },
-            .action(icon: .close, title: "Close Tabs to the Right", enabled: !right.isEmpty) { [weak self] in self?.closeTabs(right) },
-            .action(icon: .close, title: "Close All Tabs") { [weak self] in self?.closeTabs(all.map(\.id)) }
+            .action(icon: .close, title: L("Close"), enabled: !tab.isPinned) { [weak self] in self?.closeTabs([id]) },
+            .action(icon: .close, title: L("Close Other Tabs"), enabled: !others.isEmpty) { [weak self] in self?.closeTabs(others) },
+            .action(icon: .close, title: L("Close Tabs to the Left"), enabled: !left.isEmpty) { [weak self] in self?.closeTabs(left) },
+            .action(icon: .close, title: L("Close Tabs to the Right"), enabled: !right.isEmpty) { [weak self] in self?.closeTabs(right) },
+            .action(icon: .close, title: L("Close All Tabs")) { [weak self] in self?.closeTabs(all.map(\.id)) }
         ]
         if all.contains(where: \.isPinned) {
             let unpinnedAll = all.filter { !$0.isPinned }.map(\.id)
-            items.append(.action(icon: .close, title: "Close Unpinned Tabs", enabled: !unpinnedAll.isEmpty) { [weak self] in
+            items.append(.action(icon: .close, title: L("Close Unpinned Tabs"), enabled: !unpinnedAll.isEmpty) { [weak self] in
                 self?.closeTabs(unpinnedAll)
             })
         }
         items += [
             .separator,
-            .action(icon: .check, title: tab.isPinned ? "Unpin Tab" : "Pin Tab") { [weak self] in
+            .action(icon: .check, title: tab.isPinned ? L("Unpin Tab") : L("Pin Tab")) { [weak self] in
                 self?.setPinned(!tab.isPinned, id)
             }
         ]
         if let url {
             items += [
                 .separator,
-                .action(icon: .refresh, title: "Local History…") { [weak self] in
+                .action(icon: .refresh, title: L("Local History…")) { [weak self] in
                     self?.presentLocalHistory(for: url, isFolder: false)
                 },
-                .action(icon: .file, title: "Copy Path") { [weak self] in
+                .action(icon: .file, title: L("Copy Path")) { [weak self] in
                     self?.input.platform.clipboardString = WorkspacePaths.display(url)
-                    self?.status.setMessage("Copied path")
+                    self?.status.setMessage(L("Copied path"))
                 },
                 .action(icon: .folderOpen, title: Self.revealTitle) { [weak self] in self?.revealInFileManager(url) }
             ]
@@ -2138,16 +2140,16 @@ final class WorkspaceWindow {
     private func rebuildTree() {
         guard let directory = treeDirectory ?? folder, let entries = folderEntries[directory] else {
             browser.nodes = []
-            treeMessage.string = folder == nil ? "" : "Loading…"
+            treeMessage.string = folder == nil ? "" : L("Loading…")
             return
         }
         browser.nodes = nodes(for: entries)
         treeMessage.string = ""
         if browser.nodes.isEmpty {
-            if treeView.usesIndex && treeIndex == nil { treeMessage.string = "Indexing…" }
-            else if treeView == .tests { treeMessage.string = "No tests in the index" }
-            else if treeView == .sources { treeMessage.string = "No sources in the index" }
-            else { treeMessage.string = "Empty folder" }
+            if treeView.usesIndex && treeIndex == nil { treeMessage.string = L("Indexing…") }
+            else if treeView == .tests { treeMessage.string = L("No tests in the index") }
+            else if treeView == .sources { treeMessage.string = L("No sources in the index") }
+            else { treeMessage.string = L("Empty folder") }
         }
     }
 
@@ -2374,7 +2376,7 @@ final class WorkspaceWindow {
             findBar.attach(nil)
             findBar.dismiss()
             editorPane.showInspectionCheck = false
-            status.setBreadcrumbs(["OpenProject", openProject.serverName.isEmpty ? "Connect" : openProject.serverName])
+            status.setBreadcrumbs(["OpenProject", openProject.serverName.isEmpty ? L("Connect") : openProject.serverName])
             status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "OpenProject")
             status.setMessage("")
         } else if let id, let pane = metadataPanes[id] {
@@ -2385,9 +2387,9 @@ final class WorkspaceWindow {
             dismissCompletion()
             browser.isPanelFocused = false
             input.becomeFirstResponder(pane.editor)
-            status.setBreadcrumbs(["External Libraries", pane.assembly, pane.symbol])
-            status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "C# · Read-only")
-            status.setMessage("Decompiled from \(pane.assembly)")
+            status.setBreadcrumbs([L("External Libraries"), pane.assembly, pane.symbol])
+            status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: L("C# · Read-only"))
+            status.setMessage(L("Decompiled from \(pane.assembly)"))
             updatePosition(line: pane.editor.cursorLine, column: pane.editor.cursorColumn)
         } else if let id, let large = largeFilePanes[id] {
             editorArea.addChild(large.frame(maxWidth: .infinity, maxHeight: .infinity))
@@ -2396,7 +2398,7 @@ final class WorkspaceWindow {
             editorPane.showInspectionCheck = false
             input.resignFirstResponder()
             status.setBreadcrumbs([large.url.lastPathComponent])
-            status.setDocumentMeta(lineEnding: "", encoding: "UTF-8", indent: "", language: "Large File · Read-Only")
+            status.setDocumentMeta(lineEnding: "", encoding: "UTF-8", indent: "", language: L("Large File · Read-Only"))
             status.setMessage("")
         } else if let id, let pdf = pdfPanes[id] {
             editorArea.addChild(pdf.frame(maxWidth: .infinity, maxHeight: .infinity))
@@ -2411,8 +2413,8 @@ final class WorkspaceWindow {
             editorArea.addChild(diff.viewer.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(nil)
             editorPane.showInspectionCheck = false
-            status.setBreadcrumbs(["Diff", diff.path])
-            status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "Diff")
+            status.setBreadcrumbs([L("Diff"), diff.path])
+            status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: L("Diff"))
         } else if let id, let document = documents[id] {
             editorArea.addChild((markdownPanes[id] ?? document.editor as Widget).frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(document.editor)
@@ -2431,7 +2433,7 @@ final class WorkspaceWindow {
             findBar.dismiss()
             editorPane.showInspectionCheck = false
             input.resignFirstResponder()
-            status.setBreadcrumbs(folder.map { [$0.lastPathComponent] } ?? ["Ready"])
+            status.setBreadcrumbs(folder.map { [$0.lastPathComponent] } ?? [L("Ready")])
             status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "")
             status.setPosition(line: 0, column: 0)
         }
@@ -2451,7 +2453,7 @@ final class WorkspaceWindow {
             crumbs = [fileName]
         }
         status.setBreadcrumbs(crumbs, fileBadge: (badge.badge, badge.color))
-        let indent = "\(settings.tabWidth) spaces"
+        let indent = L("\(settings.tabWidth) spaces")
         status.setDocumentMeta(
             lineEnding: document.lineEndingName,
             encoding: document.encodingName,
@@ -2499,8 +2501,8 @@ final class WorkspaceWindow {
         let text = document.text
         savingRevision[id] = document.editor.textRevision
         io.save(document.saved, id: id, text: text)
-        recordLocalHistory(url: document.saved.url, text: text, label: "Saved")
-        status.setMessage("Saving \(document.saved.url.lastPathComponent)…")
+        recordLocalHistory(url: document.saved.url, text: text, label: L("Saved"))
+        status.setMessage(L("Saving \(document.saved.url.lastPathComponent)…"))
     }
 
     private func flushDelayedAutoSaves() {
@@ -2573,7 +2575,7 @@ final class WorkspaceWindow {
             languageServices.stopAll()
             analyzedDocuments.removeAll()
             diagnosticsByPath.removeAll()
-            bottomPanel.recordLog("Restarted language servers")
+            bottomPanel.recordLog(L("Restarted language servers"))
         }
         for (id, document) in documents {
             languageServices.close(id: id)
@@ -2628,7 +2630,7 @@ final class WorkspaceWindow {
         var new = settings
         new.fontSize = size
         updateSettings(new)
-        status.setMessage("Editor font size: \(size) pt")
+        status.setMessage(L("Editor font size: \(size) pt"))
     }
 
     private func updateSettings(_ new: EditorSettings) {
@@ -2855,7 +2857,7 @@ final class WorkspaceWindow {
         pane.onOpenInlineEdit = { [weak self] in self?.presentAIInlineEdit() }
         pane.onCopyCode = { [weak self] code in
             self?.input.platform.clipboardString = code
-            self?.notifications.post(kind: .info, title: "AI Assistant", message: "Copied to clipboard")
+            self?.notifications.post(kind: .info, title: L("AI Assistant"), message: L("Copied to clipboard"))
         }
         pane.onInsertCode = { [weak self] code in
             self?.insertCodeFromAI(code, replaceSelection: false)
@@ -2872,7 +2874,7 @@ final class WorkspaceWindow {
             guard let self, let root = self.folder else { return }
             for change in changes {
                 let url = root.appendingPathComponent(change.path)
-                if FileManager.default.fileExists(atPath: url.path) { self.recordLocalHistoryFile(url: url, label: "Before undoing AI agent changes") }
+                if FileManager.default.fileExists(atPath: url.path) { self.recordLocalHistoryFile(url: url, label: L("Before undoing AI agent changes")) }
             }
         }
         pane.onOpenAgentFile = { [weak self] url in
@@ -2907,7 +2909,7 @@ final class WorkspaceWindow {
         for change in changes {
             let url = root.appendingPathComponent(change.path)
             if recordHistory, let before = change.before, let text = String(data: before, encoding: .utf8) {
-                recordLocalHistory(url: url, text: text, label: "Before AI agent")
+                recordLocalHistory(url: url, text: text, label: L("Before AI agent"))
             }
             folders.insert(url.deletingLastPathComponent().standardizedFileURL)
             if let moved = change.movedFrom { folders.insert(root.appendingPathComponent(moved).deletingLastPathComponent().standardizedFileURL) }
@@ -2942,7 +2944,7 @@ final class WorkspaceWindow {
     /// the caret) after showing the diff. Both line the code up with the target's indentation.
     private func insertCodeFromAI(_ code: String, replaceSelection: Bool) {
         guard let id = displayedID, let doc = documents[id] else {
-            notifications.post(kind: .warning, title: "AI Assistant", message: "Open a file in the editor first")
+            notifications.post(kind: .warning, title: L("AI Assistant"), message: L("Open a file in the editor first"))
             return
         }
         let editor = doc.editor
@@ -2979,7 +2981,7 @@ final class WorkspaceWindow {
             startLine: start.line, startCharacter: LSPText.utf16Offset(ofColumn: start.column, in: firstLine),
             endLine: end.line, endCharacter: LSPText.utf16Offset(ofColumn: end.column, in: lastLine))
         presentEditPreview(LSPWorkspaceEdit(changes: [doc.saved.url: [LSPTextEdit(range: range, newText: text)]]),
-                           title: "Apply AI Code")
+                           title: L("Apply AI Code"))
     }
 
     private func presentAISettings() {
@@ -2991,12 +2993,12 @@ final class WorkspaceWindow {
 
     private func presentAIInlineEdit() {
         guard settings.ai.enabled else {
-            notifications.post(kind: .warning, title: "AI Assistant", message: "AI Assistant is disabled in Settings")
+            notifications.post(kind: .warning, title: L("AI Assistant"), message: L("AI Assistant is disabled in Settings"))
             return
         }
         guard aiInlineEditOverlay == nil else { return }
         guard let id = displayedID, let doc = documents[id], doc.editor.isEditable else {
-            notifications.post(kind: .info, title: "AI Inline Edit", message: "Open an editable file to use \(KeyHint.primary("k"))")
+            notifications.post(kind: .info, title: L("AI Inline Edit"), message: L("Open an editable file to use \(KeyHint.primary("k"))"))
             return
         }
         dismissDropdown()
@@ -3014,13 +3016,13 @@ final class WorkspaceWindow {
             targetRange = sel
             selectedCode = editor.selectedText
             lineDesc = posRange.start.line == posRange.end.line
-                ? "line \(posRange.start.line + 1)"
-                : "lines \(posRange.start.line + 1)-\(posRange.end.line + 1)"
+                ? L("line \(posRange.start.line + 1)")
+                : L("lines \(posRange.start.line + 1)-\(posRange.end.line + 1)")
         } else {
             let lineRange = editor.lineRange(containing: editor.caretIndex)
             targetRange = lineRange
             selectedCode = editor.lines.indices.contains(editor.cursorLine) ? editor.lines[editor.cursorLine] : ""
-            lineDesc = "line \(editor.cursorLine + 1)"
+            lineDesc = L("line \(editor.cursorLine + 1)")
         }
 
         let fullText = editor.text
@@ -3174,23 +3176,23 @@ final class WorkspaceWindow {
         if let open = documents.values.first(where: {
             LocalHistoryStore.canonicalPath($0.saved.url).lowercased() == entry.path.lowercased()
         }) {
-            recordLocalHistory(url: open.saved.url, text: open.text, label: "Before revert")
+            recordLocalHistory(url: open.saved.url, text: open.text, label: L("Before revert"))
             open.editor.replaceText(text)
             dismissLocalHistory()
-            status.setMessage("Reverted \(entry.fileName) in editor")
+            status.setMessage(L("Reverted \(entry.fileName) in editor"))
             return
         }
         do {
-            if existed { recordLocalHistoryFile(url: targetURL, label: "Before revert") }
+            if existed { recordLocalHistoryFile(url: targetURL, label: L("Before revert")) }
             try FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try FileIOGate.write(Data(text.utf8), to: targetURL, options: .atomic)
             dismissLocalHistory()
             if let folder { reindex(folder) }
             reloadListing(targetURL.deletingLastPathComponent())
             open(targetURL)
-            status.setMessage(existed ? "Reverted \(entry.fileName)" : "Restored \(entry.fileName)")
+            status.setMessage(existed ? L("Reverted \(entry.fileName)") : L("Restored \(entry.fileName)"))
         } catch {
-            reportFileError("Could not restore \(entry.fileName)", error)
+            reportFileError(L("Could not restore \(entry.fileName)"), error)
         }
     }
 
@@ -3311,7 +3313,7 @@ final class WorkspaceWindow {
         }
         guard let root = gitSnapshot?.root, !paths.isEmpty else { return }
         guard settings.ai.enabled else {
-            notifications.post(kind: .warning, title: "AI Assistant", message: "AI Assistant is disabled in Settings")
+            notifications.post(kind: .warning, title: L("AI Assistant"), message: L("AI Assistant is disabled in Settings"))
             return
         }
         let profile = settings.ai.activeChatProfile
@@ -3338,7 +3340,7 @@ final class WorkspaceWindow {
         if !text.isEmpty { commitPane.messageField.text = text }
         guard part.finished else { return }
         if part.error != nil || text.isEmpty {
-            notifications.post(kind: .warning, title: "The commit message was not written", message: part.error ?? "The AI returned no text.")
+            notifications.post(kind: .warning, title: L("The commit message was not written"), message: part.error ?? L("The AI returned no text."))
             finishCommitMessage(writer.draft)
         } else {
             finishCommitMessage(text)
@@ -3492,7 +3494,7 @@ final class WorkspaceWindow {
         let pullTitle = snapshot.tracking.behind > 0 ? "Pull (↓\(snapshot.tracking.behind))" : "Pull"
         let pushTitle: String
         if snapshot.tracking.upstream == nil {
-            pushTitle = "Push (set upstream)"
+            pushTitle = L("Push (set upstream)")
         } else if snapshot.tracking.ahead > 0 {
             pushTitle = "Push (↑\(snapshot.tracking.ahead))"
         } else {
@@ -3503,13 +3505,13 @@ final class WorkspaceWindow {
             .action(icon: .arrowDown, title: pullTitle) { [weak self] in self?.gitPull(root: snapshot.root, strategy: .fastForwardOnly) },
             .action(icon: .arrowUp, title: pushTitle) { [weak self] in self?.gitPush(root: snapshot.root) },
             .separator,
-            .action(icon: .plus, title: "New Branch…") { [weak self] in self?.promptNewBranch() },
+            .action(icon: .plus, title: L("New Branch…")) { [weak self] in self?.promptNewBranch() },
             .separator
         ]
         for branch in snapshot.branches {
             let isCurrent = branch == snapshot.branch
             items.append(.action(icon: isCurrent ? .check : .gitBranch, title: branch, enabled: !isCurrent) { [weak self] in
-                self?.io.git(snapshot.root, action: "Checked out \(branch)") { try $0.checkout(branch) }
+                self?.io.git(snapshot.root, action: L("Checked out \(branch)")) { try $0.checkout(branch) }
             })
         }
         let anchor = CGPoint(x: branchWidget.absoluteFrame.minX, y: topBar.absoluteFrame.maxY + 2)
@@ -3519,11 +3521,11 @@ final class WorkspaceWindow {
     private func promptNewBranch() {
         guard let snapshot = gitSnapshot else { return }
         let overlay = TextPromptOverlay(
-            renderer: renderer, title: "New Branch", placeholder: "feature/name",
-            hint: "Created from \(snapshot.branch) and checked out · Enter to create",
+            renderer: renderer, title: L("New Branch"), placeholder: "feature/name",
+            hint: L("Created from \(snapshot.branch) and checked out · Enter to create"),
             onSubmit: { [weak self] name in
                 self?.dismissPrompt()
-                self?.io.git(snapshot.root, action: "Created branch \(name)") { try $0.createBranch(name) }
+                self?.io.git(snapshot.root, action: L("Created branch \(name)")) { try $0.createBranch(name) }
             },
             onDismiss: { [weak self] in self?.dismissPrompt() })
         promptOverlay = overlay
@@ -3536,20 +3538,20 @@ final class WorkspaceWindow {
     private func promptStartWork(_ plan: OPWorkPlan) {
         guard let snapshot = gitSnapshot, promptOverlay == nil else { return }
         let existing = snapshot.branches.first { OPTaskBranch.taskID(in: $0) == plan.task.id }
-        var steps = [existing == nil ? "Creates the branch from \(snapshot.branch)" : "Switches to the task's existing branch"]
+        var steps = [existing == nil ? L("Creates the branch from \(snapshot.branch)") : L("Switches to the task's existing branch")]
         if let status = plan.status {
-            steps.append("Moves the task: \(plan.task.links["status"]?.name ?? "—") → \(status.name)")
+            steps.append(L("Moves the task: \(plan.task.links["status"]?.name ?? "—") → \(status.name)"))
         }
-        if plan.assignsMe { steps.append("Assigns the task to you") }
-        steps.append("Attaches the task's text to the AI chat")
+        if plan.assignsMe { steps.append(L("Assigns the task to you")) }
+        steps.append(L("Attaches the task's text to the AI chat"))
         let overlay = TextPromptOverlay(
-            renderer: renderer, title: "Start work on #\(plan.task.id)", placeholder: "feature/name",
-            hint: steps.map { "•  " + $0 }.joined(separator: "\n") + "\nEnter to start · Esc to cancel",
+            renderer: renderer, title: L("Start work on #\(plan.task.id)"), placeholder: "feature/name",
+            hint: steps.map { "•  " + $0 }.joined(separator: "\n") + L("\nEnter to start · Esc to cancel"),
             submitIcon: .play,
             onSubmit: { [weak self] name in
                 guard let self else { return }
                 self.dismissPrompt()
-                let action = "Started work on #\(plan.task.id) in \(name)"
+                let action = L("Started work on #\(plan.task.id) in \(name)")
                 self.startingWork = (action, plan)
                 self.io.git(snapshot.root, action: action) { git in
                     if try git.localBranches().contains(name) {
@@ -3582,32 +3584,32 @@ final class WorkspaceWindow {
 
     private func initializeGitRepository() {
         guard let folder else { return }
-        status.setMessage("Initializing Git repository…")
-        io.git(folder, action: "Initialized Git repository") { _ in
+        status.setMessage(L("Initializing Git repository…"))
+        io.git(folder, action: L("Initialized Git repository")) { _ in
             try GitClient.initializeRepository(at: folder, defaultBranch: "master")
         }
     }
 
     private func gitFetch(root: URL) {
-        status.setMessage("Fetching…")
-        io.gitRemote(root, action: "Fetched from remote", wake: { [weak context] in context?.wakeFromBackground() }) {
+        status.setMessage(L("Fetching…"))
+        io.gitRemote(root, action: L("Fetched from remote"), wake: { [weak context] in context?.wakeFromBackground() }) {
             try $0.fetch()
         }
     }
 
     private func gitPull(root: URL, strategy: GitPullStrategy) {
         let label = switch strategy {
-        case .fastForwardOnly: "Pulling…"
-        case .merge: "Pulling (merge)…"
-        case .rebase: "Pulling (rebase)…"
+        case .fastForwardOnly: L("Pulling…")
+        case .merge: L("Pulling (merge)…")
+        case .rebase: L("Pulling (rebase)…")
         }
         status.setMessage(label)
         io.gitPull(root, strategy: strategy, wake: { [weak context] in context?.wakeFromBackground() })
     }
 
     private func gitPush(root: URL) {
-        status.setMessage("Pushing…")
-        io.gitRemote(root, action: "Pushed to remote", wake: { [weak context] in context?.wakeFromBackground() }) {
+        status.setMessage(L("Pushing…"))
+        io.gitRemote(root, action: L("Pushed to remote"), wake: { [weak context] in context?.wakeFromBackground() }) {
             try $0.push()
         }
     }
@@ -3619,21 +3621,24 @@ final class WorkspaceWindow {
             document.isDirty && paths.contains { WorkspacePaths.relative(document.saved.url, to: snapshot.root) == $0 }
         }
         if !unsaved.isEmpty {
-            notifications.post(kind: .warning, title: "Save files before committing",
-                               message: "\(unsaved.count) selected file\(unsaved.count == 1 ? " has" : "s have") unsaved changes.",
-                               actions: [.init(title: "Dismiss") {}])
+            notifications.post(kind: .warning, title: L("Save files before committing"),
+                               message: L("\(unsaved.count) selected file\(unsaved.count == 1 ? " has" : "s have") unsaved changes."),
+                               actions: [.init(title: L("Dismiss")) {}])
             return
         }
         let message = commitPane.taskID.map { OPTaskBranch.commitMessage(message, task: $0) } ?? message
         let count = paths.count
         if pushAfter {
-            status.setMessage("Committing and pushing…")
-            let action = "Committed & pushed \(count) file\(count == 1 ? "" : "s")"
+            status.setMessage(L("Committing and pushing…"))
+            let action = L("Committed & pushed \(count) file\(count == 1 ? "" : "s")")
+            commitAction = action
             io.gitRemote(snapshot.root, action: action, wake: { [weak context] in context?.wakeFromBackground() }) {
                 try $0.commitAndPush(message: message, paths: paths)
             }
         } else {
-            io.git(snapshot.root, action: "Committed \(count) file\(count == 1 ? "" : "s")") {
+            let action = L("Committed \(count) file\(count == 1 ? "" : "s")")
+            commitAction = action
+            io.git(snapshot.root, action: action) {
                 try $0.commit(message: message, paths: paths)
             }
         }
@@ -3648,28 +3653,28 @@ final class WorkspaceWindow {
         let name = url.lastPathComponent
         let untracked = change.kind == .untracked
         var items: [DropdownMenuOverlay.Item] = [
-            .action(icon: .splitHorizontal, title: "Show Diff") { [weak self] in self?.openDiff(change.path) }
+            .action(icon: .splitHorizontal, title: L("Show Diff")) { [weak self] in self?.openDiff(change.path) }
         ]
         if change.kind != .deleted {
-            items.append(.action(icon: .code, title: "Open in Editor") { [weak self] in self?.open(url) })
+            items.append(.action(icon: .code, title: L("Open in Editor")) { [weak self] in self?.open(url) })
         }
         items += [
             .separator,
-            .action(icon: .refresh, title: untracked ? "Delete…" : "Rollback…") { [weak self] in
+            .action(icon: .refresh, title: untracked ? L("Delete…") : L("Rollback…")) { [weak self] in
                 self?.confirmRollback(change, root: root)
             }
         ]
         if untracked {
-            items.append(.action(icon: .plus, title: "Add to VCS") { [weak self] in
-                self?.io.git(root, action: "Added \(name) to Git") { try $0.stage([change.path]) }
+            items.append(.action(icon: .plus, title: L("Add to VCS")) { [weak self] in
+                self?.io.git(root, action: L("Added \(name) to Git")) { try $0.stage([change.path]) }
             })
         } else if change.isStaged {
-            items.append(.action(icon: .minus, title: "Unstage") { [weak self] in
-                self?.io.git(root, action: "Unstaged \(name)") { try $0.unstage([change.path]) }
+            items.append(.action(icon: .minus, title: L("Unstage")) { [weak self] in
+                self?.io.git(root, action: L("Unstaged \(name)")) { try $0.unstage([change.path]) }
             })
         } else {
-            items.append(.action(icon: .plus, title: "Stage") { [weak self] in
-                self?.io.git(root, action: "Staged \(name)") { try $0.stage([change.path]) }
+            items.append(.action(icon: .plus, title: L("Stage")) { [weak self] in
+                self?.io.git(root, action: L("Staged \(name)")) { try $0.stage([change.path]) }
             })
         }
         if untracked {
@@ -3679,14 +3684,14 @@ final class WorkspaceWindow {
             if let slash = change.path.lastIndex(of: "/") { patterns.append("/" + change.path[..<slash] + "/") }
             items.append(.separator)
             for pattern in patterns {
-                items.append(.action(icon: .close, title: "Add \(pattern) to .gitignore") { [weak self] in
-                    self?.io.git(root, action: "Added \(pattern) to .gitignore") { try $0.addToGitignore(pattern) }
+                items.append(.action(icon: .close, title: L("Add \(pattern) to .gitignore")) { [weak self] in
+                    self?.io.git(root, action: L("Added \(pattern) to .gitignore")) { try $0.addToGitignore(pattern) }
                 })
             }
         } else {
             items += [
                 .separator,
-                .action(icon: .gitBranch, title: "Show History") { [weak self] in
+                .action(icon: .gitBranch, title: L("Show History")) { [weak self] in
                     guard let self else { return }
                     if !(self.bottomVisible && self.bottomHost.tool == .git) { self.showBottomTool(.git) }
                     self.gitLogPane.showHistory(of: change.path)
@@ -3695,13 +3700,13 @@ final class WorkspaceWindow {
         }
         items += [
             .separator,
-            .action(icon: .file, title: "Copy Path") { [weak self] in
+            .action(icon: .file, title: L("Copy Path")) { [weak self] in
                 self?.input.platform.clipboardString = WorkspacePaths.display(url)
-                self?.status.setMessage("Copied path")
+                self?.status.setMessage(L("Copied path"))
             },
-            .action(icon: .file, title: "Copy Relative Path") { [weak self] in
+            .action(icon: .file, title: L("Copy Relative Path")) { [weak self] in
                 self?.input.platform.clipboardString = change.path
-                self?.status.setMessage("Copied relative path")
+                self?.status.setMessage(L("Copied relative path"))
             }
         ]
         if change.kind != .deleted {
@@ -3719,14 +3724,14 @@ final class WorkspaceWindow {
         let url = root.appendingPathComponent(change.path)
         let dirty = documents.values.contains { $0.isDirty && WorkspacePaths.display($0.saved.url).lowercased() == WorkspacePaths.display(url).lowercased() }
         let removesFile = [.untracked, .added, .renamed].contains(change.kind)
-        let message = (removesFile ? "\(name) moves to the \(Self.trashName)." : "Local changes to \(name) are discarded.")
-            + (dirty ? " Unsaved edits in the editor are lost." : "")
+        let message = (removesFile ? L("\(name) moves to the \(Self.trashName).") : L("Local changes to \(name) are discarded."))
+            + (dirty ? L(" Unsaved edits in the editor are lost.") : "")
         notifications.post(
-            kind: .warning, title: change.kind == .untracked ? "Delete \(name)?" : "Roll back \(name)?", message: message,
+            kind: .warning, title: change.kind == .untracked ? L("Delete \(name)?") : L("Roll back \(name)?"), message: message,
             actions: [
-                .init(title: change.kind == .untracked ? "Delete" : "Rollback") { [weak self] in
-                    self?.recordLocalHistoryFile(url: root.appendingPathComponent(change.path), label: "Before git rollback")
-                    self?.io.git(root, action: "Rolled back \(name)") { git in
+                .init(title: change.kind == .untracked ? L("Delete") : L("Rollback")) { [weak self] in
+                    self?.recordLocalHistoryFile(url: root.appendingPathComponent(change.path), label: L("Before git rollback"))
+                    self?.io.git(root, action: L("Rolled back \(name)")) { git in
                         switch change.kind {
                         case .untracked:
                             try WorkspaceFileOperations.moveToTrash(url)
@@ -3742,7 +3747,7 @@ final class WorkspaceWindow {
                         }
                     }
                 },
-                .init(title: "Cancel") {}
+                .init(title: L("Cancel")) {}
             ])
     }
 
@@ -3778,7 +3783,7 @@ final class WorkspaceWindow {
         diffViews[id] = (viewer, path)
         let name = path.split(separator: "/").last.map(String.init) ?? path
         let iconTex = ChillIcons.shared.fileIcon(forFileName: name, dark: appearance == .dark)
-        tabs.openTab(EditorTabItem(id: id, title: "Diff: " + name, icon: .gitBranch, iconTexture: iconTex))
+        tabs.openTab(EditorTabItem(id: id, title: L("Diff: ") + name, icon: .gitBranch, iconTexture: iconTex))
     }
 
     // MARK: - Project tree actions
@@ -3825,11 +3830,11 @@ final class WorkspaceWindow {
     private func presentAgentPrompt(prefill: String, location: String, at point: CGPoint) {
         dismissDropdown()
         dismissPrompt()
-        let title = location.isEmpty ? "Ask agent" : "Agent · \(location)"
+        let title = location.isEmpty ? L("Ask agent") : L("Agent · \(location)")
         let overlay = TextPromptOverlay(
             renderer: renderer,
             title: title,
-            placeholder: "What should the agent change?",
+            placeholder: L("What should the agent change?"),
             hint: "Enter · Esc",
             anchor: point,
             submitIcon: .play,
@@ -3855,13 +3860,13 @@ final class WorkspaceWindow {
             _ = editor.handleKey(KeyEvent(key: .character(key), modifiers: .primary))
         }
         var items: [DropdownMenuOverlay.Item] = [
-            .action(icon: .file, title: "Cut", shortcut: ShortcutLabel.text("Ctrl+X"), enabled: hasSelection && editable) { edit("x") },
-            .action(icon: .file, title: "Copy", shortcut: ShortcutLabel.text("Ctrl+C"), enabled: hasSelection) { edit("c") },
-            .action(icon: .file, title: "Paste", shortcut: ShortcutLabel.text("Ctrl+V"), enabled: editable) { edit("v") },
-            .action(icon: .check, title: "Select All", shortcut: ShortcutLabel.text("Ctrl+A"), enabled: !editor.text.isEmpty) { edit("a") },
+            .action(icon: .file, title: L("Cut"), shortcut: ShortcutLabel.text("Ctrl+X"), enabled: hasSelection && editable) { edit("x") },
+            .action(icon: .file, title: L("Copy"), shortcut: ShortcutLabel.text("Ctrl+C"), enabled: hasSelection) { edit("c") },
+            .action(icon: .file, title: L("Paste"), shortcut: ShortcutLabel.text("Ctrl+V"), enabled: editable) { edit("v") },
+            .action(icon: .check, title: L("Select All"), shortcut: ShortcutLabel.text("Ctrl+A"), enabled: !editor.text.isEmpty) { edit("a") },
             .separator,
-            .action(icon: .search, title: "Find…", shortcut: ShortcutLabel.text("Ctrl+F")) { [weak self] in self?.openFind(replace: false) },
-            .action(icon: .code, title: "Comment Line", shortcut: ShortcutLabel.text("Ctrl+/"), enabled: editable) { [weak self] in
+            .action(icon: .search, title: L("Find…"), shortcut: ShortcutLabel.text("Ctrl+F")) { [weak self] in self?.openFind(replace: false) },
+            .action(icon: .code, title: L("Comment Line"), shortcut: ShortcutLabel.text("Ctrl+/"), enabled: editable) { [weak self] in
                 self?.toggleLineComment()
             }
         ]
@@ -3876,12 +3881,12 @@ final class WorkspaceWindow {
                 if let sel = editor.selectionRange {
                     let startLine = sel.start.line + 1
                     let endLine = (sel.end.column == 0 && sel.end.line > sel.start.line) ? sel.end.line : sel.end.line + 1
-                    let linesDesc = startLine == endLine ? "line \(startLine)" : "lines \(startLine)–\(endLine)"
-                    agentPrefill = "In \(relPath) \(linesDesc): "
+                    let linesDesc = startLine == endLine ? L("line \(startLine)") : L("lines \(startLine)–\(endLine)")
+                    agentPrefill = "In \(relPath) \(startLine == endLine ? "line \(startLine)" : "lines \(startLine)–\(endLine)"): "
                     agentLocation = "\(fileName ?? relPath) (\(linesDesc))"
                 } else {
-                    let lineDesc = "line \(editor.cursorLine + 1)"
-                    agentPrefill = "In \(relPath) \(lineDesc): "
+                    let lineDesc = L("line \(editor.cursorLine + 1)")
+                    agentPrefill = "In \(relPath) line \(editor.cursorLine + 1): "
                     agentLocation = "\(fileName ?? relPath) (\(lineDesc))"
                 }
             } else {
@@ -3890,33 +3895,33 @@ final class WorkspaceWindow {
             }
             items += [
                 .separator,
-                .action(icon: .code, title: "Ask AI about this") { [weak self] in
+                .action(icon: .code, title: L("Ask AI about this")) { [weak self] in
                     guard let self else { return }
                     self.ensureAIContextEnabled()
                     let pane = self.openAIPane(agentMode: false)
                     pane.focusComposer()
                     self.input.becomeFirstResponder(pane.promptField)
                 },
-                .action(icon: .info, title: "Explain") { [weak self] in
+                .action(icon: .info, title: L("Explain")) { [weak self] in
                     guard let self else { return }
                     self.ensureAIContextEnabled()
                     let pane = self.openAIPane(agentMode: false)
                     pane.sendPrompt(hasSelection
-                        ? "Explain the selected code clearly and concisely."
-                        : "Explain what this file does clearly and concisely.")
+                        ? L("Explain the selected code clearly and concisely.")
+                        : L("Explain what this file does clearly and concisely."))
                 },
-                .action(icon: .bug, title: "Find bugs and fix") { [weak self] in
+                .action(icon: .bug, title: L("Find bugs and fix")) { [weak self] in
                     guard let self else { return }
                     self.ensureAIContextEnabled()
                     let pane = self.openAIPane(agentMode: false)
                     pane.sendPrompt(hasSelection
-                        ? "Find potential bugs or edge cases in the selected code and show how to fix them."
-                        : "Find potential bugs or edge cases in this code and show how to fix them.")
+                        ? L("Find potential bugs or edge cases in the selected code and show how to fix them.")
+                        : L("Find potential bugs or edge cases in this code and show how to fix them."))
                 },
-                .action(icon: .pencil, title: "Edit with AI…", shortcut: ShortcutLabel.text("Ctrl+K"), enabled: editable) { [weak self] in
+                .action(icon: .pencil, title: L("Edit with AI…"), shortcut: ShortcutLabel.text("Ctrl+K"), enabled: editable) { [weak self] in
                     self?.presentAIInlineEdit()
                 },
-                .action(icon: .play, title: "Ask the agent to change this…", enabled: folder != nil) { [weak self] in
+                .action(icon: .play, title: L("Ask the agent to change this…"), enabled: folder != nil) { [weak self] in
                     guard let self else { return }
                     self.presentAgentPrompt(prefill: agentPrefill, location: agentLocation, at: point)
                 }
@@ -3924,12 +3929,12 @@ final class WorkspaceWindow {
         }
         items += [
             .separator,
-            .action(icon: .refresh, title: "Local History…", enabled: displayedID.flatMap { documents[$0] } != nil) { [weak self] in
+            .action(icon: .refresh, title: L("Local History…"), enabled: displayedID.flatMap { documents[$0] } != nil) { [weak self] in
                 if let self, let id = self.displayedID, let url = self.documents[id]?.saved.url {
                     self.presentLocalHistory(for: url, isFolder: false)
                 }
             },
-            .action(icon: .gitBranch, title: gitEditor.isAnnotating ? "Hide Git Blame" : "Annotate with Git Blame",
+            .action(icon: .gitBranch, title: gitEditor.isAnnotating ? L("Hide Git Blame") : L("Annotate with Git Blame"),
                     enabled: gitSnapshot != nil && displayedID.flatMap { documents[$0] } != nil) { [weak self] in
                 self?.gitEditor.toggleAnnotate()
             }
@@ -3943,35 +3948,35 @@ final class WorkspaceWindow {
         guard folder != nil else { return }
         let url = id?.base as? URL
         var items: [DropdownMenuOverlay.Item] = [
-            .action(icon: .file, title: "New File") { [weak self] in self?.createInTree(isFolder: false, near: id) },
-            .action(icon: .folder, title: "New Folder") { [weak self] in self?.createInTree(isFolder: true, near: id) }
+            .action(icon: .file, title: L("New File")) { [weak self] in self?.createInTree(isFolder: false, near: id) },
+            .action(icon: .folder, title: L("New Folder")) { [weak self] in self?.createInTree(isFolder: true, near: id) }
         ]
         if let url {
             if !isFolderURL(url) {
-                items.insert(.action(icon: .code, title: "Open") { [weak self] in self?.open(url) }, at: 0)
+                items.insert(.action(icon: .code, title: L("Open")) { [weak self] in self?.open(url) }, at: 0)
                 items.insert(.separator, at: 1)
             } else if let folder, let relative = WorkspacePaths.relative(url, to: folder) {
-                items.insert(.action(icon: .folderOpen, title: "Focus on Folder") { [weak self] in
+                items.insert(.action(icon: .folderOpen, title: L("Focus on Folder")) { [weak self] in
                     self?.selectTreeView(.project(relative))
                 }, at: 0)
                 items.insert(.separator, at: 1)
             }
             items += [
                 .separator,
-                .action(icon: .pencil, title: "Rename…", shortcut: "F2") { [weak self] in self?.renameInTree(url) },
-                .action(icon: .trash, title: "Delete…", shortcut: "Delete") { [weak self] in self?.confirmDelete(url) },
-                .action(icon: .refresh, title: "Local History…") { [weak self] in
+                .action(icon: .pencil, title: L("Rename…"), shortcut: "F2") { [weak self] in self?.renameInTree(url) },
+                .action(icon: .trash, title: L("Delete…"), shortcut: L("Delete")) { [weak self] in self?.confirmDelete(url) },
+                .action(icon: .refresh, title: L("Local History…")) { [weak self] in
                     self?.presentLocalHistory(for: url, isFolder: self?.isFolderURL(url) ?? false)
                 },
                 .separator,
-                .action(icon: .file, title: "Copy Path") { [weak self] in
+                .action(icon: .file, title: L("Copy Path")) { [weak self] in
                     self?.input.platform.clipboardString = WorkspacePaths.display(url)
-                    self?.status.setMessage("Copied path")
+                    self?.status.setMessage(L("Copied path"))
                 },
-                .action(icon: .file, title: "Copy Relative Path") { [weak self] in
+                .action(icon: .file, title: L("Copy Relative Path")) { [weak self] in
                     guard let self, let folder = self.folder else { return }
                     self.input.platform.clipboardString = WorkspacePaths.relative(url, to: folder) ?? WorkspacePaths.display(url)
-                    self.status.setMessage("Copied relative path")
+                    self.status.setMessage(L("Copied relative path"))
                 }
             ]
         }
@@ -3981,17 +3986,17 @@ final class WorkspaceWindow {
             .action(icon: .folderOpen, title: Self.revealTitle) { [weak self] in
                 if let revealTarget { self?.revealInFileManager(revealTarget) }
             },
-            .action(icon: .refresh, title: "Refresh") { [weak self] in self?.refreshTree() },
+            .action(icon: .refresh, title: L("Refresh")) { [weak self] in self?.refreshTree() },
             .separator,
-            .action(icon: .plus, title: "New Project…") { [weak self] in self?.presentNewProject() }
+            .action(icon: .plus, title: L("New Project…")) { [weak self] in self?.presentNewProject() }
         ]
         presentDropdown(anchor: point, width: 240, items: items)
     }
 
     #if os(Windows)
-    private static let revealTitle = "Show in Explorer"
+    private static let revealTitle = L("Show in Explorer")
     #else
-    private static let revealTitle = "Reveal in Finder"
+    private static let revealTitle = L("Reveal in Finder")
     #endif
 
     private func refreshTree() {
@@ -4025,7 +4030,7 @@ final class WorkspaceWindow {
                 ? try WorkspaceFileOperations.createFolder(named: name, in: directory)
                 : try WorkspaceFileOperations.createFile(named: name, in: directory)
         } catch {
-            reportFileError("Could not create \(name)", error)
+            reportFileError(L("Could not create \(name)"), error)
             return
         }
         creatingEntry = directory.appendingPathComponent(name, isDirectory: isFolder)
@@ -4056,7 +4061,7 @@ final class WorkspaceWindow {
         do {
             final = try WorkspaceFileOperations.rename(url, to: trimmed)
         } catch {
-            reportFileError("Could not name it \(trimmed)", error)
+            reportFileError(L("Could not name it \(trimmed)"), error)
         }
         reloadListing(directory)
         let placed = folderEntries[directory]?.first { $0.url.lastPathComponent == final.lastPathComponent }?.url ?? final
@@ -4078,9 +4083,9 @@ final class WorkspaceWindow {
     private func renameInTree(_ url: URL) {
         let affected = openDocuments(under: url)
         if affected.contains(where: { documents[$0]?.isDirty == true }) {
-            notifications.post(kind: .warning, title: "Save before renaming",
-                               message: "\(url.lastPathComponent) has unsaved changes.",
-                               actions: [.init(title: "Dismiss") {}])
+            notifications.post(kind: .warning, title: L("Save before renaming"),
+                               message: L("\(url.lastPathComponent) has unsaved changes."),
+                               actions: [.init(title: L("Dismiss")) {}])
             return
         }
         let name = url.lastPathComponent
@@ -4096,7 +4101,7 @@ final class WorkspaceWindow {
                 let parent = self.listedParent(of: url) ?? url.deletingLastPathComponent()
                 let wasDisplayed = affected.contains { $0 == self.displayedID }
                 do {
-                    if !isFolder { self.recordLocalHistoryFile(url: url, label: "Before rename") }
+                    if !isFolder { self.recordLocalHistoryFile(url: url, label: L("Before rename")) }
                     let renamed = try WorkspaceFileOperations.rename(url, to: trimmed)
                     for id in affected { self.tabs.closeTab(id: id) }
                     if isFolder {
@@ -4109,15 +4114,15 @@ final class WorkspaceWindow {
                     if !isFolder, !affected.isEmpty || wasDisplayed { self.open(placed) }
                     if let folder = self.folder { self.io.gitRefresh(folder) }
                 } catch {
-                    self.reportFileError("Could not rename \(name)", error)
+                    self.reportFileError(L("Could not rename \(name)"), error)
                 }
             })
     }
 
     #if os(Windows)
-    private static let trashName = "Recycle Bin"
+    private static let trashName = L("Recycle Bin")
     #else
-    private static let trashName = "Trash"
+    private static let trashName = L("Trash")
     #endif
 
     private func confirmDelete(_ url: URL) {
@@ -4125,29 +4130,29 @@ final class WorkspaceWindow {
         let affected = openDocuments(under: url)
         let unsaved = affected.contains { documents[$0]?.isDirty == true }
         notifications.post(
-            kind: .warning, title: "Delete \(name)?",
-            message: unsaved ? "Unsaved changes will be lost. It moves to the \(Self.trashName)."
-                             : "It moves to the \(Self.trashName).",
+            kind: .warning, title: L("Delete \(name)?"),
+            message: unsaved ? L("Unsaved changes will be lost. It moves to the \(Self.trashName).")
+                             : L("It moves to the \(Self.trashName)."),
             actions: [
-                .init(title: "Delete") { [weak self] in self?.delete(url, closing: affected) },
-                .init(title: "Cancel") {}
+                .init(title: L("Delete")) { [weak self] in self?.delete(url, closing: affected) },
+                .init(title: L("Cancel")) {}
             ])
     }
 
     private func delete(_ url: URL, closing affected: [String]) {
         let parent = listedParent(of: url) ?? url.deletingLastPathComponent()
         do {
-            if !isFolderURL(url) { recordLocalHistoryFile(url: url, label: "Before delete", wasDeleted: true) }
+            if !isFolderURL(url) { recordLocalHistoryFile(url: url, label: L("Before delete"), wasDeleted: true) }
             try WorkspaceFileOperations.moveToTrash(url)
         } catch {
-            reportFileError("Could not delete \(url.lastPathComponent)", error)
+            reportFileError(L("Could not delete \(url.lastPathComponent)"), error)
             return
         }
         for id in affected { tabs.closeTab(id: id) }
         folderEntries = folderEntries.filter { $0.key != url && !$0.key.path.hasPrefix(url.path + "/") }
         reloadListing(parent)
         if let folder { io.gitRefresh(folder); reindex(folder) }
-        bottomPanel.recordLog("Moved \(url.lastPathComponent) to the \(Self.trashName)")
+        bottomPanel.recordLog(L("Moved \(url.lastPathComponent) to the \(Self.trashName)"))
     }
 
     private func revealInFileManager(_ url: URL) {
@@ -4165,7 +4170,7 @@ final class WorkspaceWindow {
 
     private func reportFileError(_ title: String, _ error: Error) {
         notifications.post(kind: .error, title: title, message: error.localizedDescription,
-                           actions: [.init(title: "Dismiss") {}])
+                           actions: [.init(title: L("Dismiss")) {}])
     }
 
     // MARK: - New Project
@@ -4180,7 +4185,7 @@ final class WorkspaceWindow {
         overlay.onDismiss = { [weak self] in self?.dismissNewProject() }
         overlay.onCreate = { [weak self] url in
             self?.dismissNewProject()
-            self?.bottomPanel.recordLog("Created project \(url.lastPathComponent)")
+            self?.bottomPanel.recordLog(L("Created project \(url.lastPathComponent)"))
             self?.open(url)
         }
         newProjectOverlay = overlay
@@ -4282,9 +4287,9 @@ final class WorkspaceWindow {
     func startDebugging() {
         refreshRunConfigurations()
         guard let config = selectedRunConfiguration, DebugPreparation.supports(config) else {
-            notifications.post(kind: .info, title: "Select a runnable configuration",
-                               message: "Select a Python, Swift, CMake, .NET, Gradle, Android or macOS Xcode application.",
-                               actions: [.init(title: "Dismiss") {}])
+            notifications.post(kind: .info, title: L("Select a runnable configuration"),
+                               message: L("Select a Python, Swift, CMake, .NET, Gradle, Android or macOS Xcode application."),
+                               actions: [.init(title: L("Dismiss")) {}])
             return
         }
         if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id) } }
@@ -4294,14 +4299,14 @@ final class WorkspaceWindow {
     private func beginDebugging(_ config: RunConfiguration) {
         let breakpoints = breakpointsByPath.values.map { ($0.url, Array($0.lines.values)) }
         if runPane.isRunning { stopRun() }
-        debugPane.title = "Debug: \(config.name)"
+        debugPane.title = L("Debug: \(config.name)")
         debugPane.console.clear()
         debugPane.clearState()
         debugPane.isActive = true
         debugPane.isPaused = false
         runToolbarGroup.isRunning = true
         if settings.showDebugPanelOnStart && (!bottomVisible || bottomHost.tool != .debug) { showBottomTool(.debug) }
-        if config.kind != .python { debugPane.console.appendOutput("Preparing \(config.name)…\n") }
+        if config.kind != .python { debugPane.console.appendOutput(L("Preparing \(config.name)…\n")) }
         if config.kind == .android {
             let deviceID = selectedAndroidDevice?.id ?? androidDeviceID, hidden = settings.showAndroidInIDE
             showAndroidScreenForRun()
@@ -4314,16 +4319,16 @@ final class WorkspaceWindow {
     private func stopDebugging() {
         debugAfterSaving = nil
         debugController.stop()
-        handle(.ended("Debug session stopped"))
+        handle(.ended(L("Debug session stopped")))
     }
 
     private func handle(_ event: DebugController.Event) {
         switch event {
         case .started:
-            debugPane.console.appendOutput("Debugger attached.\n")
+            debugPane.console.appendOutput(L("Debugger attached.\n"))
         case .stopped(_, let reason):
             debugPane.isPaused = true
-            status.setMessage("Paused: \(reason)")
+            status.setMessage(L("Paused: \(reason)"))
             debugController.loadFrames()
         case .frames(let frames):
             debugPane.setFrames(frames)
@@ -4342,9 +4347,9 @@ final class WorkspaceWindow {
             debugInline.clear(preserveHistory: true)
             debugValueInspector.onContinued()
             setExecutionLocation(nil)
-            status.setMessage("Running")
+            status.setMessage(L("Running"))
         case .launched(let app, let device):
-            status.setMessage("\(app) is running on \(device)")
+            status.setMessage(L("\(app) is running on \(device)"))
             logcatPane.appLaunched(app)
             readAndroidDevices()
         case .output(let text):
@@ -4386,7 +4391,7 @@ final class WorkspaceWindow {
         guard let folder else {
             customRunConfigurations = []
             runConfigurations = []
-            runToolbarGroup.targetName = "Run"
+            runToolbarGroup.targetName = L("Run")
             updateDevicePicker()
             return
         }
@@ -4403,7 +4408,7 @@ final class WorkspaceWindow {
         if selectedRunName == nil || !runConfigurations.contains(where: { $0.name == selectedRunName }) {
             selectedRunName = runConfigurations.first?.name
         }
-        runToolbarGroup.targetName = selectedRunName ?? "No configuration"
+        runToolbarGroup.targetName = selectedRunName ?? L("No configuration")
         updateDevicePicker()
     }
 
@@ -4430,14 +4435,14 @@ final class WorkspaceWindow {
             }
         }
         if items.isEmpty {
-            items.append(.action(icon: .info, title: "No run configurations for this folder", enabled: false) {})
+            items.append(.action(icon: .info, title: L("No run configurations for this folder"), enabled: false) {})
         }
         if folder != nil {
             items.append(.separator)
-            items.append(.action(icon: .pencil, title: "Edit Configurations…") { [weak self] in
+            items.append(.action(icon: .pencil, title: L("Edit Configurations…")) { [weak self] in
                 self?.presentRunConfigurations(adding: false)
             })
-            items.append(.action(icon: .plus, title: "Add Configuration…") { [weak self] in
+            items.append(.action(icon: .plus, title: L("Add Configuration…")) { [weak self] in
                 self?.presentRunConfigurations(adding: true)
             })
         }
@@ -4499,10 +4504,10 @@ final class WorkspaceWindow {
         do {
             try CustomRunConfigurations.save(configs, in: folder)
             refreshRunConfigurations()
-            bottomPanel.recordLog("Saved \(configs.count) run configuration\(configs.count == 1 ? "" : "s")")
+            bottomPanel.recordLog(L("Saved \(configs.count) run configuration\(configs.count == 1 ? "" : "s")"))
         } catch {
-            notifications.post(kind: .error, title: "Could not save run configurations",
-                               message: error.localizedDescription, actions: [.init(title: "Dismiss") {}])
+            notifications.post(kind: .error, title: L("Could not save run configurations"),
+                               message: error.localizedDescription, actions: [.init(title: L("Dismiss")) {}])
         }
     }
 
@@ -4510,9 +4515,9 @@ final class WorkspaceWindow {
     func runSelected() {
         refreshRunConfigurations()
         guard let config = selectedRunConfiguration else {
-            notifications.post(kind: .info, title: "Nothing to run",
-                               message: "Open a Swift package, .NET, Gradle or CMake project, or a Python script.",
-                               actions: [.init(title: "Dismiss") {}])
+            notifications.post(kind: .info, title: L("Nothing to run"),
+                               message: L("Open a Swift package, .NET, Gradle or CMake project, or a Python script."),
+                               actions: [.init(title: L("Dismiss")) {}])
             return
         }
         if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id) } }
@@ -4527,14 +4532,14 @@ final class WorkspaceWindow {
         // The app itself stays open: installing the new build replaces it.
         androidRun?.stop(closingApp: config.kind != .android)
         androidRun = nil
-        runPane.title = "Run: \(config.name)"
+        runPane.title = L("Run: \(config.name)")
         runPane.isRunning = true
         runToolbarGroup.isRunning = true
         if config.kind == .android {
             startAndroid(config)
         } else if (config.kind == .cmake && DebugPreparation.supports(config)) || config.kind == .xcodeRun {
             runPane.terminal.clear()
-            runPane.terminal.appendOutput("Building \(config.directory.lastPathComponent)…\n")
+            runPane.terminal.appendOutput(L("Building \(config.directory.lastPathComponent)…\n"))
             let id = UUID()
             preparingRun = (id, config)
             io.prepareRun(config, id: id, wake: { [weak context] in context?.wakeFromBackground() })
@@ -4542,7 +4547,7 @@ final class WorkspaceWindow {
             runPane.terminal.run(config.terminalCommandLine, in: config.directory, clearing: settings.clearRunConsole)
         }
         input.becomeFirstResponder(runPane.terminal)
-        bottomPanel.recordLog("Started \(config.commandLine)")
+        bottomPanel.recordLog(L("Started \(config.commandLine)"))
     }
 
     func stopRun() {
@@ -4550,7 +4555,7 @@ final class WorkspaceWindow {
         if let run = androidRun {
             run.stop()
             androidRun = nil
-            runPane.terminal.appendOutput("\n\u{1B}[90mStopped by user\u{1B}[0m\n")
+            runPane.terminal.appendOutput(L("\n\u{1B}[90mStopped by user\u{1B}[0m\n"))
         }
         runPane.terminal.stop()
         runPane.isRunning = false
@@ -4582,11 +4587,11 @@ final class WorkspaceWindow {
         pane.onMenu = { [weak self] in self?.presentPaneMenu(at: $0, $1) }
         pane.onConfirm = { [weak self] title, message, action, handler in
             self?.notifications.post(kind: .warning, title: title, message: message,
-                                     actions: [.init(title: action, handler: handler), .init(title: "Cancel") {}])
+                                     actions: [.init(title: action, handler: handler), .init(title: L("Cancel")) {}])
         }
         pane.onAskName = { [weak self] title, handler in
             guard let self else { return }
-            let overlay = TextPromptOverlay(renderer: self.renderer, title: title, placeholder: "Folder name", hint: "Enter to create",
+            let overlay = TextPromptOverlay(renderer: self.renderer, title: title, placeholder: L("Folder name"), hint: L("Enter to create"),
                                             onSubmit: { [weak self] name in
                                                 self?.dismissPrompt()
                                                 handler(name)
@@ -4652,7 +4657,7 @@ final class WorkspaceWindow {
         if let device = selectedAndroidDevice {
             runToolbarGroup.device = (device.title, device.state == .ready)
         } else {
-            runToolbarGroup.device = (androidDevicesRead ? "No devices" : "Devices…", false)
+            runToolbarGroup.device = (androidDevicesRead ? L("No devices") : L("Devices…"), false)
         }
     }
 
@@ -4671,10 +4676,10 @@ final class WorkspaceWindow {
         let chosen = selectedAndroidDevice?.id
         var items: [DropdownMenuOverlay.Item] = (androidDevices ?? []).map { device in
             let note = switch device.state {
-            case .ready: "Connected"
-            case .off: "Starts with the app"
-            case .unauthorized: "Allow USB debugging"
-            case .offline: "Offline"
+            case .ready: L("Connected")
+            case .off: L("Starts with the app")
+            case .unauthorized: L("Allow USB debugging")
+            case .offline: L("Offline")
             }
             return .action(icon: device.id == chosen ? .check : .play, title: device.title, shortcut: note,
                            enabled: device.isUsable || device.avd != nil) { [weak self] in
@@ -4684,21 +4689,21 @@ final class WorkspaceWindow {
             }
         }
         if !androidDevicesRead {
-            items.append(.action(icon: .info, title: "Looking for devices…", enabled: false) {})
+            items.append(.action(icon: .info, title: L("Looking for devices…"), enabled: false) {})
         } else if androidDevices == nil {
-            items.append(.action(icon: .warning, title: "Android SDK not found: open Settings → SDKs") { [weak self] in self?.presentSettings() })
+            items.append(.action(icon: .warning, title: L("Android SDK not found: open Settings → SDKs")) { [weak self] in self?.presentSettings() })
         } else if items.isEmpty {
-            items.append(.action(icon: .info, title: "Connect a phone or create a virtual device", enabled: false) {})
+            items.append(.action(icon: .info, title: L("Connect a phone or create a virtual device"), enabled: false) {})
         }
         if androidSDK != nil {
             items.append(.separator)
-            items.append(.action(title: "Show Logcat") { [weak self] in
+            items.append(.action(title: L("Show Logcat")) { [weak self] in
                 guard let self, !(self.bottomVisible && self.bottomHost.tool == .logcat) else { return }
                 self.showBottomTool(.logcat)
             })
         }
         if let device = selectedAndroidDevice, device.avd != nil, device.state == .ready, let sdk = androidSDK {
-            items.append(.action(icon: .stop, title: "Turn Off \(device.title)") { [weak self] in
+            items.append(.action(icon: .stop, title: L("Turn Off \(device.title)")) { [weak self] in
                 self?.rightPanel.androidPane.disconnect()
                 DispatchQueue.global(qos: .userInitiated).async { AndroidEmulator.stop(device, sdk: sdk) }
             })
@@ -4741,14 +4746,14 @@ final class WorkspaceWindow {
             switch event {
             case .output(let part): text += part
             case .launched(let app, let device):
-                status.setMessage("\(app) is running on \(device)")
+                status.setMessage(L("\(app) is running on \(device)"))
                 logcatPane.appLaunched(app)
                 readAndroidDevices()
             case .debuggable: break
             case .ended(let failure):
                 if let failure {
                     text += "\n\u{1B}[31m\(failure)\u{1B}[0m\n"
-                    status.setMessage("Android run failed")
+                    status.setMessage(L("Android run failed"))
                 }
                 androidRun = nil
                 runPane.isRunning = false
@@ -4789,9 +4794,9 @@ final class WorkspaceWindow {
         if action.mutatesProject && documents.values.contains(where: { document in
             document.isDirty && (document.saved.url == project || document.saved.url.lastPathComponent == "Directory.Packages.props")
         }) {
-            notifications.post(kind: .warning, title: "Save package files first",
-                               message: "Save the project or central versions file before editing package references.",
-                               actions: [.init(title: "Dismiss") {}])
+            notifications.post(kind: .warning, title: L("Save package files first"),
+                               message: L("Save the project or central versions file before editing package references."),
+                               actions: [.init(title: L("Dismiss")) {}])
             return
         }
         let id = packagesPane.begin(action)
@@ -4802,7 +4807,7 @@ final class WorkspaceWindow {
 
     private func runGutterTest(_ symbol: DetectedTestSymbol) {
         guard let target = testsPane.activeTarget ?? testsPane.availableTargets.first else {
-            status.setMessage("No test target detected in this workspace")
+            status.setMessage(L("No test target detected in this workspace"))
             return
         }
         if !bottomVisible || bottomHost.tool != .tests { showBottomTool(.tests) }
@@ -4814,9 +4819,9 @@ final class WorkspaceWindow {
         if documents.values.contains(where: {
             $0.isDirty && WorkspacePaths.relative($0.saved.url, to: target.directory) != nil
         }) {
-            notifications.post(kind: .warning, title: "Save files before testing",
-                               message: "The test runner reads files from disk.",
-                               actions: [.init(title: "Dismiss") {}])
+            notifications.post(kind: .warning, title: L("Save files before testing"),
+                               message: L("The test runner reads files from disk."),
+                               actions: [.init(title: L("Dismiss")) {}])
             return
         }
         let id = testsPane.begin(action, target: target)
@@ -4837,7 +4842,7 @@ final class WorkspaceWindow {
         if let matches, matches.count == 1, let match = matches.first, files.fileExists(atPath: match.url.path) {
             reveal(match.url, line: max(0, location.line - 1), column: 0, length: 0)
         } else {
-            status.setMessage("Could not locate \(location.path)")
+            status.setMessage(L("Could not locate \(location.path)"))
         }
     }
 
@@ -4875,7 +4880,7 @@ final class WorkspaceWindow {
             case .metadata(let source): return showMetadata(source)
             case .unavailable(let message): return status.setMessage(message)
             case .files(let locations):
-                guard let first = locations.first else { return status.setMessage("No declaration found") }
+                guard let first = locations.first else { return status.setMessage(L("No declaration found")) }
                 location = first
             }
             // LSP columns are UTF-16: convert with the line when the file is open.
@@ -4914,7 +4919,7 @@ final class WorkspaceWindow {
             guard let pending = symbolsRequest, pending.request == request else { return }
             symbolsRequest = nil
             guard !symbols.isEmpty else {
-                status.setMessage("No symbols in this file")
+                status.setMessage(L("No symbols in this file"))
                 return
             }
             fileSymbols = symbols
@@ -4934,15 +4939,15 @@ final class WorkspaceWindow {
             guard let pending = resolveRequest, pending.request == request else { return }
             resolveRequest = nil
             if action.needsResolve {
-                status.setMessage("The language server did not provide this action")
+                status.setMessage(L("The language server did not provide this action"))
             } else {
                 perform(action, id: pending.id)
             }
         case .commandFailed(let error):
-            notifications.post(kind: .error, title: "Action failed", message: error.message,
-                               actions: [.init(title: "Dismiss") {}])
+            notifications.post(kind: .error, title: L("Action failed"), message: error.message,
+                               actions: [.init(title: L("Dismiss")) {}])
         case .applyEdit(let edit):
-            apply(edit, title: "Edit")
+            apply(edit, title: L("Edit"))
         case .serverLog(let message):
             bottomPanel.recordLog(message)
         }
@@ -5004,7 +5009,7 @@ final class WorkspaceWindow {
         let line = editor.cursorLine
         completionRequest = languageServices.completion(id: id, line: line, column: editor.cursorColumn,
                                                         lineText: editor.lines[line])
-        if completionRequest == nil { status.setMessage("No language server for this file") }
+        if completionRequest == nil { status.setMessage(L("No language server for this file")) }
         root.requestAnimationTick()
     }
 
@@ -5099,7 +5104,7 @@ final class WorkspaceWindow {
     private func symbolAtCaret() -> (id: String, editor: CodeEditorWidget, line: Int, column: Int, name: String)? {
         guard let id = displayedID, let editor = documents[id]?.editor, editor.lines.indices.contains(editor.cursorLine),
               let symbol = LSPText.identifier(in: editor.lines[editor.cursorLine], at: editor.cursorColumn) else {
-            status.setMessage("Place the caret on a symbol")
+            status.setMessage(L("Place the caret on a symbol"))
             return nil
         }
         return (id, editor, editor.cursorLine, symbol.column, symbol.name)
@@ -5110,7 +5115,7 @@ final class WorkspaceWindow {
         usageSymbol = symbol.name
         referencesRequest = languageServices.references(id: symbol.id, line: symbol.line, column: symbol.column,
                                                         lineText: symbol.editor.lines[symbol.line])
-        status.setMessage(referencesRequest == nil ? "No language server for this file" : "Finding usages of \(symbol.name)…")
+        status.setMessage(referencesRequest == nil ? L("No language server for this file") : L("Finding usages of \(symbol.name)…"))
         root.requestAnimationTick()
     }
 
@@ -5134,10 +5139,10 @@ final class WorkspaceWindow {
                          preview: text.trimmingCharacters(in: .whitespaces))
         }.sorted { ($0.relativePath, $0.line, $0.column) < ($1.relativePath, $1.line, $1.column) }
         guard !usages.isEmpty else {
-            status.setMessage("No usages of \(usageSymbol) found")
+            status.setMessage(L("No usages of \(usageSymbol) found"))
             return
         }
-        status.setMessage("\(usages.count) usage\(usages.count == 1 ? "" : "s") of \(usageSymbol)")
+        status.setMessage(L("\(usages.count) usage\(usages.count == 1 ? "" : "s") of \(usageSymbol)"))
         if let anchor {
             presentUsagesPopup(near: anchor)
             return
@@ -5197,17 +5202,17 @@ final class WorkspaceWindow {
             }
             let badge = ChillPalette.fileBadge(for: usage.url.lastPathComponent)
             return .init(title: spans, detail: "\(usage.relativePath):\(usage.line + 1)", badge: (badge.badge, badge.icon, badge.color))
-        }, status: "\(shownUsages.count) of \(usages.count) usages of \(usageSymbol)")
+        }, status: L("\(shownUsages.count) of \(usages.count) usages of \(usageSymbol)"))
     }
 
     private func reformatFile() {
         guard let id = displayedID, let document = documents[id] else { return }
         guard let request = languageServices.formatting(id: id, tabSize: settings.tabWidth) else {
-            status.setMessage("No language server for this file")
+            status.setMessage(L("No language server for this file"))
             return
         }
         formattingRequest = (request, id, document.text)
-        status.setMessage("Reformatting…")
+        status.setMessage(L("Reformatting…"))
         root.requestAnimationTick()
     }
 
@@ -5216,20 +5221,20 @@ final class WorkspaceWindow {
         formattingRequest = nil
         guard let document = documents[pending.id] else { return }
         guard document.text == pending.text else {
-            status.setMessage("The file changed while it was being formatted; try again")
+            status.setMessage(L("The file changed while it was being formatted; try again"))
             return
         }
         guard let edits else {
-            status.setMessage("The language server cannot format this file")
+            status.setMessage(L("The language server cannot format this file"))
             return
         }
         let formatted = LSPTextEdit.apply(edits, to: pending.text)
         guard formatted != pending.text else {
-            status.setMessage("The file is already formatted")
+            status.setMessage(L("The file is already formatted"))
             return
         }
         document.editor.replaceText(formatted)
-        status.setMessage("Reformatted \(document.saved.url.lastPathComponent)")
+        status.setMessage(L("Reformatted \(document.saved.url.lastPathComponent)"))
     }
 
     private func promptRenameSymbol() {
@@ -5255,11 +5260,11 @@ final class WorkspaceWindow {
                 guard newName != symbol.name else { return }
                 guard let request = self.languageServices.rename(id: symbol.id, line: symbol.line, column: symbol.column,
                                                                  lineText: symbol.editor.lines[symbol.line], newName: newName) else {
-                    self.status.setMessage("No language server for this file")
+                    self.status.setMessage(L("No language server for this file"))
                     return
                 }
                 self.renameRequest = (request, symbol.name, newName)
-                self.status.setMessage("Renaming \(symbol.name)…")
+                self.status.setMessage(L("Renaming \(symbol.name)…"))
                 self.root.requestAnimationTick()
             },
             onDismiss: { [weak self] in self?.dismissInlineRename() }
@@ -5290,14 +5295,14 @@ final class WorkspaceWindow {
     private func applyRename(_ result: Result<LSPWorkspaceEdit, LSPRequestError>, oldName: String, newName: String) {
         switch result {
         case .failure(let error):
-            notifications.post(kind: .error, title: "Cannot rename \(oldName)", message: error.message,
-                               actions: [.init(title: "Dismiss") {}])
-            status.setMessage("Rename failed")
+            notifications.post(kind: .error, title: L("Cannot rename \(oldName)"), message: error.message,
+                               actions: [.init(title: L("Dismiss")) {}])
+            status.setMessage(L("Rename failed"))
         case .success(let edit):
-            apply(edit, title: "Rename")
+            apply(edit, title: L("Rename"))
             let files = edit.changes.count
-            status.setMessage("Renamed \(oldName) to \(newName) in \(files) file\(files == 1 ? "" : "s")")
-            bottomPanel.recordLog("Renamed \(oldName) to \(newName): \(edit.editCount) edits in \(files) files")
+            status.setMessage(L("Renamed \(oldName) to \(newName) in \(files) file\(files == 1 ? "" : "s")"))
+            bottomPanel.recordLog(L("Renamed \(oldName) to \(newName): \(edit.editCount) edits in \(files) files"))
         }
     }
 
@@ -5342,7 +5347,7 @@ final class WorkspaceWindow {
 
     private func commitWorkspaceEdit(_ edit: LSPWorkspaceEdit, title: String) {
         var failures: [String] = []
-        let label = "Before \(title.lowercased())"
+        let label = L("Before \(title.lowercased())")
         for (url, edits) in edit.changes {
             let key = WorkspacePaths.display(url).lowercased()
             if let document = documents.values.first(where: { WorkspacePaths.display($0.saved.url).lowercased() == key }) {
@@ -5382,10 +5387,10 @@ final class WorkspaceWindow {
         if !failures.isEmpty || edit.unsupportedOperations > 0 {
             var lines = failures
             if edit.unsupportedOperations > 0 {
-                lines.append("\(edit.unsupportedOperations) unsupported file operations were skipped.")
+                lines.append(L("\(edit.unsupportedOperations) unsupported file operations were skipped."))
             }
-            notifications.post(kind: .warning, title: "\(title) was not applied everywhere",
-                               message: lines.joined(separator: "\n"), actions: [.init(title: "Dismiss") {}])
+            notifications.post(kind: .warning, title: L("\(title) was not applied everywhere"),
+                               message: lines.joined(separator: "\n"), actions: [.init(title: L("Dismiss")) {}])
         }
         refreshGit()
     }
@@ -5427,7 +5432,7 @@ final class WorkspaceWindow {
     private func toggleLineComment() {
         guard let id = displayedID, let document = documents[id] else { return }
         guard let prefix = LineEditing.commentPrefix(fileName: document.saved.url.lastPathComponent) else {
-            status.setMessage("This file type has no line comments")
+            status.setMessage(L("This file type has no line comments"))
             return
         }
         applyLineEdit { LineEditing.toggleComment($0, range: $1, prefix: prefix) }
@@ -5437,12 +5442,12 @@ final class WorkspaceWindow {
         guard let id = displayedID, let editor = documents[id]?.editor else { return }
         let current = "\(editor.cursorLine + 1):\(editor.cursorColumn + 1)"
         let overlay = TextPromptOverlay(
-            renderer: renderer, title: "Go to Line", placeholder: "line[:column]",
-            hint: "\(editor.lines.count) lines · now at \(current) · Enter to go",
+            renderer: renderer, title: L("Go to Line"), placeholder: "line[:column]",
+            hint: L("\(editor.lines.count) lines · now at \(current) · Enter to go"),
             onSubmit: { [weak self] text in
                 guard let self else { return }
                 guard let location = LineEditing.parseLocation(text) else {
-                    self.status.setMessage("Type a line number, optionally with :column")
+                    self.status.setMessage(L("Type a line number, optionally with :column"))
                     return
                 }
                 self.dismissPrompt()
@@ -5477,7 +5482,7 @@ final class WorkspaceWindow {
             let dirty = documents.values.first { $0.saved.url == url }?.isDirty == true
             return .init(title: [TextSpan(url.lastPathComponent + (dirty ? " •" : ""))], detail: path,
                          badge: (badge.badge, badge.icon, badge.color))
-        }, status: shownRecent.isEmpty ? "No open files" : "\(shownRecent.count) recent files")
+        }, status: shownRecent.isEmpty ? L("No open files") : L("\(shownRecent.count) recent files"))
     }
 
     // MARK: - Parameter info and workspace symbols
@@ -5538,12 +5543,12 @@ final class WorkspaceWindow {
         workspaceSymbolQuery = query
         guard !query.isEmpty else {
             workspaceSymbolRequest = nil
-            overlay.setItems([], status: "Type the name of a class, function or other symbol")
+            overlay.setItems([], status: L("Type the name of a class, function or other symbol"))
             return
         }
         workspaceSymbolRequest = languageServices.workspaceSymbols(query)
         overlay.setItems([], status: workspaceSymbolRequest == nil
-            ? "Open a source file to start its language server" : "Searching…")
+            ? L("Open a source file to start its language server") : L("Searching…"))
         root.requestAnimationTick()
     }
 
@@ -5572,9 +5577,9 @@ final class WorkspaceWindow {
             }
             let path = folder.flatMap { WorkspacePaths.relative(found.url, to: $0) } ?? found.url.path
             let kind = found.symbol.kind
-            return .init(title: spans, detail: "\(found.symbol.kindName) · \(path):\(found.symbol.line + 1)",
+            return .init(title: spans, detail: "\(Localization.text(found.symbol.kindName)) · \(path):\(found.symbol.line + 1)",
                          badge: (nil, kind == 12 || kind == 6 || kind == 9 ? .code : .file, palette.accent))
-        }, status: workspaceSymbolResults.isEmpty ? "No matching symbols" : "\(workspaceSymbolResults.count) symbols")
+        }, status: workspaceSymbolResults.isEmpty ? L("No matching symbols") : L("\(workspaceSymbolResults.count) symbols"))
     }
 
     // MARK: - Documentation, structure and context actions
@@ -5589,7 +5594,7 @@ final class WorkspaceWindow {
         guard let symbol = symbolAtCaret() else { return }
         guard let request = languageServices.hover(id: symbol.id, line: symbol.line, column: symbol.column,
                                                    lineText: symbol.editor.lines[symbol.line]) else {
-            status.setMessage("No language server for this file")
+            status.setMessage(L("No language server for this file"))
             return
         }
         hoverRequest = (request, caretAnchor(symbol.editor, column: symbol.column))
@@ -5599,7 +5604,7 @@ final class WorkspaceWindow {
     private func showDocumentation(_ text: String?, anchor: CGPoint) {
         dismissDocumentation()
         guard let text, !DocumentationPopup.clean(text).isEmpty else {
-            status.setMessage("No documentation found")
+            status.setMessage(L("No documentation found"))
             return
         }
         let popup = DocumentationPopup(renderer: renderer, anchor: anchor, documentation: text)
@@ -5618,7 +5623,7 @@ final class WorkspaceWindow {
     private func showFileStructure() {
         guard let id = displayedID else { return }
         guard let request = languageServices.symbols(id: id) else {
-            status.setMessage("No language server for this file")
+            status.setMessage(L("No language server for this file"))
             return
         }
         symbolsRequest = (request, id)
@@ -5635,9 +5640,9 @@ final class WorkspaceWindow {
             if let detail = symbol.detail, !detail.isEmpty, detail.count < 80 {
                 spans.append(TextSpan("  " + detail, color: palette.textSecondary))
             }
-            return .init(title: spans, detail: "\(symbol.kindName) · line \(symbol.line + 1)",
+            return .init(title: spans, detail: L("\(Localization.text(symbol.kindName)) · line \(symbol.line + 1)"),
                          badge: (nil, symbol.kind == 12 || symbol.kind == 6 || symbol.kind == 9 ? .code : .file, palette.accent))
-        }, status: "\(shownSymbols.count) of \(fileSymbols.count) symbols")
+        }, status: L("\(shownSymbols.count) of \(fileSymbols.count) symbols"))
     }
 
     private func showContextActions() {
@@ -5649,7 +5654,7 @@ final class WorkspaceWindow {
             .filter { $0.line <= line + 1 && line - 1 <= $0.endLine }
         guard let request = languageServices.codeActions(id: id, line: line, column: editor.cursorColumn,
                                                          lineText: editor.lines[line], diagnostics: onLine) else {
-            status.setMessage("No language server for this file")
+            status.setMessage(L("No language server for this file"))
             return
         }
         codeActionsRequest = (request, id, caretAnchor(editor))
@@ -5658,7 +5663,7 @@ final class WorkspaceWindow {
 
     private func presentCodeActions(_ actions: [LSPCodeAction], id: String, anchor: CGPoint) {
         guard !actions.isEmpty else {
-            status.setMessage("No actions available here")
+            status.setMessage(L("No actions available here"))
             return
         }
         let sorted = actions.enumerated().sorted { lhs, rhs in
@@ -5693,7 +5698,7 @@ final class WorkspaceWindow {
         let line = editor.cursorLine
         definitionRequest = languageServices.definition(id: id, line: line, column: editor.cursorColumn,
                                                         lineText: editor.lines[line])
-        if definitionRequest == nil { status.setMessage("No language server for this file") }
+        if definitionRequest == nil { status.setMessage(L("No language server for this file")) }
         root.requestAnimationTick()
     }
 
@@ -5776,33 +5781,33 @@ final class WorkspaceWindow {
             case .unchanged:
                 announcedDiskChange[id] = nil
             case .modified(let updated):
-                recordLocalHistory(url: document.saved.url, text: document.saved.text, label: "Before external change")
+                recordLocalHistory(url: document.saved.url, text: document.saved.text, label: L("Before external change"))
                 if !document.isDirty {
                     reload(id, from: updated)
-                    bottomPanel.recordLog("Reloaded \(name): changed on disk")
+                    bottomPanel.recordLog(L("Reloaded \(name): changed on disk"))
                     continue
                 }
                 guard announcedDiskChange[id] != updated.text else { continue }
                 announcedDiskChange[id] = updated.text
                 notifications.post(
-                    kind: .warning, title: "\(name) changed on disk",
-                    message: "Another program modified this file while you have unsaved edits.",
+                    kind: .warning, title: L("\(name) changed on disk"),
+                    message: L("Another program modified this file while you have unsaved edits."),
                     actions: [
-                        .init(title: "Reload from Disk") { [weak self] in self?.reload(id, from: updated) },
-                        .init(title: "Keep My Changes") { [weak self] in self?.keepLocalChanges(id, over: updated) }
+                        .init(title: L("Reload from Disk")) { [weak self] in self?.reload(id, from: updated) },
+                        .init(title: L("Keep My Changes")) { [weak self] in self?.keepLocalChanges(id, over: updated) }
                     ])
             case .deleted:
                 guard announcedDiskChange[id] != "deleted" else { continue }
                 announcedDiskChange[id] = "deleted"
                 notifications.post(
-                    kind: .warning, title: "\(name) was deleted",
-                    message: "The file no longer exists on disk. Its text stays open until you close the tab.",
-                    actions: [.init(title: "Dismiss") {}])
+                    kind: .warning, title: L("\(name) was deleted"),
+                    message: L("The file no longer exists on disk. Its text stays open until you close the tab."),
+                    actions: [.init(title: L("Dismiss")) {}])
             case .unreadable(let reason):
                 guard announcedDiskChange[id] != "unreadable" else { continue }
                 announcedDiskChange[id] = "unreadable"
-                notifications.post(kind: .error, title: "\(name) changed on disk", message: reason,
-                                   actions: [.init(title: "Dismiss") {}])
+                notifications.post(kind: .error, title: L("\(name) changed on disk"), message: reason,
+                                   actions: [.init(title: L("Dismiss")) {}])
             }
         }
     }

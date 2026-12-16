@@ -47,7 +47,7 @@ final class GradleDebugRuntime: Sendable {
         let bundle = environment["CHILLIT_JAVA_DEBUG_JAR"].flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
             ?? Toolchain.javaDebugPlugin.map(WorkspacePaths.display)
         guard let bundle else {
-            throw DebugPreparation.Failure("The Java Debug Server is not bundled. Run Scripts/fetch-tools.swift or set CHILLIT_JAVA_DEBUG_JAR.")
+            throw DebugPreparation.Failure(L("The Java Debug Server is not bundled. Run Scripts/fetch-tools.swift or set CHILLIT_JAVA_DEBUG_JAR."))
         }
         let data = scratch.appendingPathComponent("jdt", isDirectory: true)
         let command = environment["CHILLIT_JDTLS"].map { [$0, "-data", WorkspacePaths.display(data)] }
@@ -61,7 +61,7 @@ final class GradleDebugRuntime: Sendable {
             onOutput(message + "\n")
         }
         try state.withLock {
-            guard !$0.stopped else { throw DebugPreparation.Failure("Debug session stopped.") }
+            guard !$0.stopped else { throw DebugPreparation.Failure(L("Debug session stopped.")) }
             try server.start(initializationOptions: ["bundles": [.string(bundle)]])
             $0.server = server
         }
@@ -75,7 +75,7 @@ final class GradleDebugRuntime: Sendable {
             guard serverReady.wait(timeout: .now() + 120) == .success,
                   let dap = state.withLock({ !$0.stopped && !$0.serverExited ? $0.adapterPort : nil }),
                   (1...65_535).contains(dap) else {
-                throw DebugPreparation.Failure("JDT LS did not start the Java Debug Server. Check the plugin and JDK.")
+                throw DebugPreparation.Failure(L("JDT LS did not start the Java Debug Server. Check the plugin and JDK."))
             }
             let port = try waitForGradle()
             let relay = scratch.appendingPathComponent("ChillItDapRelay.java")
@@ -90,7 +90,7 @@ final class GradleDebugRuntime: Sendable {
     private func waitForGradle() throws -> Int {
         guard gradleReady.wait(timeout: .now() + 120) == .success,
               let port = state.withLock({ !$0.stopped && !$0.gradleExited ? $0.jdwpPort : nil }) else {
-            throw DebugPreparation.Failure("Gradle did not start a debug JVM. See the debug console.")
+            throw DebugPreparation.Failure(L("Gradle did not start a debug JVM. See the debug console."))
         }
         return port
     }
@@ -101,7 +101,7 @@ final class GradleDebugRuntime: Sendable {
         let name = custom ?? "kotlin-debug-adapter"
         let tool = name.contains("/") || name.contains("\\") ? URL(fileURLWithPath: name) : ProcessRunner.locate(name)
         guard let tool, FileManager.default.fileExists(atPath: tool.path) else {
-            throw DebugPreparation.Failure("Install kotlin-debug-adapter or set CHILLIT_KOTLIN_DAP to its executable.")
+            throw DebugPreparation.Failure(L("Install kotlin-debug-adapter or set CHILLIT_KOTLIN_DAP to its executable."))
         }
         #if os(Windows)
         if tool.pathExtension.lowercased() == "bat" {
@@ -131,7 +131,7 @@ final class GradleDebugRuntime: Sendable {
             self.gradleReady.signal()
         }
         let pipes = try state.withLock {
-            guard !$0.stopped else { throw DebugPreparation.Failure("Debug session stopped.") }
+            guard !$0.stopped else { throw DebugPreparation.Failure(L("Debug session stopped.")) }
             let pipes = try FileIOGate.launch(process, input: false, captureError: true)
             $0.gradle = process
             return pipes

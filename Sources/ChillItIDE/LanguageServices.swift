@@ -109,7 +109,7 @@ final class LanguageServices {
               isEnabled(entry.languageID) else { return false }
         let context = language == .csharp ? CSharpWorkspace.resolve(file: url, workspace: root) : nil
         if context?.hasProject == false {
-            onLog("C# syntax highlighting only for \(url.lastPathComponent). Open a folder containing its .csproj, .sln or .slnx for project analysis.")
+            onLog(L("C# syntax highlighting only for \(url.lastPathComponent). Open a folder containing its .csproj, .sln or .slnx for project analysis."))
             return false
         }
         guard let client = client(for: entry, root: context?.root ?? root, solution: context?.solution) else { return false }
@@ -460,7 +460,7 @@ final class LanguageServices {
         }
         do {
             try client.start()
-            onLog("Started \(entry.name) in \(WorkspacePaths.display(root))" + (solution.map { " (\($0))" } ?? ""))
+            onLog(L("Started \(entry.name) in \(WorkspacePaths.display(root))") + (solution.map { " (\($0))" } ?? ""))
         } catch {
             inbox.events.withLock { $0.append(.log("\(entry.name): \(error.localizedDescription)")) }
             return nil

@@ -31,7 +31,7 @@ final class TestRunnerPane: Widget {
     private let rerunFailed: PrimaryButton
     private let runOutput: PrimaryButton
     private let openSource: PrimaryButton
-    private let collapse = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide Test Runner") {}
+    private let collapse = IconButton(.minus, side: 24, iconSize: 14, accessibility: L("Hide Test Runner")) {}
     private let headerDivider = Surface(.divider)
     private let detailsDivider = Surface(.divider)
     private let detailsPlaceholder: Label
@@ -46,19 +46,19 @@ final class TestRunnerPane: Widget {
 
     init(renderer: TextRenderer) {
         self.renderer = renderer
-        title = Label(renderer, "Test Runner", size: 13)
+        title = Label(renderer, L("Test Runner"), size: 13)
         summary = Label(renderer, "", size: 12, role: .muted)
         singleTarget = Label(renderer, "", size: 12, role: .secondary)
-        status = Label(renderer, "Open a project to find tests", size: 12, role: .muted)
+        status = Label(renderer, L("Open a project to find tests"), size: 12, role: .muted)
         tree = TreeViewWidget(textRenderer: renderer, rowHeight: 24)
         ChillIcons.shared.style(tree)
         details = CodeEditorWidget(textRenderer: renderer, text: "")
-        detailsPlaceholder = Label(renderer, "Select a test to see its result and output", size: 12, role: .muted)
-        discover = PrimaryButton(renderer, title: "Discover", style: .secondary) {}
-        runAll = PrimaryButton(renderer, title: "Run All") {}
-        rerunFailed = PrimaryButton(renderer, title: "Rerun Failed", style: .secondary) {}
-        runOutput = PrimaryButton(renderer, title: "Run Output", style: .secondary) {}
-        openSource = PrimaryButton(renderer, title: "Go to Source", style: .secondary) {}
+        detailsPlaceholder = Label(renderer, L("Select a test to see its result and output"), size: 12, role: .muted)
+        discover = PrimaryButton(renderer, title: L("Discover"), style: .secondary) {}
+        runAll = PrimaryButton(renderer, title: L("Run All")) {}
+        rerunFailed = PrimaryButton(renderer, title: L("Rerun Failed"), style: .secondary) {}
+        runOutput = PrimaryButton(renderer, title: L("Run Output"), style: .secondary) {}
+        openSource = PrimaryButton(renderer, title: L("Go to Source"), style: .secondary) {}
         super.init()
         clipsToBounds = true
         tree.fontSize = 12
@@ -131,7 +131,7 @@ final class TestRunnerPane: Widget {
         guard targets.count > 1 else { return }
         let selected = target.flatMap { targets.firstIndex(of: $0) } ?? 0
         let widget = Picker(textRenderer: renderer, label: "", items: targets.map(\.title), selectedIndex: selected)
-        widget.accessibilityLabel = "Test target"
+        widget.accessibilityLabel = L("Test target")
         widget.clipsToBounds = true
         widget.onChange = { [weak self] index in
             guard let self, self.pending == nil, self.targets.indices.contains(index) else { return }
@@ -197,19 +197,19 @@ final class TestRunnerPane: Widget {
         rebuildTree()
         if let pending {
             switch pending.action {
-            case .discover: status.string = "Discovering tests…"
-            case .runAll, .rerun, .runFilter: status.string = "Running tests…"
+            case .discover: status.string = L("Discovering tests…")
+            case .runAll, .rerun, .runFilter: status.string = L("Running tests…")
             }
         } else if let error = state.error {
             status.string = error
         } else if isIndexing {
-            status.string = "Finding test targets…"
+            status.string = L("Finding test targets…")
         } else if !workspaceAvailable {
-            status.string = "Open a project to find tests"
+            status.string = L("Open a project to find tests")
         } else if target == nil {
-            status.string = "No supported test targets found"
+            status.string = L("No supported test targets found")
         } else if state.tests.isEmpty {
-            status.string = state.collected ? "No tests found" : "Discover tests or run the whole target"
+            status.string = state.collected ? L("No tests found") : L("Discover tests or run the whole target")
         } else {
             status.string = ""
         }

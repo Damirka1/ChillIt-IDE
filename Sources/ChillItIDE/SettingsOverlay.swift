@@ -120,8 +120,8 @@ final class NumberStepper: Widget {
         self.range = range
         self.onChange = onChange
         valueLabel = Label(renderer, "\(value)", size: 12, role: .primary)
-        minus = IconButton(.minus, side: 24, iconSize: 12, accessibility: "Decrease \(accessibility)") {}
-        plus = IconButton(.plus, side: 24, iconSize: 12, accessibility: "Increase \(accessibility)") {}
+        minus = IconButton(.minus, side: 24, iconSize: 12, accessibility: L("Decrease \(accessibility)")) {}
+        plus = IconButton(.plus, side: 24, iconSize: 12, accessibility: L("Increase \(accessibility)")) {}
         super.init()
         track.isHitTestVisible = false
         addChild(track)
@@ -209,7 +209,7 @@ final class PresetNumberControl: Widget {
             onChange(presets[index])
         }
         let choiceRef = choice
-        field = PathField(renderer, value: String(format: format, value), placeholder: "custom", accessibility: accessibility) { text in
+        field = PathField(renderer, value: String(format: format, value), placeholder: L("custom"), accessibility: accessibility) { text in
             guard let number = Double(text.replacingOccurrences(of: ",", with: ".")) else { return }
             let clamped = min(max(number, range.lowerBound), range.upperBound)
             choiceRef.setSelected(presets.firstIndex { abs($0 - clamped) < 0.001 } ?? -1)
@@ -530,19 +530,19 @@ final class SettingsOverlay: Widget {
         self.onDismiss = onDismiss
         heading = Label(renderer, "", size: 15, role: .primary)
         _ = heading.font(.custom("semibold"))
-        sidebarTitle = Label(renderer, "Settings", size: 15, role: .primary)
+        sidebarTitle = Label(renderer, L("Settings"), size: 15, role: .primary)
         _ = sidebarTitle.font(.custom("semibold"))
-        closeButton = IconButton(.close, side: 26, iconSize: 12, accessibility: "Close Settings") {}
-        searchField = TextField(textRenderer: renderer, placeholder: "Search settings")
-        noMatches = Label(renderer, "No matching settings", size: 13, role: .muted)
+        closeButton = IconButton(.close, side: 26, iconSize: 12, accessibility: L("Close Settings")) {}
+        searchField = TextField(textRenderer: renderer, placeholder: L("Search settings"))
+        noMatches = Label(renderer, L("No matching settings"), size: 13, role: .muted)
         super.init()
         searchField.fontSize = 12
-        searchField.accessibilityLabel = "Search settings"
+        searchField.accessibilityLabel = L("Search settings")
         noMatches.isHitTestVisible = false
         searchField.onChange = { [weak self] in self?.search($0) }
         opacity = 0
         requestAnimationTick()
-        accessibilityLabel = "Settings"
+        accessibilityLabel = L("Settings")
         for w in [scrim, borderRect, cardBg, sidebarBg, sidebarPatch, divider, heading, sidebarTitle] as [Widget] { w.isHitTestVisible = false }
         for w in [scrim, shadow, borderRect, cardBg, sidebarBg, sidebarPatch, divider, sidebarTitle, heading, scroll, closeButton,
                   searchField, noMatches] as [Widget] {
@@ -566,7 +566,7 @@ final class SettingsOverlay: Widget {
             return detailLabel
         }
         func toggle(_ text: String, _ detail: String? = nil, _ keyPath: WritableKeyPath<EditorSettings, Bool>) {
-            row(text, detail, ChoiceControl(renderer, options: ["Off", "On"], selectedIndex: settings[keyPath: keyPath] ? 1 : 0) { index in
+            row(text, detail, ChoiceControl(renderer, options: [L("Off"), L("On")], selectedIndex: settings[keyPath: keyPath] ? 1 : 0) { index in
                 update { $0[keyPath: keyPath] = index == 1 }
             })
         }
@@ -579,154 +579,158 @@ final class SettingsOverlay: Widget {
         }
 
         // Appearance
-        page("Appearance")
-        section("Theme")
-        row("Color theme", "Light or dark interface and editor colors",
-            ChoiceControl(renderer, options: ["Light", "Dark"], selectedIndex: appearance == .light ? 0 : 1) { [weak self] index in
+        page(L("Appearance"))
+        section(L("Theme"))
+        row(L("Color theme"), L("Light or dark interface and editor colors"),
+            ChoiceControl(renderer, options: [L("Light"), L("Dark")], selectedIndex: appearance == .light ? 0 : 1) { [weak self] index in
                 let selected: Appearance = index == 0 ? .light : .dark
                 self?.syntaxControls?.select(selected)
                 onAppearance(selected)
             })
 
+        section(L("Language"))
+        choice(L("Interface language"), L("Used after ChillIt restarts"),
+               [(L("System language"), .system), ("English", .english), ("Русский", .russian)], \.language)
+
         // View
-        page("View")
-        section("Context-aware panels")
+        page(L("View"))
+        section(L("Context-aware panels"))
         let visibilityOptions: [(String, EditorSettings.PanelVisibility)] = [
-            ("Auto", .auto), ("Show", .show), ("Hide", .hide)
+            (L("Auto"), .auto), (L("Show"), .show), (L("Hide"), .hide)
         ]
-        choice("NuGet", "Auto shows NuGet only in C# / F# (.NET) projects", visibilityOptions, \.nugetPanel)
-        choice("Git (Commit & Log)", "Auto shows Git panels only inside Git repositories", visibilityOptions, \.gitPanels)
-        choice("Android & Logcat", "Auto shows the device's screen, files and log only in Android projects", visibilityOptions, \.androidPanels)
-        section("Tool window buttons")
-        toggle("Run", "Show Run output button in the left stripe", \.showRunPanelButton)
-        toggle("Debug", "Show Debugger button in the left stripe", \.showDebugPanelButton)
-        toggle("Tests", "Show Test Runner button in the left stripe", \.showTestsPanelButton)
-        toggle("Terminal", "Show Terminal button in the left stripe", \.showTerminalPanelButton)
-        toggle("Problems", "Show Problems button in the left stripe", \.showProblemsPanelButton)
-        toggle("Notifications", "Show Notifications button in the right stripe", \.showNotificationsPanelButton)
-        toggle("Structure", "Show File Structure button in the right stripe", \.showStructurePanelButton)
-        toggle("Monitoring", "Show Monitoring button in the right stripe", \.showMonitoringPanelButton)
-        toggle("AI Assistant", "Show AI Assistant button in the right stripe", \.showAIPanelButton)
+        choice("NuGet", L("Auto shows NuGet only in C# / F# (.NET) projects"), visibilityOptions, \.nugetPanel)
+        choice(L("Git (Commit & Log)"), L("Auto shows Git panels only inside Git repositories"), visibilityOptions, \.gitPanels)
+        choice(L("Android & Logcat"), L("Auto shows the device's screen, files and log only in Android projects"), visibilityOptions, \.androidPanels)
+        section(L("Tool window buttons"))
+        toggle(L("Run"), L("Show Run output button in the left stripe"), \.showRunPanelButton)
+        toggle(L("Debug"), L("Show Debugger button in the left stripe"), \.showDebugPanelButton)
+        toggle(L("Tests"), L("Show Test Runner button in the left stripe"), \.showTestsPanelButton)
+        toggle(L("Terminal"), L("Show Terminal button in the left stripe"), \.showTerminalPanelButton)
+        toggle(L("Problems"), L("Show Problems button in the left stripe"), \.showProblemsPanelButton)
+        toggle(L("Notifications"), L("Show Notifications button in the right stripe"), \.showNotificationsPanelButton)
+        toggle(L("Structure"), L("Show File Structure button in the right stripe"), \.showStructurePanelButton)
+        toggle(L("Monitoring"), L("Show Monitoring button in the right stripe"), \.showMonitoringPanelButton)
+        toggle(L("AI Assistant"), L("Show AI Assistant button in the right stripe"), \.showAIPanelButton)
 
         // Editor
-        page("Editor")
-        section("Font")
-        row("Font size", "IBM Plex Mono", NumberStepper(renderer, value: settings.fontSize, range: EditorSettings.fontSizes,
-                                                       accessibility: "font size") { size in update { $0.fontSize = size } })
-        choice("Line spacing", nil, [("Compact", EditorSettings.LineSpacing.compact), ("Normal", .normal), ("Relaxed", .relaxed)],
+        page(L("Editor"))
+        section(L("Font"))
+        row(L("Font size"), "IBM Plex Mono", NumberStepper(renderer, value: settings.fontSize, range: EditorSettings.fontSizes,
+                                                       accessibility: L("font size")) { size in update { $0.fontSize = size } })
+        choice(L("Line spacing"), nil, [(L("Compact"), EditorSettings.LineSpacing.compact), (L("Normal"), .normal), (L("Relaxed"), .relaxed)],
                \.lineSpacing, fallback: 1)
-        section("Indentation")
-        choice("Tab width", "Spaces inserted by Tab", EditorSettings.tabWidths.map { (String($0), $0) }, \.tabWidth, fallback: 1)
-        toggle("Indent guides", "Vertical lines at each indentation level", \.showIndentGuides)
-        toggle("Smart indent", "Enter after {, ( or [ (and : in Python) indents the new line", \.smartIndent)
-        section("Typing")
-        toggle("Auto-close brackets and quotes", "Typing ( [ { \" inserts the closer; typing the closer steps over it", \.autoCloseBrackets)
-        toggle("Smart Home", "Home goes to the first non-blank character, then to the line start", \.smartHome)
-        toggle("Structural selection", "Expand and shrink selection by syntax nodes (\(KeyHint.structuralSelection))", \.structuralSelectionEnabled)
-        toggle("Multi-cursor editing", "Place and edit with multiple cursors (Alt+Click, Alt+J, Ctrl+Shift+L, Ctrl+Alt+Up/Down)", \.multiCursorEnabled)
-        toggle("Preview refactorings", "Show affected files and diffs before applying Rename or Code Actions", \.previewRefactorings)
-        toggle("Skip preview for single-file edits", "Apply refactorings immediately when only the current file changes", \.skipPreviewForSingleFileRefactoring)
-        section("Display")
-        toggle("Line numbers", nil, \.showLineNumbers)
-        toggle("CodeLens usage counts", "Show clickable references above types and functions", \.showUsageCounts)
-        toggle("CodeLens author", "Show who last changed a declaration and when, from Git blame", \.showCodeAuthor)
-        toggle("Inlay hints: types", "Show inferred type hints from the language server", \.showTypeInlayHints)
-        toggle("Inlay hints: parameters", "Show parameter name hints at call sites", \.showParameterInlayHints)
-        toggle("Sticky scroll", "Pin enclosing class, function and block headers at the top", \.stickyScroll)
-        toggle("Semantic minimap", "Show syntax-colored code overview with section headings, Git changes and diagnostics", \.showMinimap)
-        toggle("Git gutter markers", "Show added, modified and deleted bars in the gutter", \.showGitGutterMarkers)
-        toggle("Inline Git blame", "Show last commit author and summary after the current line", \.showInlineGitBlame)
-        section("Highlighting")
-        toggle("Rainbow brackets", "Color brackets by nesting depth", \.rainbowBrackets)
-        toggle("Matching brackets", "Highlight both ends of the pair at the caret", \.highlightBracketPair)
-        toggle("Word occurrences", "Match whole names in the current file", \.highlightOccurrences)
-        toggle("Task markers", "Highlight TODO, FIXME and HACK", \.highlightTasks)
-        toggle("Highlight current line", nil, \.highlightCurrentLine)
-        choice("Right margin", "Vertical guide at a column", [("Off", nil), ("80", 80), ("100", 100), ("120", 120)] as [(String, Int?)],
+        section(L("Indentation"))
+        choice(L("Tab width"), L("Spaces inserted by Tab"), EditorSettings.tabWidths.map { (String($0), $0) }, \.tabWidth, fallback: 1)
+        toggle(L("Indent guides"), L("Vertical lines at each indentation level"), \.showIndentGuides)
+        toggle(L("Smart indent"), L("Enter after {, ( or [ (and : in Python) indents the new line"), \.smartIndent)
+        section(L("Typing"))
+        toggle(L("Auto-close brackets and quotes"), L("Typing ( [ { \" inserts the closer; typing the closer steps over it"), \.autoCloseBrackets)
+        toggle(L("Smart Home"), L("Home goes to the first non-blank character, then to the line start"), \.smartHome)
+        toggle(L("Structural selection"), L("Expand and shrink selection by syntax nodes (\(KeyHint.structuralSelection))"), \.structuralSelectionEnabled)
+        toggle(L("Multi-cursor editing"), L("Place and edit with multiple cursors (Alt+Click, Alt+J, Ctrl+Shift+L, Ctrl+Alt+Up/Down)"), \.multiCursorEnabled)
+        toggle(L("Preview refactorings"), L("Show affected files and diffs before applying Rename or Code Actions"), \.previewRefactorings)
+        toggle(L("Skip preview for single-file edits"), L("Apply refactorings immediately when only the current file changes"), \.skipPreviewForSingleFileRefactoring)
+        section(L("Display"))
+        toggle(L("Line numbers"), nil, \.showLineNumbers)
+        toggle(L("CodeLens usage counts"), L("Show clickable references above types and functions"), \.showUsageCounts)
+        toggle(L("CodeLens author"), L("Show who last changed a declaration and when, from Git blame"), \.showCodeAuthor)
+        toggle(L("Inlay hints: types"), L("Show inferred type hints from the language server"), \.showTypeInlayHints)
+        toggle(L("Inlay hints: parameters"), L("Show parameter name hints at call sites"), \.showParameterInlayHints)
+        toggle(L("Sticky scroll"), L("Pin enclosing class, function and block headers at the top"), \.stickyScroll)
+        toggle(L("Semantic minimap"), L("Show syntax-colored code overview with section headings, Git changes and diagnostics"), \.showMinimap)
+        toggle(L("Git gutter markers"), L("Show added, modified and deleted bars in the gutter"), \.showGitGutterMarkers)
+        toggle(L("Inline Git blame"), L("Show last commit author and summary after the current line"), \.showInlineGitBlame)
+        section(L("Highlighting"))
+        toggle(L("Rainbow brackets"), L("Color brackets by nesting depth"), \.rainbowBrackets)
+        toggle(L("Matching brackets"), L("Highlight both ends of the pair at the caret"), \.highlightBracketPair)
+        toggle(L("Word occurrences"), L("Match whole names in the current file"), \.highlightOccurrences)
+        toggle(L("Task markers"), L("Highlight TODO, FIXME and HACK"), \.highlightTasks)
+        toggle(L("Highlight current line"), nil, \.highlightCurrentLine)
+        choice(L("Right margin"), L("Vertical guide at a column"), [(L("Off"), nil), ("80", 80), ("100", 100), ("120", 120)] as [(String, Int?)],
                \.rightMargin, fallback: 3)
-        toggle("Soft wrap", "Wrap long lines at the window edge", \.wrapLines)
-        choice("Tabs that do not fit", "Scroll keeps one row; Multiple rows shows every tab, like Visual Studio",
-               [("Scroll", EditorSettings.TabOverflow.scroll), ("Multiple rows", .wrap)], \.tabOverflow, fallback: 0)
-        toggle("Inline problems", "Underline errors and warnings; the Problems panel always lists them", \.showInlineProblems)
+        toggle(L("Soft wrap"), L("Wrap long lines at the window edge"), \.wrapLines)
+        choice(L("Tabs that do not fit"), L("Scroll keeps one row; Multiple rows shows every tab, like Visual Studio"),
+               [(L("Scroll"), EditorSettings.TabOverflow.scroll), (L("Multiple rows"), .wrap)], \.tabOverflow, fallback: 0)
+        toggle(L("Inline problems"), L("Underline errors and warnings; the Problems panel always lists them"), \.showInlineProblems)
 
-        page("Color Scheme")
+        page(L("Color Scheme"))
         let colors = SyntaxColorControls(renderer, values: settings.syntaxColors, appearance: appearance) { values in
             update { $0.syntaxColors = values }
         }
         syntaxControls = colors
-        section("Current theme")
-        row("Language", "Overrides shared colors", colors.languagePicker())
-        row("Defaults", "Only the selected scope", colors.resetButton())
-        section("Choose a color or enter hex and press Enter")
+        section(L("Current theme"))
+        row(L("Language"), L("Overrides shared colors"), colors.languagePicker())
+        row(L("Defaults"), L("Only the selected scope"), colors.resetButton())
+        section(L("Choose a color or enter hex and press Enter"))
         for role in SyntaxRole.allCases {
             let title: String = switch role {
-            case .plain: "Default text"
-            case .type: "Classes and types"
-            case .function: "Functions and methods"
-            case .typeParameter: "Type parameters"
-            case .attribute: "Attributes and decorators"
-            case .bracketOne: "Brackets · level 1"
-            case .bracketTwo: "Brackets · level 2"
-            case .bracketThree: "Brackets · level 3"
+            case .plain: L("Default text")
+            case .type: L("Classes and types")
+            case .function: L("Functions and methods")
+            case .typeParameter: L("Type parameters")
+            case .attribute: L("Attributes and decorators")
+            case .bracketOne: L("Brackets · level 1")
+            case .bracketTwo: L("Brackets · level 2")
+            case .bracketThree: L("Brackets · level 3")
             case .todo, .fixme, .hack: role.rawValue.uppercased()
-            default: role.rawValue.capitalized
+            default: L(role.rawValue.capitalized, context: "color")
             }
             row(title, nil, colors.control(role))
         }
         colors.refresh()
 
         // Files
-        page("Files")
-        section("Saving")
+        page(L("Files"))
+        section(L("Saving"))
         #if os(macOS)
-        let saveHint = "\(KeyHint.primary("s")) always saves"
+        let saveHint = L("\(KeyHint.primary("s")) always saves")
         #else
-        let saveHint = "Ctrl+S always saves"
+        let saveHint = L("Ctrl+S always saves")
         #endif
-        choice("Auto save", saveHint, [("Off", EditorSettings.AutoSave.off), ("On switch", .onSwitch), ("After delay", .afterDelay)],
+        choice(L("Auto save"), saveHint, [(L("Off"), EditorSettings.AutoSave.off), (L("On switch"), .onSwitch), (L("After delay"), .afterDelay)],
                \.autoSave)
-        choice("Auto-save delay", "Pause in typing before an After delay save",
+        choice(L("Auto-save delay"), L("Pause in typing before an After delay save"),
                EditorSettings.autoSaveDelays.map { ($0 < 1 ? "\($0) s" : "\(Int($0)) s", $0) }, \.autoSaveDelay, fallback: 1)
-        toggle("Trim trailing whitespace", "Remove spaces and tabs at line ends on save", \.trimTrailingWhitespace)
-        toggle("Final newline", "End files with a line break on save", \.ensureFinalNewline)
-        toggle("Local History", "Keep local file snapshots on save, rename, delete and refactoring", \.localHistoryEnabled)
-        toggle("Large file mode", "Open huge files in paged read-only mode with log tailing and streaming filter", \.largeFileModeEnabled)
-        choice("Large file threshold", "Files at or above this size open in large-file mode",
+        toggle(L("Trim trailing whitespace"), L("Remove spaces and tabs at line ends on save"), \.trimTrailingWhitespace)
+        toggle(L("Final newline"), L("End files with a line break on save"), \.ensureFinalNewline)
+        toggle(L("Local History"), L("Keep local file snapshots on save, rename, delete and refactoring"), \.localHistoryEnabled)
+        toggle(L("Large file mode"), L("Open huge files in paged read-only mode with log tailing and streaming filter"), \.largeFileModeEnabled)
+        choice(L("Large file threshold"), L("Files at or above this size open in large-file mode"),
                [("10 MB", 10), ("20 MB", 20), ("50 MB", 50), ("100 MB", 100)], \.largeFileThresholdMB, fallback: 1)
-        section("Project")
+        section(L("Project"))
         let excluded = PathField(renderer, value: settings.excludedFolders.joined(separator: ", "),
-                                 placeholder: "Folder names, comma separated", accessibility: "Excluded folders") { value in
+                                 placeholder: L("Folder names, comma separated"), accessibility: L("Excluded folders")) { value in
             update { $0.excludedFolders = value.split(separator: ",").map(String.init) }
         }
-        row("Excluded folders", "Skipped by Go to File and Find in Files", excluded)
+        row(L("Excluded folders"), L("Skipped by Go to File and Find in Files"), excluded)
 
         // Terminal
-        page("Terminal")
-        section("Shell")
+        page(L("Terminal"))
+        section(L("Shell"))
         let shellField = PathField(renderer, value: settings.terminalShell,
-                                   placeholder: "Default · " + PseudoTerminal.defaultShell(), accessibility: "Shell") { value in
+                                   placeholder: L("Default · ") + PseudoTerminal.defaultShell(), accessibility: L("Shell")) { value in
             update { $0.terminalShell = value }
         }
-        row("Shell", "Used by new terminal sessions", shellField)
-        section("Display")
-        row("Font size", nil, NumberStepper(renderer, value: settings.terminalFontSize, range: EditorSettings.terminalFontSizes,
-                                            accessibility: "terminal font size") { size in update { $0.terminalFontSize = size } })
+        row(L("Shell"), L("Used by new terminal sessions"), shellField)
+        section(L("Display"))
+        row(L("Font size"), nil, NumberStepper(renderer, value: settings.terminalFontSize, range: EditorSettings.terminalFontSizes,
+                                            accessibility: L("terminal font size")) { size in update { $0.terminalFontSize = size } })
 
         // Run and debug
-        page("Run and Debug")
-        section("Before launch")
-        toggle("Save files before run", "Save edited files before Run and Debug", \.saveBeforeRun)
-        section("Output")
-        toggle("Android screen in the IDE", "Show the emulator or phone in the Android panel. Off: the emulator opens its own window", \.showAndroidInIDE)
-        toggle("Clear Run console", "Clear output from the previous run", \.clearRunConsole)
-        toggle("Show Debug panel", "Open the Debug panel when debugging starts", \.showDebugPanelOnStart)
-        toggle("Inline debug values", "Show paused variable values after the end of visible lines", \.showInlineDebugValues)
-        toggle("Test gutter icons", "Show clickable run and status icons next to tests in the gutter", \.showTestGutterIcons)
+        page(L("Run and Debug"))
+        section(L("Before launch"))
+        toggle(L("Save files before run"), L("Save edited files before Run and Debug"), \.saveBeforeRun)
+        section(L("Output"))
+        toggle(L("Android screen in the IDE"), L("Show the emulator or phone in the Android panel. Off: the emulator opens its own window"), \.showAndroidInIDE)
+        toggle(L("Clear Run console"), L("Clear output from the previous run"), \.clearRunConsole)
+        toggle(L("Show Debug panel"), L("Open the Debug panel when debugging starts"), \.showDebugPanelOnStart)
+        toggle(L("Inline debug values"), L("Show paused variable values after the end of visible lines"), \.showInlineDebugValues)
+        toggle(L("Test gutter icons"), L("Show clickable run and status icons next to tests in the gutter"), \.showTestGutterIcons)
 
         // Languages
-        page("Languages")
-        section("Language servers")
-        let languages: [(String, SourceLanguage)] = [("Swift", .swift), ("C and C++", .cpp), ("Python", .python),
+        page(L("Languages"))
+        section(L("Language servers"))
+        let languages: [(String, SourceLanguage)] = [("Swift", .swift), (L("C and C++"), .cpp), ("Python", .python),
                                                      ("C#", .csharp), ("Java", .java), ("Kotlin", .kotlin)]
         let bundledRoot = Toolchain.bundledRoot.map { WorkspacePaths.display($0) }
         for (name, language) in languages {
@@ -735,15 +739,15 @@ final class SettingsOverlay: Widget {
             if let command = LanguageServerCatalog.availableCommand(for: entry), let tool = command.first {
                 let path = command.first { $0.contains("/") || $0.contains("\\") } ?? tool
                 source = bundledRoot.map { WorkspacePaths.display(URL(fileURLWithPath: path)).hasPrefix($0) } == true
-                    ? "Built in" : "From PATH"
+                    ? L("Built in") : L("From PATH")
             } else if language == .csharp, Toolchain.bundled("csharp-ls") != nil {
-                source = "Built in · needs the .NET SDK"
+                source = L("Built in · needs the .NET SDK")
             } else {
-                source = "Not installed"
+                source = L("Not installed")
             }
             let id = entry.languageID
             row(name, "\(entry.name) · \(source)",
-                ChoiceControl(renderer, options: ["Off", "On"], selectedIndex: settings.languageServerEnabled(id) ? 1 : 0) { index in
+                ChoiceControl(renderer, options: [L("Off"), L("On")], selectedIndex: settings.languageServerEnabled(id) ? 1 : 0) { index in
                     update {
                         $0.disabledLanguageServers.removeAll { $0 == id }
                         if index == 0 { $0.disabledLanguageServers.append(id) }
@@ -752,17 +756,17 @@ final class SettingsOverlay: Widget {
         }
 
         // SDKs
-        page("SDKs")
+        page(L("SDKs"))
         var currentSDKs = sdks
-        section("SDKs")
-        func sdkRow(_ title: String, _ detail: String, tool: String, found: URL? = nil, missing: String = "Not found on PATH",
+        section(L("SDKs"))
+        func sdkRow(_ title: String, _ detail: String, tool: String, found: URL? = nil, missing: String = L("Not found on PATH"),
                     _ keyPath: WritableKeyPath<SDKSettings, String>) {
             let detected = found ?? ProcessRunner.locate(tool, environment: Toolchain.detectionEnvironment())
-            let placeholder = detected.map { "Auto · " + WorkspacePaths.display($0) } ?? missing
+            let placeholder = detected.map { L("Auto · ") + WorkspacePaths.display($0) } ?? missing
             var label: Label?
             func describe(_ value: String) -> String {
                 value.isEmpty || FileManager.default.fileExists(atPath: (value as NSString).expandingTildeInPath)
-                    ? detail : "Path not found"
+                    ? detail : L("Path not found")
             }
             let field = PathField(renderer, value: sdks[keyPath: keyPath], placeholder: placeholder, accessibility: title) { value in
                 currentSDKs[keyPath: keyPath] = value
@@ -776,28 +780,28 @@ final class SettingsOverlay: Widget {
         #else
         let pythonTool = "python3"
         #endif
-        sdkRow("Python", "Scripts, pytest and debugging", tool: pythonTool, \.python)
-        sdkRow(".NET SDK", "C# builds, tests and NuGet", tool: "dotnet", \.dotnet)
-        sdkRow("JDK", "JDK home for Gradle builds", tool: "java", \.jdk)
-        sdkRow("CMake", "cmake and ctest for C++", tool: "cmake", \.cmake)
-        sdkRow("Swift / LLVM", "Folder with swift and lldb-dap", tool: "swift", \.swift)
-        sdkRow("Android SDK", "Folder with platform-tools and emulator", tool: "", found: AndroidSDK.locate(settings: SDKSettings())?.root,
-               missing: "Not found", \.android)
-        section("Built-in tools")
-        row("Language servers and debuggers", bundledRoot ?? "Run Scripts/fetch-tools.swift",
-            Label(renderer, bundledRoot == nil ? "Not installed" : "Installed", size: 12,
+        sdkRow("Python", L("Scripts, pytest and debugging"), tool: pythonTool, \.python)
+        sdkRow(".NET SDK", L("C# builds, tests and NuGet"), tool: "dotnet", \.dotnet)
+        sdkRow("JDK", L("JDK home for Gradle builds"), tool: "java", \.jdk)
+        sdkRow("CMake", L("cmake and ctest for C++"), tool: "cmake", \.cmake)
+        sdkRow("Swift / LLVM", L("Folder with swift and lldb-dap"), tool: "swift", \.swift)
+        sdkRow("Android SDK", L("Folder with platform-tools and emulator"), tool: "", found: AndroidSDK.locate(settings: SDKSettings())?.root,
+               missing: L("Not found"), \.android)
+        section(L("Built-in tools"))
+        row(L("Language servers and debuggers"), bundledRoot ?? L("Run Scripts/fetch-tools.swift"),
+            Label(renderer, bundledRoot == nil ? L("Not installed") : L("Installed"), size: 12,
                   role: bundledRoot == nil ? .muted : .primary))
 
         // AI Models & Assistant
-        page("AI")
+        page(L("AI"))
         aiCategoryIndex = pages.count - 1
-        section("Assistant")
-        toggle("Enable AI Assistant", "Turn on AI chat, inline prompt edits (\(KeyHint.primary("k"))), and completions", \.ai.enabled)
-        toggle("Include active file context", "Send active file and selection to chat (the code around the cursor in large files)", \.ai.includeActiveFileContext)
-        choice("File context", "Code from the active file sent with each message; more is slower to answer",
-               AISettings.fileContextKBOptions.map { ($0 == 160 ? "Whole file (160 KB)" : "Around cursor (\($0) KB)", $0) },
+        section(L("Assistant"))
+        toggle(L("Enable AI Assistant"), L("Turn on AI chat, inline prompt edits (\(KeyHint.primary("k"))), and completions"), \.ai.enabled)
+        toggle(L("Include active file context"), L("Send active file and selection to chat (the code around the cursor in large files)"), \.ai.includeActiveFileContext)
+        choice(L("File context"), L("Code from the active file sent with each message; more is slower to answer"),
+               AISettings.fileContextKBOptions.map { ($0 == 160 ? L("Whole file (160 KB)") : L("Around cursor (\($0) KB)"), $0) },
                \.ai.fileContextKB)
-        toggle("Thinking in chat", "Let reasoning models (Qwen) think before answering; completions and \(KeyHint.primary("k")) always answer directly", \.ai.chatThinking)
+        toggle(L("Thinking in chat"), L("Let reasoning models (Qwen) think before answering; completions and \(KeyHint.primary("k")) always answer directly"), \.ai.chatThinking)
         let profileOptions = current.ai.profiles.map { ($0.name, $0.id) }
         if !profileOptions.isEmpty {
             func modelPicker(_ title: String, _ detail: String, _ keyPath: WritableKeyPath<EditorSettings, String>) {
@@ -822,24 +826,24 @@ final class SettingsOverlay: Widget {
                     row(title, detail, picker)
                 }
             }
-            modelPicker("Chat & Edit model", "Active model for the AI panel and \(KeyHint.primary("k")) inline edits",
+            modelPicker(L("Chat & Edit model"), L("Active model for the AI panel and \(KeyHint.primary("k")) inline edits"),
                         \.ai.activeChatProfileID)
-            modelPicker("Autocomplete model", "Model used for inline ghost-text suggestions",
+            modelPicker(L("Autocomplete model"), L("Model used for inline ghost-text suggestions"),
                         \.ai.activeCompletionProfileID)
         }
-        section("Inline autocomplete")
-        toggle("Ghost-text completions", "Suggest code inline as you type (Tab to accept, \(KeyHint.of(.right, .alt)) for next word)", \.ai.inlineCompletionEnabled)
-        choice("Trigger delay", "Pause after typing before requesting a completion",
+        section(L("Inline autocomplete"))
+        toggle(L("Ghost-text completions"), L("Suggest code inline as you type (Tab to accept, \(KeyHint.of(.right, .alt)) for next word)"), \.ai.inlineCompletionEnabled)
+        choice(L("Trigger delay"), L("Pause after typing before requesting a completion"),
                AISettings.debounceOptionsMs.map { ("\($0) ms", $0) }, \.ai.inlineCompletionDebounceMs, fallback: 1)
-        choice("Max completion tokens", "Upper token limit per inline suggestion",
+        choice(L("Max completion tokens"), L("Upper token limit per inline suggestion"),
                AISettings.completionMaxTokenOptions.map { (String($0), $0) }, \.ai.inlineCompletionMaxTokens, fallback: 1)
 
-        section("Models")
-        row("Add a model", "Any OpenAI-compatible server: vLLM, llama.cpp, Ollama, LM Studio, DeepSeek, OpenRouter…",
-            TextButton(renderer, "+ Add model") {
+        section(L("Models"))
+        row(L("Add a model"), L("Any OpenAI-compatible server: vLLM, llama.cpp, Ollama, LM Studio, DeepSeek, OpenRouter…"),
+            TextButton(renderer, L("+ Add model")) {
                 update { s in
                     s.ai.profiles.append(AIModelProfile(id: "model-" + String(UUID().uuidString.prefix(8)).lowercased(),
-                                                        name: "New model", baseURL: "http://localhost:8000/v1", modelID: ""))
+                                                        name: L("New model"), baseURL: "http://localhost:8000/v1", modelID: ""))
                 }
                 onRebuild(true)
             })
@@ -847,37 +851,37 @@ final class SettingsOverlay: Widget {
         let canRemove = current.ai.profiles.count > 1
         for profile in current.ai.profiles {
             let pid = profile.id
-            section("Model: \(profile.name) (\(profile.contextBadge))")
-            row("Name", "Shown in the model picker and the AI panel",
-                PathField(renderer, value: profile.name, placeholder: "My model",
-                          accessibility: "\(profile.name) name") { value in
+            section(L("Model: \(profile.name) (\(profile.contextBadge))"))
+            row(L("Name"), L("Shown in the model picker and the AI panel"),
+                PathField(renderer, value: profile.name, placeholder: L("My model"),
+                          accessibility: L("\(profile.name) name")) { value in
                     update { s in
                         if let i = s.ai.profiles.firstIndex(where: { $0.id == pid }) {
                             s.ai.profiles[i].name = value
                         }
                     }
                 })
-            row("Base URL", "OpenAI-compatible endpoint (e.g. https://api.deepseek.com/v1 or http://host:8000/v1)",
+            row(L("Base URL"), L("OpenAI-compatible endpoint (e.g. https://api.deepseek.com/v1 or http://host:8000/v1)"),
                 PathField(renderer, value: profile.baseURL, placeholder: "http://localhost:8000/v1",
-                          accessibility: "\(profile.name) base URL") { value in
+                          accessibility: L("\(profile.name) base URL")) { value in
                     update { s in
                         if let i = s.ai.profiles.firstIndex(where: { $0.id == pid }) {
                             s.ai.profiles[i].baseURL = value
                         }
                     }
                 })
-            row("Model ID", "Exact model name expected by the API server",
+            row(L("Model ID"), L("Exact model name expected by the API server"),
                 PathField(renderer, value: profile.modelID, placeholder: "model-id",
-                          accessibility: "\(profile.name) model ID") { value in
+                          accessibility: L("\(profile.name) model ID")) { value in
                     update { s in
                         if let i = s.ai.profiles.firstIndex(where: { $0.id == pid }) {
                             s.ai.profiles[i].modelID = value
                         }
                     }
                 })
-            row("API key", "Kept in \(SystemSecretStore.name). Blank for local servers; $NAME reads an environment variable",
-                PathField(renderer, value: profile.apiKey, placeholder: "sk-… or blank",
-                          accessibility: "\(profile.name) API key") { value in
+            row(L("API key"), L("Kept in \(SystemSecretStore.name). Blank for local servers; $NAME reads an environment variable"),
+                PathField(renderer, value: profile.apiKey, placeholder: L("sk-… or blank"),
+                          accessibility: L("\(profile.name) API key")) { value in
                     update { s in
                         if let i = s.ai.profiles.firstIndex(where: { $0.id == pid }) {
                             s.ai.profiles[i].apiKey = value
@@ -889,7 +893,7 @@ final class SettingsOverlay: Widget {
                 return (label, ctx)
             }
             let ctxSelected = ctxOptions.firstIndex(where: { $0.1 == profile.contextWindow }) ?? 2
-            row("Context window", "Token budget for prompt & file context",
+            row(L("Context window"), L("Token budget for prompt & file context"),
                 ChoiceControl(renderer, options: ctxOptions.map(\.0), selectedIndex: ctxSelected) { idx in
                     let chosen = ctxOptions[idx].1
                     update { s in
@@ -900,7 +904,7 @@ final class SettingsOverlay: Widget {
                 })
             let outOptions = AISettings.maxOutputTokenOptions.map { (String($0), $0) }
             let outSelected = outOptions.firstIndex(where: { $0.1 == profile.maxOutputTokens }) ?? 2
-            row("Max output tokens", "Maximum generated tokens per response",
+            row(L("Max output tokens"), L("Maximum generated tokens per response"),
                 ChoiceControl(renderer, options: outOptions.map(\.0), selectedIndex: outSelected) { idx in
                     let chosen = outOptions[idx].1
                     update { s in
@@ -909,9 +913,9 @@ final class SettingsOverlay: Widget {
                         }
                     }
                 })
-            row("Temperature", "Lower is more deterministic; type any value from 0 to 2",
+            row(L("Temperature"), L("Lower is more deterministic; type any value from 0 to 2"),
                 PresetNumberControl(renderer, presets: AISettings.temperatureOptions, value: profile.temperature, range: 0...2,
-                                    format: "%.1f", accessibility: "\(profile.name) temperature") { chosen in
+                                    format: "%.1f", accessibility: L("\(profile.name) temperature")) { chosen in
                     update { s in
                         if let i = s.ai.profiles.firstIndex(where: { $0.id == pid }) {
                             s.ai.profiles[i].temperature = chosen
@@ -919,8 +923,8 @@ final class SettingsOverlay: Widget {
                     }
                 })
             if canRemove {
-                row("Remove", "Delete this model from the list; the other models stay",
-                    TextButton(renderer, "Remove this model") {
+                row(L("Remove"), L("Delete this model from the list; the other models stay"),
+                    TextButton(renderer, L("Remove this model")) {
                         update { s in s.ai.profiles.removeAll { $0.id == pid } }
                         onRebuild(false)
                     })
@@ -929,7 +933,7 @@ final class SettingsOverlay: Widget {
 
         page("OpenProject")
         openProjectCategoryIndex = pages.count - 1
-        section("Connection")
+        section(L("Connection"))
         func connectionField(_ title: String, _ value: String, _ example: String, _ detail: String? = nil) -> PathField {
             let field = PathField(renderer, value: value, placeholder: example, accessibility: title) { _ in }
             row(title, detail, field)
@@ -937,37 +941,37 @@ final class SettingsOverlay: Widget {
         }
         let saved = OpenProjectConnection.saved
         var usesKeycloak = saved?.issuer != nil
-        row("Sign in with", "Your administrator sets up one of them",
+        row(L("Sign in with"), L("Your administrator sets up one of them"),
             ChoiceControl(renderer, options: ["OpenProject", "Keycloak"], selectedIndex: usesKeycloak ? 1 : 0) { usesKeycloak = $0 == 1 })
-        let server = connectionField("OpenProject URL", saved?.server.absoluteString ?? "", "https://projects.example.org")
-        let issuer = connectionField("Keycloak issuer", saved?.issuer?.absoluteString ?? "", "https://sso.example.org/realms/team", "Only for Keycloak")
-        let client = connectionField("Public client ID", saved?.client ?? "", "Desktop client ID")
-        section("Sign-in")
-        row("Redirect URI", "Register it in OpenProject; not used with Keycloak", Label(renderer, OPProfile.redirectURI, size: 12, role: .secondary))
-        row("Token storage", "Keeps you signed in; signing out removes it", Label(renderer, SystemSecretStore.name, size: 12, role: .secondary))
+        let server = connectionField(L("OpenProject URL"), saved?.server.absoluteString ?? "", "https://projects.example.org")
+        let issuer = connectionField(L("Keycloak issuer"), saved?.issuer?.absoluteString ?? "", "https://sso.example.org/realms/team", L("Only for Keycloak"))
+        let client = connectionField(L("Public client ID"), saved?.client ?? "", L("Desktop client ID"))
+        section(L("Sign-in"))
+        row("Redirect URI", L("Register it in OpenProject; not used with Keycloak"), Label(renderer, OPProfile.redirectURI, size: 12, role: .secondary))
+        row(L("Token storage"), L("Keeps you signed in; signing out removes it"), Label(renderer, SystemSecretStore.name, size: 12, role: .secondary))
         let feedback = Label(renderer, "", size: 12, role: .accent)
-        row("Save connection", "Changes sign you out", PrimaryButton(renderer, title: "Save") {
+        row(L("Save connection"), L("Changes sign you out"), PrimaryButton(renderer, title: L("Save")) {
             guard let profile = try? OPProfile(issuer: usesKeycloak ? issuer.text : nil, server: server.text,
                 client: client.text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-                feedback.string = usesKeycloak ? "Check URLs, realm and client ID" : "Check the URL and client ID"
+                feedback.string = usesKeycloak ? L("Check URLs, realm and client ID") : L("Check the URL and client ID")
                 return
             }
             onOpenProjectChange(profile)
-            feedback.string = "Saved locally"
+            feedback.string = L("Saved locally")
         })
-        row("Remove connection", "Signs out and clears addresses", TextButton(renderer, "Forget") {
+        row(L("Remove connection"), L("Signs out and clears addresses"), TextButton(renderer, L("Forget")) {
             onOpenProjectChange(nil)
             server.text = ""
             issuer.text = ""
             client.text = ""
-            feedback.string = "Connection removed"
+            feedback.string = L("Connection removed")
         })
-        row("Status", nil, feedback)
+        row(L("Status"), nil, feedback)
 
         // Keymap
         if !shortcuts.isEmpty {
-            page("Keymap")
-            section("Shortcuts")
+            page(L("Keymap"))
+            section(L("Shortcuts"))
             for shortcut in shortcuts {
                 row(shortcut.title, nil, Label(renderer, shortcut.keys, size: 12, role: .secondary))
             }

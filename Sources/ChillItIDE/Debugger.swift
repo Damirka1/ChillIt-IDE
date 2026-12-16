@@ -75,8 +75,8 @@ final class DebugController {
                     case .stopped(let thread, let reason, let description): .stopped(thread, description ?? reason)
                     case .continued: .continued
                     case .output(_, let text): .output(text)
-                    case .terminated: .ended("Debug session ended")
-                    case .exited(let code): .output("\nProcess finished with exit code \(code)\n")
+                    case .terminated: .ended(L("Debug session ended"))
+                    case .exited(let code): .output(L("\nProcess finished with exit code \(code)\n"))
                     case .failed(let message): .ended(message)
                     case .breakpointsVerified: nil
                     }
@@ -171,7 +171,7 @@ final class DebugController {
         let id = sessionBox.state.withLock { $0.id }
         let targetFrame = frame ?? currentFrameID
         guard let session else {
-            completion(.failure(DebugPreparation.Failure("No active debug session")))
+            completion(.failure(DebugPreparation.Failure(L("No active debug session"))))
             return
         }
         session.evaluateDetailed(expression, frame: targetFrame, context: context) { [inbox, wake] result in
@@ -263,7 +263,7 @@ final class DebugPane: Widget {
     var onSelectFrame: (DebugStackFrame) -> Void = { _ in }
     var onExpandVariable: (Int) -> Void = { _ in }
     var onWatchAdded: (String) -> Void = { _ in }
-    var title: String = "Debug" { didSet { titleLabel.string = title; setNeedsLayout() } }
+    var title: String = L("Debug") { didSet { titleLabel.string = title; setNeedsLayout() } }
     var isPaused = false { didSet { updateButtons() } }
     var isActive = false { didSet { updateButtons() } }
 
@@ -298,23 +298,23 @@ final class DebugPane: Widget {
         self.renderer = renderer
         console = TerminalView(renderer: renderer)
         variables = TreeViewWidget(textRenderer: FontRegistry.shared.renderer(for: .mono) ?? renderer, rowHeight: 22)
-        titleLabel = Label(renderer, "Debug", size: 13, role: .primary)
-        framesTitle = Label(renderer, "Frames", size: 11, role: .muted)
-        variablesTitle = Label(renderer, "Variables", size: 11, role: .muted)
-        watchesTitle = Label(renderer, "Watches", size: 11, role: .muted)
-        consoleTitle = Label(renderer, "Console", size: 11, role: .muted)
+        titleLabel = Label(renderer, L("Debug"), size: 13, role: .primary)
+        framesTitle = Label(renderer, L("Frames"), size: 11, role: .muted)
+        variablesTitle = Label(renderer, L("Variables"), size: 11, role: .muted)
+        watchesTitle = Label(renderer, L("Watches"), size: 11, role: .muted)
+        consoleTitle = Label(renderer, L("Console"), size: 11, role: .muted)
         framesList = VirtualListWidget(itemCount: 0, rowHeight: 22, rowSpacing: 0) { _ in Widget() }
         watchesList = VirtualListWidget(itemCount: 0, rowHeight: 22, rowSpacing: 0) { _ in Widget() }
-        watchField = TextField(textRenderer: renderer, placeholder: "Add watch expression…")
-        addWatchButton = IconButton(.plus, side: 20, iconSize: 11, accessibility: "Add Watch") {}
+        watchField = TextField(textRenderer: renderer, placeholder: L("Add watch expression…"))
+        addWatchButton = IconButton(.plus, side: 20, iconSize: 11, accessibility: L("Add Watch")) {}
         buttons = [
-            IconButton(.play, glyph: "resume", side: 24, iconSize: 14, accessibility: "Resume (F9)") {},
-            IconButton(.arrowDown, glyph: "step-over", side: 24, iconSize: 14, accessibility: "Step Over (F8)") {},
-            IconButton(.arrowDown, glyph: "step-into", side: 24, iconSize: 14, accessibility: "Step Into (F7)") {},
-            IconButton(.arrowUp, glyph: "step-out", side: 24, iconSize: 14, accessibility: "Step Out (Shift+F8)") {},
-            IconButton(.stop, glyph: "stop", side: 24, iconSize: 14, accessibility: "Stop") {}
+            IconButton(.play, glyph: "resume", side: 24, iconSize: 14, accessibility: L("Resume (F9)")) {},
+            IconButton(.arrowDown, glyph: "step-over", side: 24, iconSize: 14, accessibility: L("Step Over (F8)")) {},
+            IconButton(.arrowDown, glyph: "step-into", side: 24, iconSize: 14, accessibility: L("Step Into (F7)")) {},
+            IconButton(.arrowUp, glyph: "step-out", side: 24, iconSize: 14, accessibility: L("Step Out (Shift+F8)")) {},
+            IconButton(.stop, glyph: "stop", side: 24, iconSize: 14, accessibility: L("Stop")) {}
         ]
-        collapseButton = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide Debug") {}
+        collapseButton = IconButton(.minus, side: 24, iconSize: 14, accessibility: L("Hide Debug")) {}
         super.init()
         clipsToBounds = true
         for w in [titleLabel, framesTitle, variablesTitle, watchesTitle, consoleTitle] as [Widget] { w.isHitTestVisible = false }
@@ -505,7 +505,7 @@ final class DebugPane: Widget {
         variables.frame = CGRect(x: framesWidth + 4, y: top + 24, width: variablesWidth - 8, height: max(0, varsHeight - 26))
         variables.layout()
 
-        watchesTitle.frame = CGRect(x: framesWidth + 12, y: watchTop + 4, width: 70, height: 18)
+        watchesTitle.frame = CGRect(x: framesWidth + 12, y: watchTop + 4, width: 110, height: 18)
         watchesTitle.layout()
         watchField.frame = CGRect(x: framesWidth + 8, y: watchTop + 24, width: max(40, variablesWidth - 40), height: 22)
         watchField.layout()
@@ -572,7 +572,7 @@ private final class DebugWatchRow: Widget {
         let mono = FontRegistry.shared.renderer(for: .mono) ?? renderer
         self.exprLabel = Label(mono, expression, size: 11.5, role: .primary)
         self.detailLabel = Label(mono, detail, size: 11.5, role: changed ? .accent : .secondary)
-        self.removeButton = IconButton(.close, side: 18, iconSize: 10, accessibility: "Remove Watch", onPress: onRemove)
+        self.removeButton = IconButton(.close, side: 18, iconSize: 10, accessibility: L("Remove Watch"), onPress: onRemove)
         super.init()
         exprLabel.isHitTestVisible = false
         detailLabel.isHitTestVisible = false

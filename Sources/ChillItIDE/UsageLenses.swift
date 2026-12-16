@@ -77,7 +77,7 @@ final class UsageLenses {
                     guard let locations = self.results[index] else { continue }
                     let name = symbols[index].name
                     let prefix = indices.count > 1 ? name + " · " : ""
-                    let title = prefix + "\(locations.count) " + (locations.count == 1 ? "usage" : "usages")
+                    let title = prefix + L("\(locations.count) usage\(locations.count == 1 ? "" : "s")")
                     var link: BalloonLinkButton?
                     link = BalloonLinkButton(renderer, title: title, fontSize: 11) { [weak self] in
                         guard let frame = link?.absoluteFrame else { return }

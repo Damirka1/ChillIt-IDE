@@ -51,11 +51,11 @@ final class QuickSearchOverlay: Widget {
         self.mode = mode
         field = TextField(textRenderer: renderer, placeholder: "")
         statusLabel = Label(renderer, "", size: 12, role: .muted)
-        modeControl = ChoiceControl(renderer, options: ["Files", "Text", "Symbols"], selectedIndex: min(mode.rawValue, 2)) { _ in }
+        modeControl = ChoiceControl(renderer, options: [L("Files"), L("Text"), L("Symbols")], selectedIndex: min(mode.rawValue, 2)) { _ in }
         super.init()
         opacity = 0
         requestAnimationTick()
-        accessibilityLabel = "Search Everywhere"
+        accessibilityLabel = L("Search Everywhere")
         field.fontSize = 14
         for w in [scrim, borderRect, cardBg] { w.isHitTestVisible = false }
         searchIcon.isHitTestVisible = false
@@ -102,12 +102,12 @@ final class QuickSearchOverlay: Widget {
 
     private func updatePlaceholder() {
         field.placeholder = switch mode {
-        case .files: "Go to file by name, or type a path…"
-        case .text: "Find text in project files…"
-        case .symbols: "Go to class, function or symbol…"
-        case .usages: "Filter usages…"
-        case .structure: "Go to symbol in file…"
-        case .recent: "Recent files…"
+        case .files: L("Go to file by name, or type a path…")
+        case .text: L("Find text in project files…")
+        case .symbols: L("Go to class, function or symbol…")
+        case .usages: L("Filter usages…")
+        case .structure: L("Go to symbol in file…")
+        case .recent: L("Recent files…")
         }
     }
 

@@ -60,7 +60,7 @@ public struct AIModelProfile: Codable, Equatable, Identifiable, Sendable {
         id = id.trimmingCharacters(in: .whitespacesAndNewlines)
         if id.isEmpty { id = UUID().uuidString }
         name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.isEmpty { name = modelID.isEmpty ? "Custom Model" : modelID }
+        if name.isEmpty { name = modelID.isEmpty ? L("Custom Model") : modelID }
         baseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         while baseURL.hasSuffix("/") { baseURL.removeLast() }
         modelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)

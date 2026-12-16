@@ -31,6 +31,7 @@ final class LocalHistoryOverlay: Widget {
 
     private static let dateFormatter: DateFormatter = {
         let f = DateFormatter()
+        f.locale = Localization.locale
         f.dateStyle = .medium
         f.timeStyle = .short
         return f
@@ -51,12 +52,12 @@ final class LocalHistoryOverlay: Widget {
         self.entries = entries
         self.currentTextProvider = currentTextProvider
 
-        self.titleLabel = Label(renderer, "Local History · \(title)", size: 14, role: .primary)
-        self.subtitleLabel = Label(renderer, "\(entries.count) snapshot\(entries.count == 1 ? "" : "s")", size: 12, role: .muted)
-        self.closeButton = IconButton(.close, side: 26, iconSize: 13, accessibility: "Close") {}
-        self.revertButton = PrimaryButton(renderer, title: "Revert") {}
+        self.titleLabel = Label(renderer, L("Local History · \(title)"), size: 14, role: .primary)
+        self.subtitleLabel = Label(renderer, L("\(entries.count) snapshot\(entries.count == 1 ? "" : "s")"), size: 12, role: .muted)
+        self.closeButton = IconButton(.close, side: 26, iconSize: 13, accessibility: L("Close")) {}
+        self.revertButton = PrimaryButton(renderer, title: L("Revert")) {}
         self.list = VirtualListWidget(itemCount: entries.count, rowHeight: 46, rowSpacing: 2) { _ in Widget() }
-        self.emptyLabel = Label(renderer, "No local history recorded yet.", size: 13, role: .muted)
+        self.emptyLabel = Label(renderer, L("No local history recorded yet."), size: 13, role: .muted)
         super.init()
 
         for w in [scrim, border, card, headerDivider, sidebarDivider, titleLabel, subtitleLabel,
@@ -108,7 +109,7 @@ final class LocalHistoryOverlay: Widget {
         selectedIndex = index
         let entry = entries[index]
         let isDeletedNow = !FileManager.default.fileExists(atPath: entry.path)
-        revertButton.title = isDeletedNow ? "Restore Deleted File" : "Revert"
+        revertButton.title = isDeletedNow ? L("Restore Deleted File") : L("Revert")
         revertButton.isEnabled = true
 
         let currentText = currentTextProvider(entry) ?? ""

@@ -8,7 +8,7 @@ public struct AndroidSDK: Sendable, Equatable {
     public var emulator: URL { root.appendingPathComponent("emulator/emulator" + Toolchain.exeSuffix) }
     public var hasEmulator: Bool { FileManager.default.fileExists(atPath: emulator.path) }
 
-    public static let notFound = "Android SDK not found. Install it with Android Studio or set its folder in Settings → SDKs."
+    public static let notFound = L("Android SDK not found. Install it with Android Studio or set its folder in Settings → SDKs.")
 
     /// The folder from Settings, then the project's `local.properties`, the environment and the
     /// place Android Studio installs to. Only a folder with adb counts.

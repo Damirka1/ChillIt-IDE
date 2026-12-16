@@ -57,10 +57,10 @@ final class JDWPConnection: Sendable {
             case 0: "The connection to the app was lost."
             case 10, 13: "The thread is not paused."
             case 20, 22: "The object is gone."
-            case 30: "The frame is gone."
+            case 30: L("The frame is gone.")
             case 35: "The variable is not available here."
             case 101: "The app was built without debug information."
-            case 112: "The app has ended."
+            case 112: L("The app has ended.")
             default: "The app refused the debugger's request (JDWP error \(code))."
             }
         }

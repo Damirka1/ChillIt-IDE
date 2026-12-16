@@ -50,13 +50,13 @@ indirect enum JDWPExpression: Equatable {
                     text.append(["n": "\n", "t": "\t", "r": "\r"][escaped] ?? escaped)
                 }
                 guard isClosed else {
-                    throw SyntaxError(errorDescription: "The text has no closing quote.")
+                    throw SyntaxError(errorDescription: L("The text has no closing quote."))
                 }
                 found.append(Token(kind: first == "'" ? .character : .text, text: text))
             } else {
                 let symbol = ["===", "!==", "==", "!=", "<=", ">=", "&&", "||", "?.", "!!"].first { rest.hasPrefix($0) } ?? String(first)
                 guard symbol.count > 1 || "+-*/%<>!.,()[]".contains(first) else {
-                    throw SyntaxError(errorDescription: "“\(first)” is not supported here.")
+                    throw SyntaxError(errorDescription: L("“\(first)” is not supported here."))
                 }
                 found.append(Token(kind: .symbol, text: symbol))
                 rest.removeFirst(symbol.count)
@@ -77,7 +77,7 @@ indirect enum JDWPExpression: Equatable {
             return true
         }
         mutating func expect(_ symbol: String) throws {
-            guard take(symbol) else { throw SyntaxError(errorDescription: "“\(symbol)” is missing.") }
+            guard take(symbol) else { throw SyntaxError(errorDescription: L("“\(symbol)” is missing.")) }
         }
 
         static let levels: [[String]] = [["||"], ["&&"], ["==", "!=", "===", "!=="], ["<", ">", "<=", ">="], ["+", "-"], ["*", "/", "%"]]
@@ -95,7 +95,7 @@ indirect enum JDWPExpression: Equatable {
         mutating func unary() throws -> JDWPExpression {
             depth += 1
             defer { depth -= 1 }
-            guard depth < 100 else { throw SyntaxError(errorDescription: "The expression is too long.") }
+            guard depth < 100 else { throw SyntaxError(errorDescription: L("The expression is too long.")) }
             if take("!") { return .not(try unary()) }
             if take("!!") { return try unary() }
             if take("-") { return .negative(try unary()) }
@@ -103,7 +103,7 @@ indirect enum JDWPExpression: Equatable {
             while true {
                 let safe = take("?.")
                 if safe || take(".") {
-                    guard let name = peek, name.kind == .name else { throw SyntaxError(errorDescription: "A name is missing after the dot.") }
+                    guard let name = peek, name.kind == .name else { throw SyntaxError(errorDescription: L("A name is missing after the dot.")) }
                     position += 1
                     value = take("(") ? .call(value, name.text, try arguments(), safe: safe) : .member(value, name.text, safe: safe)
                 } else if take("[") {
@@ -122,7 +122,7 @@ indirect enum JDWPExpression: Equatable {
         }
 
         mutating func primary() throws -> JDWPExpression {
-            guard let token = peek else { throw SyntaxError(errorDescription: "The expression is not finished.") }
+            guard let token = peek else { throw SyntaxError(errorDescription: L("The expression is not finished.")) }
             position += 1
             switch token.kind {
             case .text, .character: return .text(token.text)
@@ -231,7 +231,7 @@ final class JDWPInspector {
     }
 
     private func this() throws -> JDWPValue {
-        guard let this = try? machine.this(thread: thread, frame: frame), !this.isNull else { throw fail("There is no “this” here.") }
+        guard let this = try? machine.this(thread: thread, frame: frame), !this.isNull else { throw fail(L("There is no “this” here.")) }
         return this
     }
 
@@ -251,7 +251,7 @@ final class JDWPInspector {
                 return Item(name: name, value: try machine.staticField(field, of: holder), signature: field.signature)
             }
         }
-        throw fail("“\(name)” is not available here.")
+        throw fail(L("“\(name)” is not available here."))
     }
 
     // MARK: - Members
@@ -268,7 +268,7 @@ final class JDWPInspector {
 
     private func member(_ name: String, of object: JDWPValue) throws -> Item {
         guard object.isObject else { throw fail("\(object.primitiveText ?? "The value") has no “\(name)”.") }
-        guard !object.isNull else { throw fail("The value before “.\(name)” is null.") }
+        guard !object.isNull else { throw fail(L("The value before “.\(name)” is null.")) }
         if object.tag == UInt8(ascii: "["), ["length", "size"].contains(name) {
             return Item(name: name, value: .int(Int64(try machine.length(ofArray: object.bits))))
         }
@@ -278,7 +278,7 @@ final class JDWPInspector {
         for getter in ["get" + capital, name] where try find(getter, arguments: [], of: object) != nil {
             return Item(name: name, value: try call(getter, on: object, []))
         }
-        throw fail("“\(name)” was not found in \(try machine.type(of: object.bits).name).")
+        throw fail(L("“\(name)” was not found in \(try machine.type(of: object.bits).name)."))
     }
 
     private func find(_ name: String, arguments: [JDWPValue], of object: JDWPValue) throws -> (JDWPMachine.Method, JDWPMachine.Class)? {
@@ -307,9 +307,9 @@ final class JDWPInspector {
     }
 
     private func call(_ name: String, on object: JDWPValue, _ arguments: [JDWPValue]) throws -> JDWPValue {
-        guard object.isObject, !object.isNull else { throw fail("The value before “.\(name)()” is null or has no methods.") }
+        guard object.isObject, !object.isNull else { throw fail(L("The value before “.\(name)()” is null or has no methods.")) }
         guard let (method, type) = try find(name, arguments: arguments, of: object) else {
-            throw fail("“\(name)” with \(arguments.count) such argument(s) was not found in \(try machine.type(of: object.bits).name).")
+            throw fail(L("“\(name)” with \(arguments.count) such argument(s) was not found in \(try machine.type(of: object.bits).name)."))
         }
         let converted = try zip(method.parameters, arguments).map { try convert($1, to: $0) }
         return try machine.invoke(method, of: type, on: object.bits, arguments: converted, thread: thread)
@@ -319,7 +319,7 @@ final class JDWPInspector {
     private func convert(_ value: JDWPValue, to signature: String) throws -> JDWPValue {
         let wanted = signature.utf8.first ?? UInt8(ascii: "L")
         guard let size = JDWPValue.primitiveSize(wanted) else {
-            guard value.isObject else { throw fail("An object is needed here.") }
+            guard value.isObject else { throw fail(L("An object is needed here.")) }
             return value
         }
         let value = value.isObject ? unboxed(value) : value
@@ -331,11 +331,11 @@ final class JDWPInspector {
         default:
             if let number = value.integer {
                 let converted = JDWPValue(tag: wanted, bits: UInt64(bitPattern: number) & (size == 8 ? .max : (1 << UInt64(size * 8)) - 1))
-                guard converted.integer == number else { throw fail("\(number) does not fit in \(JDWPMachine.typeName(signature)).") }
+                guard converted.integer == number else { throw fail(L("\(number) does not fit in \(JDWPMachine.typeName(signature)).")) }
                 return converted
             }
         }
-        throw fail("A value of type \(JDWPMachine.typeName(signature)) is needed.")
+        throw fail(L("A value of type \(JDWPMachine.typeName(signature)) is needed."))
     }
 
     private static let boxes: Set<String> = ["Integer", "Long", "Short", "Byte", "Character", "Boolean", "Float", "Double"]
@@ -353,7 +353,7 @@ final class JDWPInspector {
 
     func isTrue(_ source: String) throws -> Bool {
         let value = unboxed(try evaluate(source))
-        guard value.tag == UInt8(ascii: "Z") else { throw fail("The condition is not true or false.") }
+        guard value.tag == UInt8(ascii: "Z") else { throw fail(L("The condition is not true or false.")) }
         return value.bits & 0xFF != 0
     }
 
@@ -375,13 +375,13 @@ final class JDWPInspector {
             let object = try evaluate(owner), index = try evaluate(key)
             if object.tag == UInt8(ascii: "["), let position = unboxed(index).integer {
                 let length = try machine.length(ofArray: object.bits)
-                guard (0..<Int64(length)).contains(position) else { throw fail("Index \(position) is out of 0..<\(length).") }
+                guard (0..<Int64(length)).contains(position) else { throw fail(L("Index \(position) is out of 0..<\(length).")) }
                 return try machine.elements(ofArray: object.bits, from: Int(position), count: 1).first ?? .null
             }
             return try call("get", on: object, [index])
         case .not(let inner):
             let value = unboxed(try evaluate(inner))
-            guard value.tag == UInt8(ascii: "Z") else { throw fail("“!” needs true or false.") }
+            guard value.tag == UInt8(ascii: "Z") else { throw fail(L("“!” needs true or false.")) }
             return .bool(value.bits & 0xFF == 0)
         case .negative(let inner):
             let value = unboxed(try evaluate(inner))
@@ -395,10 +395,10 @@ final class JDWPInspector {
     private func binary(_ sign: String, _ left: JDWPExpression, _ right: JDWPExpression) throws -> JDWPValue {
         if sign == "&&" || sign == "||" {
             let first = unboxed(try evaluate(left))
-            guard first.tag == UInt8(ascii: "Z") else { throw fail("“\(sign)” needs true or false.") }
+            guard first.tag == UInt8(ascii: "Z") else { throw fail(L("“\(sign)” needs true or false.")) }
             if (first.bits & 0xFF != 0) == (sign == "||") { return first }
             let second = unboxed(try evaluate(right))
-            guard second.tag == UInt8(ascii: "Z") else { throw fail("“\(sign)” needs true or false.") }
+            guard second.tag == UInt8(ascii: "Z") else { throw fail(L("“\(sign)” needs true or false.")) }
             return second
         }
         let a = unboxed(try evaluate(left)), b = unboxed(try evaluate(right))
@@ -412,7 +412,7 @@ final class JDWPInspector {
         if sign == "+", a.tag == UInt8(ascii: "s") || b.tag == UInt8(ascii: "s") {
             return try machine.makeString((text(a) ?? describe(a)) + (text(b) ?? describe(b)))
         }
-        guard let x = a.number, let y = b.number else { throw fail("“\(sign)” needs numbers.") }
+        guard let x = a.number, let y = b.number else { throw fail(L("“\(sign)” needs numbers.")) }
         switch sign {
         case "<": return .bool(x < y)
         case ">": return .bool(x > y)
@@ -422,7 +422,7 @@ final class JDWPInspector {
         }
         if let i = a.integer, let j = b.integer {
             if sign == "/" || sign == "%" {
-                guard j != 0 else { throw fail("Division by zero.") }
+                guard j != 0 else { throw fail(L("Division by zero.")) }
                 // The smallest number divided by -1 wraps around, as in Java.
                 return .int(sign == "/" ? i.dividedReportingOverflow(by: j).partialValue : j == -1 ? 0 : i % j)
             }
@@ -534,11 +534,11 @@ final class JDWPInspector {
     }
 
     func assign(_ source: String, to item: Item) throws -> JDWPValue {
-        guard let assign = item.assign else { throw fail("\(item.name) cannot be changed.") }
+        guard let assign = item.assign else { throw fail(L("\(item.name) cannot be changed.")) }
         let value = try convert(evaluate(source), to: item.signature)
         if value.isObject, !value.isNull, item.signature.hasPrefix("L"), item.signature != "Ljava/lang/Object;" {
             let wanted = JDWPMachine.typeName(item.signature), type = try machine.type(of: value.bits)
-            guard try machine.hierarchy(of: type).contains(where: { $0.name == wanted }) else { throw fail("A value of type \(wanted) is needed.") }
+            guard try machine.hierarchy(of: type).contains(where: { $0.name == wanted }) else { throw fail(L("A value of type \(wanted) is needed.")) }
         }
         try assign(value)
         return value

@@ -15,9 +15,9 @@ final class NuGetPane: Widget {
     private let tabs: PaneTabs
     private let status: Label
     private let query: TextField
-    private let searchButton = IconButton(.search, side: 26, iconSize: 14, accessibility: "Search NuGet") {}
+    private let searchButton = IconButton(.search, side: 26, iconSize: 14, accessibility: L("Search NuGet")) {}
     private let restore: PrimaryButton
-    private let collapse = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide NuGet") {}
+    private let collapse = IconButton(.minus, side: 24, iconSize: 14, accessibility: L("Hide NuGet")) {}
     private let headerDivider = Surface(.divider)
     private let columnDivider = Surface(.divider)
     private let list: VirtualListWidget
@@ -52,21 +52,21 @@ final class NuGetPane: Widget {
         self.renderer = renderer
         let semibold = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
         title = Label(semibold, "NuGet", size: 13)
-        tabs = PaneTabs(renderer: renderer, titles: ["Installed", "Browse"])
-        status = Label(renderer, "Open a .NET project", size: 12, role: .muted)
-        query = TextField(textRenderer: renderer, placeholder: "Search packages on nuget.org…")
-        restore = PrimaryButton(renderer, title: "Restore", style: .secondary) {}
+        tabs = PaneTabs(renderer: renderer, titles: [L("Installed"), L("Browse")])
+        status = Label(renderer, L("Open a .NET project"), size: 12, role: .muted)
+        query = TextField(textRenderer: renderer, placeholder: L("Search packages on nuget.org…"))
+        restore = PrimaryButton(renderer, title: L("Restore"), style: .secondary) {}
         list = VirtualListWidget(itemCount: 0, rowHeight: 26, rowSpacing: 0) { _ in Widget() }
         emptyList = Label(renderer, "", size: 12, role: .muted)
-        placeholder = Label(renderer, "Select a package to see its versions and actions", size: 12, role: .muted)
+        placeholder = Label(renderer, L("Select a package to see its versions and actions"), size: 12, role: .muted)
         packageName = Label(semibold, "", size: 15)
         packageSource = Label(renderer, "", size: 12, role: .secondary)
-        versionCaption = Label(renderer, "Version", size: 12, role: .secondary)
-        version = TextField(textRenderer: renderer, placeholder: "Latest stable")
-        applyPackage = PrimaryButton(renderer, title: "Install") {}
-        remove = PrimaryButton(renderer, title: "Remove", style: .secondary) {}
+        versionCaption = Label(renderer, L("Version"), size: 12, role: .secondary)
+        version = TextField(textRenderer: renderer, placeholder: L("Latest stable"))
+        applyPackage = PrimaryButton(renderer, title: L("Install")) {}
+        remove = PrimaryButton(renderer, title: L("Remove"), style: .secondary) {}
         note = Label(renderer, "", size: 11, role: .muted)
-        outputCaption = Label(renderer, "Output", size: 11, role: .muted)
+        outputCaption = Label(renderer, L("Output"), size: 11, role: .muted)
         output = CodeEditorWidget(textRenderer: renderer, text: "")
         super.init()
         clipsToBounds = true
@@ -113,13 +113,13 @@ final class NuGetPane: Widget {
         lastOutput = ""
         query.text = ""
         replacePackages([])
-        status.string = "Finding .NET projects…"
+        status.string = L("Finding .NET projects…")
     }
 
     func setProjects(_ urls: [URL], relativeTo folder: URL, visible: Bool) {
         waitingForIndex = false
         guard urls != projects else {
-            if urls.isEmpty { status.string = "No .csproj files found" }
+            if urls.isEmpty { status.string = L("No .csproj files found") }
             return
         }
         projects = urls
@@ -129,7 +129,7 @@ final class NuGetPane: Widget {
         project = urls.first
         if !urls.isEmpty {
             let picker = Picker(textRenderer: renderer, label: "", items: names)
-            picker.accessibilityLabel = "NuGet project"
+            picker.accessibilityLabel = L("NuGet project")
             picker.onChange = { [weak self, weak picker] index in
                 guard let self, let picker, self.projectPicker === picker,
                       self.pending == nil, self.projects.indices.contains(index) else { return }
@@ -142,7 +142,7 @@ final class NuGetPane: Widget {
             projectPicker = picker
             addChild(picker)
         }
-        status.string = project == nil ? "No .csproj files found" : ""
+        status.string = project == nil ? L("No .csproj files found") : ""
         if visible { opened() }
         updateControls()
     }
@@ -158,8 +158,8 @@ final class NuGetPane: Widget {
             showInstalled(refresh: installed == nil)
         } else {
             replacePackages(searchResults)
-            status.string = searchResults.isEmpty ? "" : "\(searchResults.count) results"
-            if searchResults.isEmpty { emptyList.string = "Type a package name and press Enter" }
+            status.string = searchResults.isEmpty ? "" : L("\(searchResults.count) results")
+            if searchResults.isEmpty { emptyList.string = L("Type a package name and press Enter") }
         }
     }
 
@@ -180,11 +180,11 @@ final class NuGetPane: Widget {
         let id = UUID()
         pending = (id, action)
         switch action {
-        case .installed: status.string = "Reading package references…"
-        case .search: status.string = "Searching nuget.org…"
-        case .add: status.string = "Applying package version…"
-        case .remove: status.string = "Removing package reference…"
-        case .restore: status.string = "Restoring packages…"
+        case .installed: status.string = L("Reading package references…")
+        case .search: status.string = L("Searching nuget.org…")
+        case .add: status.string = L("Applying package version…")
+        case .remove: status.string = L("Removing package reference…")
+        case .restore: status.string = L("Restoring packages…")
         }
         updateControls()
         return id
@@ -203,12 +203,12 @@ final class NuGetPane: Widget {
             searchResults = results
             lastOutput = ""
             if tab == .browse {
-                status.string = results.isEmpty ? "No packages found" : "\(results.count) results"
-                emptyList.string = "No packages found"
+                status.string = results.isEmpty ? L("No packages found") : L("\(results.count) results")
+                emptyList.string = L("No packages found")
                 replacePackages(results)
             }
         case .failure(let error):
-            status.string = "NuGet command failed"
+            status.string = L("NuGet command failed")
             lastOutput = error.localizedDescription
             updateDetails()
         }
@@ -219,10 +219,10 @@ final class NuGetPane: Widget {
 
     private func showInstalled(refresh: Bool) {
         if let installed {
-            let shared = installed.usesCentralVersions ? " · central versions" : ""
-            status.string = "\(installed.packages.count) installed" + shared
+            let shared = installed.usesCentralVersions ? L(" · central versions") : ""
+            status.string = L("\(installed.packages.count) installed") + shared
         }
-        emptyList.string = installed == nil ? "" : "No package references"
+        emptyList.string = installed == nil ? "" : L("No package references")
         replacePackages(installed?.packages ?? [])
         if refresh { request(.installed) }
     }
@@ -247,7 +247,7 @@ final class NuGetPane: Widget {
             let item = rows[index]
             let installedVersion = self.tab == .browse ? self.installedVersion(of: item.id) : nil
             let row = NuGetPackageRow(renderer: self.renderer, name: item.id, version: item.version,
-                                      badge: installedVersion.map { "installed \($0)" },
+                                      badge: installedVersion.map { L("installed \($0)") },
                                       isSelected: item.id == selectedID)
             row.onTap = { [weak self] in self?.select(item) }
             return row
@@ -267,11 +267,11 @@ final class NuGetPane: Widget {
         if let package = selectedPackage {
             packageName.string = package.id
             var facts: [String] = []
-            if let current = installedVersion(of: package.id) { facts.append("Installed " + (current.isEmpty ? "(version from props)" : current)) }
-            if tab == .browse, !package.version.isEmpty { facts.append("Latest " + package.version) }
+            if let current = installedVersion(of: package.id) { facts.append(L("Installed ") + (current.isEmpty ? L("(version from props)") : current)) }
+            if tab == .browse, !package.version.isEmpty { facts.append(L("Latest ") + package.version) }
             if let source = package.source { facts.append(source) }
             packageSource.string = facts.joined(separator: "  ·  ")
-            note.string = installed?.usesCentralVersions == true ? "Versions are shared via Directory.Packages.props" : ""
+            note.string = installed?.usesCentralVersions == true ? L("Versions are shared via Directory.Packages.props") : ""
         }
         output.text = String(lastOutput.suffix(60_000)).replacingOccurrences(of: "\r\n", with: "\n")
         let start = CodePosition(line: 0, column: 0)
@@ -282,7 +282,7 @@ final class NuGetPane: Widget {
     private func updateControls() {
         let enabled = pending == nil && project != nil
         let existing = selectedPackage.map { installedVersion(of: $0.id) != nil } ?? false
-        applyPackage.title = existing ? "Update" : "Install"
+        applyPackage.title = existing ? L("Update") : L("Install")
         applyPackage.isEnabled = enabled && selectedPackage != nil
         remove.isEnabled = enabled && existing
         version.isEnabled = applyPackage.isEnabled

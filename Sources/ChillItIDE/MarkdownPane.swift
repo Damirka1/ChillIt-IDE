@@ -188,12 +188,12 @@ final class MarkdownBody: Widget {
                     image.contentMode = .fit
                     append(MarkdownImage(image: image, ratio: CGFloat(localTex.width) / CGFloat(max(1, localTex.height))))
                 } else if failedRemoteImages.contains(img.path) {
-                    append(inline("Image unavailable. Check the Files tab or open the task in OpenProject."))
+                    append(inline(L("Image unavailable. Check the Files tab or open the task in OpenProject.")))
                 } else if let onRequestRemoteImage {
                     append(MarkdownRemoteImage(renderer: renderer, alt: img.alt, texture: nil))
                     onRequestRemoteImage(img.path)
                 } else {
-                    append(inline("Image unavailable: " + img.path))
+                    append(inline(L("Image unavailable: ") + img.path))
                 }
                 continue
             }
@@ -388,7 +388,7 @@ private final class MarkdownModeControl: Widget {
     private let onChange: (Int) -> Void
     init(renderer: TextRenderer, onChange: @escaping (Int) -> Void) {
         self.onChange = onChange
-        labels = ["Editor", "Split", "Preview"].map {
+        labels = [L("Editor"), L("Split"), L("Preview")].map {
             let label = TextWidget(textRenderer: renderer)
             label.string = $0
             label.fontSize = 12

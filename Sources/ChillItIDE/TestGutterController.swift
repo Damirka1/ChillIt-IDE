@@ -143,7 +143,7 @@ final class TestGutterController {
                             startColumn: 0,
                             endColumn: lineLen,
                             severity: .error,
-                            message: "Test failed: \(summary)"
+                            message: L("Test failed: \(summary)")
                         ))
                     }
                 }

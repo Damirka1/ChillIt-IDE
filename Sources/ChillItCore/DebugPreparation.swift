@@ -28,7 +28,7 @@ public enum DebugPreparation {
 
     /// Builds or resolves the debuggee. Call from a background thread.
     public static func prepare(_ config: RunConfiguration) throws -> DebugLaunch {
-        guard supports(config) else { throw Failure("Select a runnable configuration to debug.") }
+        guard supports(config) else { throw Failure(L("Select a runnable configuration to debug.")) }
         let root = config.directory
         switch config.kind {
         case .node, .npm:
@@ -48,7 +48,7 @@ public enum DebugPreparation {
                                arguments: Array(command.dropFirst()) + config.command.dropFirst(),
                                directory: root, environment: config.environment, runtimeLaunch: true)
         case .python:
-            guard let file = config.file else { throw Failure("Select a Python script to debug.") }
+            guard let file = config.file else { throw Failure(L("Select a Python script to debug.")) }
             return DebugLaunch(adapter: .debugpy, program: file, directory: root)
         case .swiftPackage:
             let product = config.command[2]
@@ -72,11 +72,11 @@ public enum DebugPreparation {
             #if os(macOS)
             return DebugLaunch(adapter: .lldb, program: try XcodeProject.executable(for: config), directory: root)
             #else
-            throw Failure("Xcode run configurations require macOS.")
+            throw Failure(L("Xcode run configurations require macOS."))
             #endif
         case .android: return DebugLaunch(android: config, deviceID: nil, hidesEmulator: false)
         case .swiftScript, .xcodeBuild, .custom:
-            throw Failure("Select a runnable configuration to debug.")
+            throw Failure(L("Select a runnable configuration to debug."))
         }
     }
 
@@ -109,7 +109,7 @@ public enum DebugPreparation {
               let codemodel = try json(index)?["reply"]?["codemodel-v2"]?["jsonFile"]?.stringValue,
               let configurations = try json(reply.appendingPathComponent(codemodel))?["configurations"]?.arrayValue,
               let configuration = configurations.first(where: { $0["name"]?.stringValue == "Debug" }) ?? configurations.first
-        else { throw Failure("Could not read the CMake codemodel for build/.") }
+        else { throw Failure(L("Could not read the CMake codemodel for build/.")) }
 
         let executables: [(name: String, url: URL)] = try (configuration["targets"]?.arrayValue ?? []).compactMap { item in
             guard let filename = item["jsonFile"]?.stringValue,
@@ -122,7 +122,7 @@ public enum DebugPreparation {
         }
         let target = executables.first { $0.name.caseInsensitiveCompare(preferredName) == .orderedSame }
             ?? executables.min { $0.name < $1.name }
-        guard let target else { throw Failure("The CMake project did not build an executable target.") }
+        guard let target else { throw Failure(L("The CMake project did not build an executable target.")) }
         return target.url
     }
 
@@ -155,7 +155,7 @@ public enum DebugPreparation {
             let out = try command("dotnet", args, in: root).stdout
             guard let start = out.firstIndex(of: UInt8(ascii: "{")),
                   let props = JSONValue.decode(out[start...])?["Properties"] else {
-                throw Failure("MSBuild did not report the assembly path for \(project).")
+                throw Failure(L("MSBuild did not report the assembly path for \(project)."))
             }
             return props
         }
@@ -168,7 +168,7 @@ public enum DebugPreparation {
         }
         let output = values["OutputType"]?.stringValue?.lowercased()
         guard output == "exe" || output == "winexe", let path = values["TargetPath"]?.stringValue, !path.isEmpty else {
-            throw Failure("\(project) does not produce a launchable .NET assembly.")
+            throw Failure(L("\(project) does not produce a launchable .NET assembly."))
         }
         let parameters = ["build", project, "-c", "Debug"]
         try command("dotnet", parameters + (framework.flatMap { $0.isEmpty ? nil : ["-f", $0] } ?? []), in: root)
@@ -179,7 +179,7 @@ public enum DebugPreparation {
 
     private static func existing(_ program: URL) throws -> URL {
         guard FileManager.default.fileExists(atPath: program.path) else {
-            throw Failure("The built program was not found at \(WorkspacePaths.display(program)).")
+            throw Failure(L("The built program was not found at \(WorkspacePaths.display(program))."))
         }
         return program
     }

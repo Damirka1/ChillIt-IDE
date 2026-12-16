@@ -1,3 +1,4 @@
+import ChillItCore
 import AlloyApp
 import Foundation
 #if os(macOS)
@@ -24,7 +25,7 @@ final class PDFPane: Widget {
         self.images = images
         status = TextWidget(textRenderer: renderer)
         super.init()
-        status.string = "Loading PDF…"
+        status.string = L("Loading PDF…")
         status.fontSize = 13
         zoomControl = ChoiceControl(renderer, options: ["50%", "75%", "100%", "150%", "200%"], selectedIndex: 2) { [weak self] index in
             guard let self else { return }
@@ -65,7 +66,7 @@ final class PDFPane: Widget {
             }
             finish()
             #endif
-        } catch { completed = true; status.string = "Unable to open PDF: " + error.localizedDescription }
+        } catch { completed = true; status.string = L("Unable to open PDF: ") + error.localizedDescription }
     }
     deinit {
         if let process, process.isRunning { process.terminate(); process.waitUntilExit() }
@@ -84,14 +85,14 @@ final class PDFPane: Widget {
             if let texture = images?.image(contentsOf: file) { pages.append(texture) }
         }
         if pages.count == 0 {
-            status.string = "Unable to open PDF. The file may be damaged or password protected."
+            status.string = L("Unable to open PDF. The file may be damaged or password protected.")
         } else { updateStatus() }
         setNeedsLayout()
     }
     private func updateStatus() {
         guard pages.count > 0 else { return }
         let page = pages.page(at: scroll.contentOffset.y + scroll.bounds.height / 2)
-        status.string = "Page \(page) / \(pages.count) · \(Int(zoom * 100))%"
+        status.string = L("Page \(page) / \(pages.count) · \(Int(zoom * 100))%")
     }
     override func layoutSubviews() {
         status.color = theme.textPrimary

@@ -20,8 +20,8 @@ final class OpenProjectDraftCard: Widget {
         header = Label(boldRenderer, "", size: 11, role: .accent)
         title = Label(boldRenderer, "", size: 12, role: .primary)
         summary = Label(renderer, "", size: 11, role: .secondary)
-        reviewBtn = PrimaryButton(renderer, title: "Review & apply", style: .primary) {}
-        discardBtn = PrimaryButton(renderer, title: "Discard", style: .secondary) {}
+        reviewBtn = PrimaryButton(renderer, title: L("Review & apply"), style: .primary) {}
+        discardBtn = PrimaryButton(renderer, title: L("Discard"), style: .secondary) {}
         super.init()
         clipsToBounds = true
         for w in [border, bg, header, title, summary] as [Widget] {
@@ -42,11 +42,11 @@ final class OpenProjectDraftCard: Widget {
         guard nextID != draftID else { return false }
         draftID = nextID
         if let plan, let agent {
-            header.string = "OpenProject plan · \(agent.project.name)"
+            header.string = L("OpenProject plan · \(agent.project.name)")
             title.string = "#\(plan.parent.id)  \(plan.parent.subject)"
-            let points = plan.totalPoints > 0 ? "  ·  \(plan.totalPoints) points" : ""
+            let points = plan.totalPoints > 0 ? L("  ·  \(plan.totalPoints) points") : ""
             let work = points + (plan.totalMinutes > 0 ? "  ·  \(OPFocusTime.text(plan.totalMinutes * 60))" : "")
-            summary.string = "\(plan.items.count) subtask\(plan.items.count == 1 ? "" : "s")\(work)  ·  " + plan.items.prefix(2).map(\.subject).joined(separator: ", ")
+            summary.string = L("\(plan.items.count) subtask\(plan.items.count == 1 ? "" : "s")\(work)  ·  ") + plan.items.prefix(2).map(\.subject).joined(separator: ", ")
             setNeedsLayout()
             return true
         }
@@ -58,15 +58,15 @@ final class OpenProjectDraftCard: Widget {
             return true
         }
         let host = agent.serverHost.isEmpty ? "" : " · " + agent.serverHost
-        header.string = "OpenProject draft · \(agent.project.name)\(host)"
-        let prefix = draft.original.id == 0 ? "New task" : "#\(draft.original.id)"
+        header.string = L("OpenProject draft · \(agent.project.name)\(host)")
+        let prefix = draft.original.id == 0 ? L("New task") : "#\(draft.original.id)"
         title.string = "\(prefix)  \(draft.task.subject)"
         let diffs = draft.changeSummary().prefix(3).map { item -> String in
             let from = item.before.isEmpty ? "—" : opDisplayDates(item.before)
             let to = item.after.isEmpty ? "—" : opDisplayDates(item.after)
             return "\(item.label): \(from) → \(to)"
         }
-        summary.string = diffs.isEmpty ? "Ready to review in OpenProject tab." : diffs.joined(separator: "  ·  ")
+        summary.string = diffs.isEmpty ? L("Ready to review in OpenProject tab.") : diffs.joined(separator: "  ·  ")
         setNeedsLayout()
         return true
     }

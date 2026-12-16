@@ -78,13 +78,13 @@ public struct CustomRunConfiguration: Codable, Sendable, Equatable, Hashable, Id
 
         public var title: String {
             switch self {
-            case .dotnetLaunchProfile: ".NET Launch Settings Profile"
-            case .dotnetProject: ".NET Project"
+            case .dotnetLaunchProfile: L(".NET Launch Settings Profile")
+            case .dotnetProject: L(".NET Project")
             case .npm: "npm"
             case .python: "Python"
-            case .swift: "Swift Package"
+            case .swift: L("Swift Package")
             case .gradle: "Gradle (Java / Kotlin)"
-            case .shell: "Shell Command"
+            case .shell: L("Shell Command")
             }
         }
     }
@@ -148,19 +148,19 @@ public struct CustomRunConfiguration: Codable, Sendable, Equatable, Hashable, Id
     /// Why this configuration cannot run, or nil when it can.
     public var problem: String? {
         func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        if blank(name) { return "Enter a name." }
+        if blank(name) { return L("Enter a name.") }
         switch kind {
-        case .shell: return blank(command) ? "Enter the command to run." : nil
-        case .dotnetProject: return blank(target) ? "Choose a .NET project." : nil
+        case .shell: return blank(command) ? L("Enter the command to run.") : nil
+        case .dotnetProject: return blank(target) ? L("Choose a .NET project.") : nil
         case .dotnetLaunchProfile:
-            if blank(target) { return "Choose a .NET project." }
-            return blank(profile) ? "Choose a launch profile." : nil
+            if blank(target) { return L("Choose a .NET project.") }
+            return blank(profile) ? L("Choose a launch profile.") : nil
         case .npm:
-            if blank(target) { return "Choose a package.json." }
-            return blank(profile) ? "Choose an npm script." : nil
-        case .python: return blank(target) ? "Choose a Python script." : nil
-        case .swift: return blank(target) ? "Choose a Swift product." : nil
-        case .gradle: return blank(target) ? "Enter a Gradle task, for example run." : nil
+            if blank(target) { return L("Choose a package.json.") }
+            return blank(profile) ? L("Choose an npm script.") : nil
+        case .python: return blank(target) ? L("Choose a Python script.") : nil
+        case .swift: return blank(target) ? L("Choose a Swift product.") : nil
+        case .gradle: return blank(target) ? L("Enter a Gradle task, for example run.") : nil
         }
     }
 

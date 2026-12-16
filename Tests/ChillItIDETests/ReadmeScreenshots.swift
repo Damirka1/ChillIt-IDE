@@ -254,5 +254,22 @@ struct ReadmeScreenshots {
         window.openProject.presentStandup()
         harness.shot("openproject-today")
     }
+
+    /// Every page of the settings and the start screen, to look through after a change of texts.
+    @Test(.timeLimit(.minutes(5))) func settings() throws {
+        let harness = try harness(), window = harness.window
+        defer { window.shutdown() }
+        harness.step()
+        harness.shot("start")
+        for page in 0..<14 {
+            window.settingsCategory = page
+            window.presentSettings()
+            window.settingsOverlay?.showImmediately()
+            wait(harness, 0.5)
+            harness.shot("settings-\(page)")
+            window.dismissSettings()
+            wait(harness, 0.5)
+        }
+    }
 }
 #endif

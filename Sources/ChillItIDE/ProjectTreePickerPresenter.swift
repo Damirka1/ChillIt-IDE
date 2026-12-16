@@ -31,7 +31,7 @@ enum ProjectTreePickerPresenter {
         }
         options += projectViews
 
-        var items: [PickerItem] = [.sectionHeader("Views")]
+        var items: [PickerItem] = [.sectionHeader(L("Views"))]
         items.append(PickerItem(
             title: ProjectTreeView.workspace.title(workspace: workspaceName),
             icon: .folder,
@@ -63,7 +63,7 @@ enum ProjectTreePickerPresenter {
 
         if !projectViews.isEmpty {
             items.append(.divider())
-            items.append(.sectionHeader("Projects"))
+            items.append(.sectionHeader(L("Projects")))
             for view in projectViews {
                 guard case .project(let path) = view else { continue }
                 let info = index?.projectInfo(for: path)

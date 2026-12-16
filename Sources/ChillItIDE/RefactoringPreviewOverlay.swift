@@ -31,10 +31,10 @@ final class RefactoringPreviewOverlay: Widget {
         self.renderer = renderer
         self.titleText = title
         self.changes = changes
-        self.titleLabel = Label(renderer, "Preview · \(title)", size: 14, role: .primary)
+        self.titleLabel = Label(renderer, L("Preview · \(title)"), size: 14, role: .primary)
         self.summaryLabel = Label(renderer, "", size: 12, role: .muted)
-        self.cancelButton = PrimaryButton(renderer, title: "Cancel", style: .secondary) {}
-        self.applyButton = PrimaryButton(renderer, title: "Apply") {}
+        self.cancelButton = PrimaryButton(renderer, title: L("Cancel"), style: .secondary) {}
+        self.applyButton = PrimaryButton(renderer, title: L("Apply")) {}
         self.list = VirtualListWidget(itemCount: changes.count, rowHeight: 38, rowSpacing: 2) { _ in Widget() }
         self.infoLabel = Label(renderer, "", size: 13, role: .muted)
         super.init()
@@ -60,7 +60,7 @@ final class RefactoringPreviewOverlay: Widget {
 
     private func updateSummary() {
         let included = changes.filter(\.isIncluded).count
-        summaryLabel.string = "\(included) of \(changes.count) selected"
+        summaryLabel.string = L("\(included) of \(changes.count) selected")
         applyButton.isEnabled = included > 0
     }
 
@@ -90,7 +90,7 @@ final class RefactoringPreviewOverlay: Widget {
         diffView?.removeFromParent()
         diffView = nil
         guard changes.indices.contains(index) else {
-            infoLabel.string = "No changes to preview."
+            infoLabel.string = L("No changes to preview.")
             setNeedsLayout()
             return
         }
@@ -250,8 +250,8 @@ final class InlineRenamePopup: Widget {
         self.onSubmit = onSubmit
         self.onDismiss = onDismiss
         let mono = FontRegistry.shared.renderer(for: .mono) ?? renderer
-        self.field = TextField(textRenderer: mono, placeholder: "New name")
-        self.hintLabel = Label(renderer, "Enter to rename · Esc to cancel", size: 10.5, role: .muted)
+        self.field = TextField(textRenderer: mono, placeholder: L("New name"))
+        self.hintLabel = Label(renderer, L("Enter to rename · Esc to cancel"), size: 10.5, role: .muted)
         super.init()
 
         border.isHitTestVisible = false

@@ -41,7 +41,7 @@ extension OpenProjectOverlay {
     func prepareWork(on id: Int) {
         guard let api = client, !busy else { return }
         guard repository() != nil else {
-            onNotice("Open the project of this task first", "Starting work creates a branch, and no Git repository is open.", true)
+            onNotice(L("Open the project of this task first"), L("Starting work creates a branch, and no Git repository is open."), true)
             return
         }
         #if DEBUG
@@ -155,7 +155,7 @@ extension OpenProjectOverlay {
                 planningStore.invalidate()
                 // Show the new status, but never over edits that are not saved.
                 if let draft, draft.original.id == id, !draft.hasChanges { reopen(id) } else if draft == nil { reloadList() }
-            case let .notStarted(id, message): onNotice("Task #\(id) was not changed", message, true)
+            case let .notStarted(id, message): onNotice(L("Task #\(id) was not changed"), message, true)
             case let .commits(id, list):
                 guard draft?.original.id == id, !list.isEmpty else { break }
                 taskCommits = list
@@ -166,7 +166,7 @@ extension OpenProjectOverlay {
                 focus.clear(server: serverKey, task: id, day: day)
                 saveFocus()
                 if timeCard?.taskID == id { timeCard = nil }
-                onNotice("Time logged", "\(OPFocusTime.text(minutes * 60)) on #\(id), \(opDisplayDates(day))", false)
+                onNotice(L("Time logged"), "\(OPFocusTime.text(minutes * 60)) on #\(id), \(opDisplayDates(day))", false)
                 if let draft, draft.original.id == id, !draft.hasChanges { reopen(id) } else { render() }
             case .breakdown(let result): finishBreakdown(result)
             case let .breakdownProgress(plan, done, all): breakdownView?.advance(plan, done: done, of: all)
@@ -211,11 +211,11 @@ final class OPTimeCard: Widget {
         days = (tracked.contains { $0.day == today } ? tracked : [(today, 0)] + tracked).prefix(5).map { $0 }
         day = tracked.first?.day ?? today
         hours = TextField(textRenderer: renderer, placeholder: "1h 30m")
-        note = TextField(textRenderer: renderer, placeholder: "What was done (optional)")
+        note = TextField(textRenderer: renderer, placeholder: L("What was done (optional)"))
         status = Label(renderer, "", size: 12, role: .danger)
         super.init()
-        hours.accessibilityLabel = "Time"
-        note.accessibilityLabel = "Comment"
+        hours.accessibilityLabel = L("Time")
+        note.accessibilityLabel = L("Comment")
         hours.text = tracked.first.map { OPFocusTime.text($0.seconds) } ?? ""
         hours.onSubmit = { [weak self] _ in self?.submit() }
         note.onSubmit = { [weak self] _ in self?.submit() }
@@ -236,7 +236,7 @@ final class OPTimeCard: Widget {
 
     func submit() {
         guard !sending else { return }
-        guard let minutes = OPFocusTime.minutes(hours.text) else { fail("Enter the time as 1h 30m, 1:30 or 90m."); return }
+        guard let minutes = OPFocusTime.minutes(hours.text) else { fail(L("Enter the time as 1h 30m, 1:30 or 90m.")); return }
         guard form != nil else { return }
         sending = true
         status.string = ""
@@ -281,11 +281,11 @@ final class OPTimeCard: Widget {
         }
         card(CGRect(x: x, y: y, width: w, height: h), palette.border, 12)
         card(CGRect(x: x + 1, y: y + 1, width: w - 2, height: h - 2), palette.islandAlt, 11)
-        caption("Log time on #\(taskID)", 20, .primary, size: 16, strong: true)
+        caption(L("Log time on #\(taskID)"), 20, .primary, size: 16, strong: true)
         caption(subject, 46)
         var cx = left
         for entry in days {
-            let name = entry.day == OPFocusTime.day(Date()) ? "Today" : opDisplayDates(entry.day)
+            let name = entry.day == OPFocusTime.day(Date()) ? L("Today") : opDisplayDates(entry.day)
             let title = entry.seconds > 0 ? "\(name) · \(OPFocusTime.text(entry.seconds))" : name
             let width = ceil(renderer.measure(title).width) * 12 / max(1, renderer.pointSize) + 26
             guard cx + width <= left + inner else { break }
@@ -298,16 +298,16 @@ final class OPTimeCard: Widget {
             cx += width + 6
         }
         let tracked = days.contains { $0.seconds > 0 }
-        caption(tracked ? "Measured while you worked on the task's branch. Pauses over 5 minutes are left out."
-                        : "Time is measured by itself while the task's branch is checked out.", 108, .muted, size: 11)
+        caption(tracked ? L("Measured while you worked on the task's branch. Pauses over 5 minutes are left out.")
+                        : L("Time is measured by itself while the task's branch is checked out."), 108, .muted, size: 11)
         let half = (inner - 12) / 2
-        caption("Time", 134, width: half)
-        caption("Activity", 134, x: left + half + 12, width: half)
+        caption(L("Time"), 134, width: half)
+        caption(L("Activity"), 134, x: left + half + 12, width: half)
         hours.isEnabled = !sending
         note.isEnabled = !sending
         place(hours, CGRect(x: left, y: y + 156, width: half, height: 30))
         let choices = form?.activities ?? []
-        let select = OPSelectButton(renderer, title: form == nil ? "Loading…" : activity?.name ?? "—", enabled: !choices.isEmpty && !sending)
+        let select = OPSelectButton(renderer, title: form == nil ? L("Loading…") : activity?.name ?? "—", enabled: !choices.isEmpty && !sending)
         select.onPress = { [weak self] sender in
             self?.onMenu(sender, choices.map { choice in
                 .action(title: choice.name, shortcut: choice.id == self?.activity?.id ? "✓" : "") { [weak self] in
@@ -317,16 +317,16 @@ final class OPTimeCard: Widget {
             })
         }
         place(select, CGRect(x: left + half + 12, y: y + 156, width: half, height: 30))
-        caption("Comment", 198)
+        caption(L("Comment"), 198)
         place(note, CGRect(x: left, y: y + 220, width: inner, height: 30))
         place(status, CGRect(x: left, y: y + 256, width: inner, height: 20))
-        let log = PrimaryButton(renderer, title: sending ? "Logging…" : "Log time", style: .primary) { [weak self] in self?.submit() }
+        let log = PrimaryButton(renderer, title: sending ? L("Logging…") : L("Log time"), style: .primary) { [weak self] in self?.submit() }
         log.isEnabled = !sending && form != nil
-        place(log, CGRect(x: left + inner - 110, y: y + h - 48, width: 110, height: 30))
-        place(PrimaryButton(renderer, title: "Cancel", style: .secondary) { [weak self] in self?.onClose() },
-              CGRect(x: left + inner - 216, y: y + h - 48, width: 96, height: 30))
+        place(log, CGRect(x: left + inner - 124, y: y + h - 48, width: 124, height: 30))
+        place(PrimaryButton(renderer, title: L("Cancel"), style: .secondary) { [weak self] in self?.onClose() },
+              CGRect(x: left + inner - 230, y: y + h - 48, width: 96, height: 30))
         if days.contains(where: { $0.day == day && $0.seconds > 0 }) {
-            place(PrimaryButton(renderer, title: "Forget this day", style: .secondary) { [weak self] in
+            place(PrimaryButton(renderer, title: L("Forget this day"), style: .secondary) { [weak self] in
                 if let self, !self.sending { self.onForget(self.day) }
             }, CGRect(x: left, y: y + h - 48, width: 124, height: 30))
         }

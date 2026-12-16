@@ -26,9 +26,9 @@ public struct ParsedDiff: Sendable, Equatable {
             let newEnd = max(newStart, newStart + max(0, newCount - 1))
             if newCount == 0 {
                 let oldEnd = max(oldStart, oldStart + max(0, oldCount - 1))
-                return oldCount <= 1 ? "Deleted at line \(oldStart)" : "Deleted lines \(oldStart)–\(oldEnd)"
+                return oldCount <= 1 ? L("Deleted at line \(oldStart)") : L("Deleted lines \(oldStart)–\(oldEnd)")
             }
-            return newCount <= 1 ? "Line \(newStart)" : "Lines \(newStart)–\(newEnd)"
+            return newCount <= 1 ? L("Line \(newStart)") : L("Lines \(newStart)–\(newEnd)")
         }
     }
 

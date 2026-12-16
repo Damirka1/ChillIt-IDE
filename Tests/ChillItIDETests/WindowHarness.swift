@@ -25,6 +25,8 @@ final class WindowHarness {
         Preferences.isReadOnly = true
         // The OpenProject tab shows its built-in demo data instead of connecting.
         UserDefaults.standard.register(defaults: ["capture.path": "/dev/null", "previewList": true])
+        // CHILLIT_LANGUAGE=russian draws the pictures in Russian; tests find widgets by their English text.
+        Localization.language = ProcessInfo.processInfo.environment["CHILLIT_LANGUAGE"].flatMap(InterfaceLanguage.init) ?? .english
         let font = ChillItIDE.loadFontData(named: "IBMPlexSans-Regular").map(WidgetFontSource.ttf) ?? .bundled
         let session = try WidgetSurfaceSession(device: device, queue: queue,
                                                surface: MemorySurface(device: device, size: size), fontSource: font)

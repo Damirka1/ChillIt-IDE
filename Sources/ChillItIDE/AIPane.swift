@@ -153,7 +153,7 @@ final class AIPane: Widget {
             guard attachedTask != oldValue else { return }
             taskPill?.removeFromParent()
             taskPill = attachedTask.map { task in
-                let pill = AIActionPill(renderer: renderer, title: "Task #\(task.id)  ✕", prominent: false)
+                let pill = AIActionPill(renderer: renderer, title: L("Task #\(task.id)  ✕"), prominent: false)
                 pill.isActiveTint = true
                 pill.onPress = { [weak self] in self?.attachedTask = nil }
                 addChild(pill)
@@ -192,10 +192,10 @@ final class AIPane: Widget {
 
     private var connectionStatusText = "" { didSet { setNeedsLayout() } }
     private let chatTitle: Label
-    private var topic = "New chat" { didSet { if topic != oldValue { setNeedsLayout() } } }
+    private var topic = L("New chat") { didSet { if topic != oldValue { setNeedsLayout() } } }
 
     static func conversationTitle(_ prompt: String) -> String {
-        guard let line = prompt.split(whereSeparator: \.isNewline).first else { return "New chat" }
+        guard let line = prompt.split(whereSeparator: \.isNewline).first else { return L("New chat") }
         if line.hasPrefix("In "), let range = line.range(of: #" lines? [0-9]+(?:–[0-9]+)?:"#,
                                                         options: .regularExpression) {
             let file = (String(line[..<range.lowerBound].dropFirst(3)) as NSString).lastPathComponent
@@ -239,31 +239,31 @@ final class AIPane: Widget {
         self.boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
         self.monoRenderer = FontRegistry.shared.renderer(for: .mono) ?? renderer
 
-        modelPill = AIActionPill(renderer: renderer, title: "Model", prominent: false)
+        modelPill = AIActionPill(renderer: renderer, title: L("Model"), prominent: false)
         modelPill.showsChevron = true
-        newChatButton = IconButton(.plus, glyph: "plus", side: 24, iconSize: 13, accessibility: "New AI Chat") {}
-        historyButton = IconButton(.refresh, glyph: "history", side: 24, iconSize: 14, accessibility: "Chat history") {}
-        editButton = IconButton(.pencil, glyph: "edit", side: 24, iconSize: 13, accessibility: "Inline Edit with AI (\(KeyHint.primary("k")))") {}
-        settingsButton = IconButton(.settings, glyph: "settings", side: 24, iconSize: 13, accessibility: "AI Settings") {}
+        newChatButton = IconButton(.plus, glyph: "plus", side: 24, iconSize: 13, accessibility: L("New AI Chat")) {}
+        historyButton = IconButton(.refresh, glyph: "history", side: 24, iconSize: 14, accessibility: L("Chat history")) {}
+        editButton = IconButton(.pencil, glyph: "edit", side: 24, iconSize: 13, accessibility: L("Inline Edit with AI (\(KeyHint.primary("k")))")) {}
+        settingsButton = IconButton(.settings, glyph: "settings", side: 24, iconSize: 13, accessibility: L("AI Settings")) {}
 
-        previewPill = AIActionPill(renderer: renderer, title: "Preview", prominent: false)
+        previewPill = AIActionPill(renderer: renderer, title: L("Preview"), prominent: false)
         selectionPreview = Label(monoRenderer, "", size: 11, role: .secondary)
         selectionPreview.clipsToBounds = true
-        contextPill = AIActionPill(renderer: renderer, title: "No file", prominent: false)
-        modePill = AIActionPill(renderer: renderer, title: "Ask", prominent: false)
+        contextPill = AIActionPill(renderer: renderer, title: L("No file"), prominent: false)
+        modePill = AIActionPill(renderer: renderer, title: L("Ask"), prominent: false)
         modePill.showsChevron = true
-        thinkingPill = AIActionPill(renderer: renderer, title: "Thinking", prominent: false)
-        planPill = AIActionPill(renderer: renderer, title: "Changes", prominent: false)
-        processPill = AIActionPill(renderer: renderer, title: "Run programs", prominent: false)
-        webPill = AIActionPill(renderer: renderer, title: "Web", prominent: false)
-        chatTitle = Label(boldRenderer, "New chat", size: 13)
+        thinkingPill = AIActionPill(renderer: renderer, title: L("Thinking"), prominent: false)
+        planPill = AIActionPill(renderer: renderer, title: L("Changes"), prominent: false)
+        processPill = AIActionPill(renderer: renderer, title: L("Run programs"), prominent: false)
+        webPill = AIActionPill(renderer: renderer, title: L("Web"), prominent: false)
+        chatTitle = Label(boldRenderer, L("New chat"), size: 13)
         statusBanner = Label(renderer, "", size: 11, role: .muted)
         statusBanner.wrapsContent = true
 
         transcript = AITranscriptContent(renderer: renderer, boldRenderer: boldRenderer, monoRenderer: monoRenderer)
-        composerField = ComposerTextField(textRenderer: renderer, placeholder: "Ask about your code…")
-        sendButton = IconButton(.arrowUp, side: 28, iconSize: 16, useAsset: false, accessibility: "Send prompt") {}
-        addFilePill = AIActionPill(renderer: renderer, title: "@ File", prominent: false)
+        composerField = ComposerTextField(textRenderer: renderer, placeholder: L("Ask about your code…"))
+        sendButton = IconButton(.arrowUp, side: 28, iconSize: 16, useAsset: false, accessibility: L("Send prompt")) {}
+        addFilePill = AIActionPill(renderer: renderer, title: L("@ File"), prominent: false)
         mentionPopup = AIFileMentionPopup(renderer: renderer)
         opDraftCard = OpenProjectDraftCard(renderer: renderer, boldRenderer: boldRenderer)
 
@@ -300,15 +300,15 @@ final class AIPane: Widget {
         addChild(mentionPopup)
         addFilePill.onPress = { [weak self] in self?.triggerFileMentionPicker() }
         mentionPopup.onSelect = { [weak self] idx in self?.acceptMention(at: idx) }
-        contextPill.hoverHint = "Send the open file with the question"
-        addFilePill.hoverHint = "Attach a file of the project"
-        previewPill.hoverHint = "Show the selected code that is sent"
-        modePill.hoverHint = "Ask answers questions, Agent works in the project"
-        modelPill.hoverHint = "Choose the model"
-        thinkingPill.hoverHint = "Let the model think before it answers"
-        planPill.hoverHint = "Whether the agent may change files or only plans"
-        processPill.hoverHint = "Whether the agent may run programs"
-        webPill.hoverHint = "Whether the agent may open web pages"
+        contextPill.hoverHint = L("Send the open file with the question")
+        addFilePill.hoverHint = L("Attach a file of the project")
+        previewPill.hoverHint = L("Show the selected code that is sent")
+        modePill.hoverHint = L("Ask answers questions, Agent works in the project")
+        modelPill.hoverHint = L("Choose the model")
+        thinkingPill.hoverHint = L("Let the model think before it answers")
+        planPill.hoverHint = L("Whether the agent may change files or only plans")
+        processPill.hoverHint = L("Whether the agent may run programs")
+        webPill.hoverHint = L("Whether the agent may open web pages")
         modePill.onPress = { [weak self] in self?.showModeMenu() }
         thinkingPill.onPress = { [weak self] in
             guard let self else { return }
@@ -416,7 +416,7 @@ final class AIPane: Widget {
         stopStreaming()
         agentMode = on
         updateAgentPills()
-        promptField.placeholder = on ? "Describe a task for the agent…" : "Ask about your code…"
+        promptField.placeholder = on ? L("Describe a task for the agent…") : L("Ask about your code…")
         onAgentSettingsChange(agentMode, agentPermissions)
         setNeedsLayout()
     }
@@ -543,20 +543,20 @@ final class AIPane: Widget {
     }
 
     private func updateAgentPills() {
-        modePill.title = agentMode ? "Agent" : "Ask"
+        modePill.title = agentMode ? L("Agent") : L("Ask")
         modePill.isActiveTint = agentMode
-        planPill.title = agentPermissions.mode == .plan ? "Plan only" : "Can edit files"
+        planPill.title = agentPermissions.mode == .plan ? L("Plan only") : L("Can edit files")
         planPill.isActiveTint = agentPermissions.mode == .changes
         processPill.isActiveTint = agentPermissions.allowProcesses
-        processPill.title = agentPermissions.allowProcesses ? "Programs: on" : "Programs: off"
+        processPill.title = agentPermissions.allowProcesses ? L("Programs: on") : L("Programs: off")
         webPill.isActiveTint = agentPermissions.allowNetwork
-        webPill.title = agentPermissions.allowNetwork ? "Web: on" : "Web: off"
+        webPill.title = agentPermissions.allowNetwork ? L("Web: on") : L("Web: off")
         setNeedsLayout()
     }
 
     private func sendAgentPrompt(_ text: String, files: [AIFileCandidate], task: AIAttachedTask?) {
         guard let root = workspaceRootProvider() else {
-            connectionStatusText = "Open a project folder to use the agent."
+            connectionStatusText = L("Open a project folder to use the agent.")
             statusBanner.string = connectionStatusText
             setNeedsLayout()
             return
@@ -682,9 +682,9 @@ final class AIPane: Widget {
             entry.question = nil
             for row in entry.steps.indices where entry.steps[row].state == .running { entry.steps[row].state = .failed("stopped") }
             switch result.stop {
-            case .failed: entry.error = result.error ?? "The request failed"
-            case .cancelled: entry.steps.append(AgentStepRow(id: "stop", text: "Stopped by you", state: .note))
-            case .roundLimit: entry.steps.append(AgentStepRow(id: "limit", text: "Stopped at the step limit", state: .note))
+            case .failed: entry.error = result.error ?? L("The request failed")
+            case .cancelled: entry.steps.append(AgentStepRow(id: "stop", text: L("Stopped by you"), state: .note))
+            case .roundLimit: entry.steps.append(AgentStepRow(id: "limit", text: L("Stopped at the step limit"), state: .note))
             case .repeatedFailure, .answered: break
             }
 
@@ -701,7 +701,7 @@ final class AIPane: Widget {
         let failed = runner.undo(changes)
         entries[index].undone = true
         entries[index].steps.append(AgentStepRow(
-            id: "undo", text: failed.isEmpty ? "Changes undone" : "Undone except: " + failed.joined(separator: ", ") + " (changed since)", state: .note))
+            id: "undo", text: failed.isEmpty ? L("Changes undone") : L("Undone except: ") + failed.joined(separator: ", ") + L(" (changed since)"), state: .note))
         onAgentFilesChanged(changes, false)
         rebuildTranscript(scrollToBottom: false)
     }
@@ -715,15 +715,15 @@ final class AIPane: Widget {
         agentPermissions.mode = settings.agentPlanOnly ? .plan : .changes
         agentPermissions.allowProcesses = settings.agentAllowProcesses
         agentPermissions.allowNetwork = settings.agentAllowNetwork
-        promptField.placeholder = agentMode ? "Describe a task for the agent…" : "Ask about your code…"
+        promptField.placeholder = agentMode ? L("Describe a task for the agent…") : L("Ask about your code…")
         updateAgentPills()
         let profile = settings.activeChatProfile
         modelPill.title = profile.name
         thinkingPill.isActiveTint = settings.chatThinking
-        thinkingPill.title = settings.chatThinking ? "Thinking" : "No thinking"
+        thinkingPill.title = settings.chatThinking ? L("Thinking") : L("No thinking")
         let hasKey = !profile.resolvedAPIKey().isEmpty || !profile.baseURL.contains("deepseek.com")
         if connectionOK == nil {
-            connectionStatusText = hasKey ? "" : "API key missing (set it in Settings)"
+            connectionStatusText = hasKey ? "" : L("API key missing (set it in Settings)")
 
         }
         statusBanner.string = connectionStatusText
@@ -738,11 +738,11 @@ final class AIPane: Widget {
         let selection = enabled ? ctx?.selectedText ?? "" : ""
         let nextTitle: String
         if !enabled {
-            nextTitle = ctx.map { "\($0.fileName) · Off" } ?? "Context: Off"
+            nextTitle = ctx.map { L("\($0.fileName) · Off") } ?? L("Context: Off")
         } else if let ctx {
             nextTitle = ctx.fileName + (ctx.selectedLines.map { " · " + $0 } ?? "")
         } else {
-            nextTitle = "No file"
+            nextTitle = L("No file")
         }
         let selected = !selection.isEmpty
         if selected != hasSelection {
@@ -750,7 +750,7 @@ final class AIPane: Widget {
             setNeedsLayout()
         }
         if !selected { showingSelection = false }
-        previewPill.title = showingSelection ? "Hide" : "Preview"
+        previewPill.title = showingSelection ? L("Hide") : L("Preview")
         let preview = showingSelection ? String(selection.prefix(1200)) : ""
         if selectionPreview.string != preview {
             selectionPreview.string = preview
@@ -779,7 +779,7 @@ final class AIPane: Widget {
     private func showChatHistory() {
         let (anchor, top) = menuAnchor(historyButton)
         var items: [DropdownMenuOverlay.Item] = [
-            .action(icon: .plus, title: "New chat") { [weak self] in self?.switchChat(to: nil) },
+            .action(icon: .plus, title: L("New chat")) { [weak self] in self?.switchChat(to: nil) },
             .separator,
             .action(icon: .check, title: String(topic.prefix(36))) {}
         ]
@@ -789,19 +789,19 @@ final class AIPane: Widget {
             })
         }
         items.append(.separator)
-        items.append(.action(icon: .refresh, title: "Test AI connection") { [weak self] in self?.testConnection() })
+        items.append(.action(icon: .refresh, title: L("Test AI connection")) { [weak self] in self?.testConnection() })
         onShowMenu(anchor, top, 300, items)
     }
 
     private func switchChat(to index: Int?) {
         guard !isStreaming else {
-            connectionStatusText = "Stop generation before switching chats."
+            connectionStatusText = L("Stop generation before switching chats.")
             return
         }
         cancelEditing()
         let target = index.map { previousChats.remove(at: $0) }
         if !entries.isEmpty || !promptField.text.isEmpty || !attachedFiles.isEmpty {
-            let title = entries.isEmpty ? "Draft · " + Self.conversationTitle(promptField.text) : topic
+            let title = entries.isEmpty ? L("Draft · ") + Self.conversationTitle(promptField.text) : topic
             previousChats.insert(Chat(title: title, entries: entries, runner: agentRunner, root: agentRoot,
                                       draft: promptField.text, files: attachedFiles, agentMode: agentMode), at: 0)
         }
@@ -837,7 +837,7 @@ final class AIPane: Widget {
                 for row in entries[index].steps.indices where entries[index].steps[row].state == .running {
                     entries[index].steps[row].state = .failed("stopped")
                 }
-                entries[index].steps.append(AgentStepRow(id: "stop", text: "Stopped by you", state: .note))
+                entries[index].steps.append(AgentStepRow(id: "stop", text: L("Stopped by you"), state: .note))
                 entries[index].question = nil
                 rebuildTranscript(scrollToBottom: followsEnd)
             }
@@ -850,7 +850,7 @@ final class AIPane: Widget {
 
     func testConnection() {
         let profile = aiSettings.activeChatProfile
-        connectionStatusText = "Testing \(profile.name)…"
+        connectionStatusText = L("Testing \(profile.name)…")
         statusBanner.string = connectionStatusText
         setNeedsLayout()
 
@@ -863,12 +863,12 @@ final class AIPane: Widget {
                 let result = try await AIClient.shared.fetchModels(profile: profile)
                 let names = result.models.prefix(3).map(\.id).joined(separator: ", ")
                 let summary = result.models.isEmpty
-                    ? "Connected (\(result.latencyMs) ms)"
-                    : "Connected · \(result.models.count) models (\(result.latencyMs) ms): \(names)"
+                    ? L("Connected (\(result.latencyMs) ms)")
+                    : L("Connected · \(result.models.count) models (\(result.latencyMs) ms): \(names)")
                 box.append(.delta(content: summary, reasoning: "", metrics: AIStreamMetrics()), generation: gen)
                 box.append(.completed(AIStreamMetrics()), generation: gen)
             } catch {
-                box.append(.failed("Connection failed: \(error.localizedDescription)"), generation: gen)
+                box.append(.failed(L("Connection failed: \(error.localizedDescription)")), generation: gen)
             }
             wake()
         }
@@ -880,7 +880,7 @@ final class AIPane: Widget {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         guard aiSettings.enabled else {
-            connectionStatusText = "AI is disabled in Settings."
+            connectionStatusText = L("AI is disabled in Settings.")
             statusBanner.string = connectionStatusText
             setNeedsLayout()
             return
@@ -968,7 +968,7 @@ final class AIPane: Widget {
             guard editingTurn != oldValue else { return }
             editingPill?.removeFromParent()
             editingPill = editingTurn.map { _ in
-                let pill = AIActionPill(renderer: renderer, title: "Editing a message  ✕", prominent: false)
+                let pill = AIActionPill(renderer: renderer, title: L("Editing a message  ✕"), prominent: false)
                 pill.isActiveTint = true
                 pill.onPress = { [weak self] in self?.cancelEditing() }
                 addChild(pill)
@@ -1045,18 +1045,18 @@ final class AIPane: Widget {
             send(question.content, files: question.files, task: question.task)
         }
         if later == 0, changed.isEmpty { again(false); return }
-        let rest = later == 0 ? "" : " · removes \(later) later \(later == 1 ? "message" : "messages")"
+        let rest = later == 0 ? "" : L(" · removes \(later) later \(later == 1 ? "message" : "messages")")
         let items: [DropdownMenuOverlay.Item] = changed.isEmpty
-            ? [.action(icon: .refresh, title: "Answer again" + rest) { again(false) }]
-            : [.action(icon: .refresh, title: "Undo file changes and answer again" + rest) { again(true) },
-               .action(icon: nil, title: "Keep file changes and answer again" + rest) { again(false) }]
+            ? [.action(icon: .refresh, title: L("Answer again") + rest) { again(false) }]
+            : [.action(icon: .refresh, title: L("Undo file changes and answer again") + rest) { again(true) },
+               .action(icon: nil, title: L("Keep file changes and answer again") + rest) { again(false) }]
         onShowMenu(anchor, anchorTop, later == 0 ? 300 : 460, items)
     }
 
     private func showDeleteMenu(at index: Int, anchor: CGPoint, anchorTop: CGFloat) {
         guard !isStreaming, entries.indices.contains(index) else { return }
         onShowMenu(anchor, anchorTop, 260, [
-            .action(icon: .trash, title: isQuestion(index) ? "Delete question and answer" : "Delete this answer") { [weak self] in
+            .action(icon: .trash, title: isQuestion(index) ? L("Delete question and answer") : L("Delete this answer")) { [weak self] in
                 self?.deleteMessage(at: index)
             }
         ])
@@ -1067,21 +1067,21 @@ final class AIPane: Widget {
         let entry = entries[index], question = isQuestion(index)
         var items: [DropdownMenuOverlay.Item] = []
         if !selected.isEmpty {
-            items.append(.action(icon: .file, title: "Copy selection", shortcut: KeyHint.primary("c")) { [weak self] in self?.onCopyCode(selected) })
+            items.append(.action(icon: .file, title: L("Copy selection"), shortcut: KeyHint.primary("c")) { [weak self] in self?.onCopyCode(selected) })
         }
         if !entry.content.isEmpty {
-            items.append(.action(icon: .file, title: "Copy message") { [weak self] in self?.copyMessage(at: index) })
+            items.append(.action(icon: .file, title: L("Copy message")) { [weak self] in self?.copyMessage(at: index) })
         }
         if !isStreaming, question || !entry.isUser {
             if !items.isEmpty { items.append(.separator) }
             if question {
-                items.append(.action(icon: .pencil, title: "Edit and send again") { [weak self] in self?.editMessage(at: index) })
+                items.append(.action(icon: .pencil, title: L("Edit and send again")) { [weak self] in self?.editMessage(at: index) })
             }
-            items.append(.action(icon: .refresh, title: "Answer again") { [weak self] in
+            items.append(.action(icon: .refresh, title: L("Answer again")) { [weak self] in
                 self?.answerAgain(at: index, anchor: anchor, anchorTop: anchor.y)
             })
             items.append(.separator)
-            items.append(.action(icon: .trash, title: question ? "Delete question and answer" : "Delete this answer") { [weak self] in
+            items.append(.action(icon: .trash, title: question ? L("Delete question and answer") : L("Delete this answer")) { [weak self] in
                 self?.deleteMessage(at: index)
             })
         }
@@ -1179,8 +1179,8 @@ final class AIPane: Widget {
     private func showModeMenu() {
         let (anchor, top) = menuAnchor(modePill)
         onShowMenu(anchor, top, 300, [
-            .action(icon: agentMode ? nil : .check, title: "Ask — answers about your code") { [weak self] in self?.setAgentMode(false) },
-            .action(icon: agentMode ? .check : nil, title: "Agent — reads, edits and runs in the project") { [weak self] in
+            .action(icon: agentMode ? nil : .check, title: L("Ask — answers about your code")) { [weak self] in self?.setAgentMode(false) },
+            .action(icon: agentMode ? .check : nil, title: L("Agent — reads, edits and runs in the project")) { [weak self] in
                 self?.setAgentMode(true)
             }
         ])
@@ -1196,16 +1196,16 @@ final class AIPane: Widget {
             }
         }
         items.append(.separator)
-        items.append(.action(icon: .settings, title: "Add or edit models…") { [weak self] in self?.onOpenSettings() })
+        items.append(.action(icon: .settings, title: L("Add or edit models…")) { [weak self] in self?.onOpenSettings() })
         onShowMenu(anchor, top, 280, items)
     }
 
     private func updateSendButton() {
         if isStreaming {
-            sendButton.accessibilityLabel = "Stop generation"
+            sendButton.accessibilityLabel = L("Stop generation")
             sendButton.symbol = .stop
         } else {
-            sendButton.accessibilityLabel = "Send prompt"
+            sendButton.accessibilityLabel = L("Send prompt")
             sendButton.symbol = .arrowUp
         }
         setNeedsLayout()
@@ -1235,7 +1235,7 @@ final class AIPane: Widget {
             }
             if entry.isAgent {
                 model.agent = AITranscriptContent.AgentModel(
-                    steps: entry.steps.map(\.line) + (live && !entry.draft.isEmpty ? ["… writing " + entry.draft] : []),
+                    steps: entry.steps.map(\.line) + (live && !entry.draft.isEmpty ? [L("… writing ") + entry.draft] : []),
                     plan: entry.plan.map { step in
                         switch step.status {
                         case .done: return "✓ " + step.step
@@ -1248,7 +1248,7 @@ final class AIPane: Widget {
                     images: entry.images,
                     canUndo: !entry.changes.isEmpty && !entry.undone && !live,
                     question: entry.question,
-                    status: live ? (entry.round > 0 ? "Step \(entry.round) · \(max(0, lastWaitSecond)) s" : "Starting…") : nil
+                    status: live ? (entry.round > 0 ? L("Step \(entry.round) · \(max(0, lastWaitSecond)) s") : L("Starting…")) : nil
                 )
             }
             return model
@@ -1304,7 +1304,7 @@ final class AIPane: Widget {
             if kinds[change.path] == nil { order.append(change.path); kinds[change.path] = change.kind }
             else if change.kind == "deleted" { kinds[change.path] = "deleted" }
         }
-        return order.map { "\($0) (\(kinds[$0] ?? "edited"))" }
+        return order.map { "\($0) (\(Localization.text(kinds[$0] ?? "edited")))" }
     }
 
     override func layoutSubviews() {
@@ -1756,10 +1756,10 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
         self.renderer = renderer
         self.boldRenderer = boldRenderer
         self.monoRenderer = monoRenderer
-        emptyTitle = Label(boldRenderer, "What are you working on?", size: 17, role: .primary)
+        emptyTitle = Label(boldRenderer, L("What are you working on?"), size: 17, role: .primary)
         emptyDetail = Label(
             renderer,
-            "Ask about your code, attach a file with @ or switch to Agent to make changes.",
+            L("Ask about your code, attach a file with @ or switch to Agent to make changes."),
             size: 12,
             role: .muted
         )
@@ -2114,7 +2114,7 @@ private final class AIMessageCard: Widget {
         questionLabel.wrapsContent = true
         changesLabel = Label(renderer, "", size: 11, role: .secondary)
         changesLabel.wrapsContent = true
-        undoPill = AIActionPill(renderer: renderer, title: "Undo changes", prominent: false)
+        undoPill = AIActionPill(renderer: renderer, title: L("Undo changes"), prominent: false)
         super.init()
         for w in [bg, metricsLabel, reasoningLabel, planLabel, stepsLabel, questionLabel, changesLabel] as [Widget] {
             w.isHitTestVisible = false
@@ -2142,11 +2142,11 @@ private final class AIMessageCard: Widget {
         undoPill.onPress = { [weak self] in self?.onUndo() }
     }
 
-    private let details = IconButton(.info, side: 24, iconSize: 14, accessibility: "Response details") {}
-    private let copyReply = IconButton(.file, glyph: "copy", side: 24, iconSize: 14, accessibility: "Copy message") {}
-    private let edit = IconButton(.pencil, side: 24, iconSize: 14, accessibility: "Edit and send again") {}
-    private let again = IconButton(.refresh, side: 24, iconSize: 14, accessibility: "Answer again") {}
-    private let delete = IconButton(.trash, side: 24, iconSize: 14, accessibility: "Delete message") {}
+    private let details = IconButton(.info, side: 24, iconSize: 14, accessibility: L("Response details")) {}
+    private let copyReply = IconButton(.file, glyph: "copy", side: 24, iconSize: 14, accessibility: L("Copy message")) {}
+    private let edit = IconButton(.pencil, side: 24, iconSize: 14, accessibility: L("Edit and send again")) {}
+    private let again = IconButton(.refresh, side: 24, iconSize: 14, accessibility: L("Answer again")) {}
+    private let delete = IconButton(.trash, side: 24, iconSize: 14, accessibility: L("Delete message")) {}
     private var actions: Set<AITranscriptContent.Action> = []
 
     /// The buttons below the message.
@@ -2181,11 +2181,11 @@ private final class AIMessageCard: Widget {
 
     private func configureAgent(_ model: AITranscriptContent.AgentModel?) {
         agent = model
-        planLabel.string = model.map { $0.plan.isEmpty ? "" : "Plan\n" + $0.plan.joined(separator: "\n") } ?? ""
+        planLabel.string = model.map { $0.plan.isEmpty ? "" : L("Plan\n") + $0.plan.joined(separator: "\n") } ?? ""
         stepsLabel.string = model?.steps.joined(separator: "\n") ?? ""
-        questionLabel.string = model?.question.map { "Question: " + $0 + "\nAnswer in the box below." } ?? ""
-        changesLabel.string = model.map { $0.changes.isEmpty ? "" : "Changed files\n" + $0.changes.joined(separator: "\n") } ?? ""
-        undoPill.title = "Undo changes"
+        questionLabel.string = model?.question.map { L("Question: ") + $0 + L("\nAnswer in the box below.") } ?? ""
+        changesLabel.string = model.map { $0.changes.isEmpty ? "" : L("Changed files\n") + $0.changes.joined(separator: "\n") } ?? ""
+        undoPill.title = L("Undo changes")
         let urls = model?.images ?? []
         if imageWidgets.map(\.url) != urls {
             for item in imageWidgets { item.widget.removeFromParent() }
@@ -2218,7 +2218,7 @@ private final class AIMessageCard: Widget {
         if let status = model.agent?.status {
             metricsLabel.string = status
         } else if !model.isStreaming, let m = model.metrics {
-            metricsLabel.string = String(format: "%.0f tok/s · %d tok", m.tokensPerSecond, m.completionTokens)
+            metricsLabel.string = String(format: L("%.0f tok/s · %d tok"), m.tokensPerSecond, m.completionTokens)
         } else {
             metricsLabel.string = ""
         }
@@ -2230,11 +2230,11 @@ private final class AIMessageCard: Widget {
 
         let displayBody: String
         if let err = model.error {
-            displayBody = "Error: \(err)"
+            displayBody = L("Error: \(err)")
         } else if let seconds = model.waitingSeconds {
-            displayBody = seconds < 1 ? "Sending…" : "Reading the context… \(seconds) s"
+            displayBody = seconds < 1 ? L("Sending…") : L("Reading the context… \(seconds) s")
         } else if model.content.isEmpty && model.isStreaming {
-            displayBody = model.agent == nil ? "Thinking…" : ""
+            displayBody = model.agent == nil ? L("Thinking…") : ""
         } else {
             displayBody = model.content
         }
@@ -2403,9 +2403,9 @@ private final class AICodeBlockWidget: Widget {
 
     init(renderer: TextRenderer, monoRenderer: TextRenderer, language: String, code: String) {
         langLabel = Label(renderer, language.isEmpty ? "code" : language, size: 10, role: .muted)
-        copyBtn = AIActionPill(renderer: renderer, title: "Copy", prominent: false)
-        insertBtn = AIActionPill(renderer: renderer, title: "Insert", prominent: false)
-        replaceBtn = AIActionPill(renderer: renderer, title: "Apply", prominent: false)
+        copyBtn = AIActionPill(renderer: renderer, title: L("Copy"), prominent: false)
+        insertBtn = AIActionPill(renderer: renderer, title: L("Insert"), prominent: false)
+        replaceBtn = AIActionPill(renderer: renderer, title: L("Apply"), prominent: false)
         codeLabel = Label(monoRenderer, code, size: 11.5, role: .primary)
         codeLabel.wrapsContent = true
         super.init()
@@ -2415,8 +2415,8 @@ private final class AICodeBlockWidget: Widget {
             addChild(w)
         }
         for b in [copyBtn, insertBtn, replaceBtn] { addChild(b) }
-        insertBtn.hoverHint = "Insert at the caret"
-        replaceBtn.hoverHint = "Review the change and apply it to the file"
+        insertBtn.hoverHint = L("Insert at the caret")
+        replaceBtn.hoverHint = L("Review the change and apply it to the file")
         copyBtn.onPress = { [weak self] in self?.onCopy() }
         insertBtn.onPress = { [weak self] in self?.onInsert() }
         replaceBtn.onPress = { [weak self] in self?.onReplace() }
@@ -2447,7 +2447,7 @@ private final class AICodeBlockWidget: Widget {
 
         var rx = bounds.width - 4
         for btn in [replaceBtn, insertBtn, copyBtn] {
-            let s = btn.sizeThatFits(CGSize(width: 70, height: 20))
+            let s = btn.sizeThatFits(CGSize(width: 120, height: 20))
             rx -= s.width
             btn.frame = CGRect(x: rx, y: 3, width: s.width, height: 20)
             btn.layout()
@@ -2593,7 +2593,7 @@ private final class AIImagePreview: Widget {
         image.cornerRadius = 6
         image.isHitTestVisible = false
         cursor = .pointingHand
-        accessibilityLabel = "Generated image"
+        accessibilityLabel = L("Generated image")
         addChild(image)
     }
 

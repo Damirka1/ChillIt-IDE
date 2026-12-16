@@ -77,18 +77,18 @@ public final class AndroidScreen: Sendable {
 
     private func run() throws {
         guard let device = AndroidDevice.list(sdk: sdk).first(where: { $0.id == deviceID }) else {
-            throw DebugPreparation.Failure("The device is not connected.")
+            throw DebugPreparation.Failure(L("The device is not connected."))
         }
         switch device.state {
-        case .unauthorized: throw DebugPreparation.Failure("Allow USB debugging on the screen of \(device.title).")
-        case .offline where device.avd == nil: throw DebugPreparation.Failure("\(device.title) is offline. Reconnect it.")
+        case .unauthorized: throw DebugPreparation.Failure(L("Allow USB debugging on the screen of \(device.title)."))
+        case .offline where device.avd == nil: throw DebugPreparation.Failure(L("\(device.title) is offline. Reconnect it."))
         case .off:
-            onEvent(.status("Starting \(device.title)…"))
+            onEvent(.status(L("Starting \(device.title)…")))
             try AndroidEmulator.start(device, sdk: sdk, hidden: hidesEmulator)
-        default: onEvent(.status("Connecting to \(device.title)…"))
+        default: onEvent(.status(L("Connecting to \(device.title)…")))
         }
         let serial = try AndroidEmulator.waitUntilBooted(device, sdk: sdk, run: capture, pause: pause) {
-            onEvent(.status("Waiting for \(device.title) to boot…"))
+            onEvent(.status(L("Waiting for \(device.title) to boot…")))
         }
         let input = try AndroidInput(sdk: sdk, serial: serial)
         guard state.withLock({ state in
@@ -99,7 +99,7 @@ public final class AndroidScreen: Sendable {
         input.key(Key.wakeUp)
 
         let sizes = try watchSize(serial: serial)
-        guard sizes.wait(timeout: .now() + 10) == .success else { throw DebugPreparation.Failure("\(device.title) does not answer.") }
+        guard sizes.wait(timeout: .now() + 10) == .success else { throw DebugPreparation.Failure(L("\(device.title) does not answer.")) }
         try stream(serial: serial, title: device.title)
     }
 
@@ -168,7 +168,7 @@ public final class AndroidScreen: Sendable {
             // Some encoders do not take a size this large.
             limit = 1280
             guard failures < 4 else {
-                throw DebugPreparation.Failure("\(title) sends no video." + (message.isEmpty ? "" : "\n" + message))
+                throw DebugPreparation.Failure(L("\(title) sends no video.") + (message.isEmpty ? "" : "\n" + message))
             }
             try pause(0.5)
         }

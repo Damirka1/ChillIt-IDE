@@ -30,7 +30,7 @@ public struct XcodeProject: Sendable, Equatable {
 
     static func metadata(from text: String, location: URL) throws -> XcodeProject {
         guard let values = json(in: text, begin: "{", end: "}")?["project"] else {
-            throw DebugPreparation.Failure("xcodebuild did not report project metadata for \(location.lastPathComponent).")
+            throw DebugPreparation.Failure(L("xcodebuild did not report project metadata for \(location.lastPathComponent)."))
         }
         return XcodeProject(location: location, schemes: values["schemes"]?.arrayValue?.compactMap(\.stringValue) ?? [],
                             targets: values["targets"]?.arrayValue?.compactMap(\.stringValue) ?? [],
@@ -53,11 +53,11 @@ public struct XcodeProject: Sendable, Equatable {
             let build = selection + ["-configuration", config, "build"]
             let run = selection + ["-configuration", config, "-destination", "platform=macOS", "build"]
             result.append(RunConfiguration(name: "\(scheme) · \(project)", kind: .xcodeRun, command: run, directory: directory))
-            result.append(RunConfiguration(name: "Build \(scheme) · \(project)", kind: .xcodeBuild, command: build, directory: directory))
+            result.append(RunConfiguration(name: L("Build \(scheme) · \(project)"), kind: .xcodeBuild, command: build, directory: directory))
         }
         for target in targets where !schemes.contains(target) {
             let args = prefix + ["-target", target, "-configuration", defaultConfiguration, "build"]
-            result.append(RunConfiguration(name: "Build target \(target) · \(project)", kind: .xcodeBuild,
+            result.append(RunConfiguration(name: L("Build target \(target) · \(project)"), kind: .xcodeBuild,
                                            command: args, directory: directory))
         }
         return result
@@ -75,7 +75,7 @@ public struct XcodeProject: Sendable, Equatable {
 
     static func executable(from text: String, preferredTarget: String?) throws -> URL {
         guard let products = json(in: text, begin: "[", end: "]")?.arrayValue else {
-            throw DebugPreparation.Failure("xcodebuild did not return build settings.")
+            throw DebugPreparation.Failure(L("xcodebuild did not return build settings."))
         }
         let candidates: [(target: String, app: Bool, url: URL)] = products.compactMap { product in
             guard let settings = product["buildSettings"], settings["MACH_O_TYPE"]?.stringValue == "mh_execute",
@@ -93,10 +93,10 @@ public struct XcodeProject: Sendable, Equatable {
             ?? candidates.first { $0.app }
             ?? candidates.first
         guard let target else {
-            throw DebugPreparation.Failure("This scheme did not produce a runnable macOS app or command-line tool.")
+            throw DebugPreparation.Failure(L("This scheme did not produce a runnable macOS app or command-line tool."))
         }
         guard FileManager.default.isExecutableFile(atPath: target.url.path) else {
-            throw DebugPreparation.Failure("The Xcode executable was not found at \(target.url.path).")
+            throw DebugPreparation.Failure(L("The Xcode executable was not found at \(target.url.path)."))
         }
         return target.url
     }

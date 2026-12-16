@@ -349,7 +349,7 @@ private final class CommitGroupHeader: Widget {
         self.onToggleAll = onToggleAll
         let boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
         self.titleLabel = TextWidget(textRenderer: boldRenderer)
-        self.titleLabel.string = "Changes"
+        self.titleLabel.string = L("Changes")
         self.titleLabel.fontSize = 12
         self.countLabel = Label(renderer, "0", size: 11, role: .secondary)
         super.init()
@@ -441,7 +441,7 @@ final class CommitPane: Widget {
     var isWriting = false {
         didSet {
             guard isWriting != oldValue else { return }
-            writeButton.title = isWriting ? "Stop" : "Write with AI"
+            writeButton.title = isWriting ? L("Stop") : L("Write with AI")
             messageField.isEnabled = !isWriting
             updateButton()
             setNeedsLayout()
@@ -471,22 +471,22 @@ final class CommitPane: Widget {
     private var messageFocused = false
     /// The task of the checked-out branch: its number is added to the message.
     var taskID: Int? {
-        didSet { if taskID != oldValue { hintLabel.string = taskID.map { "Adds #\($0)" } ?? "Click file for diff" } }
+        didSet { if taskID != oldValue { hintLabel.string = taskID.map { L("Adds #\($0)") } ?? L("Click file for diff") } }
     }
 
     init(renderer: TextRenderer) {
         self.renderer = renderer
-        title = Label(renderer, "Commit", size: 13, role: .primary)
-        refresh = IconButton(.refresh, side: 24, iconSize: 14, accessibility: "Refresh changes") {}
+        title = Label(renderer, L("Commit"), size: 13, role: .primary)
+        refresh = IconButton(.refresh, side: 24, iconSize: 14, accessibility: L("Refresh changes")) {}
         groupHeader = CommitGroupHeader(renderer: renderer) {}
         list = VirtualListWidget(itemCount: 0, rowHeight: 26, rowSpacing: 1) { _ in Widget() }
         emptyLabel = Label(renderer, "", size: 12, role: .muted)
-        initRepoButton = PrimaryButton(renderer, title: "Initialize Git Repository") {}
-        messageField = TextField(textRenderer: renderer, placeholder: "Commit message…")
-        commitButton = PrimaryButton(renderer, title: "Commit") {}
-        commitAndPushButton = TextButton(renderer, "Commit & Push") {}
-        writeButton = TextButton(renderer, "Write with AI") {}
-        hintLabel = Label(renderer, "Click file for diff", size: 11, role: .muted)
+        initRepoButton = PrimaryButton(renderer, title: L("Initialize Git Repository")) {}
+        messageField = TextField(textRenderer: renderer, placeholder: L("Commit message…"))
+        commitButton = PrimaryButton(renderer, title: L("Commit")) {}
+        commitAndPushButton = TextButton(renderer, L("Commit & Push")) {}
+        writeButton = TextButton(renderer, L("Write with AI")) {}
+        hintLabel = Label(renderer, L("Click file for diff"), size: 11, role: .muted)
         super.init()
         clipsToBounds = true
         messageField.isMultiline = true
@@ -531,7 +531,7 @@ final class CommitPane: Widget {
         isRepository = changes != nil
         self.changes = changes ?? []
         excluded = excluded.filter { path in self.changes.contains { $0.path == path } }
-        emptyLabel.string = isRepository ? "Working tree is clean" : "Not a Git repository"
+        emptyLabel.string = isRepository ? L("Working tree is clean") : L("Not a Git repository")
         emptyLabel.opacity = self.changes.isEmpty ? 1 : 0
         emptyIcon.opacity = (isRepository && self.changes.isEmpty) ? 1 : 0
 
@@ -571,7 +571,7 @@ final class CommitPane: Widget {
 
     private func updateButton() {
         let count = selectedPaths.count
-        commitButton.title = count == 0 ? "Commit" : "Commit \(count) file\(count == 1 ? "" : "s")"
+        commitButton.title = count == 0 ? L("Commit") : L("Commit \(count) file\(count == 1 ? "" : "s")")
         commitButton.isEnabled = isRepository && count > 0 && !isWriting
         commitAndPushButton.isEnabled = commitButton.isEnabled
         writeButton.isEnabled = isRepository && count > 0
@@ -797,8 +797,8 @@ final class GitLogPane: Widget {
     private let title: Label
     private let status: Label
     private let search: TextField
-    private let refresh = IconButton(.refresh, side: 24, iconSize: 14, accessibility: "Refresh Git history") {}
-    private let collapse = IconButton(.minus, side: 24, iconSize: 14, accessibility: "Hide Git history") {}
+    private let refresh = IconButton(.refresh, side: 24, iconSize: 14, accessibility: L("Refresh Git history")) {}
+    private let collapse = IconButton(.minus, side: 24, iconSize: 14, accessibility: L("Hide Git history")) {}
     private let commitsList = VirtualListWidget(itemCount: 0, rowHeight: 44, rowSpacing: 0) { _ in Widget() }
     private let filesList = VirtualListWidget(itemCount: 0, rowHeight: 28) { _ in Widget() }
     private let headerDivider = Surface(.divider)
@@ -812,7 +812,7 @@ final class GitLogPane: Widget {
     /// Shows only commits that touched this repository-relative path.
     private var pathFilter: String?
     private let pathChip: Label
-    private let clearPath = IconButton(.close, side: 24, iconSize: 12, accessibility: "Show history of all files") {}
+    private let clearPath = IconButton(.close, side: 24, iconSize: 12, accessibility: L("Show history of all files")) {}
     private var root: URL?
     private var hasWorkspace = false
     private var commits: [GitCommit] = []
@@ -828,9 +828,9 @@ final class GitLogPane: Widget {
 
     init(renderer: TextRenderer) {
         self.renderer = renderer
-        title = Label(renderer, "Git Log", size: 13)
-        status = Label(renderer, "Open a folder to view Git history", size: 12, role: .muted)
-        search = TextField(textRenderer: renderer, placeholder: "Search messages · Enter")
+        title = Label(renderer, L("Git Log"), size: 13)
+        status = Label(renderer, L("Open a folder to view Git history"), size: 12, role: .muted)
+        search = TextField(textRenderer: renderer, placeholder: L("Search messages · Enter"))
         pathChip = Label(renderer, "", size: 12, role: .accent)
         preview = CodeEditorWidget(textRenderer: renderer, text: "")
         super.init()
@@ -874,7 +874,7 @@ final class GitLogPane: Widget {
         rebuildGraph()
         updateBranches([], selected: nil)
         selectCommit(nil)
-        status.string = available ? "" : "Open a folder to view Git history"
+        status.string = available ? "" : L("Open a folder to view Git history")
     }
 
     func reload() {
@@ -891,7 +891,7 @@ final class GitLogPane: Widget {
     private func requestHistory(offset: Int) {
         let id = UUID()
         historyRequest = id
-        status.string = "Loading history…"
+        status.string = L("Loading history…")
         updateCommits()
         onHistory(id, branch, query, pathFilter, offset)
     }
@@ -923,10 +923,10 @@ final class GitLogPane: Widget {
             nextOffset = history.page.hasMore ? history.offset + history.page.commits.count : nil
             rebuildGraph()
             if history.offset == 0 { selectCommit(commits.first) }
-            status.string = commits.isEmpty ? (query.isEmpty ? "No commits yet" : "No matching commits") : ""
+            status.string = commits.isEmpty ? (query.isEmpty ? L("No commits yet") : L("No matching commits")) : ""
         case .success(nil):
             setWorkspaceAvailable(true)
-            status.string = "No Git repository found"
+            status.string = L("No Git repository found")
         case .failure(let error):
             status.string = error.localizedDescription
         }
@@ -947,8 +947,8 @@ final class GitLogPane: Widget {
             if ref.hasPrefix("refs/heads/") { return String(ref.dropFirst("refs/heads/".count)) }
             return String(ref.dropFirst("refs/remotes/".count)) + " (remote)"
         }
-        let picker = Picker(textRenderer: renderer, label: "", items: ["All refs"] + names, selectedIndex: selectedIndex)
-        picker.accessibilityLabel = "Filter Git history by branch"
+        let picker = Picker(textRenderer: renderer, label: "", items: [L("All refs")] + names, selectedIndex: selectedIndex)
+        picker.accessibilityLabel = L("Filter Git history by branch")
         picker.isEnabled = !refs.isEmpty
         picker.clipsToBounds = true
         picker.onChange = { [weak self, weak picker] index in
@@ -966,7 +966,7 @@ final class GitLogPane: Widget {
         commitsList.reloadData(itemCount: commits.count + (canLoadMore ? 1 : 0)) { [weak self] index in
             guard let self else { return Widget() }
             if index == self.commits.count {
-                return GitLogRow(renderer: self.renderer, title: "Load older commits") { [weak self] in
+                return GitLogRow(renderer: self.renderer, title: L("Load older commits")) { [weak self] in
                     guard let self, let offset = self.nextOffset, self.historyRequest == nil else { return }
                     self.requestHistory(offset: offset)
                 }
@@ -995,7 +995,7 @@ final class GitLogPane: Widget {
             showPreview("")
             return
         }
-        showCommitDetails(commit, fileStatus: "Loading changed files…")
+        showCommitDetails(commit, fileStatus: L("Loading changed files…"))
         let id = UUID()
         detailsRequest = id
         onFiles(root, id, commit)
@@ -1021,8 +1021,8 @@ final class GitLogPane: Widget {
             guard let self else { return Widget() }
             let title: String
             switch index {
-            case 0: title = "Commit Details"
-            case 1: title = "All Changes (\(self.files.count))"
+            case 0: title = L("Commit Details")
+            case 1: title = L("All Changes (\(self.files.count))")
             default:
                 let file = self.files[index - 2]
                 let path = file.oldPath.map { $0 + " → " + file.path } ?? file.path
@@ -1047,7 +1047,7 @@ final class GitLogPane: Widget {
         }
         let id = UUID()
         detailsRequest = id
-        showPreview("Loading diff…")
+        showPreview(L("Loading diff…"))
         onDiff(root, id, commit, index == 1 ? nil : files[index - 2])
     }
 
@@ -1056,18 +1056,18 @@ final class GitLogPane: Widget {
         detailsRequest = nil
         switch result {
         case .success(let diff):
-            showPreview(diff.isEmpty ? "No changes in this commit" : diff, isDiff: true)
+            showPreview(diff.isEmpty ? L("No changes in this commit") : diff, isDiff: true)
         case .failure(let error):
             showPreview(error.localizedDescription)
         }
     }
 
     private func showCommitDetails(_ commit: GitCommit, fileStatus: String? = nil) {
-        let date = commit.date.formatted(date: .abbreviated, time: .shortened)
+        let date = Localization.dateAndTime(commit.date)
         var lines = [commit.hash, commit.author + " · " + date]
         if !commit.refs.isEmpty { lines.append(commit.refs.joined(separator: ", ")) }
         if let fileStatus { lines.append(fileStatus) }
-        else if files.isEmpty { lines.append("No changed files") }
+        else if files.isEmpty { lines.append(L("No changed files")) }
         showPreview(lines.joined(separator: "\n") + "\n\n" + commit.message)
     }
 
@@ -1098,7 +1098,7 @@ final class GitLogPane: Widget {
         if pathFilter != nil {
             let chipX = search.frame.maxX + 10
             let room = max(0, width - 70 - chipX - 26)
-            pathChip.setString("File: " + (pathFilter ?? ""), truncatingTo: room)
+            pathChip.setString(L("File: ") + (pathFilter ?? ""), truncatingTo: room)
             let chipW = min(room, ceil(pathChip.width(of: pathChip.string)) + 2)
             pathChip.frame = CGRect(x: chipX, y: 4, width: chipW, height: 28)
             clearPath.frame = CGRect(x: chipX + chipW + 2, y: 6, width: 24, height: 24)
@@ -1215,7 +1215,7 @@ private final class GitLogRow: Widget {
     init(renderer: TextRenderer, title: String, subtitle: String? = nil, selected: Bool = false,
          graph: GitHistoryGraphRow? = nil,
          onPress: @escaping () -> Void) {
-        self.title = Label(renderer, title.isEmpty ? "(No subject)" : title, size: 12)
+        self.title = Label(renderer, title.isEmpty ? L("(No subject)") : title, size: 12)
         self.subtitle = subtitle.map { Label(renderer, $0, size: 11, role: .muted) }
         self.selected = selected
         self.graph = graph

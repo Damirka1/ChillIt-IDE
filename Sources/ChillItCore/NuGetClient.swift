@@ -35,7 +35,7 @@ public struct NuGetClient: Sendable {
     public func search(_ query: String) throws -> [NuGetPackage] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
-        guard !query.hasPrefix("-") else { throw Failure(message: "Enter a NuGet search term.") }
+        guard !query.hasPrefix("-") else { throw Failure(message: L("Enter a NuGet search term.")) }
         let result = try dotnet(["package", "search", query, "--format", "json", "--take", "30"])
         return try Self.searchResults(Self.json(result))
     }
@@ -46,7 +46,7 @@ public struct NuGetClient: Sendable {
         try validate(packageID)
         var args = ["add", WorkspacePaths.display(project), "package", packageID]
         if let version = version?.trimmingCharacters(in: .whitespacesAndNewlines), !version.isEmpty {
-            guard !version.hasPrefix("-") else { throw Failure(message: "Enter a NuGet package version.") }
+            guard !version.hasPrefix("-") else { throw Failure(message: L("Enter a NuGet package version.")) }
             args += ["--version", version]
         }
         return try dotnet(args).stdoutText
@@ -100,7 +100,7 @@ public struct NuGetClient: Sendable {
 
     static func searchResults(_ json: JSONValue) throws -> [NuGetPackage] {
         guard let sources = json["searchResult"]?.arrayValue else {
-            throw Failure(message: "NuGet did not return a package search response.")
+            throw Failure(message: L("NuGet did not return a package search response."))
         }
         var seen: Set<String> = []
         var results: [NuGetPackage] = []
@@ -122,7 +122,7 @@ public struct NuGetClient: Sendable {
     private func validate(_ id: String) throws {
         let chars = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
         guard !id.isEmpty, !id.hasPrefix("-"), id.unicodeScalars.allSatisfy(chars.contains) else {
-            throw Failure(message: "Invalid NuGet package ID.")
+            throw Failure(message: L("Invalid NuGet package ID."))
         }
     }
 
@@ -130,7 +130,7 @@ public struct NuGetClient: Sendable {
         let result = try ProcessRunner.run("dotnet", args, in: project.deletingLastPathComponent())
         guard result.succeeded else {
             let output = (result.stdoutText + "\n" + result.stderrText).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw Failure(message: output.isEmpty ? "NuGet exited with code \(result.status)." : String(output.suffix(8_000)))
+            throw Failure(message: output.isEmpty ? L("NuGet exited with code \(result.status).") : String(output.suffix(8_000)))
         }
         return result
     }
@@ -140,6 +140,6 @@ public struct NuGetClient: Sendable {
         let text = output.stdoutText
         if let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end,
            let json = JSONValue.decode(Data(text[start...end].utf8)) { return json }
-        throw Failure(message: "The .NET SDK did not return structured package data. NuGet search requires .NET SDK 8.0.2xx or newer.")
+        throw Failure(message: L("The .NET SDK did not return structured package data. NuGet search requires .NET SDK 8.0.2xx or newer."))
     }
 }

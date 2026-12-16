@@ -157,10 +157,10 @@ public enum WorkspaceFileError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .unsupportedItem: "Choose a file or folder."
-        case .unsupportedText: "This prototype opens UTF-8 text files."
-        case .unsupportedLineEndings: "This file uses mixed or unsupported line endings."
-        case .changedOnDisk: "The file changed on disk. Your edits are still open."
+        case .unsupportedItem: L("Choose a file or folder.")
+        case .unsupportedText: L("This prototype opens UTF-8 text files.")
+        case .unsupportedLineEndings: L("This file uses mixed or unsupported line endings.")
+        case .changedOnDisk: L("The file changed on disk. Your edits are still open.")
         }
     }
 }

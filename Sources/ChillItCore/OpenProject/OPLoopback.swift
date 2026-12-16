@@ -95,10 +95,10 @@ final class OPLoopback: @unchecked Sendable {
             guard let line = Self.requestLine(peer) else { continue }
             switch Self.parse(line, state: state) {
             case .code(let code):
-                Self.respond(peer, "200 OK", "Access allowed", "Close this tab and return to ChillIt IDE, which is finishing the sign-in.")
+                Self.respond(peer, "200 OK", L("Access allowed"), L("Close this tab and return to ChillIt IDE, which is finishing the sign-in."))
                 return code
             case .denied:
-                Self.respond(peer, "200 OK", "Sign-in was not completed", "Return to ChillIt IDE to try again.")
+                Self.respond(peer, "200 OK", L("Sign-in was not completed"), L("Return to ChillIt IDE to try again."))
                 throw OPError.declined
             case .other:
                 Self.respond(peer, "404 Not Found", "Not found", "")

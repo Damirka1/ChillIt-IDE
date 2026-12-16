@@ -124,7 +124,7 @@ final class MarkdownCallout: Widget {
         self.body = body
         let bold = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
         self.title = TextWidget(textRenderer: bold)
-        self.title.string = kind.rawValue
+        self.title.string = Localization.text(kind.rawValue)
         self.title.fontSize = 11
         self.title.isHitTestVisible = false
         super.init()
@@ -173,7 +173,7 @@ final class MarkdownRemoteImage: Widget {
     private var ratio: CGFloat = 16.0 / 9.0
 
     init(renderer: TextRenderer, alt: String, texture: (any GfxTexture)?) {
-        statusLabel = Label(renderer, alt.isEmpty ? "Loading image…" : "Loading: \(alt)…", size: 11, role: .muted)
+        statusLabel = Label(renderer, alt.isEmpty ? L("Loading image…") : L("Loading: \(alt)…"), size: 11, role: .muted)
         super.init()
         clipsToBounds = true
         bg.isHitTestVisible = false

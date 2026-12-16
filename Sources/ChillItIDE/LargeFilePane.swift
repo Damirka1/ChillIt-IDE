@@ -52,10 +52,10 @@ final class LargeFilePane: Widget {
         self.store = try? LargeFileStore(url: url)
 
         self.statusLabel = Label(renderer, "", size: 11.5, role: .secondary)
-        self.filterField = TextField(textRenderer: renderer, placeholder: "Filter lines (Enter to apply)…")
-        self.regexToggle = TextToggle(renderer, ".*", accessibility: "Use Regular Expression", isOn: false) { _ in }
-        self.tailToggle = TextToggle(renderer, "Tail", accessibility: "Follow appended lines", isOn: false) { _ in }
-        self.clearFilterBtn = IconButton(.close, side: 22, iconSize: 11, accessibility: "Clear Filter") {}
+        self.filterField = TextField(textRenderer: renderer, placeholder: L("Filter lines (Enter to apply)…"))
+        self.regexToggle = TextToggle(renderer, ".*", accessibility: L("Use Regular Expression"), isOn: false) { _ in }
+        self.tailToggle = TextToggle(renderer, L("Tail"), accessibility: L("Follow appended lines"), isOn: false) { _ in }
+        self.clearFilterBtn = IconButton(.close, side: 22, iconSize: 11, accessibility: L("Clear Filter")) {}
         self.filterCountLabel = Label(renderer, "", size: 11.5, role: .muted)
         self.list = VirtualListWidget(itemCount: 0, rowHeight: 20, rowSpacing: 0) { _ in Widget() }
         super.init()
@@ -117,12 +117,12 @@ final class LargeFilePane: Widget {
             if let ready = job.result.withLock({ $0 }) {
                 filterJob = nil
                 filteredLines = ready
-                filterCountLabel.string = "\(ready.count) match\(ready.count == 1 ? "" : "es")"
+                filterCountLabel.string = L("\(ready.count) match\(ready.count == 1 ? "" : "es")")
                 reloadList()
                 setNeedsLayout()
             } else {
                 let p = Int((job.progress.withLock { $0 } * 100).rounded())
-                filterCountLabel.string = "Filtering \(p)%…"
+                filterCountLabel.string = L("Filtering \(p)%…")
                 active = true
             }
         }
@@ -174,7 +174,7 @@ final class LargeFilePane: Widget {
         let isRegex = regexToggle.isOn
         let job = FilterJob()
         filterJob = job
-        filterCountLabel.string = "Filtering 0%…"
+        filterCountLabel.string = L("Filtering 0%…")
         setNeedsLayout()
         let wake = self.wake
         bgQueue.async {
@@ -235,9 +235,9 @@ final class LargeFilePane: Widget {
         let linesStr = Self.formatCount(store?.lineCount ?? 0)
         if let store, !store.isFullyIndexed {
             let pct = Int((store.indexingProgress * 100).rounded())
-            statusLabel.string = "Read-Only · \(sizeStr) · Indexing \(pct)% (\(linesStr) lines)"
+            statusLabel.string = L("Read-Only · \(sizeStr) · Indexing \(pct)% (\(linesStr) lines)")
         } else {
-            statusLabel.string = "Read-Only · \(sizeStr) · \(linesStr) lines"
+            statusLabel.string = L("Read-Only · \(sizeStr) · \(linesStr) lines")
         }
         setNeedsLayout()
     }

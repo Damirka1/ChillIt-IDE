@@ -88,12 +88,12 @@ public enum ProjectTreeView: Codable, Equatable, Sendable {
     public func title(workspace: String) -> String {
         switch self {
         case .workspace: return workspace
-        case .allFiles: return "All Files"
-        case .sources: return "Sources"
-        case .tests: return "Tests"
+        case .allFiles: return L("All Files")
+        case .sources: return L("Sources")
+        case .tests: return L("Tests")
         case .project(let path):
-            if path.isEmpty { return "\(workspace) (root)" }
-            if path.caseInsensitiveCompare(workspace) == .orderedSame { return "\(path) (root)" }
+            if path.isEmpty { return L("\(workspace) (root)") }
+            if path.caseInsensitiveCompare(workspace) == .orderedSame { return L("\(path) (root)") }
             return path
         }
     }
@@ -226,7 +226,7 @@ public struct ProjectTreeIndex: Sendable {
             return true
         }
         if language == .python && lower == "conftest" { return true }
-        return ["Test", "Tests", "Spec", "Specs"].contains(where: stem.hasSuffix) ||
+        return ["Test", L("Tests"), "Spec", "Specs"].contains(where: stem.hasSuffix) ||
             (stem.hasPrefix("Test") && stem.dropFirst(4).first?.isUppercase == true)
     }
 

@@ -90,25 +90,25 @@ public final class AndroidRun: Sendable {
 
     private func run() throws {
         guard let sdk = AndroidSDK.locate(project: config.directory) else { throw DebugPreparation.Failure(AndroidSDK.notFound) }
-        guard let module = config.file else { throw DebugPreparation.Failure("The Android module is missing.") }
+        guard let module = config.file else { throw DebugPreparation.Failure(L("The Android module is missing.")) }
         let environment = sdk.environment()
 
         guard let device = AndroidDevice.choose(deviceID, from: AndroidDevice.list(sdk: sdk)) else {
-            throw DebugPreparation.Failure("No Android device. Connect a phone with USB debugging on, or create a virtual device in Android Studio.")
+            throw DebugPreparation.Failure(L("No Android device. Connect a phone with USB debugging on, or create a virtual device in Android Studio."))
         }
         switch device.state {
-        case .unauthorized: throw DebugPreparation.Failure("\(device.title) has not allowed USB debugging. Confirm the prompt on its screen.")
-        case .offline where device.avd == nil: throw DebugPreparation.Failure("\(device.title) is offline. Reconnect it.")
+        case .unauthorized: throw DebugPreparation.Failure(L("\(device.title) has not allowed USB debugging. Confirm the prompt on its screen."))
+        case .offline where device.avd == nil: throw DebugPreparation.Failure(L("\(device.title) is offline. Reconnect it."))
         default: break
         }
         if device.state == .off {
-            say("Starting \(device.title)…")
+            say(L("Starting \(device.title)…"))
             try AndroidEmulator.start(device, sdk: sdk, hidden: hidesEmulator)
         }
 
-        say("Building \(config.command.last ?? "")…")
+        say(L("Building \(config.command.last ?? "")…"))
         guard try stream(buildCommand(environment), in: config.directory, environment: environment) == 0 else {
-            throw DebugPreparation.Failure("The build failed.")
+            throw DebugPreparation.Failure(L("The build failed."))
         }
         let packages = AndroidPackage.debugPackages(of: module)
         guard let package = packages.first else {
@@ -119,23 +119,23 @@ public final class AndroidRun: Sendable {
         }
 
         let serial = try AndroidEmulator.waitUntilBooted(device, sdk: sdk, run: capture, pause: pause) {
-            say("Waiting for \(device.title) to boot…")
+            say(L("Waiting for \(device.title) to boot…"))
         }
         func adb(_ arguments: String...) throws -> String { try capture([sdk.adb.path, "-s", serial] + arguments) }
 
         let abis = try adb("shell", "getprop", "ro.product.cpu.abilist").trimmingCharacters(in: .whitespacesAndNewlines)
             .split(separator: ",").map(String.init)
         guard let apk = package.file(for: abis) else {
-            throw DebugPreparation.Failure("The app was not built for \(device.title) (\(abis.joined(separator: ", "))).")
+            throw DebugPreparation.Failure(L("The app was not built for \(device.title) (\(abis.joined(separator: ", ")))."))
         }
-        say("Installing \(apk.lastPathComponent) on \(device.title)…")
+        say(L("Installing \(apk.lastPathComponent) on \(device.title)…"))
         let installed = try adb("install", "-r", "-t", WorkspacePaths.display(apk))
         if let problem = Self.installProblem(installed, applicationID: package.applicationID) { throw DebugPreparation.Failure(problem) }
 
         let resolved = try adb("shell", "cmd", "package", "resolve-activity", "--brief",
                                "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", package.applicationID)
         guard let activity = Self.launchActivity(resolved, applicationID: package.applicationID) else {
-            throw DebugPreparation.Failure("\(package.applicationID) has no activity to launch.")
+            throw DebugPreparation.Failure(L("\(package.applicationID) has no activity to launch."))
         }
         say("Starting \(activity)")
         // -D makes the app wait for a debugger, -S starts it anew.
@@ -158,7 +158,7 @@ public final class AndroidRun: Sendable {
                     try pause(0.2)
                 }
             }
-            guard let pid else { throw DebugPreparation.Failure("\(package.applicationID) did not start.") }
+            guard let pid else { throw DebugPreparation.Failure(L("\(package.applicationID) did not start.")) }
             let answer = try adb("forward", "tcp:0", "jdwp:" + pid).trimmingCharacters(in: .whitespacesAndNewlines)
             guard let port = Int(answer) else { throw DebugPreparation.Failure("Could not reach the app's debugger port. " + answer) }
             state.withLock { $0.port = (serial, port) }
@@ -184,7 +184,7 @@ public final class AndroidRun: Sendable {
         while true {
             let result = try captureResult([sdk.adb.path, "-s", serial, "shell", "pidof", applicationID])
             if result.stderrText.contains("not found") || result.stderrText.contains("offline") {
-                throw DebugPreparation.Failure("The device was disconnected.")
+                throw DebugPreparation.Failure(L("The device was disconnected."))
             }
             let pid = result.stdoutText.split(whereSeparator: \.isWhitespace).first.map(String.init)
             if let pid {
@@ -205,7 +205,7 @@ public final class AndroidRun: Sendable {
             if let log = state.logcat, log.isRunning { log.terminate() }
             state.logcat = nil
         }
-        say(current == nil ? "\(applicationID) did not start." : "\(applicationID) has ended.")
+        say(current == nil ? L("\(applicationID) did not start.") : L("\(applicationID) has ended."))
     }
 
     private func startLog(pid: String, serial: String, sdk: AndroidSDK) throws {
@@ -235,12 +235,12 @@ public final class AndroidRun: Sendable {
     static func installProblem(_ output: String, applicationID: String) -> String? {
         if output.contains("Success") { return nil }
         if output.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
-            return "\(applicationID) on the device is signed with another key. Uninstall it there first; that deletes its data."
+            return L("\(applicationID) on the device is signed with another key. Uninstall it there first; that deletes its data.")
         }
-        if output.contains("INSTALL_FAILED_INSUFFICIENT_STORAGE") { return "The device has no space left for the app." }
-        if output.contains("INSTALL_FAILED_NO_MATCHING_ABIS") { return "The app was not built for this device's processor." }
+        if output.contains("INSTALL_FAILED_INSUFFICIENT_STORAGE") { return L("The device has no space left for the app.") }
+        if output.contains("INSTALL_FAILED_NO_MATCHING_ABIS") { return L("The app was not built for this device's processor.") }
         let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "Could not install the app." + (text.isEmpty ? "" : "\n" + text)
+        return L("Could not install the app.") + (text.isEmpty ? "" : "\n" + text)
     }
 
     // MARK: - Processes

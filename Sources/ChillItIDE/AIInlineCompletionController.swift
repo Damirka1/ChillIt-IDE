@@ -391,7 +391,7 @@ private final class AIGhostFooterWidget: Widget {
         codeLabel.string = clipped
         codeLabel.fontSize = fontSize
         codeLabel.wrapsContent = false
-        hintLabel.string = "Tab to accept · Esc to dismiss"
+        hintLabel.string = L("Tab to accept · Esc to dismiss")
         hintLabel.fontSize = max(10, fontSize - 2)
         for w in [bg, codeLabel, hintLabel] as [Widget] {
             w.isHitTestVisible = false

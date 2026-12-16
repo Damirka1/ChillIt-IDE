@@ -100,7 +100,7 @@ public struct GitClient: Sendable {
             let fallback = try ProcessRunner.run("git", ["init"], in: directory)
             guard fallback.succeeded else {
                 let message = fallback.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
-                throw GitError(message: message.isEmpty ? "git init failed" : message)
+                throw GitError(message: message.isEmpty ? L("git init failed") : message)
             }
             _ = try? ProcessRunner.run("git", ["symbolic-ref", "HEAD", "refs/heads/\(branch)"], in: directory)
         }
@@ -112,7 +112,7 @@ public struct GitClient: Sendable {
         let output = try ProcessRunner.run("git", ["-c", "core.quotepath=off"] + arguments, in: root)
         guard output.succeeded else {
             let message = output.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw GitError(message: message.isEmpty ? "git \(arguments.first ?? "") failed" : message)
+            throw GitError(message: message.isEmpty ? L("git \(arguments.first ?? "") failed") : message)
         }
         return output.stdoutText
     }
@@ -269,8 +269,8 @@ public struct GitClient: Sendable {
     /// Commits exactly `paths` (new files are added first) with `message`.
     public func commit(message: String, paths: [String]) throws {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw GitError(message: "Enter a commit message.") }
-        guard !paths.isEmpty else { throw GitError(message: "Select files to commit.") }
+        guard !trimmed.isEmpty else { throw GitError(message: L("Enter a commit message.")) }
+        guard !paths.isEmpty else { throw GitError(message: L("Select files to commit.")) }
         try git(["add", "-A", "--"] + paths)
         try git(["commit", "-m", trimmed, "--only", "--"] + paths)
     }
@@ -304,7 +304,7 @@ public struct GitClient: Sendable {
     @discardableResult
     public func addToGitignore(_ pattern: String) throws -> Bool {
         let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw GitError(message: "Nothing to ignore.") }
+        guard !trimmed.isEmpty else { throw GitError(message: L("Nothing to ignore.")) }
         let url = root.appendingPathComponent(".gitignore")
         var text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
         let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
@@ -341,7 +341,7 @@ public struct GitClient: Sendable {
 
     public func fetch() throws {
         guard !remotes().isEmpty else {
-            throw GitError(message: "No Git remote is configured.")
+            throw GitError(message: L("No Git remote is configured."))
         }
         try git(["fetch", "--prune"])
     }
@@ -349,7 +349,7 @@ public struct GitClient: Sendable {
     @discardableResult
     public func pull(strategy: GitPullStrategy = .fastForwardOnly) throws -> GitPullOutcome {
         guard !remotes().isEmpty else {
-            throw GitError(message: "No Git remote is configured.")
+            throw GitError(message: L("No Git remote is configured."))
         }
         switch strategy {
         case .fastForwardOnly:
@@ -377,7 +377,7 @@ public struct GitClient: Sendable {
     public func push() throws {
         let configuredRemotes = remotes()
         guard !configuredRemotes.isEmpty else {
-            throw GitError(message: "No Git remote is configured.")
+            throw GitError(message: L("No Git remote is configured."))
         }
         if aheadBehind().upstream != nil {
             try git(["push"])
@@ -386,7 +386,7 @@ public struct GitClient: Sendable {
         let branch = try git(["symbolic-ref", "--short", "HEAD"])
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !branch.isEmpty else {
-            throw GitError(message: "Cannot push from a detached HEAD.")
+            throw GitError(message: L("Cannot push from a detached HEAD."))
         }
         let remote = configuredRemotes.contains("origin") ? "origin" : configuredRemotes[0]
         try git(["push", "-u", remote, branch])
@@ -509,17 +509,17 @@ public struct GitBlameLine: Sendable, Equatable {
     /// Formats a compact relative age string (e.g. "just now", "3 days ago", "2 months ago").
     public static func relativeDate(from date: Date, to now: Date = Date()) -> String {
         let seconds = max(0, Int(now.timeIntervalSince(date)))
-        if seconds < 60 { return "just now" }
+        if seconds < 60 { return L("just now") }
         let minutes = seconds / 60
-        if minutes < 60 { return minutes == 1 ? "1 min ago" : "\(minutes) mins ago" }
+        if minutes < 60 { return minutes == 1 ? L("1 min ago") : L("\(minutes) mins ago") }
         let hours = minutes / 60
-        if hours < 24 { return hours == 1 ? "1 hour ago" : "\(hours) hours ago" }
+        if hours < 24 { return hours == 1 ? L("1 hour ago") : L("\(hours) hours ago") }
         let days = hours / 24
-        if days < 30 { return days == 1 ? "1 day ago" : "\(days) days ago" }
+        if days < 30 { return days == 1 ? L("1 day ago") : L("\(days) days ago") }
         let months = days / 30
-        if months < 12 { return months == 1 ? "1 month ago" : "\(months) months ago" }
+        if months < 12 { return months == 1 ? L("1 month ago") : L("\(months) months ago") }
         let years = days / 365
-        return years == 1 ? "1 year ago" : "\(years) years ago"
+        return years == 1 ? L("1 year ago") : L("\(years) years ago")
     }
 }
 

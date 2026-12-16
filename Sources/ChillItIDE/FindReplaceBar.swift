@@ -1,3 +1,4 @@
+import ChillItCore
 import AlloyApp
 import Foundation
 
@@ -147,15 +148,15 @@ final class FindReplaceBar: Widget {
     private var currentIndex = 0
 
     init(renderer: TextRenderer) {
-        findField = TextField(textRenderer: renderer, placeholder: "Find")
-        replaceField = TextField(textRenderer: renderer, placeholder: "Replace")
+        findField = TextField(textRenderer: renderer, placeholder: L("Find"))
+        replaceField = TextField(textRenderer: renderer, placeholder: L("Replace"))
         countLabel = Label(renderer, "", size: 12, role: .muted)
-        matchCase = TextToggle(renderer, "Aa", accessibility: "Match case") { _ in }
-        previous = IconButton(.arrowUp, side: 24, iconSize: 13, accessibility: "Previous occurrence (Shift+F3)") {}
-        next = IconButton(.arrowDown, side: 24, iconSize: 13, accessibility: "Next occurrence (F3)") {}
-        close = IconButton(.close, side: 24, iconSize: 11, accessibility: "Close search (Esc)") {}
-        replaceOne = TextButton(renderer, "Replace") {}
-        replaceAll = TextButton(renderer, "Replace All") {}
+        matchCase = TextToggle(renderer, "Aa", accessibility: L("Match case")) { _ in }
+        previous = IconButton(.arrowUp, side: 24, iconSize: 13, accessibility: L("Previous occurrence (Shift+F3)")) {}
+        next = IconButton(.arrowDown, side: 24, iconSize: 13, accessibility: L("Next occurrence (F3)")) {}
+        close = IconButton(.close, side: 24, iconSize: 11, accessibility: L("Close search (Esc)")) {}
+        replaceOne = TextButton(renderer, L("Replace")) {}
+        replaceAll = TextButton(renderer, L("Replace All")) {}
         super.init()
         findField.fontSize = 13
         replaceField.fontSize = 13
@@ -250,7 +251,7 @@ final class FindReplaceBar: Widget {
         onBeforeReplaceAll?()
         let count = editor.replaceAll(query: query, with: replaceField.text, caseSensitive: matchCase.isOn)
         refresh(selectNearest: false)
-        countLabel.string = count == 1 ? "1 replaced" : "\(count) replaced"
+        countLabel.string = count == 1 ? L("1 replaced") : L("\(count) replaced")
         countLabel.role = .muted
         setNeedsLayout()
     }
@@ -259,7 +260,7 @@ final class FindReplaceBar: Widget {
         if query.isEmpty {
             countLabel.string = ""
         } else if matchCount == 0 {
-            countLabel.string = "No results"
+            countLabel.string = L("No results")
         } else {
             countLabel.string = "\(currentIndex + 1)/\(matchCount)"
         }

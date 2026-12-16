@@ -44,8 +44,8 @@ final class OPTaskActivityPanel: Widget {
         self.extras = extras
         self.canComment = canComment
         self.loading = loading
-        self.commentField = TextField(textRenderer: renderer, placeholder: "Add a comment…")
-        self.sendBtn = PrimaryButton(renderer, title: "Send", style: .primary) {}
+        self.commentField = TextField(textRenderer: renderer, placeholder: L("Add a comment…"))
+        self.sendBtn = PrimaryButton(renderer, title: L("Send"), style: .primary) {}
         super.init()
         clipsToBounds = true
         for w in [bg, leftBorder, tabDivider, activeUnderline, composerDivider] as [Widget] {
@@ -53,9 +53,9 @@ final class OPTaskActivityPanel: Widget {
             addChild(w)
         }
         let titles: [(OPTaskRightTab, String)] = [
-            (.activity, "Activity (\(extras.activities.count))"),
-            (.files, "Files (\(extras.attachments.count))"),
-            (.relations, "Relations (\(extras.relations.count))")
+            (.activity, L("Activity (\(extras.activities.count))")),
+            (.files, L("Files (\(extras.attachments.count))")),
+            (.relations, L("Relations (\(extras.relations.count))"))
         ]
         for (t, label) in titles {
             let btn = OPTabHeaderButton(boldRenderer, title: label, active: t == tab) { [weak self] in
@@ -106,7 +106,7 @@ final class OPTaskActivityPanel: Widget {
         if showComposer {
             composerDivider.frame = CGRect(x: 1, y: h - composerH, width: max(0, w - 1), height: 1)
             composerDivider.color = palette.border
-            let btnW: CGFloat = 62
+            let btnW: CGFloat = opFittingWidth(renderer, L("Send"), 62, size: 13, padding: 24)
             commentField.frame = CGRect(x: 12, y: h - composerH + 9, width: max(40, w - btnW - 30), height: 30)
             sendBtn.frame = CGRect(x: w - btnW - 12, y: h - composerH + 9, width: btnW, height: 30)
             opFieldBorder(commentRing, commentField.frame, theme)
@@ -146,7 +146,7 @@ final class OPTaskActivityPanel: Widget {
         }
 
         if loading && extras.activities.isEmpty && extras.attachments.isEmpty && extras.relations.isEmpty {
-            y += addLine("Loading activity…", x: pad, maxW: innerW, size: 12, role: .muted)
+            y += addLine(L("Loading activity…"), x: pad, maxW: innerW, size: 12, role: .muted)
             body.contentHeight = y + 20
             return
         }
@@ -154,7 +154,7 @@ final class OPTaskActivityPanel: Widget {
         switch activeTab {
         case .activity:
             if extras.activities.isEmpty {
-                y += addLine("No activity or comments yet.", x: pad, maxW: innerW, size: 12, role: .muted)
+                y += addLine(L("No activity or comments yet."), x: pad, maxW: innerW, size: 12, role: .muted)
             } else {
                 for act in extras.activities {
                     // Avatar circle + Author + Timestamp
@@ -217,7 +217,7 @@ final class OPTaskActivityPanel: Widget {
 
         case .files:
             if extras.attachments.isEmpty {
-                y += addLine("No files attached to this task.", x: pad, maxW: innerW, size: 12, role: .muted)
+                y += addLine(L("No files attached to this task."), x: pad, maxW: innerW, size: 12, role: .muted)
             } else {
                 for file in extras.attachments {
                     let rowH: CGFloat = 46
@@ -231,7 +231,7 @@ final class OPTaskActivityPanel: Widget {
                     let nameLbl = Label(boldRenderer, file.fileName, size: 12, role: .primary)
                     nameLbl.clipsToBounds = true
                     nameLbl.isHitTestVisible = false
-                    nameLbl.frame = CGRect(x: pad + 10, y: y + 6, width: max(40, innerW - 86), height: 17)
+                    nameLbl.frame = CGRect(x: pad + 10, y: y + 6, width: max(40, innerW - 108), height: 17)
                     body.addChild(nameLbl)
                     nameLbl.layout()
 
@@ -239,14 +239,14 @@ final class OPTaskActivityPanel: Widget {
                     let metaLbl = Label(renderer, meta, size: 10, role: .muted)
                     metaLbl.clipsToBounds = true
                     metaLbl.isHitTestVisible = false
-                    metaLbl.frame = CGRect(x: pad + 10, y: y + 24, width: max(40, innerW - 86), height: 15)
+                    metaLbl.frame = CGRect(x: pad + 10, y: y + 24, width: max(40, innerW - 108), height: 15)
                     body.addChild(metaLbl)
                     metaLbl.layout()
 
-                    let openBtn = PrimaryButton(renderer, title: "Open ↗", style: .secondary) { [weak self] in
+                    let openBtn = PrimaryButton(renderer, title: L("Open ↗"), style: .secondary) { [weak self] in
                         self?.onOpenAttachment(file)
                     }
-                    openBtn.frame = CGRect(x: pad + innerW - 72, y: y + 9, width: 64, height: 28)
+                    openBtn.frame = CGRect(x: pad + innerW - 94, y: y + 9, width: 86, height: 28)
                     body.addChild(openBtn)
                     openBtn.layout()
                     y += rowH + 8
@@ -255,7 +255,7 @@ final class OPTaskActivityPanel: Widget {
 
         case .relations:
             if extras.relations.isEmpty {
-                y += addLine("No related tasks.", x: pad, maxW: innerW, size: 12, role: .muted)
+                y += addLine(L("No related tasks."), x: pad, maxW: innerW, size: 12, role: .muted)
             } else {
                 for rel in extras.relations {
                     let row = OPRelationRow(renderer: renderer, bold: boldRenderer, mono: monoRenderer, relation: rel) { [weak self] in

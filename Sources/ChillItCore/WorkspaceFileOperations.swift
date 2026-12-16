@@ -12,12 +12,12 @@ public enum WorkspaceFileOperations {
 
         public var errorDescription: String? {
             switch self {
-            case .invalidName(let name): "\"\(name)\" is not a valid file name."
-            case .alreadyExists(let name): "\(name) already exists here."
+            case .invalidName(let name): L("\"\(name)\" is not a valid file name.")
+            case .alreadyExists(let name): L("\(name) already exists here.")
             #if os(Windows)
-            case .trashFailed(let name): "Could not move \(name) to the Recycle Bin."
+            case .trashFailed(let name): L("Could not move \(name) to the Recycle Bin.")
             #else
-            case .trashFailed(let name): "Could not move \(name) to the Trash."
+            case .trashFailed(let name): L("Could not move \(name) to the Trash.")
             #endif
             }
         }

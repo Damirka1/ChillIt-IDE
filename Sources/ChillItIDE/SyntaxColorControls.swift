@@ -28,7 +28,7 @@ final class SyntaxColorControls {
 
     func languagePicker() -> Widget {
         let languages = SourceLanguage.allCases
-        let picker = Picker(textRenderer: renderer, label: "", items: ["All languages"] + languages.map(\.displayName))
+        let picker = Picker(textRenderer: renderer, label: "", items: [L("All languages")] + languages.map(\.displayName))
         picker.onChange = { [weak self] index in
             self?.language = index == 0 ? nil : languages[index - 1]
             self?.refresh()
@@ -37,7 +37,7 @@ final class SyntaxColorControls {
     }
 
     func resetButton() -> Widget {
-        TextButton(renderer, "Reset this scope") { [weak self] in
+        TextButton(renderer, L("Reset this scope")) { [weak self] in
             guard let self else { return }
             self.values.reset(language: self.language, dark: self.appearance == .dark)
             self.refresh()
@@ -89,7 +89,7 @@ private final class SyntaxColorRow: Widget {
         self.renderer = renderer
         self.changed = changed
         field = TextField(textRenderer: renderer, placeholder: "#RRGGBB")
-        reset = TextButton(renderer, "Reset") { changed(nil) }
+        reset = TextButton(renderer, L("Reset")) { changed(nil) }
         super.init()
         field.fontSize = 12
         field.onSubmit = { [weak self] text in

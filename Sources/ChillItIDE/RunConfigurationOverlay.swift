@@ -32,10 +32,10 @@ struct RunConfigurationContext {
             let project = dotnetProjects.first { !profiles(for: $0).isEmpty } ?? dotnetProjects.first ?? ""
             config.target = project
             config.profile = profiles(for: project).first?.name ?? ""
-            config.name = project.isEmpty ? "Launch Profile" : "\(stem(project)): \(config.profile)"
+            config.name = project.isEmpty ? L("Launch Profile") : "\(stem(project)): \(config.profile)"
         case .dotnetProject:
             config.target = dotnetProjects.first ?? ""
-            config.name = config.target.isEmpty ? ".NET Project" : stem(config.target)
+            config.name = config.target.isEmpty ? L(".NET Project") : stem(config.target)
         case .npm:
             config.target = packageFiles.first ?? ""
             let scripts = scripts(for: config.target)
@@ -46,12 +46,12 @@ struct RunConfigurationContext {
             config.name = stem(config.target)
         case .swift:
             config.target = swiftProducts.first ?? ""
-            config.name = config.target.isEmpty ? "Swift Package" : config.target
+            config.name = config.target.isEmpty ? L("Swift Package") : config.target
         case .gradle:
             config.target = "run"
             config.name = "Gradle run"
         case .shell:
-            config.name = "New Configuration"
+            config.name = L("New Configuration")
         }
         return config
     }
@@ -82,10 +82,10 @@ final class RunConfigurationOverlay: Widget {
     private let sidebarDivider = Surface(.divider)
     private let footerDivider = Surface(.divider)
     private let titleLabel: Label
-    private let close = IconButton(.close, side: 26, iconSize: 14, accessibility: "Close") {}
-    private let addButton = IconButton(.plus, side: 26, iconSize: 15, accessibility: "Add New Configuration") {}
-    private let removeButton = IconButton(.minus, side: 26, iconSize: 15, accessibility: "Remove Configuration") {}
-    private let copyButton = IconButton(.file, glyph: "copy", side: 26, iconSize: 15, accessibility: "Copy Configuration") {}
+    private let close = IconButton(.close, side: 26, iconSize: 14, accessibility: L("Close")) {}
+    private let addButton = IconButton(.plus, side: 26, iconSize: 15, accessibility: L("Add New Configuration")) {}
+    private let removeButton = IconButton(.minus, side: 26, iconSize: 15, accessibility: L("Remove Configuration")) {}
+    private let copyButton = IconButton(.file, glyph: "copy", side: 26, iconSize: 15, accessibility: L("Copy Configuration")) {}
     private let list = VirtualListWidget(itemCount: 0, rowHeight: 26, rowSpacing: 0) { _ in Widget() }
     private let emptyList: Label
     private let problemLabel: Label
@@ -106,14 +106,14 @@ final class RunConfigurationOverlay: Widget {
         self.saved = configurations
         self.selectedID = selected ?? configurations.first?.id
         let semibold = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
-        titleLabel = Label(semibold, "Run/Debug Configurations", size: 14)
-        emptyList = Label(renderer, "No configurations yet. Click + to add one.", size: 12, role: .muted)
+        titleLabel = Label(semibold, L("Run/Debug Configurations"), size: 14)
+        emptyList = Label(renderer, L("No configurations yet. Click + to add one."), size: 12, role: .muted)
         emptyList.wrapsContent = true
         problemLabel = Label(renderer, "", size: 12, role: .muted)
-        runButton = PrimaryButton(renderer, title: "Run", style: .secondary) {}
+        runButton = PrimaryButton(renderer, title: L("Run"), style: .secondary) {}
         okButton = PrimaryButton(renderer, title: "OK") {}
-        cancelButton = PrimaryButton(renderer, title: "Cancel", style: .secondary) {}
-        applyButton = PrimaryButton(renderer, title: "Apply", style: .secondary) {}
+        cancelButton = PrimaryButton(renderer, title: L("Cancel"), style: .secondary) {}
+        applyButton = PrimaryButton(renderer, title: L("Apply"), style: .secondary) {}
         super.init()
         for widget in [scrim, border, card, sidebarFill, titleLabel, emptyList, problemLabel] as [Widget] {
             widget.isHitTestVisible = false
@@ -299,20 +299,20 @@ final class RunConfigurationOverlay: Widget {
         }
         guard let config = selected else { return }
 
-        let name = textField(config.name, placeholder: "Configuration name") { value, c in c.name = value }
+        let name = textField(config.name, placeholder: L("Configuration name")) { value, c in c.name = value }
         nameField = name
         name.onChange = { [weak self] value in
             self?.update { $0.name = value }
             self?.reloadList()
         }
-        row("Name:", name)
+        row(L("Name:"), name)
 
         switch config.kind {
         case .dotnetLaunchProfile:
             projectPicker(config)
             let profiles = context.profiles(for: config.target)
             if profiles.isEmpty {
-                note("This project has no Project launch profiles in Properties/launchSettings.json.")
+                note(L("This project has no Project launch profiles in Properties/launchSettings.json."))
             } else {
                 let names = profiles.map(\.name)
                 let picker = Picker(textRenderer: renderer, label: "", items: names,
@@ -322,29 +322,29 @@ final class RunConfigurationOverlay: Widget {
                     self?.update { $0.profile = names[index] }
                     self?.scheduleRebuild()
                 }
-                row("Launch profile:", picker)
+                row(L("Launch profile:"), picker)
                 if let profile = profiles.first(where: { $0.name == (selected?.profile ?? "") }) {
                     let settings = (config.target as NSString).deletingLastPathComponent
                     let file = (settings.isEmpty ? "" : settings + "/") + "Properties/launchSettings.json"
-                    note("Profile parameters are set by \(file)")
+                    note(L("Profile parameters are set by \(file)"))
                     var facts: [String] = []
-                    if let urls = profile.applicationURL, !urls.isEmpty { facts.append("URLs: " + urls) }
+                    if let urls = profile.applicationURL, !urls.isEmpty { facts.append(L("URLs: ") + urls) }
                     if !profile.environment.isEmpty {
                         facts.append(profile.environment.keys.sorted().map { "\($0)=\(profile.environment[$0] ?? "")" }.joined(separator: "  "))
                     }
-                    if let args = profile.commandLineArgs, !args.isEmpty { facts.append("Arguments: " + args) }
+                    if let args = profile.commandLineArgs, !args.isEmpty { facts.append(L("Arguments: ") + args) }
                     for fact in facts { note(fact, muted: true) }
                 }
             }
-            row("Target framework:", textField(config.framework, placeholder: "Project default, e.g. net10.0") { v, c in c.framework = v })
-            commonRows(config, argumentsTitle: "Program arguments:")
+            row(L("Target framework:"), textField(config.framework, placeholder: L("Project default, e.g. net10.0")) { v, c in c.framework = v })
+            commonRows(config, argumentsTitle: L("Program arguments:"))
         case .dotnetProject:
             projectPicker(config)
-            row("Target framework:", textField(config.framework, placeholder: "Project default, e.g. net10.0") { v, c in c.framework = v })
-            commonRows(config, argumentsTitle: "Program arguments:")
+            row(L("Target framework:"), textField(config.framework, placeholder: L("Project default, e.g. net10.0")) { v, c in c.framework = v })
+            commonRows(config, argumentsTitle: L("Program arguments:"))
         case .npm:
             if context.packageFiles.isEmpty {
-                note("No package.json in this project.")
+                note(L("No package.json in this project."))
                 row("package.json:", textField(config.target, placeholder: "package.json") { v, c in c.target = v })
             } else {
                 let files = context.packageFiles
@@ -359,57 +359,57 @@ final class RunConfigurationOverlay: Widget {
             }
             let scripts = context.scripts(for: selected?.target ?? "")
             if scripts.isEmpty {
-                row("Script:", textField(config.profile, placeholder: "dev") { v, c in c.profile = v })
+                row(L("Script:"), textField(config.profile, placeholder: "dev") { v, c in c.profile = v })
             } else {
                 let picker = Picker(textRenderer: renderer, label: "", items: scripts,
                                     selectedIndex: scripts.firstIndex(of: config.profile) ?? 0)
                 if !scripts.contains(config.profile) { update { $0.profile = scripts[0] } }
                 picker.onChange = { [weak self] index in self?.update { $0.profile = scripts[index] } }
-                row("Script:", picker)
+                row(L("Script:"), picker)
             }
-            let managers = ["Automatic (lock file)", "npm", "pnpm", "yarn", "bun"]
+            let managers = [L("Automatic (lock file)"), "npm", "pnpm", "yarn", "bun"]
             let values = ["", "npm", "pnpm", "yarn", "bun"]
             let manager = Picker(textRenderer: renderer, label: "", items: managers,
                                  selectedIndex: values.firstIndex(of: config.packageManager) ?? 0)
             manager.onChange = { [weak self] index in self?.update { $0.packageManager = values[index] } }
-            row("Package manager:", manager)
-            row("Arguments:", textField(CustomRunConfiguration.formatArguments(config.arguments), placeholder: "Passed after --") { v, c in
+            row(L("Package manager:"), manager)
+            row(L("Arguments:"), textField(CustomRunConfiguration.formatArguments(config.arguments), placeholder: L("Passed after --")) { v, c in
                 c.arguments = CustomRunConfiguration.parseArguments(v)
             })
-            row("Environment:", textField(CustomRunConfiguration.formatEnvironment(config.environment),
+            row(L("Environment:"), textField(CustomRunConfiguration.formatEnvironment(config.environment),
                                           placeholder: "KEY=VALUE; OTHER=1") { v, c in
                 c.environment = CustomRunConfiguration.parseEnvironment(v)
             })
         case .python:
-            row("Script:", textField(config.target, placeholder: "main.py (relative to the project)") { v, c in c.target = v })
-            commonRows(config, argumentsTitle: "Script arguments:")
+            row(L("Script:"), textField(config.target, placeholder: L("main.py (relative to the project)")) { v, c in c.target = v })
+            commonRows(config, argumentsTitle: L("Script arguments:"))
         case .swift:
             if context.swiftProducts.isEmpty {
-                row("Product:", textField(config.target, placeholder: "Executable product") { v, c in c.target = v })
+                row(L("Product:"), textField(config.target, placeholder: L("Executable product")) { v, c in c.target = v })
             } else {
                 let products = context.swiftProducts
                 let picker = Picker(textRenderer: renderer, label: "", items: products,
                                     selectedIndex: products.firstIndex(of: config.target) ?? 0)
                 if !products.contains(config.target) { update { $0.target = products[0] } }
                 picker.onChange = { [weak self] index in self?.update { $0.target = products[index] } }
-                row("Product:", picker)
+                row(L("Product:"), picker)
             }
-            commonRows(config, argumentsTitle: "Arguments:")
+            commonRows(config, argumentsTitle: L("Arguments:"))
         case .gradle:
-            row("Task:", textField(config.target, placeholder: "run") { v, c in c.target = v })
-            commonRows(config, argumentsTitle: "Arguments:")
+            row(L("Task:"), textField(config.target, placeholder: "run") { v, c in c.target = v })
+            commonRows(config, argumentsTitle: L("Arguments:"))
         case .shell:
-            row("Command:", textField(config.command, placeholder: "swift, python3, ./script.sh") { v, c in c.command = v })
-            commonRows(config, argumentsTitle: "Arguments:")
+            row(L("Command:"), textField(config.command, placeholder: "swift, python3, ./script.sh") { v, c in c.command = v })
+            commonRows(config, argumentsTitle: L("Arguments:"))
         }
-        note("Saved to .chillit/run-configurations.json", muted: true)
+        note(L("Saved to .chillit/run-configurations.json"), muted: true)
     }
 
     private func projectPicker(_ config: CustomRunConfiguration) {
         let projects = context.dotnetProjects
         guard !projects.isEmpty else {
-            note("No .csproj files in this project.")
-            row("Project:", textField(config.target, placeholder: "App/App.csproj") { v, c in c.target = v })
+            note(L("No .csproj files in this project."))
+            row(L("Project:"), textField(config.target, placeholder: "App/App.csproj") { v, c in c.target = v })
             return
         }
         let picker = Picker(textRenderer: renderer, label: "", items: projects,
@@ -419,17 +419,17 @@ final class RunConfigurationOverlay: Widget {
             self?.update { $0.target = projects[index] }
             self?.scheduleRebuild()
         }
-        row("Project:", picker)
+        row(L("Project:"), picker)
     }
 
     private func commonRows(_ config: CustomRunConfiguration, argumentsTitle: String) {
         row(argumentsTitle, textField(CustomRunConfiguration.formatArguments(config.arguments), placeholder: "") { v, c in
             c.arguments = CustomRunConfiguration.parseArguments(v)
         })
-        row("Working directory:", textField(config.workingDirectory, placeholder: "Project root") { v, c in
+        row(L("Working directory:"), textField(config.workingDirectory, placeholder: L("Project root")) { v, c in
             c.workingDirectory = v
         })
-        row("Environment:", textField(CustomRunConfiguration.formatEnvironment(config.environment),
+        row(L("Environment:"), textField(CustomRunConfiguration.formatEnvironment(config.environment),
                                       placeholder: "KEY=VALUE; OTHER=1") { v, c in
             c.environment = CustomRunConfiguration.parseEnvironment(v)
         })
