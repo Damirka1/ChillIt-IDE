@@ -1509,6 +1509,8 @@ final class IconButton: Widget {
             vectorIcon?.symbol = symbol
         }
     }
+    /// Another icon file than the symbol's own.
+    func setGlyph(_ name: String) { assetIcon?.source = .glyph(name) }
     var onPress: () -> Void
     /// Toggle buttons (e.g. a pin) show their on state with the accent color.
     var isOn = false { didSet { if isOn != oldValue { setNeedsLayout() } } }

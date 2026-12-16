@@ -441,7 +441,8 @@ final class CommitPane: Widget {
     var isWriting = false {
         didSet {
             guard isWriting != oldValue else { return }
-            writeButton.title = isWriting ? L("Stop") : L("Write with AI")
+            writeButton.setGlyph(isWriting ? "stop" : "bulb")
+            writeButton.accessibilityLabel = isWriting ? L("Stop") : L("Write with AI")
             messageField.isEnabled = !isWriting
             updateButton()
             setNeedsLayout()
@@ -463,7 +464,7 @@ final class CommitPane: Widget {
     private let messageBg = RectangleWidget()
     private let commitButton: PrimaryButton
     private let commitAndPushButton: TextButton
-    private let writeButton: TextButton
+    private let writeButton: IconButton
     private let hintLabel: Label
     private var changes: [GitFileStatus] = []
     private var excluded: Set<String> = []
@@ -485,7 +486,7 @@ final class CommitPane: Widget {
         messageField = TextField(textRenderer: renderer, placeholder: L("Commit message…"))
         commitButton = PrimaryButton(renderer, title: L("Commit")) {}
         commitAndPushButton = TextButton(renderer, L("Commit & Push")) {}
-        writeButton = TextButton(renderer, L("Write with AI")) {}
+        writeButton = IconButton(.code, glyph: "bulb", accessibility: L("Write with AI")) {}
         hintLabel = Label(renderer, L("Click file for diff"), size: 11, role: .muted)
         super.init()
         clipsToBounds = true
@@ -603,7 +604,7 @@ final class CommitPane: Widget {
             groupHeader.frame = .zero
         }
 
-        let footer: CGFloat = 176
+        let footer: CGFloat = 148
         let listTop = header + groupH + (groupH > 0 ? 2 : 0)
         let listHeight = max(0, bounds.height - listTop - footer)
         list.frame = CGRect(x: 6, y: listTop, width: max(0, bounds.width - 12), height: listHeight)
@@ -634,10 +635,7 @@ final class CommitPane: Widget {
         divider.layout()
 
         // Framed commit message editor (JetBrains New UI style: clean island surface, accent border on focus)
-        let writeSize = writeButton.sizeThatFits(.zero)
-        writeButton.frame = CGRect(x: bounds.width - 10 - writeSize.width, y: footerTop + 6, width: writeSize.width, height: 26)
-        writeButton.layout()
-        let msgCard = CGRect(x: 10, y: footerTop + 38, width: max(0, bounds.width - 20), height: 84)
+        let msgCard = CGRect(x: 10, y: footerTop + 10, width: max(0, bounds.width - 20), height: 84)
         let borderThickness: CGFloat = messageFocused ? 1.5 : 1.0
         messageBorder.frame = msgCard
         messageBorder.cornerRadius = 6
@@ -648,21 +646,25 @@ final class CommitPane: Widget {
         messageField.frame = msgCard.insetBy(dx: 2, dy: 2)
         messageField.layout()
 
-        let buttonY = footerTop + 132
+        let buttonY = footerTop + 104
         let buttonSize = commitButton.sizeThatFits(.zero)
         commitButton.frame = CGRect(x: 10, y: buttonY, width: buttonSize.width, height: 28)
         commitButton.layout()
 
         let pushSize = commitAndPushButton.sizeThatFits(.zero)
         let pushX = commitButton.frame.maxX + 8
-        if pushX + pushSize.width <= bounds.width - 10 {
+        let writeSide: CGFloat = 28
+        if pushX + pushSize.width + 6 + writeSide <= bounds.width - 10 {
             commitAndPushButton.frame = CGRect(x: pushX, y: buttonY, width: pushSize.width, height: 28)
             commitAndPushButton.layout()
         } else {
             commitAndPushButton.frame = .zero
         }
 
-        let afterButtons = commitAndPushButton.frame.isEmpty ? commitButton.frame.maxX : commitAndPushButton.frame.maxX
+        let lastButton = commitAndPushButton.frame.isEmpty ? commitButton : commitAndPushButton
+        writeButton.frame = CGRect(x: lastButton.frame.maxX + 6, y: buttonY, width: writeSide, height: writeSide)
+        writeButton.layout()
+        let afterButtons = writeButton.frame.maxX
         let hintW = hintLabel.layoutSize(CGSize(width: 140, height: 20)).width
         let hintX = max(afterButtons + 10, bounds.width - 12 - hintW)
         if hintX + hintW <= bounds.width - 8 && bounds.width - afterButtons > hintW + 18 {
