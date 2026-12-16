@@ -53,11 +53,18 @@ enum DiffHighlighter {
 
 /// Filled accent button for the primary action of a panel, with smooth hover and disabled state.
 final class PrimaryButton: Widget {
+    override var hoverHintText: String? { HoverHint.of(hoverHint) ?? (accessibilityLabel == title ? nil : HoverHint.of(accessibilityLabel)) }
     /// `.primary`: accent fill with semibold white text, one per group.
     /// `.secondary`: island fill with a 1 px border, for the other actions next to it.
     enum Style { case primary, secondary }
 
-    var title: String { didSet { label.string = title; setNeedsLayout() } }
+    var title: String {
+        didSet {
+            label.string = title
+            if accessibilityLabel == oldValue { accessibilityLabel = title }
+            setNeedsLayout()
+        }
+    }
     var onPress: () -> Void
     let style: Style
     private let border = RectangleWidget()

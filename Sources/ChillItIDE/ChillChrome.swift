@@ -209,6 +209,7 @@ final class ProjectWidget: Widget {
 
 /// Toolbar VCS branch indicator (shown only when a git branch is active).
 final class BranchWidget: Widget {
+    override var hoverHintText: String? { branch.isEmpty ? nil : "Git branch: " + branch }
     var branch: String = "" {
         didSet {
             guard branch != oldValue else { return }
@@ -320,6 +321,7 @@ final class BranchWidget: Widget {
 
 /// Tool window stripe icon button (30×30 hit/pill area inside the 40 px side stripe, 20 px icon).
 final class ToolStripeButton: Widget {
+    override var hoverHintText: String? { HoverHint.of(hoverHint ?? accessibilityLabel) }
     var isActive: Bool = false { didSet { if isActive != oldValue { setNeedsLayout() } } }
     var isHidden: Bool = false {
         didSet {
@@ -407,6 +409,7 @@ final class ToolStripeButton: Widget {
 
 /// 28×28 hamburger menu button using the `menu` glyph from `Assets/Icons/png/`.
 final class HamburgerMenuButton: Widget {
+    override var hoverHintText: String? { HoverHint.of(hoverHint ?? accessibilityLabel) }
     var onPress: () -> Void
     private let bg = RectangleWidget()
     private let icon = AssetIcon(.glyph("menu"), size: 16)
@@ -834,6 +837,11 @@ final class ChillStatusBar: Widget {
         breadcrumbRow.spacing = 6
         addChild(breadcrumbRow)
         for seg in rightSegments { addChild(seg) }
+        positionSeg.hoverHint = "Line and column"
+        lineEndingSeg.hoverHint = "Line endings"
+        encodingSeg.hoverHint = "Encoding"
+        indentSeg.hoverHint = "Indentation"
+        languageSeg.hoverHint = "Language"
     }
 
     func setBreadcrumbs(_ parts: [String], fileBadge: (badge: String?, color: SIMD4<Float>?)? = nil) {
@@ -1492,6 +1500,7 @@ final class Label: TextWidget {
 
 /// A square, borderless icon button with hover and pressed states.
 final class IconButton: Widget {
+    override var hoverHintText: String? { HoverHint.of(hoverHint ?? accessibilityLabel) }
     var iconTint: SIMD4<Float>? { didSet { if iconTint != oldValue { setNeedsLayout() } } }
     var symbol: IconSymbol {
         didSet {
@@ -2114,6 +2123,24 @@ enum ShortcutLabel {
         #else
         return windows
         #endif
+    }
+}
+
+/// The text shown when the pointer rests on a button.
+enum HoverHint {
+    static func style(_ theme: WidgetTheme?) -> TooltipStyle {
+        guard let theme else { return TooltipStyle() }
+        let palette = ChillPalette.of(theme)
+        return TooltipStyle(background: palette.overlay, border: palette.border, text: palette.text)
+    }
+
+    /// A label, with the shortcut at its end in the platform's style: "Terminal (Alt+F12)" is "Terminal (⌥F12)" on macOS.
+    static func of(_ label: String?) -> String? {
+        guard let label, !label.isEmpty else { return nil }
+        guard label.hasSuffix(")"), let open = label.lastIndex(of: "(") else { return label }
+        let keys = label[label.index(after: open)...].dropLast()
+        guard keys.contains("+"), !keys.contains(" ") else { return label }
+        return label[...open] + ShortcutLabel.text(String(keys)) + ")"
     }
 }
 

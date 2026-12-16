@@ -3,6 +3,7 @@ import Foundation
 
 /// A small text button that stays highlighted while on (e.g. "Aa" for match case).
 final class TextToggle: Widget {
+    override var hoverHintText: String? { HoverHint.of(hoverHint ?? accessibilityLabel) }
     var isOn: Bool { didSet { if isOn != oldValue { setNeedsLayout(); onChange(isOn) } } }
     var onChange: (Bool) -> Void
     private let label: Label

@@ -3,6 +3,7 @@ import Foundation
 
 /// Compact account switch in the window title bar. The identity comes from users/me.
 final class OpenProjectAccountButton: Widget {
+    override var hoverHintText: String? { HoverHint.of(hoverHint ?? accessibilityLabel) }
     var onPress: () -> Void = {}
     var name = "" {
         didSet {

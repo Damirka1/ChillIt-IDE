@@ -98,6 +98,7 @@ final class OPStandupView: Widget {
         textTitle = Label(bold, "Text for the team chat", size: 13, role: .primary)
         back = PrimaryButton(renderer, title: "← Tasks", style: .secondary) {}
         refresh = PrimaryButton(renderer, title: "↻", style: .secondary) {}
+        refresh.accessibilityLabel = "Refresh"
         write = PrimaryButton(renderer, title: "Write with AI", style: .secondary) {}
         copy = PrimaryButton(renderer, title: "Copy", style: .primary) {}
         message = TextField(textRenderer: renderer, placeholder: "")

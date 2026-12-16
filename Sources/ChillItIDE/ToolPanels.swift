@@ -126,6 +126,7 @@ final class RunToolbarGroup: Widget {
 }
 
 final class RunConfigPill: Widget {
+    override var hoverHintText: String? { HoverHint.of(hoverHint ?? accessibilityLabel) }
     /// Longest name shown in full; longer ones end with "…" (the menu shows them whole).
     static let maxTextWidth: CGFloat = 260
     var onPress: () -> Void = {}
@@ -216,6 +217,7 @@ final class RunConfigPill: Widget {
 }
 
 private final class TintedGlyphButton: Widget {
+    override var hoverHintText: String? { HoverHint.of(hoverHint ?? accessibilityLabel) }
     enum TintRole { case success, danger, secondary }
 
     var onPress: () -> Void = {}

@@ -416,6 +416,7 @@ final class WorkspaceWindow {
         )
         let body = WorkspaceBody(leftStripe: leftStripe, rightStripe: rightStripe, content: verticalSplit)
 
+        root.hoverTooltip.style = { [weak self] in HoverHint.style(self?.root.theme) }
         root.addChild(Surface(.panel))
         root.addChild(VStackWidget {
             topBar.frame(maxWidth: .infinity)
@@ -1895,6 +1896,7 @@ final class WorkspaceWindow {
         rebuildTree()
         let name = url.lastPathComponent
         projectWidget.projectName = name
+        projectWidget.hoverHint = (url.path as NSString).abbreviatingWithTildeInPath
         topBar.projectName = name
         runToolbarGroup.targetName = name
         updateTreePicker()

@@ -1262,13 +1262,14 @@ final class OpenProjectOverlay: Widget {
         newTask.clipsToBounds = true
         place(newTask, w - 128, 9, 112, 30)
         newTaskBtn = newTask
-        button("↻", w - 170, 9, 34) { panel in
+        let reload = button("↻", w - 170, 9, 34) { panel in
             if panel.workspaceView != .table {
                 panel.planningStore.invalidate()
                 panel.allowedStatuses.removeAll()
             }
             panel.reload(panel.offset)
         }
+        reload.accessibilityLabel = "Refresh tasks"
 
         // MARK: - Sidebar Project Tree + Pixel-Aligned Task Table
         let showSidebar = w >= 680

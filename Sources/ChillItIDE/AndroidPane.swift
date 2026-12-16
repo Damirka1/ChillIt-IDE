@@ -617,6 +617,7 @@ private final class DeviceWindowRoot: OverlayHost {
     private let background = Surface(.panel)
     override init() {
         super.init()
+        hoverTooltip.style = { [weak self] in HoverHint.style(self?.theme) }
         addChild(background)
     }
     override func layoutSubviews() {

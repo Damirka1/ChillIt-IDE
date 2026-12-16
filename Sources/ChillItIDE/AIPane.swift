@@ -300,6 +300,15 @@ final class AIPane: Widget {
         addChild(mentionPopup)
         addFilePill.onPress = { [weak self] in self?.triggerFileMentionPicker() }
         mentionPopup.onSelect = { [weak self] idx in self?.acceptMention(at: idx) }
+        contextPill.hoverHint = "Send the open file with the question"
+        addFilePill.hoverHint = "Attach a file of the project"
+        previewPill.hoverHint = "Show the selected code that is sent"
+        modePill.hoverHint = "Ask answers questions, Agent works in the project"
+        modelPill.hoverHint = "Choose the model"
+        thinkingPill.hoverHint = "Let the model think before it answers"
+        planPill.hoverHint = "Whether the agent may change files or only plans"
+        processPill.hoverHint = "Whether the agent may run programs"
+        webPill.hoverHint = "Whether the agent may open web pages"
         modePill.onPress = { [weak self] in self?.showModeMenu() }
         thinkingPill.onPress = { [weak self] in
             guard let self else { return }
@@ -2406,6 +2415,8 @@ private final class AICodeBlockWidget: Widget {
             addChild(w)
         }
         for b in [copyBtn, insertBtn, replaceBtn] { addChild(b) }
+        insertBtn.hoverHint = "Insert at the caret"
+        replaceBtn.hoverHint = "Review the change and apply it to the file"
         copyBtn.onPress = { [weak self] in self?.onCopy() }
         insertBtn.onPress = { [weak self] in self?.onInsert() }
         replaceBtn.onPress = { [weak self] in self?.onReplace() }
