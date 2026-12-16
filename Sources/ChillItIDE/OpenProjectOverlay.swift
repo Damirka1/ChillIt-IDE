@@ -209,7 +209,7 @@ final class OpenProjectOverlay: Widget {
     private var sort = "updatedAt"
     private var workspaceView = OPWorkspaceView(rawValue: UserDefaults.standard.string(forKey: "op.view") ?? "") ?? .table
     let planningStore = OPPlanningStore()
-    private lazy var board = makeBoard()
+    lazy var board = makeBoard()
     private lazy var gantt = makeGantt()
     /// A board move or timeline change waiting for the user to confirm it in the editor.
     private enum PendingPlan { case move(Int), reschedule(Int) }

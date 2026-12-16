@@ -7,7 +7,7 @@ import Network
 import Testing
 
 /// Answers every request with one streamed chat completion, on this computer only.
-private final class FakeAI: @unchecked Sendable {
+final class FakeAI: @unchecked Sendable {
     private let listener: NWListener
     private let lock = NSLock()
     private var bodies = ""

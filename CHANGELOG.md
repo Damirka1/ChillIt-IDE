@@ -36,6 +36,7 @@
 ### Fixed
 
 - The AI chat no longer pulls back to the end while you scroll up during an answer, nor when the answer is finished.
+- Code in AI answers keeps its indentation when a long line wraps.
 - The window buttons on macOS stand in the middle of the title bar.
 - The **Relations** tab of an OpenProject task was always empty with OpenProject 16 and later.
 - A remembered Xcode run configuration is selected again after a restart.

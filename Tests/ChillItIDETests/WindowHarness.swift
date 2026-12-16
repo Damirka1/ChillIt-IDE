@@ -19,7 +19,7 @@ final class WindowHarness {
     /// The test itself occupies the main queue, so wakes from other threads arrive through a flag.
     private let backgroundWake = WakeFlag()
 
-    init?(size: CGSize = CGSize(width: 1280, height: 800)) throws {
+    init?(size: CGSize = CGSize(width: 1280, height: 800), appearance: Appearance = .dark) throws {
         guard let native = MTLCreateSystemDefaultDevice(), let device = MetalDevice(mtlDevice: native),
               let queue = device.makeCommandQueue() else { return nil }
         Preferences.isReadOnly = true
@@ -35,7 +35,7 @@ final class WindowHarness {
         guard let renderer = context.textRenderer else { return nil }
         ChillIcons.shared.configure(store: context.renderer.imageStore, scale: 1)
         ChillItIDE.registerFonts(device: device)
-        window = WorkspaceWindow(context: context, renderer: renderer, appearance: .dark)
+        window = WorkspaceWindow(context: context, renderer: renderer, appearance: appearance)
         context.root = window.root
         context.onBackgroundWake = { [backgroundWake] in backgroundWake.set() }
         context.onWake = { [weak self] in self?.noteWake() }

@@ -729,7 +729,9 @@ final class OPGanttChart: Widget {
             if !row.hasChildren && needed <= room - 14 {
                 barLabels.add(title, x: inner + 7, y: g.y + 1, width: room - 12, color: style.text, size: 11, strong: true)
             } else {
-                barLabels.add(title, x: v.x + v.w + 8, y: g.y + 1, width: 360, color: isPending ? p.accent : p.text, size: 11)
+                // Past the place the bar moves to during a drag, which has its own text.
+                let shifted = row.hasChildren ? nil : shifts[row.task.id].map { x(CGFloat($0.due + 1)) }
+                barLabels.add(title, x: max(v.x + v.w, shifted ?? 0) + 8, y: g.y + 1, width: 360, color: isPending ? p.accent : p.text, size: 11)
             }
             if overdue && !row.hasChildren {
                 barRects.add(CGRect(x: v.x + v.w - 7, y: g.y + 3, width: 5, height: 5), p.danger, radius: 2.5)

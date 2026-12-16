@@ -6,33 +6,55 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 
 ## Screenshots
 
+The pictures show made-up projects and tasks.
+
+**AI assistant**: next to the code it talks about, with Copy, Insert and Apply on every code block
+
+![AI chat explaining grandTotal next to the Swift file it is about](docs/Screenshots/ai-assistant.png)
+
+**Android**: the app runs on an emulator inside the IDE, with its log in Logcat below
+
+![A Compose app on the emulator screen in the right panel and its log in the Logcat panel](docs/Screenshots/android.png)
+
+**Run configurations**: found in every part of a project: Swift, Android, Gradle and CMake, also in subfolders
+
+![Run menu with Swift, Android, Gradle and CMake configurations of one project](docs/Screenshots/run-configurations.png)
+
+**Commit message written by AI**: from the selected changes, in the style of the recent commits
+
+![Commit panel with one changed file and a message written by AI](docs/Screenshots/commit-message.png)
+
+**Break down with AI**: a task becomes subtasks with types, story points, estimates, order and dates, reviewed before they are created
+
+![Table of five proposed subtasks with type, story points, estimate and dates](docs/Screenshots/openproject-breakdown.png)
+
+**Today**: what to say at the daily meeting: late tasks, tasks that wait, plans and commits
+
+![Today page with overdue, waiting and planned tasks and a text for the team chat](docs/Screenshots/openproject-today.png)
+
 **OpenProject Kanban board**: status lanes loaded per status, with workflow checks before a move
 
-![Kanban board with New, In progress, In review, On hold and Closed lanes of OpenProject tasks](docs/Screenshots/openproject-kanban.png)
+![Kanban board with New, In progress, In review and On hold lanes](docs/Screenshots/openproject-kanban.png)
 
 **Dragging a card**: the card lifts, the target lane opens a slot, and the move waits for confirmation in the editor
 
 ![A lifted task card over the In progress lane, which shows a dashed drop slot](docs/Screenshots/openproject-kanban-drag.png)
 
-**Gantt chart** with frozen task columns, week zoom, dependency arrows and a bar being moved by three days
+**Gantt chart**: dragging a bar shows which other tasks move with it and by how many days
 
-![Gantt chart in week zoom with a bar dragged to new dates and a tooltip showing them](docs/Screenshots/openproject-gantt.png)
+![Gantt chart with a dragged bar, the shifted tasks behind it and a list of what moves](docs/Screenshots/openproject-gantt.png)
 
-**Gantt in day zoom** in the dark theme, with weekends, today's line and task details on hover
+**Gantt in the dark theme**: with frozen task columns, weekends, today's line and dependency arrows
 
-![Dark-theme Gantt chart in day zoom with a tooltip listing dates, progress and relations of a task](docs/Screenshots/openproject-gantt-dark.png)
-
-**AI assistant** answering about the selected method, streamed from a self-hosted Qwen model
-
-![AI chat explaining the selected GrandTotal method with CodeLens authors and inlay hints in the editor](docs/Screenshots/ai-assistant.png)
-
-**Debugger value inspector** at a breakpoint in a C# program, with inline values
-
-![C# debugger paused on a breakpoint with an expanded object in the value inspector](docs/Screenshots/debugger-inspector.png)
+![Dark-theme Gantt chart in week zoom](docs/Screenshots/openproject-gantt-dark.png)
 
 **CodeLens usages** next to the declaration, with the author of the last change
 
 ![Popup listing the two usages of Subtotal under its CodeLens link](docs/Screenshots/codelens-usages.png)
+
+**Debugger value inspector** at a breakpoint in a C# program, with inline values
+
+![C# debugger paused on a breakpoint with an expanded object in the value inspector](docs/Screenshots/debugger-inspector.png)
 
 **Breakpoint settings** with a condition and a hit count
 
@@ -56,7 +78,7 @@ ChillIt IDE is a native multi-language IDE for macOS and Windows. It is written 
 
 ## Features
 
-**OpenProject** supports browser sign-in through OpenProject itself or Keycloak device sign-in, project search and task editing. Use the checkmark below AI Assistant to connect. You can grant the agent temporary access to one project and review its drafts before saving. **Start work** creates the task's branch and moves the task to "In progress"; commits then carry its number, and the time spent on the branch can be logged. **Break down with AI** proposes subtasks with estimates and order, dragging on the Gantt chart shows which tasks move along, and **Today** prepares the daily stand-up.
+**OpenProject** supports browser sign-in through OpenProject itself or Keycloak device sign-in, project search and task editing. Use the checkmark below AI Assistant to connect. You can grant the agent temporary access to one project and review its drafts before saving. **Start work** creates the task's branch and moves the task to "In progress"; commits then carry its number, and the time spent on the branch can be logged. **Break down with AI** proposes subtasks with types, story points, estimates and order, dragging on the Gantt chart shows which tasks move along, and **Today** prepares the daily stand-up.
 
 **Editor and workspace**
 - Project tree with context menu, inline rename, and deletion to the Trash / Recycle Bin.
