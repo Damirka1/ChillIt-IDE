@@ -130,7 +130,11 @@ final class AIPane: Widget {
     private let statusBanner: Label
 
     // Chat transcript
-    private let scroll = ScrollViewWidget()
+    let scroll = ScrollViewWidget()
+    /// The transcript stays at its end while an answer is written.
+    private(set) var followsEnd = true
+    private var isPlacing = false
+    private var lastOffset: CGFloat = 0
     private let transcript: AITranscriptContent
     private var entries: [AIMessageEntry] = []
 
@@ -270,6 +274,7 @@ final class AIPane: Widget {
         scroll.axes = .vertical
         scroll.showsHorizontalIndicator = false
         scroll.setContent(transcript)
+        scroll.onContentOffsetChange = { [weak self] in self?.userScrolled(to: $0.y) }
 
         for w in [
             statusDot, chatTitle, statusBanner, newChatButton, historyButton, editButton, settingsButton, topDivider,
@@ -788,7 +793,7 @@ final class AIPane: Widget {
                 }
                 entries[index].steps.append(AgentStepRow(id: "stop", text: "Stopped by you", state: .note))
                 entries[index].question = nil
-                rebuildTranscript(scrollToBottom: true)
+                rebuildTranscript(scrollToBottom: followsEnd)
             }
         }
         if isStreaming {
@@ -927,8 +932,7 @@ final class AIPane: Widget {
             if ended || second != lastWaitSecond || Date().timeIntervalSince(lastStreamFlush) >= 0.05 {
                 lastWaitSecond = second
                 lastStreamFlush = Date()
-                let nearBottom = scroll.contentOffset.y + scroll.bounds.height >= scroll.contentSize.height - 48
-                rebuildTranscript(scrollToBottom: nearBottom || ended)
+                rebuildTranscript(scrollToBottom: followsEnd)
             }
             return
         }
@@ -940,7 +944,7 @@ final class AIPane: Widget {
             let second = Int(now.timeIntervalSince(streamStartedAt))
             if second != lastWaitSecond {
                 lastWaitSecond = second
-                rebuildTranscript(scrollToBottom: true)
+                rebuildTranscript(scrollToBottom: followsEnd)
             }
         }
         guard let snap = streamBuffer.drainIfReady(forceIntervalReached: now.timeIntervalSince(lastStreamFlush) >= 0.033) else {
@@ -967,9 +971,7 @@ final class AIPane: Widget {
             updateSendButton()
         }
 
-        // Only auto-scroll if user is already near the bottom.
-        let nearBottom = scroll.contentOffset.y + scroll.bounds.height >= scroll.contentSize.height - 48
-        rebuildTranscript(scrollToBottom: nearBottom || snap.finished)
+        rebuildTranscript(scrollToBottom: followsEnd)
     }
 
     /// Runs a frame a little later. Answers take minutes, so the window must not draw all the time
@@ -1062,14 +1064,33 @@ final class AIPane: Widget {
     }
 
     private func layoutTranscript(scrollToBottom: Bool) {
+        isPlacing = true
+        defer { isPlacing = false; lastOffset = scroll.contentOffset.y }
+        // Keep what is being read in place, whatever grows or folds above it.
+        let offset = scroll.contentOffset.y
+        let anchor = scrollToBottom ? nil : transcript.anchor(at: offset)
         scroll.setNeedsLayout()
         scroll.layout()
         if scrollToBottom {
-            let maxOffset = max(0, scroll.contentSize.height - scroll.bounds.height)
-            scroll.contentOffset = CGPoint(x: 0, y: maxOffset)
-            scroll.setNeedsLayout()
-            scroll.layout()
+            followsEnd = true
+            scroll.contentOffset = CGPoint(x: 0, y: endOffset)
+        } else if let anchor, let now = transcript.position(of: anchor) {
+            scroll.contentOffset = CGPoint(x: 0, y: offset + now - anchor.position)
         }
+        scroll.setNeedsLayout()
+        scroll.layout()
+    }
+
+    private var endOffset: CGFloat { max(0, scroll.effectiveContentHeight - scroll.bounds.height) }
+
+    /// The chat follows new text only until the user scrolls up, by however little, and again
+    /// once they are back at the end.
+    private func userScrolled(to y: CGFloat) {
+        guard !isPlacing else { return }
+        defer { lastOffset = y }
+        if y >= endOffset - 1 { followsEnd = true }
+        else if y < lastOffset { followsEnd = false }
+        else if y > lastOffset, y >= endOffset - 24 { followsEnd = true }
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
@@ -1540,6 +1561,26 @@ private final class AITranscriptContent: Widget {
         addChild(emptyDetail)
     }
 
+    struct Anchor {
+        let card: Int
+        /// Measured from the answer's text rather than from the card's top, where the steps fold away.
+        let fromBody: Bool
+        let position: CGFloat
+    }
+
+    /// What stands at a height of the transcript, to find it again after a change.
+    func anchor(at y: CGFloat) -> Anchor? {
+        guard let index = cards.lastIndex(where: { $0.frame.minY <= y }) else { return nil }
+        let card = cards[index], body = card.frame.minY + card.bodyTop
+        return y >= body ? Anchor(card: index, fromBody: true, position: body) : Anchor(card: index, fromBody: false, position: card.frame.minY)
+    }
+
+    func position(of anchor: Anchor) -> CGFloat? {
+        guard cards.indices.contains(anchor.card) else { return nil }
+        let card = cards[anchor.card]
+        return card.frame.minY + (anchor.fromBody ? card.bodyTop : 0)
+    }
+
     func setMessages(_ models: [MessageModel]) {
         // Reuse existing card widgets where possible to minimize allocations during streaming.
         while cards.count > models.count {
@@ -1672,6 +1713,7 @@ private final class AIMessageCard: Widget {
     private var reply = ""
     private var expanded = false
     private var hasDetails = false
+    private(set) var bodyTop: CGFloat = 0
     var onResize: () -> Void = {}
 
     private func configureAgent(_ model: AITranscriptContent.AgentModel?) {
@@ -1842,6 +1884,7 @@ private final class AIMessageCard: Widget {
             y += h + 6
         }
         for (w, h) in sections.before { place(w, h) }
+        bodyTop = y
 
         for w in bodyWidgets {
             let h: CGFloat
