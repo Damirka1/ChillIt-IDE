@@ -639,6 +639,7 @@ final class SettingsOverlay: Widget {
         toggle(L("Structure"), L("Show File Structure button in the right stripe"), \.showStructurePanelButton)
         toggle(L("Monitoring"), L("Show Monitoring button in the right stripe"), \.showMonitoringPanelButton)
         toggle(L("AI Assistant"), L("Show AI Assistant button in the right stripe"), \.showAIPanelButton)
+        toggle(L("Database"), L("Show Database button in the right stripe"), \.showDatabasePanelButton)
 
         // Editor
         page(L("Editor"))

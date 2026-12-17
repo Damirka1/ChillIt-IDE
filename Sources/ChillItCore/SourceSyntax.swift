@@ -2,7 +2,7 @@ import Foundation
 
 /// A language the editor recognizes by file name, used for highlighting and the status bar.
 public enum SourceLanguage: String, Sendable, CaseIterable {
-    case swift, kotlin, java, csharp, cpp, python, javascript, typescript, html, css, scss, json, markdown, plainText
+    case swift, kotlin, java, csharp, cpp, python, javascript, typescript, html, css, scss, json, markdown, sql, plainText
 
     public init(fileName: String) {
         let ext = (fileName as NSString).pathExtension.lowercased()
@@ -20,6 +20,7 @@ public enum SourceLanguage: String, Sendable, CaseIterable {
         case "scss", "sass", "less": self = .scss
         case "json": self = .json
         case "md", "markdown": self = .markdown
+        case "sql", "ddl", "psql": self = .sql
         default: self = .plainText
         }
     }
@@ -39,6 +40,7 @@ public enum SourceLanguage: String, Sendable, CaseIterable {
         case .scss: "SCSS"
         case .json: "JSON"
         case .markdown: "Markdown"
+        case .sql: "SQL"
         case .plainText: L("Plain Text")
         }
     }
@@ -96,13 +98,14 @@ public enum SourceLanguage: String, Sendable, CaseIterable {
         case .javascript, .typescript:
             Self.javaScriptKeywords.union(self == .typescript ? Self.typeScriptKeywords : [])
         case .json: ["true", "false", "null"]
-        case .html, .css, .scss, .markdown, .plainText: []
+        case .html, .css, .scss, .markdown, .sql, .plainText: []
         }
     }
 
     public var lineComment: String? {
         switch self {
         case .python: "#"
+        case .sql: "--"
         case .json, .markdown, .plainText, .html, .css: nil
         default: "//"
         }
@@ -149,6 +152,7 @@ public enum SyntaxTokenizer {
         switch language {
         case .plainText: return [SyntaxToken(line, .plain)]
         case .markdown: return markdown(line)
+        case .sql: return sql(line)
         case .html: return html(Array(line))
         case .css, .scss: return stylesheet(Array(line), scss: language == .scss)
         default: return code(Array(line), language: language)
@@ -160,6 +164,20 @@ public enum SyntaxTokenizer {
         if trimmed.hasPrefix("#") { return [SyntaxToken(line, .keyword)] }
         if trimmed.hasPrefix("```") || trimmed.hasPrefix(">") { return [SyntaxToken(line, .comment)] }
         return [SyntaxToken(line, .plain)]
+    }
+
+    private static func sql(_ line: String) -> [SyntaxToken] {
+        SQLScript.tokens(line, engine: .postgresql).map { token in
+            let role: SyntaxRole
+            switch token.kind {
+            case .comment: role = .comment
+            case .quoted: role = .string
+            case .number: role = .number
+            case .word where SQLScript.keywords.contains(token.text.uppercased()): role = .keyword
+            default: role = .plain
+            }
+            return SyntaxToken(token.text, role)
+        }
     }
 
     private static func code(_ chars: [Character], language: SourceLanguage) -> [SyntaxToken] {

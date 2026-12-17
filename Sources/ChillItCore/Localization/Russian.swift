@@ -1880,6 +1880,7 @@ Proxy port=Порт прокси
 Proxy=Прокси
 Username=Имя пользователя
 Revert cell=Отменить правку ячейки
+Show Database button in the right stripe=Показывать кнопку Баз данных на правой полосе
 Write a parameterized SQL query for my task. Ask for missing details before guessing column names.=Напиши параметризованный SQL-запрос для моей задачи. Сначала уточни недостающие детали, не угадывай имена колонок.
 ✕ Clear=✕ Сброс
 """#

@@ -1145,7 +1145,7 @@ public enum LanguageServerCatalog {
                          commands: [Toolchain.cssServerCommand(),
                                     ["vscode-css-language-server", "--stdio"]].compactMap { $0 },
                          installHint: L("The bundled CSS server is missing. Run Scripts/fetch-tools.swift."))
-        case .json, .markdown, .plainText:
+        case .json, .markdown, .sql, .plainText:
             return nil
         }
     }

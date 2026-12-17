@@ -151,6 +151,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var showMonitoringPanelButton = true
     public var showNotificationsPanelButton = true
     public var showAIPanelButton = true
+    public var showDatabasePanelButton = true
 
     // AI Assistant & Inline Completion
     public var ai = AISettings()
@@ -285,6 +286,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         androidPanels = value(.androidPanels, d.androidPanels)
         showNotificationsPanelButton = value(.showNotificationsPanelButton, d.showNotificationsPanelButton)
         showAIPanelButton = value(.showAIPanelButton, d.showAIPanelButton)
+        showDatabasePanelButton = value(.showDatabasePanelButton, d.showDatabasePanelButton)
         ai = value(.ai, d.ai)
         proxy = value(.proxy, d.proxy)
         normalize()
@@ -302,7 +304,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case nugetPanel, gitPanels, androidPanels
         case showDebugPanelButton, showTestsPanelButton, showProblemsPanelButton
         case showTerminalPanelButton, showRunPanelButton
-        case showStructurePanelButton, showMonitoringPanelButton, showNotificationsPanelButton, showAIPanelButton
+        case showStructurePanelButton, showMonitoringPanelButton, showNotificationsPanelButton, showAIPanelButton, showDatabasePanelButton
         case ai, proxy
     }
 
@@ -371,6 +373,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(androidPanels, forKey: .androidPanels)
         try c.encode(showNotificationsPanelButton, forKey: .showNotificationsPanelButton)
         try c.encode(showAIPanelButton, forKey: .showAIPanelButton)
+        try c.encode(showDatabasePanelButton, forKey: .showDatabasePanelButton)
         try c.encode(ai, forKey: .ai)
         try c.encode(proxy, forKey: .proxy)
     }

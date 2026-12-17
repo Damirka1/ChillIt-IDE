@@ -3417,6 +3417,7 @@ final class WorkspaceWindow {
         logcatStripeButton.isHidden = !showAndroid
         rightPanel.androidPane.hidesEmulator = settings.showAndroidInIDE
         aiStripeButton.isHidden = !settings.showAIPanelButton
+        databaseStripeButton.isHidden = !settings.showDatabasePanelButton
 
         if sidebarVisible && sidebarHost.tool == .commit && !showGit {
             showSidebarTool(.project)
@@ -3437,7 +3438,7 @@ final class WorkspaceWindow {
         if rightVisible {
             let currentHidden = switch rightPanel.tool {
             case .ai: !settings.showAIPanelButton
-            case .database: false
+            case .database: !settings.showDatabasePanelButton
             case .notifications: !settings.showNotificationsPanelButton
             case .structure: !settings.showStructurePanelButton
             case .monitoring: !settings.showMonitoringPanelButton

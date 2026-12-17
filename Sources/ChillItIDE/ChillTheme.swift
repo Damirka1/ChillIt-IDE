@@ -277,6 +277,7 @@ struct ChillPalette {
         case .css: return ("#", .code, hex(0x2965F1))
         case .scss: return ("S", .code, hex(0xC6538C))
         case .markdown: return ("M", .file, hex(0x4E7EC7))
+        case .sql: return ("SQL", .file, hex(0xD9822B))
         case .plainText: return (nil, .file, nil)
         }
     }
