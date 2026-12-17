@@ -277,8 +277,9 @@ jobs:
 
       - name: Use SDL3
         run: |
-          cp -a /opt/sdl3/include/. /usr/local/include/
-          cp -a /opt/sdl3/lib/. /usr/local/lib/
+          # The system library folder: the gold linker Swift uses does not search /usr/local/lib.
+          cp -a /opt/sdl3/include/. /usr/include/
+          cp -a /opt/sdl3/lib/libSDL3.so* /usr/lib/x86_64-linux-gnu/
           ldconfig
 
       - name: Install appimagetool
