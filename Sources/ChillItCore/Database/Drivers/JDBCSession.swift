@@ -42,7 +42,7 @@ final class JDBCSession: DBSession {
         process.standardInput = writer
         process.standardOutput = reader
         process.standardError = FileHandle.nullDevice
-        try process.run()
+        try FileIOGate.start(process)
         do {
             try request(["open", profile.engine.rawValue, profile.host, String(profile.port), profile.database,
                          profile.user, password, String(profile.tls), String(profile.readOnly),

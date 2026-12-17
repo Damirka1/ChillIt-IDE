@@ -52,7 +52,7 @@ final class PDFPane: Widget {
             task.arguments = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", script.path, url.path, temporary.path]
             task.standardOutput = FileHandle.nullDevice
             task.standardError = FileHandle.nullDevice
-            try task.run()
+            try FileIOGate.start(task)
             process = task
             #elseif os(macOS)
             guard let document = PDFDocument(url: url) else { throw CocoaError(.fileReadCorruptFile) }

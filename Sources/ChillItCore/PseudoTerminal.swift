@@ -352,7 +352,15 @@ public final class PseudoTerminal: @unchecked Sendable {
         #if canImport(Darwin)
         posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
         #else
-        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID))
+        // The shell starts with no signal blocked and SIGPIPE at its default, whatever the
+        // spawning thread had: Dispatch threads block signals, and a child inherits that.
+        var none = sigset_t(), piped = sigset_t()
+        sigemptyset(&none)
+        sigemptyset(&piped)
+        sigaddset(&piped, SIGPIPE)
+        posix_spawnattr_setsigmask(&attr, &none)
+        posix_spawnattr_setsigdefault(&attr, &piped)
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID | 0x04 | 0x08)) // SETSIGDEF | SETSIGMASK
         #endif
 
         let executable: String

@@ -136,7 +136,7 @@ public struct SystemSecretStore: SecretStore {
             let out = Pipe()
             p.standardOutput = out
             p.standardError = Pipe()
-            if (try? p.run()) != nil {
+            if (try? FileIOGate.start(p)) != nil {
                 p.waitUntilExit()
                 if p.terminationStatus == 0 {
                     let data = out.fileHandleForReading.readDataToEndOfFile()
@@ -158,7 +158,7 @@ public struct SystemSecretStore: SecretStore {
             p.standardInput = input
             p.standardOutput = Pipe()
             p.standardError = Pipe()
-            if (try? p.run()) != nil {
+            if (try? FileIOGate.start(p)) != nil {
                 input.fileHandleForWriting.write(Data(secret.utf8))
                 input.fileHandleForWriting.closeFile()
                 p.waitUntilExit()
@@ -177,7 +177,7 @@ public struct SystemSecretStore: SecretStore {
             p.arguments = ["clear", "service", service, "account", account]
             p.standardOutput = Pipe()
             p.standardError = Pipe()
-            if (try? p.run()) != nil {
+            if (try? FileIOGate.start(p)) != nil {
                 p.waitUntilExit()
             }
         }

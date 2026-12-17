@@ -116,7 +116,7 @@ public enum WorkspaceFileOperations {
             let process = Process()
             process.executableURL = gio
             process.arguments = ["trash", url.path]
-            if (try? process.run()) != nil {
+            if (try? FileIOGate.start(process)) != nil {
                 process.waitUntilExit()
                 if process.terminationStatus == 0, !FileManager.default.fileExists(atPath: url.path) {
                     return

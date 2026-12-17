@@ -16,6 +16,24 @@ public enum FileIOGate {
         return try body()
     }
 
+    /// Starts `process` inside the gate.
+    ///
+    /// On Linux a child inherits the signal mask of the thread that starts it, and the threads
+    /// of Dispatch and Swift concurrency block signals. A child with SIGCHLD blocked never
+    /// learns that its own children exited (CMake waiting for make hangs), and one with
+    /// SIGTERM blocked cannot be stopped, so the child starts with nothing blocked.
+    public static func start(_ process: Process) throws {
+        try withLock {
+            #if os(Linux)
+            var none = sigset_t(), previous = sigset_t()
+            sigemptyset(&none)
+            pthread_sigmask(SIG_SETMASK, &none, &previous)
+            defer { pthread_sigmask(SIG_SETMASK, &previous, nil) }
+            #endif
+            try process.run()
+        }
+    }
+
     public struct LaunchedPipes {
         public let input: Pipe?
         public let output: Pipe
@@ -37,7 +55,7 @@ public enum FileIOGate {
             process.standardError = pipes.error ?? discarded
             // Every tool the IDE starts sees the SDKs chosen in Settings.
             if process.environment == nil { process.environment = Toolchain.environment() }
-            try process.run()
+            try start(process)
             if let discarded {
                 let reader = PipeReader(discarded.fileHandleForReading) { [process] in process.isRunning }
                 let drain = Thread { while reader.next() != nil {} }

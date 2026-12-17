@@ -33,7 +33,7 @@ public enum AndroidEmulator {
                 defer { try? handle.close() }
                 process.standardOutput = handle
                 process.standardError = handle
-                try process.run()
+                try FileIOGate.start(process)
             }
             running[avd] = Running(process: process, log: log, isHidden: hidden, sdk: sdk)
         }

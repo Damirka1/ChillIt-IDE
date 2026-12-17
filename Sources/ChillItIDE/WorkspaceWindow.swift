@@ -5070,7 +5070,7 @@ final class WorkspaceWindow {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         process.arguments = ["-R", url.path]
         #endif
-        FileIOGate.withLock { try? process.run() }
+        try? FileIOGate.start(process)
     }
 
     private func reportFileError(_ title: String, _ error: Error) {
@@ -5132,7 +5132,7 @@ final class WorkspaceWindow {
         } else {
             process.executableURL = executable
         }
-        FileIOGate.withLock { try? process.run() }
+        try? FileIOGate.start(process)
     }
 
     func shutdown() {
