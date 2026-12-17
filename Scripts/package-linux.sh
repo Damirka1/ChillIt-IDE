@@ -39,14 +39,15 @@ step "Assembling $STAGE"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/lib"
 cp "$BIN/ChillItIDE" "$STAGE/ChillItIDE"
-# SwiftPM resource bundles (fonts, shaders) are found next to the executable.
-found=0
-for bundle in "$BIN"/*.resources; do
-    [ -e "$bundle" ] || continue
-    cp -a "$bundle" "$STAGE/"
-    found=1
+# SwiftPM resource bundles (fonts, shaders) are found next to the executable. The native build
+# system names them Module_Target.resources, Swift Build (default since Swift 6.4) Module_Target.bundle.
+for bundle in "$BIN"/*.resources "$BIN"/*.bundle; do
+    [ -d "$bundle" ] && cp -a "$bundle" "$STAGE/"
 done
-[ "$found" = 1 ] || { echo "No SwiftPM resource bundles in $BIN" >&2; exit 1; }
+for module in ChillItIDE_ChillItIDE AlloyUI_AlloyUI; do
+    [ -d "$STAGE/$module.resources" ] || [ -d "$STAGE/$module.bundle" ] \
+        || { echo "Resource bundle $module (.resources or .bundle) not found in $BIN" >&2; ls "$BIN" >&2; exit 1; }
+done
 cp -a "$ROOT/Assets" "$STAGE/Assets"
 rm -rf "$STAGE/Assets/AppIcon/concepts"
 
