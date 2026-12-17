@@ -849,6 +849,14 @@ final class WorkspaceWindow {
              { [weak self] in self?.shownEditor?.removeLastOccurrence() }),
             ("caretsAtLineEnds", L("Add Carets to Ends of Selected Lines"), KeyChord(.character("i"), modifiers: [.alt, .shift]),
              { [weak self] in self?.shownEditor?.addCursorsAtLineEnds() }),
+            ("fold", L("Fold Code Block"), KeyChord(.character("["), modifiers: Self.foldModifiers),
+             { [weak self] in self?.shownEditor?.foldAtCaret() }),
+            ("unfold", L("Unfold Code Block"), KeyChord(.character("]"), modifiers: Self.foldModifiers),
+             { [weak self] in self?.shownEditor?.unfoldAtCaret() }),
+            ("foldAll", L("Fold All"), KeyChord(.character("["), modifiers: Self.foldAllModifiers),
+             { [weak self] in self?.shownEditor?.foldAll() }),
+            ("unfoldAll", L("Unfold All"), KeyChord(.character("]"), modifiers: Self.foldAllModifiers),
+             { [weak self] in self?.shownEditor?.unfoldAll() }),
             ("pasteFromHistory", L("Paste from History"), KeyChord(.character("v"), modifiers: [.primary, .shift]),
              { [weak self] in self?.showClipboardHistory() }),
             // Ctrl+Backspace deletes a word in the editor itself.
@@ -2104,9 +2112,14 @@ final class WorkspaceWindow {
     #if os(macOS)
     private static let statementModifiers: KeyModifiers = [.command, .shift, .option]
     private static let blockEdgeModifiers: KeyModifiers = [.command, .option]
+    private static let foldModifiers: KeyModifiers = [.command, .option, .shift]
+    private static let foldAllModifiers: KeyModifiers = [.command, .option, .shift, .control]
     #else
     private static let statementModifiers: KeyModifiers = [.control, .shift]
     private static let blockEdgeModifiers: KeyModifiers = .control
+    // Ctrl+Minus / Ctrl+Plus change the interface's scale, so folding takes VS Code's keys.
+    private static let foldModifiers: KeyModifiers = [.control, .shift]
+    private static let foldAllModifiers: KeyModifiers = [.control, .alt, .shift]
     #endif
 
     private var shownEditor: CodeEditorWidget? {
@@ -2860,6 +2873,8 @@ final class WorkspaceWindow {
             editor.indentGuideColor = palette.indentGuide
             editor.rightMarginColor = palette.rightMargin
             editor.highlighter = ChillHighlighter.make(for: language)
+            let byIndentation = CodeEditing.foldsByIndentation(fileName: fileName)
+            editor.foldRangesProvider = { CodeEditing.foldRanges($0, byIndentation: byIndentation) }
             editor.onCodeHover = { [weak self, weak editor] info in
                 guard let self, let editor else { return }
                 self.debugValueInspector.handleCodeHover(info: info, lines: editor.lines, language: language)

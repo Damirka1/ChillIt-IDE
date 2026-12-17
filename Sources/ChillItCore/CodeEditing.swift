@@ -168,6 +168,56 @@ public enum CodeEditing {
                                 selection: (first + moved.count)...(neighbour.upperBound), caretShift: 0)
     }
 
+    // MARK: - Folding
+
+    /// Files whose blocks are shown by indentation rather than brackets.
+    public static func foldsByIndentation(fileName: String) -> Bool {
+        ["py", "pyw", "pyi", "yaml", "yml", "coffee", "nim"].contains((fileName as NSString).pathExtension.lowercased())
+    }
+
+    /// The blocks that can fold, each from its first line to its closing line. With brackets, a
+    /// `{`, `[` or `(` that closes on a later line makes a block. By indentation, a line followed by
+    /// more indented lines does; its range ends on the line after them (possibly `lines.count`).
+    public static func foldRanges(_ lines: [String], byIndentation: Bool) -> [ClosedRange<Int>] {
+        byIndentation ? indentationFolds(lines) : bracketFolds(lines)
+    }
+
+    private static func bracketFolds(_ lines: [String]) -> [ClosedRange<Int>] {
+        var result: [ClosedRange<Int>] = []
+        var stack: [(bracket: Character, line: Int)] = []
+        for (index, line) in lines.enumerated() {
+            for c in codeCharacters(line) {
+                if openers[c] != nil {
+                    stack.append((c, index))
+                } else if let open = closers[c] {
+                    guard let match = stack.lastIndex(where: { $0.bracket == open }) else { continue }
+                    let start = stack[match].line
+                    stack.removeSubrange(match...)
+                    if index - start >= 2 { result.append(start...index) }
+                }
+            }
+        }
+        return result
+    }
+
+    private static func indentationFolds(_ lines: [String]) -> [ClosedRange<Int>] {
+        let blank = lines.map { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+        var result: [ClosedRange<Int>] = []
+        for start in lines.indices where !blank[start] {
+            let base = indentation(lines[start])
+            var last = start
+            var next = start + 1
+            while next < lines.count {
+                if blank[next] { next += 1; continue }
+                guard indentation(lines[next]) > base else { break }
+                last = next
+                next += 1
+            }
+            if last > start { result.append(start...(last + 1)) }
+        }
+        return result
+    }
+
     // MARK: - Join Lines
 
     /// Joins the lines of `range` (or the line with the next one) with single spaces, dropping the

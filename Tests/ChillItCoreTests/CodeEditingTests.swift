@@ -72,4 +72,29 @@ struct CodeEditingTests {
         #expect(wrapped == "  /* call() */")
         #expect(CodeEditing.toggleBlockComment(wrapped, open: "/*", close: "*/") == "  call()")
     }
+
+    @Test
+    func foldsBracketBlocksOfThreeLinesOrMore() {
+        // func a() { … } and if { … }; a one-line call and a two-line array do not fold.
+        #expect(CodeEditing.foldRanges(code, byIndentation: false) == [2...4, 0...6])
+        let short = ["let a = [", "]", "f(1)"]
+        #expect(CodeEditing.foldRanges(short, byIndentation: false).isEmpty)
+    }
+
+    @Test
+    func foldsPythonByIndentation() {
+        let python = [
+            "def a():",      // 0
+            "    if x:",     // 1
+            "        y()",   // 2
+            "",              // 3
+            "    z()",       // 4
+            "b = 1",         // 5
+            "class C:",      // 6
+            "    pass",      // 7
+        ]
+        #expect(CodeEditing.foldRanges(python, byIndentation: true) == [0...5, 1...3, 6...8])
+        #expect(CodeEditing.foldsByIndentation(fileName: "main.py"))
+        #expect(!CodeEditing.foldsByIndentation(fileName: "main.swift"))
+    }
 }
