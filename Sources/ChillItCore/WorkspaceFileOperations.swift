@@ -111,6 +111,19 @@ public enum WorkspaceFileOperations {
         } catch {
             throw Failure.trashFailed(url.lastPathComponent)
         }
+        #elseif os(Linux)
+        if let gio = ProcessRunner.locate("gio") {
+            let process = Process()
+            process.executableURL = gio
+            process.arguments = ["trash", url.path]
+            if (try? process.run()) != nil {
+                process.waitUntilExit()
+                if process.terminationStatus == 0, !FileManager.default.fileExists(atPath: url.path) {
+                    return
+                }
+            }
+        }
+        try FileManager.default.removeItem(at: url)
         #else
         try FileManager.default.removeItem(at: url)
         #endif

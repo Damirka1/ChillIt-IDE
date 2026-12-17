@@ -24,6 +24,8 @@ public struct SystemSecretStore: SecretStore {
 
     #if os(Windows)
     public static let name = L("Windows Credential Manager")
+    #elseif os(Linux)
+    public static let name = L("Linux Secret Service")
     #else
     public static let name = L("macOS Keychain")
     #endif
@@ -96,6 +98,93 @@ public struct SystemSecretStore: SecretStore {
         guard SecItemCopyMatching(lookup as CFDictionary, &item) == errSecSuccess, let item,
               CFGetTypeID(item) == SecKeychainItemGetTypeID() else { return }
         SecKeychainItemDelete(item as! SecKeychainItem)
+    }
+    #elseif os(Linux)
+    private static var fallbackFile: URL {
+        let base = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config", isDirectory: true)
+        return base.appendingPathComponent("chillit-ide/secrets.json")
+    }
+
+    private func fallbackKey(_ account: String) -> String { "\(service):\(account)" }
+
+    private static func readFallback() -> [String: String] {
+        guard let data = try? Data(contentsOf: fallbackFile),
+              let dict = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return dict
+    }
+
+    private static func writeFallback(_ dict: [String: String]) -> Bool {
+        let file = fallbackFile
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(dict)
+            try data.write(to: file, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public func load(_ account: String) -> String? {
+        if let tool = ProcessRunner.locate("secret-tool") {
+            let p = Process()
+            p.executableURL = tool
+            p.arguments = ["lookup", "service", service, "account", account]
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardError = Pipe()
+            if (try? p.run()) != nil {
+                p.waitUntilExit()
+                if p.terminationStatus == 0 {
+                    let data = out.fileHandleForReading.readDataToEndOfFile()
+                    if let str = String(data: data, encoding: .utf8), !str.isEmpty {
+                        return str
+                    }
+                }
+            }
+        }
+        return Self.readFallback()[fallbackKey(account)]
+    }
+
+    public func save(_ secret: String, _ account: String) -> Bool {
+        if let tool = ProcessRunner.locate("secret-tool") {
+            let p = Process()
+            p.executableURL = tool
+            p.arguments = ["store", "--label=\(service)", "service", service, "account", account]
+            let input = Pipe()
+            p.standardInput = input
+            p.standardOutput = Pipe()
+            p.standardError = Pipe()
+            if (try? p.run()) != nil {
+                input.fileHandleForWriting.write(Data(secret.utf8))
+                input.fileHandleForWriting.closeFile()
+                p.waitUntilExit()
+                if p.terminationStatus == 0 { return true }
+            }
+        }
+        var dict = Self.readFallback()
+        dict[fallbackKey(account)] = secret
+        return Self.writeFallback(dict)
+    }
+
+    public func delete(_ account: String) {
+        if let tool = ProcessRunner.locate("secret-tool") {
+            let p = Process()
+            p.executableURL = tool
+            p.arguments = ["clear", "service", service, "account", account]
+            p.standardOutput = Pipe()
+            p.standardError = Pipe()
+            if (try? p.run()) != nil {
+                p.waitUntilExit()
+            }
+        }
+        var dict = Self.readFallback()
+        if dict.removeValue(forKey: fallbackKey(account)) != nil {
+            _ = Self.writeFallback(dict)
+        }
     }
     #else
     public func load(_ account: String) -> String? { nil }

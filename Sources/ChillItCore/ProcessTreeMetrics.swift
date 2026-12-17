@@ -1,6 +1,8 @@
 import Foundation
 #if os(macOS)
 import Darwin
+#elseif os(Linux)
+import Glibc
 #elseif os(Windows)
 import WinSDK
 import WinSDK.PSAPI
@@ -132,6 +134,20 @@ public struct ProcessTreeSampler: Sendable {
             }
             return Entry(pid: UInt32(pid), parent: info.pbi_ppid, name: name, threads: threads)
         }
+        #elseif os(Linux)
+        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: "/proc") else { return [] }
+        return entries.compactMap { name -> Entry? in
+            guard let pid = UInt32(name),
+                  let stat = try? String(contentsOfFile: "/proc/\(name)/stat", encoding: .utf8),
+                  let open = stat.firstIndex(of: "("),
+                  let close = stat.lastIndex(of: ")") else { return nil }
+            let comm = String(stat[stat.index(after: open)..<close])
+            let rest = stat[stat.index(after: close)...].split(separator: " ")
+            // After ") ": [0]=state, [1]=ppid, ..., [17]=num_threads
+            guard rest.count > 17, let ppid = UInt32(rest[1]) else { return nil }
+            let threads = Int(rest[17]) ?? 0
+            return Entry(pid: pid, parent: ppid, name: comm, threads: threads)
+        }
         #else
         return []
         #endif
@@ -160,6 +176,23 @@ public struct ProcessTreeSampler: Sendable {
         return Counters(identity: usage.ri_proc_start_abstime,
                         cpuSeconds: (Double(usage.ri_user_time) + Double(usage.ri_system_time)) / 1_000_000_000,
                         residentBytes: usage.ri_resident_size)
+        #elseif os(Linux)
+        guard let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8),
+              let close = stat.lastIndex(of: ")") else { return nil }
+        let rest = stat[stat.index(after: close)...].split(separator: " ")
+        // After ") ": [11]=utime, [12]=stime, [19]=starttime, [21]=rss (in pages)
+        guard rest.count > 21,
+              let utime = Double(rest[11]),
+              let stime = Double(rest[12]),
+              let starttime = UInt64(rest[19]),
+              let rssPages = UInt64(rest[21]) else { return nil }
+        let ticksPerSecond = Double(max(1, sysconf(Int32(_SC_CLK_TCK))))
+        let pageSize = UInt64(max(4096, sysconf(Int32(_SC_PAGESIZE))))
+        return Counters(
+            identity: starttime,
+            cpuSeconds: (utime + stime) / ticksPerSecond,
+            residentBytes: rssPages * pageSize
+        )
         #else
         return nil
         #endif
