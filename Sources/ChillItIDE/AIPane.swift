@@ -176,6 +176,9 @@ final class AIPane: Widget {
 
     // Agent mode
     private(set) var agentMode = false
+    /// A database discussion never inherits workspace context or agent tools,
+    /// including on retry, settings refresh and returning from chat history.
+    private var databaseOnly = false
     private var agentPermissions = AgentPermissions(mode: .changes)
     private var agentRunner: AgentRunner?
     private var agentRoot: URL?
@@ -412,6 +415,10 @@ final class AIPane: Widget {
     // MARK: - Agent mode
 
     func setAgentMode(_ on: Bool) {
+        if databaseOnly && on {
+            guard !isStreaming else { return }
+            switchChat(to: nil)
+        }
         guard on != agentMode else { return }
         stopStreaming()
         agentMode = on
@@ -424,15 +431,33 @@ final class AIPane: Widget {
     /// Gives the agent a task started from another panel. While an answer is being written the
     /// prompt waits in the composer instead.
     func runAgent(_ prompt: String) {
+        if databaseOnly {
+            guard !isStreaming else { return }
+            switchChat(to: nil)
+        }
         if isStreaming { focusComposer(prefill: prompt); return }
         agentPermissions.mode = .changes
         if agentMode { updateAgentPills(); onAgentSettingsChange(true, agentPermissions) } else { setAgentMode(true) }
         sendPrompt(prompt)
     }
 
+    /// Leave the draft editable. Only a later send action should contact the provider.
+    func prepareDatabasePrompt(_ draft: String) -> Bool {
+        guard !isStreaming, !agentQuestions.isWaiting else { return false }
+        switchChat(to: nil, database: true)
+        promptField.text = draft
+        promptField.moveCursor(by: Int.max)
+        setNeedsLayout()
+        return true
+    }
+
     /// Prepares the prompt box for typing, optionally filling it with `prefill` and moving the caret to the end.
     func focusComposer(prefill: String? = nil) {
         if let prefill {
+            if databaseOnly && editingTurn == nil {
+                guard !isStreaming else { return }
+                switchChat(to: nil)
+            }
             promptField.text = prefill
             promptField.moveCursor(by: Int.max)
         }
@@ -453,6 +478,7 @@ final class AIPane: Widget {
     }
 
     private func updateFileMentions() {
+        guard !databaseOnly else { return }
         guard let match = AIContextBuilder.activeFileMention(in: promptField.text, caret: promptField.caretIndex) else {
             dismissMentions()
             return
@@ -708,7 +734,7 @@ final class AIPane: Widget {
 
     func syncSettings(_ settings: AISettings) {
         aiSettings = settings
-        if agentMode != settings.agentMode {
+        if !databaseOnly && agentMode != settings.agentMode {
             stopStreaming()
             agentMode = settings.agentMode
         }
@@ -733,11 +759,13 @@ final class AIPane: Widget {
     }
 
     func refreshContextPill() {
-        let ctx = contextProvider()
-        let enabled = aiSettings.includeActiveFileContext
+        let ctx = databaseOnly ? nil : contextProvider()
+        let enabled = !databaseOnly && aiSettings.includeActiveFileContext
         let selection = enabled ? ctx?.selectedText ?? "" : ""
         let nextTitle: String
-        if !enabled {
+        if databaseOnly {
+            nextTitle = L("SQL · No files")
+        } else if !enabled {
             nextTitle = ctx.map { L("\($0.fileName) · Off") } ?? L("Context: Off")
         } else if let ctx {
             nextTitle = ctx.fileName + (ctx.selectedLines.map { " · " + $0 } ?? "")
@@ -772,6 +800,7 @@ final class AIPane: Widget {
         let draft: String
         let files: [AIFileCandidate]
         let agentMode: Bool
+        let databaseOnly: Bool
     }
 
     private var previousChats: [Chat] = []
@@ -793,7 +822,7 @@ final class AIPane: Widget {
         onShowMenu(anchor, top, 300, items)
     }
 
-    private func switchChat(to index: Int?) {
+    private func switchChat(to index: Int?, database: Bool = false) {
         guard !isStreaming else {
             connectionStatusText = L("Stop generation before switching chats.")
             return
@@ -803,7 +832,8 @@ final class AIPane: Widget {
         if !entries.isEmpty || !promptField.text.isEmpty || !attachedFiles.isEmpty {
             let title = entries.isEmpty ? L("Draft · ") + Self.conversationTitle(promptField.text) : topic
             previousChats.insert(Chat(title: title, entries: entries, runner: agentRunner, root: agentRoot,
-                                      draft: promptField.text, files: attachedFiles, agentMode: agentMode), at: 0)
+                                      draft: promptField.text, files: attachedFiles, agentMode: agentMode,
+                                      databaseOnly: databaseOnly), at: 0)
         }
         dismissMentions()
         showingSelection = false
@@ -812,11 +842,20 @@ final class AIPane: Widget {
         entries = target?.entries ?? []
         agentRunner = target?.runner
         agentRoot = target?.root
+        let leavingDatabase = databaseOnly
+        databaseOnly = target?.databaseOnly ?? database
+        if databaseOnly || leavingDatabase {
+            agentMode = !databaseOnly && (target?.agentMode ?? aiSettings.agentMode)
+            promptField.placeholder = agentMode ? L("Describe a task for the agent…") : L("Ask about your code…")
+            updateAgentPills()
+        }
+        contextPill.isEnabled = !databaseOnly
+        modePill.isEnabled = !databaseOnly
         attachedFiles = target?.files ?? []
         rebuildAttachedFilePills()
         promptField.text = target?.draft ?? ""
         promptField.moveCursor(by: Int.max)
-        if let target { setAgentMode(target.agentMode) }
+        if let target, !databaseOnly { setAgentMode(target.agentMode) }
         connectionStatusText = ""
         refreshContextPill()
         if opDraftCard.update(agent: openProjectAgent) { setNeedsLayout() }
@@ -886,7 +925,7 @@ final class AIPane: Widget {
             return
         }
 
-        if agentQuestions.isWaiting {
+        if !databaseOnly && agentQuestions.isWaiting {
             promptField.text = ""
             entries.insert(AIMessageEntry(isUser: true, turn: entries.last?.turn ?? UUID(), content: text, reasoning: "", metrics: nil, error: nil),
                            at: max(0, entries.count - 1))
@@ -896,7 +935,7 @@ final class AIPane: Widget {
         }
         dismissMentions()
         stopStreaming()
-        let files = attachedFiles
+        let files = databaseOnly ? [] : attachedFiles
         clearAttachedFiles()
         promptField.text = ""
         if let turn = editingTurn {
@@ -904,17 +943,17 @@ final class AIPane: Widget {
             draftBeforeEditing = ""
             forget(from: turn)
         }
-        send(text, files: files, task: attachedTask)
+        send(text, files: files, task: databaseOnly ? nil : attachedTask)
     }
 
     private func send(_ text: String, files: [AIFileCandidate], task: AIAttachedTask?) {
-        if agentMode {
+        if agentMode && !databaseOnly {
             sendAgentPrompt(text, files: files, task: task)
             return
         }
 
         let profile = aiSettings.activeChatProfile
-        let ctx = contextProvider()
+        let ctx = databaseOnly ? nil : contextProvider()
         let taskPayload = task.map { [AIAttachedFile(relativePath: "OpenProject task #\($0.id)", language: "text", content: $0.text)] } ?? []
         let attachedPayloads: [AIAttachedFile] = taskPayload + files.compactMap { file in
             guard let content = fileContentProvider(file.url) else { return nil }
@@ -937,7 +976,7 @@ final class AIPane: Widget {
             profile: profile,
             history: history,
             editorContext: ctx,
-            includeFileContext: aiSettings.includeActiveFileContext,
+            includeFileContext: !databaseOnly && aiSettings.includeActiveFileContext,
             fileContextBytes: aiSettings.fileContextKB * 1024,
             attachedFiles: attachedPayloads
         )
@@ -1312,7 +1351,12 @@ final class AIPane: Widget {
         let pad: CGFloat = 10
         let w = max(0, bounds.width)
 
-        let row1H: CGFloat = connectionStatusText.isEmpty ? 40 : 60
+        var banner = connectionStatusText
+        if databaseOnly && banner.isEmpty {
+            let profile = aiSettings.activeChatProfile
+            banner = [URL(string: profile.baseURL)?.host, profile.modelID].compactMap { $0 }.joined(separator: " · ")
+        }
+        let row1H: CGFloat = banner.isEmpty ? 40 : 60
 
         let dotSize: CGFloat = 7
         statusDot.frame = CGRect(x: pad, y: ((40 - dotSize) / 2).rounded(), width: dotSize, height: dotSize)
@@ -1334,7 +1378,7 @@ final class AIPane: Widget {
         chatTitle.frame = CGRect(x: statusX, y: 0, width: titleW, height: 40)
         chatTitle.layout()
         statusBanner.wrapsContent = false
-        statusBanner.setString(connectionStatusText, truncatingTo: max(0, w - 2 * pad))
+        statusBanner.setString(banner, truncatingTo: max(0, w - 2 * pad))
         statusBanner.frame = CGRect(x: pad, y: 37, width: max(0, w - 2 * pad), height: row1H - 40)
 
         statusBanner.layout()
@@ -1355,7 +1399,13 @@ final class AIPane: Widget {
             }
             return placed
         }
-        let attachPills = [contextPill] + (hasSelection ? [previewPill] : []) + [editingPill, taskPill].compactMap { $0 } + [addFilePill] + attachedFilePills
+        let attachPills = databaseOnly
+            ? [contextPill, editingPill].compactMap { $0 }
+            : [contextPill] + (hasSelection ? [previewPill] : []) + [editingPill, taskPill].compactMap { $0 } + [addFilePill] + attachedFilePills
+        if databaseOnly {
+            addFilePill.frame = .zero
+            taskPill?.frame = .zero
+        }
         let permissions = agentMode ? flow([planPill, processPill, webPill], width: inner) : []
         let permissionH = (permissions.last?.1.maxY ?? -4) + 4
         let previewH: CGFloat = showingSelection ? min(136, selectionPreview.layoutSize(CGSize(width: inner, height: 136)).height + 8) : 0

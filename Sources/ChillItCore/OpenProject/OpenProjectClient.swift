@@ -78,11 +78,12 @@ public actor OpenProjectClient {
     public init(_ profile: OPProfile, store: SecretStore? = nil, configuration: URLSessionConfiguration = .ephemeral) {
         self.profile = profile
         self.store = store
-        configuration.httpShouldSetCookies = false
-        configuration.urlCache = nil
-        configuration.urlCredentialStorage = nil
-        configuration.timeoutIntervalForRequest = 25
-        http = URLSession(configuration: configuration, delegate: OPRedirectPolicy(), delegateQueue: nil)
+        let config = NetworkProxy.sessionConfiguration(configuration)
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.urlCredentialStorage = nil
+        config.timeoutIntervalForRequest = 25
+        http = URLSession(configuration: config, delegate: OPRedirectPolicy(), delegateQueue: nil)
     }
 
     deinit { http.invalidateAndCancel() }
@@ -96,7 +97,7 @@ public actor OpenProjectClient {
         store?.delete(profile.account)
         http.invalidateAndCancel()
         if !old.isEmpty {
-            let session = URLSession(configuration: .ephemeral, delegate: OPRedirectPolicy(), delegateQueue: nil)
+            let session = URLSession(configuration: NetworkProxy.sessionConfiguration(.ephemeral), delegate: OPRedirectPolicy(), delegateQueue: nil)
             defer { session.invalidateAndCancel() }
             _ = try? await session.data(for: form("revoke", ["token": old, "token_type_hint": "refresh_token"]))
         }

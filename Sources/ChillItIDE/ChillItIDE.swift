@@ -42,7 +42,9 @@ struct ChillItIDE {
         // Foundation on Windows reports GMT as the local zone; dates would show hours off.
         LocalTimeZone.install()
         // Widgets and menus keep the text they are made with, so the language comes first.
-        Localization.language = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey)).language
+        let initialSettings = EditorSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.settingsKey))
+        Localization.language = initialSettings.language
+        NetworkProxy.apply(initialSettings.proxy, password: Preferences.isReadOnly ? "" : NetworkProxy.loadSavedPassword())
         var window: WorkspaceWindow?
         let appearance = Appearance.saved
         let palette = ChillPalette.of(appearance)

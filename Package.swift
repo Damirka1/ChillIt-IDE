@@ -42,7 +42,11 @@ let package = Package(
             .linkedLibrary("mfuuid", .when(platforms: [.windows])),
             .linkedLibrary("ole32", .when(platforms: [.windows]))
         ]),
-        .target(name: "ChillItCore", dependencies: ["CVideoDecoder"]),
+        .target(name: "CSystemSQLite", linkerSettings: [
+            .linkedLibrary("winsqlite3", .when(platforms: [.windows])),
+            .linkedLibrary("sqlite3", .when(platforms: [.macOS]))
+        ]),
+        .target(name: "ChillItCore", dependencies: ["CVideoDecoder", "CSystemSQLite"]),
         .executableTarget(
             name: "ChillItIDE",
             dependencies: [

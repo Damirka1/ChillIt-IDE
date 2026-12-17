@@ -27,7 +27,7 @@ public final class AgentWeb: @unchecked Sendable {
     private let searchEndpoint: URL
 
     public init(searchEndpoint: URL = URL(string: "https://html.duckduckgo.com/html/")!) {
-        let config = URLSessionConfiguration.ephemeral
+        let config = NetworkProxy.sessionConfiguration(.ephemeral)
         config.timeoutIntervalForRequest = Self.timeout
         config.timeoutIntervalForResource = Self.timeout
         config.httpAdditionalHeaders = ["User-Agent": "ChillIt-IDE/1.0 (read-only web tools)",

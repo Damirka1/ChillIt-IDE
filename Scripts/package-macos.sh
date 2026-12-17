@@ -112,6 +112,7 @@ if [ "$SKIP_TOOLS" = 0 ]; then
         swift "$ROOT/Scripts/fetch-tools.swift" --output "$TOOLS"
     fi
     find "$TOOLS" -maxdepth 1 -name ".extract-*" -exec rm -rf {} +
+    javac --release 17 -encoding UTF-8 -d "$TOOLS/jdbc" "$ROOT/Scripts/DatabaseBridge.java"
 fi
 
 step "Signing ($([ "$IDENTITY" = "-" ] && echo ad-hoc || echo "$IDENTITY"))"

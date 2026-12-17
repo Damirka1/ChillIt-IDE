@@ -51,8 +51,11 @@ final class WorkspaceWindow {
     private let logcatStripeButton: ToolStripeButton
     let logcatPane: LogcatPane
     private let aiStripeButton: ToolStripeButton
+    private let databaseStripeButton: ToolStripeButton
     private let openProjectButton = ToolStripeButton(.check, glyph: "check", accessibility: "OpenProject") {}
     private static let openProjectTabID = "openproject:workspace"
+    let database: DatabaseWorkspace
+    private var databaseTabTitles: [String: String] = [:]
     let openProject: OpenProjectOverlay
     private let accountButton: OpenProjectAccountButton
     private let terminalPane: TerminalPane
@@ -328,6 +331,7 @@ final class WorkspaceWindow {
         logcatPane = LogcatPane(renderer: renderer)
         androidStripeButton = ToolStripeButton(.play, glyph: "tool-device", accessibility: "Android", isActive: false) {}
         aiStripeButton = ToolStripeButton(.code, glyph: "bulb", accessibility: L("AI Assistant"), isActive: false) {}
+        databaseStripeButton = ToolStripeButton(.sidebar, glyph: "tool-database", accessibility: L("Database"), isActive: false) {}
         terminalPane = TerminalPane(renderer: renderer)
         runPane = RunPane(renderer: renderer)
         debugPane = DebugPane(renderer: renderer)
@@ -335,6 +339,8 @@ final class WorkspaceWindow {
         testsPane = TestRunnerPane(renderer: renderer)
         packagesPane = NuGetPane(renderer: renderer)
         rightPanel = RightToolPanel(renderer: renderer)
+        database = DatabaseWorkspace(pane: rightPanel.databasePane, renderer: renderer,
+                                     wake: { [weak context] in context?.wakeFromBackground() })
         commitStripeButton = ToolStripeButton(.gitBranch, glyph: "tool-commit", accessibility: L("Commit"), isActive: false) {}
         commitPane = CommitPane(renderer: renderer)
         treePicker = Picker(textRenderer: renderer, label: "", items: [L("Project")])
@@ -442,7 +448,7 @@ final class WorkspaceWindow {
                      terminalStripeButton, problemsStripeButton]
         )
         self.rightStripe = ToolStripe(
-            top: [aiStripeButton, openProjectButton, notificationsStripeButton, structureStripeButton, monitoringStripeButton, androidStripeButton]
+            top: [aiStripeButton, databaseStripeButton, openProjectButton, notificationsStripeButton, structureStripeButton, monitoringStripeButton, androidStripeButton]
         )
         let body = WorkspaceBody(leftStripe: leftStripe, rightStripe: rightStripe, content: verticalSplit)
 
@@ -514,6 +520,8 @@ final class WorkspaceWindow {
         androidStripeButton.onPress = { [weak self] in self?.showRightTool(.android) }
         connectAndroidPane()
         aiStripeButton.onPress = { [weak self] in self?.showRightTool(.ai) }
+        databaseStripeButton.onPress = { [weak self] in self?.showRightTool(.database) }
+        connectDatabasePane()
         rightPanel.onCollapse = { [weak self] in self?.setRightPanel(visible: false) }
         configureAI(context: context)
         openProject.wake = { [weak context] in context?.wakeFromBackground() }
@@ -714,6 +722,20 @@ final class WorkspaceWindow {
         }
         tabs.onClose = { [weak self] id in
             guard let self else { return }
+            if let console = self.database.consoles[id] {
+                if console.protected {
+                    let title = self.databaseTabTitles[id] ?? console.profile.name
+                    let iconTex = ChillIcons.shared.uiGlyph("tool-terminal")
+                    self.tabs.openTab(EditorTabItem(id: id, title: title, icon: .terminal, iconTexture: iconTex))
+                    self.status.setMessage(L("Finish running queries, save SQL and resolve pending changes first."))
+                    return
+                }
+                self.database.remove(id)
+                self.databaseTabTitles[id] = nil
+                self.markSessionDirty()
+                if self.displayedID == id || self.tabs.tabs.isEmpty { self.display(self.tabs.selectedID) }
+                return
+            }
             if let editor = self.documents[id]?.editor {
                 self.closedTabs.removeAll { $0.id == id }
                 self.closedTabs.append(NavigationLocation(id: id, line: editor.cursorLine, column: editor.cursorColumn))
@@ -1175,8 +1197,21 @@ final class WorkspaceWindow {
             if event.phase == .down, let self, self.completionPopup != nil, self.handleCompletionKey(event) {
                 return true
             }
+            if event.phase == .down, let self,
+               let id = self.displayedID, let console = self.database.consoles[id],
+               self.input.focusedWidget === console.editor {
+                if event.key == .return && event.modifiers.contains(.primary) {
+                    console.execute(all: event.modifiers.contains(.shift))
+                    return true
+                }
+                if event.key == .character(" ") && event.modifiers == .control {
+                    console.complete()
+                    return true
+                }
+            }
             if event.phase == .down, let self, self.completionPopup == nil,
                let focusedEditor = self.input.focusedWidget as? CodeEditorWidget,
+               !(self.displayedID.flatMap({ self.database.consoles[$0]?.editor }) === focusedEditor),
                self.aiCompletion.handleKey(event, in: focusedEditor) {
                 return true
             }
@@ -1418,6 +1453,7 @@ final class WorkspaceWindow {
         )
         rightPanel.aiPane.tick()
         rightPanel.androidPane.tick()
+        database.events.drain()
         logcatPane.tick()
         tickCommitMessage()
         openProject.tick()
@@ -2702,13 +2738,24 @@ final class WorkspaceWindow {
                 },
                 .action(icon: .folderOpen, title: Self.revealTitle) { [weak self] in self?.revealInFileManager(url) }
             ]
+            if url.pathExtension.lowercased() == "sql", let doc = documents[id] {
+                let active = database.connections()
+                if !active.isEmpty {
+                    items.append(.separator)
+                    for profile in active {
+                        items.append(.action(icon: .terminal, title: L("Open in SQL Console") + " · " + profile.name) { [weak self] in
+                            self?.database.open(profile, sql: doc.text)
+                        })
+                    }
+                }
+            }
         }
         presentDropdown(anchor: point, width: 240, items: items)
     }
 
     /// Closes the tabs of the project being left; ones with unsaved edits stay open.
     private func closeCleanDocuments() {
-        for tab in tabs.tabs where documents[tab.id]?.isDirty != true {
+        for tab in tabs.tabs where documents[tab.id]?.isDirty != true && database.consoles[tab.id] == nil {
             tabs.closeTab(id: tab.id)
         }
     }
@@ -3032,6 +3079,18 @@ final class WorkspaceWindow {
             status.setBreadcrumbs(["OpenProject", openProject.serverName.isEmpty ? L("Connect") : openProject.serverName])
             status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "OpenProject")
             status.setMessage("")
+        } else if let id, let console = database.consoles[id] {
+            editorArea.addChild(console.frame(maxWidth: .infinity, maxHeight: .infinity))
+            findBar.attach(console.editor)
+            editorPane.showInspectionCheck = false
+            dismissCompletion()
+            browser.isPanelFocused = false
+            input.becomeFirstResponder(console.editor)
+            let lang = console.profile.engine.rawValue + (console.profile.readOnly ? " · RO" : "")
+            status.setBreadcrumbs([L("Database"), console.profile.name])
+            status.setDocumentMeta(lineEnding: "", encoding: "UTF-8", indent: "", language: lang)
+            status.setMessage("")
+            updatePosition(line: console.editor.cursorLine, column: console.editor.cursorColumn)
         } else if let id, let pane = metadataPanes[id] {
             editorArea.addChild(pane.editor.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.dismiss()
@@ -3141,6 +3200,10 @@ final class WorkspaceWindow {
 
     private func saveSelected() {
         guard let id = displayedID else { return }
+        if let console = database.consoles[id] {
+            console.save()
+            return
+        }
         save(id)
     }
 
@@ -3308,6 +3371,9 @@ final class WorkspaceWindow {
                 aiCompletion.dismiss()
             }
         }
+        if old.proxy != new.proxy {
+            NetworkProxy.apply(new.proxy)
+        }
         Preferences.set(new.encoded(), forKey: Self.settingsKey)
         for document in documents.values { apply(new, to: document.editor, fileName: document.saved.url.lastPathComponent) }
         for terminal in allTerminals + [runPane.terminal] { apply(new, to: terminal) }
@@ -3371,6 +3437,7 @@ final class WorkspaceWindow {
         if rightVisible {
             let currentHidden = switch rightPanel.tool {
             case .ai: !settings.showAIPanelButton
+            case .database: false
             case .notifications: !settings.showNotificationsPanelButton
             case .structure: !settings.showStructurePanelButton
             case .monitoring: !settings.showMonitoringPanelButton
@@ -3982,6 +4049,7 @@ final class WorkspaceWindow {
 
     private func updateRightStripe() {
         aiStripeButton.isActive = rightVisible && rightPanel.tool == .ai
+        databaseStripeButton.isActive = rightVisible && rightPanel.tool == .database
         notificationsStripeButton.isActive = rightVisible && rightPanel.tool == .notifications
         structureStripeButton.isActive = rightVisible && rightPanel.tool == .structure
         monitoringStripeButton.isActive = rightVisible && rightPanel.tool == .monitoring
@@ -5075,6 +5143,7 @@ final class WorkspaceWindow {
         runPane.terminal.stop()
         androidRun?.stop(closingApp: false)
         rightPanel.androidPane.shutdown()
+        database.shutdown()
         logcatPane.shutdown()
         AndroidEmulator.stopHidden()
         for terminal in allTerminals { terminal.stop() }
@@ -5438,6 +5507,86 @@ final class WorkspaceWindow {
     }
 
     private var androidSDK: AndroidSDK? { AndroidSDK.locate(project: androidProject) }
+
+    private func connectDatabasePane() {
+        let pane = rightPanel.databasePane
+        pane.onChooseFile = { [weak self] create, done in
+            guard let self else { return }
+            if !create {
+                if let path = self.context.pickFile() { done(path) }
+            } else {
+                let base = self.folder ?? FileManager.default.homeDirectoryForCurrentUser
+                let suggested = WorkspacePaths.display(base.appendingPathComponent("database.sqlite"))
+                self.promptPath(title: L("Create SQLite file"), initial: suggested, hint: L("Enter to choose")) { path in
+                    done(path)
+                }
+            }
+        }
+        database.openTab = { [weak self] id, title, _ in
+            guard let self else { return }
+            self.databaseTabTitles[id] = title
+            let iconTex = ChillIcons.shared.uiGlyph("tool-terminal")
+            self.tabs.openTab(EditorTabItem(id: id, title: title, icon: .terminal, iconTexture: iconTex))
+        }
+        database.closeTab = { [weak self] id in
+            self?.tabs.closeTab(id: id)
+        }
+        database.notify = { [weak self] in self?.status.setMessage($0) }
+        database.pickFile = { [weak self] in self?.context.pickFile() }
+        database.showMenu = { [weak self] point, width, items in
+            guard let self else { return }
+            let clamped = CGPoint(x: max(8, min(point.x, self.root.bounds.width - width - 8)), y: point.y)
+            self.presentDropdown(anchor: clamped, width: width, items: items)
+        }
+        database.askAI = { [weak self] draft in
+            guard let self else { return }
+            if !(self.rightVisible && self.rightPanel.tool == .ai) { self.showRightTool(.ai) }
+            if self.rightPanel.aiPane.prepareDatabasePrompt(draft) {
+                self.input.becomeFirstResponder(self.rightPanel.aiPane.promptField)
+            } else {
+                self.status.setMessage(L("Finish the current AI response first."))
+            }
+        }
+        database.copy = { [weak self] text in
+            self?.input.platform.clipboardString = text
+            self?.status.setMessage(L("Copied"))
+        }
+        database.export = { [weak self] name, data, done in
+            guard let self else { return }
+            let base = self.folder ?? FileManager.default.homeDirectoryForCurrentUser
+            let suggested = WorkspacePaths.display(base.appendingPathComponent(name))
+            self.promptPath(title: L("Save file"), initial: suggested, hint: L("Enter to save")) { [weak self] path in
+                guard let self else { return }
+                let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                let url = URL(fileURLWithPath: trimmed, relativeTo: base).standardizedFileURL
+                do {
+                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try data.write(to: url, options: .atomic)
+                    self.status.setMessage(L("Saved \(url.lastPathComponent)"))
+                    done()
+                } catch {
+                    self.status.setMessage(error.localizedDescription)
+                }
+            }
+        }
+        database.focus = { [weak self] editor in
+            self?.input.becomeFirstResponder(editor)
+        }
+    }
+
+    private func promptPath(title: String, initial: String, hint: String, onSubmit: @escaping (String) -> Void) {
+        let overlay = TextPromptOverlay(renderer: renderer, title: title, placeholder: initial, hint: hint,
+                                        onSubmit: { [weak self] value in
+                                            self?.dismissPrompt()
+                                            onSubmit(value)
+                                        }, onDismiss: { [weak self] in self?.dismissPrompt() })
+        overlay.field.text = initial
+        promptOverlay = overlay
+        root.addChild(overlay)
+        root.setNeedsLayout()
+        input.becomeFirstResponder(overlay.field)
+    }
 
     private func connectAndroidPane() {
         let pane = rightPanel.androidPane

@@ -160,6 +160,8 @@ if (-not $SkipTools) {
         Remove-Item -Recurse -Force
     # fetch-tools keeps its download cache next to the output folder, inside the stage.
     Remove-Item -Recurse -Force (Join-Path $Stage ".downloads") -ErrorAction SilentlyContinue
+    & javac --release 17 -encoding UTF-8 -d (Join-Path $ToolsTarget "jdbc") (Join-Path $Root "Scripts/DatabaseBridge.java")
+    if ($LASTEXITCODE -ne 0) { throw "compiling DatabaseBridge.java failed with exit code $LASTEXITCODE" }
 }
 
 Step "Creating portable ZIP"

@@ -166,7 +166,7 @@ public final class AIClient: @unchecked Sendable {
         if let session {
             self.session = session
         } else {
-            let config = URLSessionConfiguration.default
+            let config = NetworkProxy.sessionConfiguration(.default)
             config.timeoutIntervalForRequest = 60
             config.timeoutIntervalForResource = 300
             config.httpMaximumConnectionsPerHost = 6
@@ -620,7 +620,7 @@ extension AIClient {
     static func byteStream(for request: URLRequest, timeout: TimeInterval) -> AsyncThrowingStream<AIStreamPart, any Error> {
         AsyncThrowingStream { continuation in
             let delegate = AIStreamingDelegate(continuation)
-            let config = URLSessionConfiguration.default
+            let config = NetworkProxy.sessionConfiguration(.default)
             config.timeoutIntervalForRequest = timeout
             config.timeoutIntervalForResource = 600
             let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)

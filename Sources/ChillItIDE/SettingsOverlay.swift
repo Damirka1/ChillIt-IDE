@@ -168,16 +168,19 @@ final class PathField: Widget {
     private let field: TextField
 
     init(_ renderer: TextRenderer, value: String, placeholder: String, accessibility: String,
-         onChange: @escaping (String) -> Void) {
+         isSecret: Bool = false, onChange: @escaping (String) -> Void) {
         self.onChange = onChange
         field = TextField(textRenderer: renderer, placeholder: placeholder)
         super.init()
         clipsToBounds = true
         field.text = value
         field.fontSize = 12
+        if isSecret { field.inputTraits = .secret }
         field.accessibilityLabel = accessibility
         addChild(field)
-        field.onChange = { [weak self] text in self?.onChange(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        field.onChange = { [weak self] text in
+            self?.onChange(isSecret ? text : text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
     }
 
     var text: String {
@@ -992,6 +995,49 @@ final class SettingsOverlay: Widget {
             feedback.string = L("Connection removed")
         })
         row(L("Status"), nil, feedback)
+
+        // Proxy
+        page(L("Proxy"))
+        section(L("Network proxy"))
+        choice(L("Proxy mode"), L("Applies to driver downloads, AI Assistant, OpenProject and child tools"),
+               [(L("System"), ProxySettings.Mode.system),
+                (L("Manual"), ProxySettings.Mode.manual),
+                (L("Direct"), ProxySettings.Mode.direct)],
+               \.proxy.mode)
+        choice(L("Protocol"), nil,
+               [("HTTP", ProxySettings.Scheme.http), ("SOCKS5", ProxySettings.Scheme.socks5)],
+               \.proxy.scheme)
+        row(L("Proxy host"), L("Host name or IP address"),
+            PathField(renderer, value: settings.proxy.host, placeholder: "proxy.example.com",
+                      accessibility: L("Proxy host")) { value in
+                update { $0.proxy.host = value }
+            })
+        row(L("Proxy port"), nil,
+            PathField(renderer, value: String(settings.proxy.port), placeholder: "8080",
+                      accessibility: L("Proxy port")) { value in
+                if let number = Int(value), (1...65535).contains(number) {
+                    update { $0.proxy.port = number }
+                }
+            })
+        section(L("Authentication"))
+        row(L("Username"), L("Optional proxy authentication"),
+            PathField(renderer, value: settings.proxy.username, placeholder: L("Optional"),
+                      accessibility: L("Username")) { value in
+                update { $0.proxy.username = value }
+            })
+        let savedProxyPassword = Preferences.isReadOnly ? "" : NetworkProxy.loadSavedPassword()
+        row(L("Password"), L("Kept in \(SystemSecretStore.name)"),
+            PathField(renderer, value: savedProxyPassword, placeholder: L("Optional"),
+                      accessibility: L("Password"), isSecret: true) { value in
+                if !Preferences.isReadOnly { NetworkProxy.savePassword(value) }
+                NetworkProxy.apply(current.proxy, password: value)
+            })
+        section(L("Exceptions"))
+        row(L("No proxy for"), L("Comma-separated hosts that bypass the proxy"),
+            PathField(renderer, value: settings.proxy.bypass, placeholder: "localhost,127.0.0.1,::1",
+                      accessibility: L("No proxy for")) { value in
+                update { $0.proxy.bypass = value }
+            })
 
         // Keymap
         if !shortcuts.isEmpty {

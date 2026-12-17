@@ -313,6 +313,7 @@ private final class TintedGlyphButton: Widget {
 final class RightToolPanel: Widget {
     enum Tool: String {
         case ai
+        case database
         case notifications
         case structure
         case monitoring
@@ -321,6 +322,7 @@ final class RightToolPanel: Widget {
         var title: String {
             switch self {
             case .ai: L("AI Assistant")
+            case .database: L("Database")
             case .notifications: L("Notifications")
             case .structure: L("Structure")
             case .monitoring: L("Monitoring")
@@ -344,6 +346,7 @@ final class RightToolPanel: Widget {
     private let headerDivider = Surface(.divider)
 
     let aiPane: AIPane
+    let databasePane: DatabasePane
     let androidPane: AndroidPane
 
     // Monitoring view: the IDE, then the launched program with its child processes.
@@ -388,6 +391,7 @@ final class RightToolPanel: Widget {
         emptyTitle = Label(renderer, "", size: 13, role: .secondary)
         emptyDetail = Label(renderer, "", size: 12, role: .muted)
         aiPane = AIPane(renderer: renderer)
+        databasePane = DatabasePane(renderer: renderer)
         androidPane = AndroidPane(renderer: renderer)
         super.init()
         clipsToBounds = true
@@ -409,6 +413,7 @@ final class RightToolPanel: Widget {
         addChild(emptyTitle)
         addChild(emptyDetail)
         addChild(aiPane)
+        addChild(databasePane)
         addChild(androidPane)
         collapseButton.onPress = { [weak self] in self?.onCollapse() }
         syncTool()
@@ -460,7 +465,7 @@ final class RightToolPanel: Widget {
     private func syncTool() {
         titleLabel.string = tool.title
         switch tool {
-        case .ai:
+        case .ai, .database:
             break
         case .monitoring, .android:
             break
@@ -503,7 +508,11 @@ final class RightToolPanel: Widget {
         androidPane.frame = tool == .android ? CGRect(x: 0, y: contentTop, width: bounds.width, height: contentH) : .zero
         androidPane.layout()
 
-        if tool == .ai || tool == .android {
+        databasePane.isHitTestVisible = tool == .database
+        databasePane.frame = tool == .database ? CGRect(x: 0, y: contentTop, width: bounds.width, height: contentH) : .zero
+        databasePane.layout()
+
+        if tool == .ai || tool == .android || tool == .database {
             emptyIcon.frame = .zero
             emptyTitle.frame = .zero
             emptyDetail.frame = .zero

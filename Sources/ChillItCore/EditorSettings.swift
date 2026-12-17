@@ -51,6 +51,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
 
     /// Language of the interface, used from the next start.
     public var language = InterfaceLanguage.system
+    public var proxy = ProxySettings()
 
     // Editor
     public var fontSize: Int
@@ -179,6 +180,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         disabledLanguageServers = Array(Set(disabledLanguageServers).intersection(Self.languageServerIDs)).sorted()
         terminalShell = terminalShell.trimmingCharacters(in: .whitespacesAndNewlines)
         ai.normalize()
+        proxy.normalize()
     }
 
     public func languageServerEnabled(_ languageID: String) -> Bool {
@@ -284,6 +286,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         showNotificationsPanelButton = value(.showNotificationsPanelButton, d.showNotificationsPanelButton)
         showAIPanelButton = value(.showAIPanelButton, d.showAIPanelButton)
         ai = value(.ai, d.ai)
+        proxy = value(.proxy, d.proxy)
         normalize()
     }
 
@@ -300,7 +303,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case showDebugPanelButton, showTestsPanelButton, showProblemsPanelButton
         case showTerminalPanelButton, showRunPanelButton
         case showStructurePanelButton, showMonitoringPanelButton, showNotificationsPanelButton, showAIPanelButton
-        case ai
+        case ai, proxy
     }
 
     // A hidden right margin is stored as an explicit null: a missing key means "default".
@@ -369,6 +372,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(showNotificationsPanelButton, forKey: .showNotificationsPanelButton)
         try c.encode(showAIPanelButton, forKey: .showAIPanelButton)
         try c.encode(ai, forKey: .ai)
+        try c.encode(proxy, forKey: .proxy)
     }
 
     public static func load(from data: Data?) -> EditorSettings {
