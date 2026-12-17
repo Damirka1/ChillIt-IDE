@@ -256,9 +256,10 @@ jobs:
           token: ${{ secrets.ALLOYUI_TOKEN || github.token }}
 
       # SDL3 is not packaged for Ubuntu 22.04: it is built once per version and cached.
-      - name: Cache SDL3
+      # Caches are restored and saved as separate steps, so they are kept even when a later step fails.
+      - name: Restore SDL3
         id: sdl-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /opt/sdl3
           key: sdl3-jammy-${{ env.SDL_VERSION }}
@@ -274,6 +275,13 @@ jobs:
             -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
           cmake --build sdl-build
           cmake --install sdl-build
+
+      - name: Save SDL3
+        if: steps.sdl-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /opt/sdl3
+          key: sdl3-jammy-${{ env.SDL_VERSION }}
 
       - name: Use SDL3
         run: |
@@ -301,9 +309,9 @@ jobs:
             echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Cache bundled tools
+      - name: Restore bundled tools
         id: tools-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ChillIt-IDE/Tools/linux-x64
           key: tools-linux-x64-${{ hashFiles('ChillIt-IDE/Scripts/fetch-tools.swift') }}
@@ -312,6 +320,13 @@ jobs:
         if: steps.tools-cache.outputs.cache-hit != 'true'
         working-directory: ChillIt-IDE
         run: swift Scripts/fetch-tools.swift --output Tools/linux-x64
+
+      - name: Save bundled tools
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ChillIt-IDE/Tools/linux-x64
+          key: tools-linux-x64-${{ hashFiles('ChillIt-IDE/Scripts/fetch-tools.swift') }}
 
       - name: Run unit tests
         working-directory: ChillIt-IDE
