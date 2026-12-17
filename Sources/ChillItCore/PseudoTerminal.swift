@@ -12,6 +12,9 @@ import Glibc
 // glibc 2.29+ has it, but Swift's Glibc module on Ubuntu 22.04 does not import the declaration.
 @_silgen_name("posix_spawn_file_actions_addchdir_np")
 private func spawnActionsAddChdir(_ actions: UnsafeMutablePointer<posix_spawn_file_actions_t>, _ path: UnsafePointer<CChar>) -> Int32
+// glibc 2.34+. Linux has no POSIX_SPAWN_CLOEXEC_DEFAULT: the shell closes every inherited descriptor instead.
+@_silgen_name("posix_spawn_file_actions_addclosefrom_np")
+private func spawnActionsAddClosefrom(_ actions: UnsafeMutablePointer<posix_spawn_file_actions_t>, _ from: Int32) -> Int32
 private let POSIX_SPAWN_SETSID: Int32 = 0x80
 #endif
 
@@ -333,6 +336,11 @@ public final class PseudoTerminal: @unchecked Sendable {
             _ = spawnActionsAddChdir(&fileActions, directory.path)
             #endif
         }
+        #if !canImport(Darwin)
+        // Otherwise the shell keeps the IDE's files and other tools' pipes open, and a reader
+        // waiting for the end of such a pipe never gets it while the terminal is open.
+        _ = spawnActionsAddClosefrom(&fileActions, STDERR_FILENO + 1)
+        #endif
 
         #if canImport(Darwin)
         var attr: posix_spawnattr_t?
@@ -370,7 +378,8 @@ public final class PseudoTerminal: @unchecked Sendable {
         }
 
         var pid: pid_t = 0
-        let spawnResult = posix_spawn(&pid, executable, &fileActions, &attr, &cArgv, &cEnvp)
+        // Inside the gate, like other launches: see FileIOGate.
+        let spawnResult = FileIOGate.withLock { posix_spawn(&pid, executable, &fileActions, &attr, &cArgv, &cEnvp) }
         guard spawnResult == 0 else {
             Self.posixClose(master)
             throw Failure.system("posix_spawn", UInt32(bitPattern: spawnResult))

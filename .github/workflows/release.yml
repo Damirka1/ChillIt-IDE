@@ -315,6 +315,7 @@ jobs:
 
       - name: Run unit tests
         working-directory: ChillIt-IDE
+        timeout-minutes: 20
         run: swift test
 
       - name: Package Linux tar.gz and AppImage

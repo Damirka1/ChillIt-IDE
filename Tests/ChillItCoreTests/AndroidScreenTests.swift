@@ -19,6 +19,8 @@ struct AndroidScreenTests {
         #expect(!splitter.hasPending)
         #expect(!splitter.lostSync)
 
+        // Linux has no system video decoder yet.
+        #if canImport(VideoToolbox) || os(Windows)
         let decoder = try H264Decoder()
         let frames = try units.compactMap(decoder.decode)
         #expect(frames.count == 4)
@@ -27,6 +29,7 @@ struct AndroidScreenTests {
         let middle = (24 * 64 + 32) * 4
         #expect(first.bytes[middle + 2] > 200 && first.bytes[middle] < 60)   // BGRA: red
         #expect(last.bytes[middle] > 200 && last.bytes[middle + 2] < 60)     // blue
+        #endif
     }
 
     @Test func noticesAFlushInsideAUnit() {

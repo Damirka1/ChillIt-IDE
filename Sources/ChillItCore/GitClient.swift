@@ -109,7 +109,13 @@ public struct GitClient: Sendable {
 
     @discardableResult
     func git(_ arguments: [String]) throws -> String {
-        let output = try ProcessRunner.run("git", ["-c", "core.quotepath=off"] + arguments, in: root)
+        var output = try ProcessRunner.run("git", ["-c", "core.quotepath=off"] + arguments, in: root)
+        // Git before 2.38 (Ubuntu 22.04 has 2.34) does not know --clear-decorations; without it
+        // log.excludeDecoration may hide some refs, which is all it changes.
+        if !output.succeeded, arguments.contains("--clear-decorations"),
+           output.stderrText.contains("--clear-decorations") {
+            output = try ProcessRunner.run("git", ["-c", "core.quotepath=off"] + arguments.filter { $0 != "--clear-decorations" }, in: root)
+        }
         guard output.succeeded else {
             let message = output.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
             throw GitError(message: message.isEmpty ? L("git \(arguments.first ?? "") failed") : message)
