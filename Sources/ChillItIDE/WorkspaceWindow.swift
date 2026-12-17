@@ -2379,6 +2379,7 @@ final class WorkspaceWindow {
         if let name = state.bottomTool, let tool = Self.bottomTool(named: name) {
             bottomHost.tool = tool
             updateBottomStripe()
+            startTerminalIfShown()
         }
         setBottomPanel(visible: state.bottomPanelVisible)
         guard reopeningFiles, !state.openFiles.isEmpty else { return }
@@ -3532,6 +3533,13 @@ final class WorkspaceWindow {
         setBottomPanel(visible: !bottomVisible)
     }
 
+    /// Starts the shell when the terminal is what the bottom panel shows, e.g. restored at launch:
+    /// only clicking its button used to start it.
+    private func startTerminalIfShown() {
+        guard bottomVisible, bottomHost.tool == .terminal, folder != nil else { return }
+        terminalPane.terminal.startIfNeeded(in: folder)
+    }
+
     private func setBottomPanel(visible: Bool) {
         guard bottomVisible != visible else { return }
         bottomVisible = visible
@@ -3541,6 +3549,7 @@ final class WorkspaceWindow {
             verticalSplit.fraction = bottomFraction
             if bottomHost.tool == .git { gitLogPane.reload() }
             if bottomHost.tool == .packages { packagesPane.opened() }
+            startTerminalIfShown()
         } else {
             bottomFraction = verticalSplit.fraction
             verticalSplit.minSecond = 0
