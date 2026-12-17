@@ -238,6 +238,8 @@ final class WorkspaceWindow {
     private var markdownPanes: [String: MarkdownPane] = [:]
     private var documents: [String: OpenDocument] = [:]
     private var displayedID: String?
+    /// Text copied in the app, newest first, for Paste from History (Ctrl+Shift+V).
+    private var clipboardHistory: [String] = []
     /// Every registered command, for Find Action (Ctrl+Shift+A).
     private var commandManager: ShortcutManager?
     private var shownActions: [CommandAction] = []
@@ -810,6 +812,32 @@ final class WorkspaceWindow {
                  guard let self, self.settings.multiCursorEnabled, let id = self.displayedID else { return }
                  self.documents[id]?.editor.addCursorBelow()
              }),
+            ("moveStatementUp", L("Move Statement Up"), KeyChord(.up, modifiers: Self.statementModifiers),
+             { [weak self] in self?.applyLineEdit { CodeEditing.moveStatement($0, range: $1, up: true) } }),
+            ("moveStatementDown", L("Move Statement Down"), KeyChord(.down, modifiers: Self.statementModifiers),
+             { [weak self] in self?.applyLineEdit { CodeEditing.moveStatement($0, range: $1, up: false) } }),
+            ("joinLines", L("Join Lines"), KeyChord(.character("j"), modifiers: [.primary, .shift]),
+             { [weak self] in self?.joinLines() }),
+            ("blockComment", L("Comment with Block Comment"), KeyChord(.character("/"), modifiers: [.primary, .shift]),
+             { [weak self] in self?.toggleBlockComment() }),
+            ("toggleCase", L("Toggle Case"), KeyChord(.character("u"), modifiers: [.primary, .shift]),
+             { [weak self] in self?.toggleCase() }),
+            ("matchingBracket", L("Move Caret to Matching Bracket"), KeyChord(.character("m"), modifiers: [.primary, .shift]),
+             { [weak self] in self?.moveToMatchingBracket() }),
+            ("blockStart", L("Move Caret to Code Block Start"), KeyChord(.character("["), modifiers: Self.blockEdgeModifiers),
+             { [weak self] in self?.moveToBlockEdge(end: false) }),
+            ("blockEnd", L("Move Caret to Code Block End"), KeyChord(.character("]"), modifiers: Self.blockEdgeModifiers),
+             { [weak self] in self?.moveToBlockEdge(end: true) }),
+            ("newLineBelow", L("Start New Line"), KeyChord(.return, modifiers: .shift),
+             { [weak self] in self?.startNewLine(above: false) }),
+            ("newLineAbove", L("Start New Line Before Current"), KeyChord(.return, modifiers: [.primary, .alt]),
+             { [weak self] in self?.startNewLine(above: true) }),
+            ("unselectOccurrence", L("Unselect Occurrence"), KeyChord(.character("j"), modifiers: [.alt, .shift]),
+             { [weak self] in self?.shownEditor?.removeLastOccurrence() }),
+            ("caretsAtLineEnds", L("Add Carets to Ends of Selected Lines"), KeyChord(.character("i"), modifiers: [.alt, .shift]),
+             { [weak self] in self?.shownEditor?.addCursorsAtLineEnds() }),
+            ("pasteFromHistory", L("Paste from History"), KeyChord(.character("v"), modifiers: [.primary, .shift]),
+             { [weak self] in self?.showClipboardHistory() }),
             // Ctrl+Backspace deletes a word in the editor itself.
             ("deleteLine", L("Delete Line"), KeyChord(.character("k"), modifiers: [.primary, .shift]),
              { [weak self] in self?.applyLineEdit { LineEditing.delete($0, range: $1) } }),
@@ -1014,6 +1042,11 @@ final class WorkspaceWindow {
             }
         }
         input.globalKeyInterceptor = { [weak self] event in
+            // Before a copy or cut replaces the clipboard, keep what it held for Paste from History.
+            if let self, event.phase == .down, event.modifiers.contains(.primary), case .character(let c) = event.physicalKey,
+               c == "c" || c == "x" || c == "C" || c == "X" {
+                self.rememberClipboard()
+            }
             // Shift pressed twice alone: Search Everywhere.
             if let self, event.phase == .down {
                 if event.key == .shift, event.modifiers.subtracting(.shift).isEmpty, !event.isRepeat {
@@ -1998,6 +2031,149 @@ final class WorkspaceWindow {
             reveal(document.saved.url, line: symbol.line,
                    column: LSPText.column(ofUTF16Offset: symbol.character, in: text), length: symbol.name.count)
         }
+    }
+
+    // MARK: - Editing commands
+
+    #if os(macOS)
+    private static let statementModifiers: KeyModifiers = [.command, .shift, .option]
+    private static let blockEdgeModifiers: KeyModifiers = [.command, .option]
+    #else
+    private static let statementModifiers: KeyModifiers = [.control, .shift]
+    private static let blockEdgeModifiers: KeyModifiers = .control
+    #endif
+
+    private var shownEditor: CodeEditorWidget? {
+        displayedID.flatMap { documents[$0]?.editor }
+    }
+
+    /// The lines the caret or selection covers; a selection ending at a line's start leaves that line out.
+    private func coveredLines(_ editor: CodeEditorWidget) -> ClosedRange<Int> {
+        guard let selection = editor.selectionRange else { return editor.cursorLine...editor.cursorLine }
+        let end = selection.end.column == 0 && selection.end.line > selection.start.line ? selection.end.line - 1 : selection.end.line
+        return selection.start.line...end
+    }
+
+    private func place(_ editor: CodeEditorWidget, _ line: Int, _ column: Int) {
+        let line = min(max(0, line), editor.lines.count - 1)
+        editor.moveCursorTo(editor.characterIndex(for: CodePosition(line: line, column: min(max(0, column), editor.lines[line].count))),
+                            extendSelection: false)
+    }
+
+    private func joinLines() {
+        guard let editor = shownEditor, editor.isEditable,
+              let joined = CodeEditing.joinLines(editor.lines, range: coveredLines(editor)) else { return }
+        let range = joined.edit.range
+        let start = editor.characterIndex(for: CodePosition(line: range.lowerBound, column: 0))
+        let end = editor.characterIndex(for: CodePosition(line: range.upperBound, column: editor.lines[range.upperBound].count))
+        editor.replaceCharacters(in: start..<end, with: joined.edit.replacement.joined(separator: "\n"), recordUndo: true)
+        place(editor, range.lowerBound, joined.caretColumn)
+    }
+
+    /// Replaces the selection, or `fallback` (a range on the caret's line), with `transform` of its text.
+    private func transformText(fallback: (CodeEditorWidget) -> Range<Int>?, _ transform: (String) -> String) {
+        guard let editor = shownEditor, editor.isEditable else { return }
+        let line = editor.cursorLine
+        let columns: Range<Int>
+        let keepsSelection: Bool
+        if let selection = editor.selectionRange {
+            let start = editor.characterIndex(for: selection.start), end = editor.characterIndex(for: selection.end)
+            let text = editor.selectedText, replaced = transform(text)
+            editor.replaceCharacters(in: start..<end, with: replaced, recordUndo: true)
+            editor.select(from: selection.start, to: editor.position(forCharacterIndex: start + replaced.count))
+            return
+        } else if let range = fallback(editor) {
+            columns = range
+            keepsSelection = false
+        } else {
+            return
+        }
+        let characters = Array(editor.lines[line])
+        let text = String(characters[columns]), replaced = transform(text)
+        let start = editor.characterIndex(for: CodePosition(line: line, column: columns.lowerBound))
+        let caret = editor.cursorColumn
+        editor.replaceCharacters(in: start..<(start + text.count), with: replaced, recordUndo: true)
+        if !keepsSelection { place(editor, line, caret + (caret >= columns.upperBound ? replaced.count - text.count : 0)) }
+    }
+
+    private func toggleCase() {
+        transformText(fallback: { editor in
+            let range = TextField.wordRange(in: editor.lines[editor.cursorLine], at: editor.cursorColumn)
+            return range.isEmpty ? nil : range
+        }, CodeEditing.toggledCase)
+    }
+
+    private func toggleBlockComment() {
+        guard let id = displayedID, let document = documents[id] else { return }
+        guard let comment = CodeEditing.blockComment(fileName: document.saved.url.lastPathComponent) else {
+            status.setMessage(L("This file type has no block comments"))
+            return
+        }
+        transformText(fallback: { editor in
+            let count = editor.lines[editor.cursorLine].count
+            return count > 0 ? 0..<count : nil
+        }) { CodeEditing.toggleBlockComment($0, open: comment.open, close: comment.close) }
+    }
+
+    private func moveToMatchingBracket() {
+        guard let editor = shownEditor,
+              let match = CodeEditing.matchingBracket(editor.lines, at: (editor.cursorLine, editor.cursorColumn)) else { return }
+        place(editor, match.line, match.column)
+    }
+
+    /// Ctrl+[ / Ctrl+]: before the block's `{`, or after its `}`, so pressing again goes outwards.
+    private func moveToBlockEdge(end: Bool) {
+        guard let editor = shownEditor,
+              let brace = CodeEditing.enclosingBrace(editor.lines, at: (editor.cursorLine, editor.cursorColumn), end: end) else { return }
+        place(editor, brace.line, end ? brace.column + 1 : brace.column)
+    }
+
+    /// Shift+Enter: a new line below the caret's line; Ctrl+Alt+Enter: above it, with the line's indentation.
+    private func startNewLine(above: Bool) {
+        guard let editor = shownEditor, editor.isEditable else { return }
+        editor.clearSecondaryCursors()
+        let line = editor.cursorLine
+        if above {
+            let indent = String(editor.lines[line].prefix { $0 == " " || $0 == "\t" })
+            let start = editor.characterIndex(for: CodePosition(line: line, column: 0))
+            editor.replaceCharacters(in: start..<start, with: indent + "\n", recordUndo: true)
+            place(editor, line, indent.count)
+        } else {
+            place(editor, line, editor.lines[line].count)
+            _ = editor.handleKey(KeyEvent(key: .return))
+        }
+    }
+
+    /// Keeps the clipboard's text before it is replaced, newest first.
+    private func rememberClipboard() {
+        guard let text = input.platform.clipboardString, !text.isEmpty else { return }
+        clipboardHistory.removeAll { $0 == text }
+        clipboardHistory.insert(text, at: 0)
+        if clipboardHistory.count > 30 { clipboardHistory.removeLast() }
+    }
+
+    /// Ctrl+Shift+V: the texts copied before, newest first; the one chosen is pasted and goes back on the clipboard.
+    private func showClipboardHistory() {
+        guard let editor = shownEditor, editor.isEditable else { return }
+        rememberClipboard()
+        guard !clipboardHistory.isEmpty else {
+            status.setMessage(L("Nothing was copied yet"))
+            return
+        }
+        let caret = editor.caretRect(for: editor.characterIndex(for: CodePosition(line: editor.cursorLine, column: editor.cursorColumn)))
+        let origin = editor.absoluteFrame.origin
+        let anchor = CGPoint(x: origin.x + caret.minX, y: origin.y + caret.maxY + 2)
+        let items: [DropdownMenuOverlay.Item] = clipboardHistory.map { text in
+            var preview = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ⏎ ")
+            if preview.count > 60 { preview = String(preview.prefix(60)) + "…" }
+            return .action(title: preview) { [weak self, weak editor] in
+                guard let self, let editor else { return }
+                self.input.platform.clipboardString = text
+                self.input.becomeFirstResponder(editor)
+                _ = editor.handleKey(KeyEvent(key: .character("v"), modifiers: .primary))
+            }
+        }
+        presentDropdown(anchor: anchor, width: 420, items: items)
     }
 
     // MARK: - Find Action and problems
