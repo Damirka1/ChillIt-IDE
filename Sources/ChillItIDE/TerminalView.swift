@@ -324,6 +324,7 @@ final class TerminalView: Widget, KeyInputReceiver {
         guard event.phase == .down else { return false }
         if handleClipboardKey(event) { return true }
         if handleScrollKey(event) { return true }
+        if handleSelectionKey(event) { return true }
         if let sequence = Self.sequence(for: event, clipboard: { [weak self] in
             self?.resolvedInputHandler?.platform.clipboardString
         }) {
@@ -780,6 +781,81 @@ extension TerminalView {
     private func paste() {
         guard let text = resolvedInputHandler?.platform.clipboardString, !text.isEmpty else { return }
         send(text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r"))
+    }
+
+    /// Selects with the keyboard, as in an editor, starting at the caret: Shift+arrows by a
+    /// character or line, Ctrl+Shift+Left/Right by a word, Shift+Home/End to the line's edges
+    /// (Option+Shift for words and Cmd+Shift+Left/Right for edges on macOS). Shells such as
+    /// cmd.exe cannot select, so the terminal does it; typing then replaces the selection.
+    fileprivate func handleSelectionKey(_ event: KeyEvent) -> Bool {
+        let mods = event.modifiers
+        guard mods.contains(.shift) else { return false }
+        #if os(macOS)
+        let wordModifiers: KeyModifiers = [.shift, .option]
+        let edgeModifiers: KeyModifiers = [.shift, .command]
+        #else
+        let wordModifiers: KeyModifiers = [.shift, .control]
+        let edgeModifiers: KeyModifiers = .shift
+        #endif
+        enum Step { case character(Int), word(Bool), line(Int), edge(Bool) }
+        let step: Step
+        switch event.key {
+        case .left, .right:
+            let forward = event.key == .right
+            if mods == .shift { step = .character(forward ? 1 : -1) }
+            else if mods == wordModifiers { step = .word(forward) }
+            else if mods == edgeModifiers { step = .edge(forward) }
+            else { return false }
+        case .up where mods == .shift: step = .line(-1)
+        case .down where mods == .shift: step = .line(1)
+        case .home where mods == .shift: step = .edge(false)
+        case .end where mods == .shift: step = .edge(true)
+        default: return false
+        }
+
+        // Where the selection's moving end is now: its head, else the caret.
+        let caret = TerminalPosition(line: screen.absoluteLine(screen.scrollback.count + screen.cursorRow),
+                                     column: screen.cursorColumn)
+        var current = caret
+        if let head, let anchor {
+            current = head.end > anchor.start ? head.end : head.start
+        }
+        var index = min(max(0, screen.lineIndex(current.line)), screen.lineCount - 1)
+        func length(_ index: Int) -> Int { TerminalScreen.text(of: screen.line(at: index)).count }
+        var column = min(current.column, length(index))
+        switch step {
+        case .character(let delta):
+            column += delta
+            if column < 0 {
+                if index > 0 { index -= 1; column = length(index) } else { column = 0 }
+            } else if column > length(index) {
+                if index < screen.lineCount - 1 { index += 1; column = 0 } else { column = length(index) }
+            }
+        case .word(let forward):
+            let text = TerminalScreen.text(of: screen.line(at: index))
+            if forward, column >= text.count, index < screen.lineCount - 1 {
+                index += 1
+                column = 0
+            } else if !forward, column == 0, index > 0 {
+                index -= 1
+                column = length(index)
+            } else {
+                column = CodeEditorWidget.wordBoundary(in: text, from: column, forward: forward)
+            }
+        case .line(let delta):
+            index = min(max(0, index + delta), screen.lineCount - 1)
+            column = min(column, length(index))
+        case .edge(let end):
+            column = end ? length(index) : 0
+        }
+        let next = TerminalPosition(line: screen.absoluteLine(index), column: column)
+        if anchor == nil || head == nil { anchor = (caret, caret) }
+        head = (next, next)
+        granularity = .character
+        reload()
+        list.layout()
+        list.scrollToRow(index, margin: lineHeight)
+        return true
     }
 
     /// Scrolls the output without sending anything: Shift+PgUp/PgDn by a page, Ctrl+Shift+Up/Down
