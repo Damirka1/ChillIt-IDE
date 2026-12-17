@@ -2906,6 +2906,10 @@ final class WorkspaceWindow {
             editor.highlighter = ChillHighlighter.make(for: language)
             let byIndentation = CodeEditing.foldsByIndentation(fileName: fileName)
             editor.foldRangesProvider = { CodeEditing.foldRanges($0, byIndentation: byIndentation) }
+            // The same thin chevrons as the project tree.
+            if let collapsed = ChillIcons.shared.uiGlyph("chevron-right"), let expanded = ChillIcons.shared.uiGlyph("chevron-down") {
+                editor.foldChevronTextures = (collapsed, expanded)
+            }
             editor.onCodeHover = { [weak self, weak editor] info in
                 guard let self, let editor else { return }
                 self.debugValueInspector.handleCodeHover(info: info, lines: editor.lines, language: language)
