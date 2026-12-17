@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 — 2026-12-17
+
+### Added
+
+- **Linux (x64)**: ChillIt IDE runs on Linux with an SDL3 window and Vulkan rendering, and ships as an AppImage and a tar.gz with the same bundled language servers and debuggers as on macOS and Windows.
+- On Linux the terminal runs your `$SHELL` in a POSIX pseudo-terminal, process monitoring reads `/proc`, keys and tokens go to the Secret Service through `secret-tool`, and deleted files go to the Trash through `gio`.
+- Linux-style round window buttons in the title bar.
+
 ## 0.7.1 — 2026-12-17
 
 ### Fixed

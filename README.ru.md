@@ -2,7 +2,7 @@
 
 [English version](README.md)
 
-ChillIt IDE — нативная многоязычная IDE для macOS и Windows. Приложение написано на Swift. Окно, элементы управления и редактор построены на [AlloyUI](https://github.com/Damirka1/AlloyUI) (Metal на macOS, Vulkan на Windows). Цель — быстро открывать локальные проекты и сохранять отзывчивость ввода при загрузке, индексации и сборке.
+ChillIt IDE — нативная многоязычная IDE для macOS, Windows и Linux. Приложение написано на Swift. Окно, элементы управления и редактор построены на [AlloyUI](https://github.com/Damirka1/AlloyUI) (Metal на macOS, Vulkan на Windows и Linux). Цель — быстро открывать локальные проекты и сохранять отзывчивость ввода при загрузке, индексации и сборке.
 
 ## Скриншоты
 
@@ -189,6 +189,7 @@ swift Scripts/fetch-tools.swift
 Нужен Swift 6.4 или новее. Разработка и релизы идут на 6.4.3 (`.swift-version`); на Windows в ней также исправлены процессы, которые держали открытыми чужие каналы.
 
 - **macOS**: macOS 26 или новее на Apple Silicon и Xcode с инструментарием Swift 6.4+.
+- **Linux** (x64): SDL3 с заголовками, загрузчик и заголовки Vulkan (`libvulkan-dev`) и SQLite (`libsqlite3-dev`). Для работы нужен графический драйвер с Vulkan; `secret-tool` хранит ключи в Secret Service, а `gio` переносит удалённые файлы в корзину. `Scripts/package-linux.sh` собирает AppImage и tar.gz.
 - **Windows**: Visual Studio 2022 Build Tools с компонентами C++ и Windows SDK, а также LunarG Vulkan SDK. Укажите путь к нему в `VULKAN_SDK` и используйте графический драйвер с поддержкой Vulkan.
 
 ChillIt использует локальную копию AlloyUI из ветки `dev`. `Package.swift` ищет её в `ALLOYUI_PATH`, затем в `../AlloyUI`, затем в `../Mobile/IOS/AlloyUI`.
