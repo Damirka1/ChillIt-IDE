@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1 — 2026-12-17
+
+### Fixed
+
+- The code editor now clips rows at the left edge of the minimap so long lines never draw underneath it.
+- Horizontal scrolling and the `End` key recalculate maximum line width when LSP inlay hints or trailing annotations arrive, keeping extra breathing room to the left of the minimap.
+
 ## 0.7.0 — 2026-12-17
 
 ### Added
