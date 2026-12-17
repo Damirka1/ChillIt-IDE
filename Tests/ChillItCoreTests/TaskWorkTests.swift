@@ -45,7 +45,8 @@ struct TaskWorkTests {
         try git.git(["config", "user.name", "Tester"])
         try git.git(["config", "user.email", "tester@example.com"])
         for (n, text) in ["one (#18)", "two (#180)", "three"].enumerated() {
-            try text.write(to: folder.appendingPathComponent("\(n).txt"), atomically: true, encoding: .utf8)
+            // Not atomically: on Windows the rename onto the new file can hit a sharing violation.
+            try text.write(to: folder.appendingPathComponent("\(n).txt"), atomically: false, encoding: .utf8)
             try git.commit(message: text, paths: ["\(n).txt"])
         }
         let commits = try git.commits(ofTask: 18)

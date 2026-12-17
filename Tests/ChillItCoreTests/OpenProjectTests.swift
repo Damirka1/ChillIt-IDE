@@ -99,6 +99,8 @@ private final class ProjectStub: URLProtocol {
     }
 }
 
+/// Serialized: signing in listens on the fixed loopback port 47821, so two sign-ins at once collide.
+@Suite(.serialized)
 struct OpenProjectTests {
     private func api(_ realm: String = "company") throws -> OpenProjectClient {
         let profile = try OPProfile(issuer: "https://sso.example/realms/\(realm)/", server: "https://projects.example/op/", client: "chillit-ide")
