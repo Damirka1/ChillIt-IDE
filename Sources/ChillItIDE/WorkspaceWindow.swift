@@ -238,6 +238,20 @@ final class WorkspaceWindow {
     private var markdownPanes: [String: MarkdownPane] = [:]
     private var documents: [String: OpenDocument] = [:]
     private var displayedID: String?
+    /// Every registered command, for Find Action (Ctrl+Shift+A).
+    private var commandManager: ShortcutManager?
+    private var shownActions: [CommandAction] = []
+    /// When Shift was last tapped alone: a second tap soon after opens Search Everywhere.
+    private var lastShiftTap: TimeInterval = 0
+    /// Back and forward through jumps (Ctrl+Alt+Left/Right).
+    private var navigation = NavigationHistory()
+    /// The tab a back or forward step opens: showing it is not a jump of its own.
+    private var navigatingToID: String?
+    /// Ctrl+Tab steps through the tabs in the order they were used until Ctrl is released.
+    private var tabSwitchOrder: [String]?
+    private var tabSwitchIndex = 0
+    /// Closed files and where their caret was, for Ctrl+Shift+T.
+    private var closedTabs: [NavigationLocation] = []
     private var nextOpenRequest = 0
     private var opening = false
     private var saving: Set<String> = []
@@ -683,6 +697,11 @@ final class WorkspaceWindow {
         }
         tabs.onClose = { [weak self] id in
             guard let self else { return }
+            if let editor = self.documents[id]?.editor {
+                self.closedTabs.removeAll { $0.id == id }
+                self.closedTabs.append(NavigationLocation(id: id, line: editor.cursorLine, column: editor.cursorColumn))
+                if self.closedTabs.count > 30 { self.closedTabs.removeFirst() }
+            }
             self.pdfPanes[id] = nil
             self.largeFilePanes[id] = nil
             self.metadataPanes[id] = nil
@@ -698,6 +717,7 @@ final class WorkspaceWindow {
         }
 
         let shortcuts = ShortcutManager()
+        commandManager = shortcuts
         shortcuts.register(id: "open", title: L("Open Path"), shortcut: KeyChord(.character("o"), modifiers: .primary)) {
             [weak self] in self?.presentSearchEverywhere()
         }
@@ -747,8 +767,12 @@ final class WorkspaceWindow {
         shortcuts.register(id: "rename", title: L("Rename Symbol"), shortcut: KeyChord(.f6, modifiers: .shift)) {
             [weak self] in self?.promptRenameSymbol()
         }
-        shortcuts.register(id: "renameF2", title: L("Rename Symbol"), shortcut: KeyChord(.f2)) {
-            [weak self] in self?.promptRenameSymbol()
+        // F2 / Shift+F2 go through the file's problems, as in JetBrains IDEs; Rename is Shift+F6.
+        shortcuts.register(id: "nextProblem", title: L("Next Problem"), shortcut: KeyChord(.f2)) {
+            [weak self] in self?.goToProblem(forward: true)
+        }
+        shortcuts.register(id: "previousProblem", title: L("Previous Problem"), shortcut: KeyChord(.f2, modifiers: .shift)) {
+            [weak self] in self?.goToProblem(forward: false)
         }
         shortcuts.register(id: "reformat", title: L("Reformat File"),
                            shortcut: KeyChord(.character("l"), modifiers: [.primary, .alt])) {
@@ -836,6 +860,25 @@ final class WorkspaceWindow {
                            shortcut: KeyChord(.character("o"), modifiers: [.primary, .alt])) {
             [weak self] in self?.presentSearchEverywhere(.symbols)
         }
+        shortcuts.register(id: "goToSymbolJetBrains", title: L("Go to Symbol"),
+                           shortcut: KeyChord(.character("n"), modifiers: [.primary, .alt, .shift])) {
+            [weak self] in self?.presentSearchEverywhere(.symbols)
+        }
+        shortcuts.register(id: "goToClass", title: L("Go to Class"), shortcut: KeyChord(.character("n"), modifiers: .primary)) {
+            [weak self] in self?.presentSearchEverywhere(.symbols)
+        }
+        shortcuts.register(id: "goToFile", title: L("Go to File"),
+                           shortcut: KeyChord(.character("n"), modifiers: [.primary, .shift])) {
+            [weak self] in self?.presentSearchEverywhere(.files)
+        }
+        shortcuts.register(id: "findAction", title: L("Find Action"),
+                           shortcut: KeyChord(.character("a"), modifiers: [.primary, .shift])) {
+            [weak self] in self?.presentSearchEverywhere(.actions)
+        }
+        // Ctrl+G as in most editors; Ctrl+L (Cmd+L) stays.
+        shortcuts.register(id: "goToLineG", title: L("Go to Line"), shortcut: KeyChord(.character("g"), modifiers: .control)) {
+            [weak self] in self?.promptGoToLine()
+        }
         shortcuts.register(id: "parameterInfo", title: L("Parameter Info"),
                            shortcut: KeyChord(.character("p"), modifiers: .primary)) {
             [weak self] in self?.requestSignatureHelp()
@@ -888,6 +931,20 @@ final class WorkspaceWindow {
             guard let self else { return }
             if !(self.sidebarVisible && self.sidebarHost.tool == .commit) { self.showSidebarTool(.commit) }
         }
+        // Git: Ctrl+K commits (above), Ctrl+Alt+K pushes, Ctrl+T updates the project, Ctrl+Alt+Z rolls back the file.
+        shortcuts.register(id: "push", title: L("Push"), shortcut: KeyChord(.character("k"), modifiers: [.primary, .alt])) {
+            [weak self] in
+            guard let self, let root = self.gitSnapshot?.root else { return }
+            self.gitPush(root: root)
+        }
+        shortcuts.register(id: "updateProject", title: L("Update Project"), shortcut: KeyChord(.character("t"), modifiers: .primary)) {
+            [weak self] in
+            guard let self, let root = self.gitSnapshot?.root else { return }
+            self.gitPull(root: root, strategy: .fastForwardOnly)
+        }
+        shortcuts.register(id: "rollbackFile", title: L("Rollback File"), shortcut: KeyChord(.character("z"), modifiers: [.primary, .alt])) {
+            [weak self] in self?.rollbackShownFile()
+        }
         // Run, Debug and Stop: Shift+F10 / Shift+F9 / Ctrl+F2 (Ctrl+R / Ctrl+D / Cmd+F2 on macOS).
         #if os(macOS)
         let runChord = KeyChord(.character("r"), modifiers: .control), debugChord = KeyChord(.character("d"), modifiers: .control)
@@ -906,6 +963,42 @@ final class WorkspaceWindow {
                            shortcut: KeyChord(.character("i"), modifiers: .primary)) {
             [weak self] in self?.presentAIInlineEdit()
         }
+        // Tabs and back/forward. Ctrl+W stays Expand Selection on Windows, so closing a tab is Ctrl+F4.
+        #if os(macOS)
+        let closeTabChord = KeyChord(.character("w"), modifiers: .command)
+        let nextTabChord = KeyChord(.character("]"), modifiers: [.command, .shift])
+        let previousTabChord = KeyChord(.character("["), modifiers: [.command, .shift])
+        let backChord = KeyChord(.character("["), modifiers: .command)
+        let forwardChord = KeyChord(.character("]"), modifiers: .command)
+        #else
+        let closeTabChord = KeyChord(.f4, modifiers: .control)
+        let nextTabChord = KeyChord(.right, modifiers: .alt)
+        let previousTabChord = KeyChord(.left, modifiers: .alt)
+        let backChord = KeyChord(.left, modifiers: [.control, .alt])
+        let forwardChord = KeyChord(.right, modifiers: [.control, .alt])
+        #endif
+        shortcuts.register(id: "closeTab", title: L("Close Tab"), shortcut: closeTabChord) { [weak self] in
+            guard let self, let id = self.tabs.selectedID else { return }
+            self.closeTabs([id])
+        }
+        shortcuts.register(id: "closeAllTabs", title: L("Close All Tabs"), shortcut: KeyChord(.f4, modifiers: [.primary, .shift])) {
+            [weak self] in
+            guard let self else { return }
+            self.closeTabs(self.tabs.tabs.filter { !$0.isPinned }.map(\.id))
+        }
+        shortcuts.register(id: "reopenTab", title: L("Reopen Closed Tab"), shortcut: KeyChord(.character("t"), modifiers: [.primary, .shift])) {
+            [weak self] in self?.reopenClosedTab()
+        }
+        shortcuts.register(id: "nextTab", title: L("Next Tab"), shortcut: nextTabChord) { [weak self] in self?.selectAdjacentTab(1) }
+        shortcuts.register(id: "previousTab", title: L("Previous Tab"), shortcut: previousTabChord) { [weak self] in self?.selectAdjacentTab(-1) }
+        shortcuts.register(id: "switchTab", title: L("Switch Tab"), shortcut: KeyChord(.tab, modifiers: .control)) {
+            [weak self] in self?.switchTab(reverse: false)
+        }
+        shortcuts.register(id: "switchTabBack", title: L("Switch Tab"), shortcut: KeyChord(.tab, modifiers: [.control, .shift])) {
+            [weak self] in self?.switchTab(reverse: true)
+        }
+        shortcuts.register(id: "back", title: L("Back"), shortcut: backChord) { [weak self] in self?.navigate(back: true) }
+        shortcuts.register(id: "forward", title: L("Forward"), shortcut: forwardChord) { [weak self] in self?.navigate(back: false) }
         shortcuts.register(id: "aiComplete", title: L("Trigger AI Inline Completion"),
                            shortcut: KeyChord(.character("\\"), modifiers: .alt)) {
             [weak self] in self?.aiCompletion.triggerNow()
@@ -921,6 +1014,25 @@ final class WorkspaceWindow {
             }
         }
         input.globalKeyInterceptor = { [weak self] event in
+            // Shift pressed twice alone: Search Everywhere.
+            if let self, event.phase == .down {
+                if event.key == .shift, event.modifiers.subtracting(.shift).isEmpty, !event.isRepeat {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if now - self.lastShiftTap < 0.4 {
+                        self.lastShiftTap = 0
+                        self.presentSearchEverywhere(.files)
+                        return true
+                    }
+                    self.lastShiftTap = now
+                } else {
+                    self.lastShiftTap = 0
+                }
+            }
+            // Releasing Ctrl (or pressing another key) ends a Ctrl+Tab round.
+            if let self, self.tabSwitchOrder != nil,
+               (event.phase == .up && event.key == .control) || (event.phase == .down && ![.tab, .control, .shift].contains(event.key)) {
+                self.tabSwitchOrder = nil
+            }
             if let self, self.displayedID == Self.openProjectTabID, self.openProject.parent != nil {
                 let aiFocused = self.input.focusedWidget === self.rightPanel.aiPane.promptField
                 let textFieldFocused = self.input.focusedWidget is TextField
@@ -1800,6 +1912,8 @@ final class WorkspaceWindow {
             searchWorkspaceSymbols(trimmed)
         case .structure:
             showSymbols(filter: trimmed)
+        case .actions:
+            showActions(filter: trimmed)
         case .text:
             guard trimmed.count >= 2 else {
                 overlay.setItems([], status: L("Type at least 2 characters"))
@@ -1837,6 +1951,11 @@ final class WorkspaceWindow {
         guard let overlay = searchOverlay else { return }
         let query = overlay.field.text
         switch mode {
+        case .actions:
+            guard let index, shownActions.indices.contains(index) else { return }
+            let action = shownActions[index]
+            dismissSearchEverywhere()
+            action.handler()
         case .files:
             if let index, quickFileResults.indices.contains(index) {
                 let url = quickFileResults[index].url
@@ -1881,8 +2000,129 @@ final class WorkspaceWindow {
         }
     }
 
+    // MARK: - Find Action and problems
+
+    /// Commands whose title contains every word typed, one row per title with all its keys.
+    private func showActions(filter: String) {
+        guard let overlay = searchOverlay else { return }
+        let all = commandManager?.commands ?? []
+        var keys: [String: [String]] = [:]
+        var unique: [CommandAction] = []
+        for command in all {
+            if keys[command.title] == nil { unique.append(command) }
+            keys[command.title, default: []] += command.shortcut.map { [$0.displayString] } ?? []
+        }
+        let words = filter.lowercased().split(separator: " ").map(String.init)
+        shownActions = unique
+            .filter { command in words.allSatisfy { command.title.lowercased().contains($0) } }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        overlay.setItems(shownActions.map { command in
+            .init(title: [TextSpan(command.title, color: nil)], detail: (keys[command.title] ?? []).joined(separator: ", "),
+                  badge: (nil, .play, nil))
+        }, status: shownActions.isEmpty ? L("No matching actions") : "")
+    }
+
+    /// F2 / Shift+F2: the next or previous error in the file (other problems when there are no errors).
+    private func goToProblem(forward: Bool) {
+        guard let id = displayedID, let document = documents[id],
+              let items = diagnosticsByPath[WorkspacePaths.display(document.saved.url).lowercased()]?.items,
+              !items.isEmpty else {
+            status.setMessage(L("No problems in this file"))
+            return
+        }
+        let lines = document.editor.lines
+        let errors = items.filter { $0.severity == .error }
+        let places = (errors.isEmpty ? items : errors).map { problem in
+            CodePosition(line: problem.line, column: LSPText.column(ofUTF16Offset: problem.startCharacter,
+                                                                    in: lines.indices.contains(problem.line) ? lines[problem.line] : ""))
+        }.sorted()
+        let here = CodePosition(line: document.editor.cursorLine, column: document.editor.cursorColumn)
+        guard let target = forward ? (places.first { $0 > here } ?? places.first)
+                                   : (places.last { $0 < here } ?? places.last) else { return }
+        document.editor.select(from: target, to: target)
+        input.becomeFirstResponder(document.editor)
+    }
+
+    // MARK: - Tabs and back/forward
+
+    /// The tab shown and its caret.
+    private var currentLocation: NavigationLocation? {
+        guard let id = displayedID else { return nil }
+        guard let editor = documents[id]?.editor else { return NavigationLocation(id: id, line: 0, column: 0) }
+        return NavigationLocation(id: id, line: editor.cursorLine, column: editor.cursorColumn)
+    }
+
+    private func navigate(back: Bool) {
+        let here = currentLocation
+        guard let target = back ? navigation.goBack(from: here) : navigation.goForward(from: here) else { return }
+        go(to: target)
+    }
+
+    /// Shows a place without recording it as a jump: its tab, or the file opened again.
+    private func go(to target: NavigationLocation) {
+        if let document = documents[target.id] {
+            if displayedID != target.id {
+                navigatingToID = target.id
+                tabs.selectTab(id: target.id)
+            }
+            let line = min(max(0, target.line), max(0, document.editor.lines.count - 1))
+            let position = CodePosition(line: line, column: target.column)
+            document.editor.select(from: position, to: position)
+            input.becomeFirstResponder(document.editor)
+        } else if tabs.tabs.contains(where: { $0.id == target.id }) {
+            if displayedID != target.id {
+                navigatingToID = target.id
+                tabs.selectTab(id: target.id)
+            }
+        } else if FileManager.default.fileExists(atPath: target.id) {
+            navigatingToID = target.id
+            pendingReveal = (target.id, target.line, target.column, 0)
+            open(URL(fileURLWithPath: target.id))
+        }
+    }
+
+    /// Opens the file closed last, at the place its caret was.
+    private func reopenClosedTab() {
+        while let last = closedTabs.popLast() {
+            if documents[last.id] != nil {
+                tabs.selectTab(id: last.id)
+                return
+            }
+            guard FileManager.default.fileExists(atPath: last.id) else { continue }
+            reveal(URL(fileURLWithPath: last.id), line: last.line, column: last.column, length: 0)
+            return
+        }
+    }
+
+    /// The tab to the right (1) or left (-1) of the shown one, wrapping around.
+    private func selectAdjacentTab(_ delta: Int) {
+        let ids = tabs.tabs.map(\.id)
+        guard ids.count > 1, let current = tabs.selectedID, let index = ids.firstIndex(of: current) else { return }
+        tabs.selectTab(id: ids[(index + delta + ids.count) % ids.count])
+    }
+
+    /// Ctrl+Tab: the tab used before this one; pressed again with Ctrl held, the one before that.
+    private func switchTab(reverse: Bool) {
+        let open = tabs.tabs.map(\.id)
+        guard open.count > 1 else { return }
+        if tabSwitchOrder == nil {
+            let recent = recentDocumentIDs.filter { open.contains($0) }
+            var order = recent + open.filter { !recent.contains($0) }
+            if let shown = tabs.selectedID, let index = order.firstIndex(of: shown), index != 0 {
+                order.remove(at: index)
+                order.insert(shown, at: 0)
+            }
+            tabSwitchOrder = order
+            tabSwitchIndex = 0
+        }
+        guard let order = tabSwitchOrder else { return }
+        tabSwitchIndex = (tabSwitchIndex + (reverse ? order.count - 1 : 1)) % order.count
+        tabs.selectTab(id: order[tabSwitchIndex])
+    }
+
     /// Opens `url` (or switches to its tab) and selects the given range.
     private func reveal(_ url: URL, line: Int, column: Int, length: Int) {
+        if navigatingToID == nil, let here = currentLocation { navigation.record(here) }
         let url = url.standardizedFileURL.resolvingSymlinksInPath()
         let id = url.path(percentEncoded: false)
         if let document = documents[id] {
@@ -2408,6 +2648,11 @@ final class WorkspaceWindow {
         }
         usageLenses.reset()
         definitionRequest = nil
+        if let id, navigatingToID == id {
+            navigatingToID = nil
+        } else if id != nil, let here = currentLocation {
+            navigation.record(here)
+        }
         displayedID = id
         if let id {
             recentDocumentIDs.removeAll { $0 == id }
@@ -3773,6 +4018,19 @@ final class WorkspaceWindow {
 
     /// Discards a file's changes: tracked files go back to HEAD, new and untracked files move to
     /// the Recycle Bin (a renamed file also gets its original back).
+    /// Ctrl+Alt+Z: asks to discard the shown file's local changes.
+    private func rollbackShownFile() {
+        guard let snapshot = gitSnapshot, let id = displayedID, let url = documents[id]?.saved.url else { return }
+        let shown = WorkspacePaths.display(url).lowercased()
+        guard let change = snapshot.changes.first(where: {
+            WorkspacePaths.display(snapshot.root.appendingPathComponent($0.path)).lowercased() == shown
+        }) else {
+            status.setMessage(L("No changes to roll back"))
+            return
+        }
+        confirmRollback(change, root: snapshot.root)
+    }
+
     private func confirmRollback(_ change: GitFileStatus, root: URL) {
         let name = (change.path as NSString).lastPathComponent
         let url = root.appendingPathComponent(change.path)

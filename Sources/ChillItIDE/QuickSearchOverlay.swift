@@ -10,7 +10,7 @@ final class QuickSearchOverlay: Widget {
     /// the results of Find Usages and `structure` the current file's symbols; the
     /// field filters them.
     enum Mode: Int {
-        case files, text, symbols, usages, structure, recent
+        case files, text, symbols, usages, structure, recent, actions
         /// Files, Text and Symbols share the mode switch; the other modes are lists of results.
         var isSearch: Bool { rawValue <= Mode.symbols.rawValue }
     }
@@ -108,6 +108,7 @@ final class QuickSearchOverlay: Widget {
         case .usages: L("Filter usages…")
         case .structure: L("Go to symbol in file…")
         case .recent: L("Recent files…")
+        case .actions: L("Find an action…")
         }
     }
 
