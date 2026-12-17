@@ -26,9 +26,18 @@ struct RunConfigurationTests {
         let configs = RunConfigurations.detect(in: root, activeFile: root.appendingPathComponent("main.py"))
         #expect(configs.first?.kind == .python)
         #expect(configs.first?.command.dropFirst().first == "-u")
-        #expect(configs.contains { $0.name == "dotnet run" })
+        #expect(configs.contains { $0.name == "dotnet run App" && $0.command == ["dotnet", "run", "--project", "App.csproj"] })
         #expect(configs.contains { $0.kind == .gradle && $0.command.first!.hasSuffix("gradlew.bat") })
         #expect(configs.contains { $0.kind == .cmake })
+    }
+
+    @Test
+    func dotnetRunIsNamedAfterTheProject() {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+        let one = RunConfigurations.detect(in: root, dotnetProjects: ["PassOffice-api/PassOffice-api.csproj"])
+        #expect(one.first?.name == "dotnet run PassOffice-api")
+        let same = RunConfigurations.detect(in: root, dotnetProjects: ["src/Api/Api.csproj", "tools/Api/Api.csproj", "Web/Web.csproj"])
+        #expect(same.prefix(3).map(\.name) == ["dotnet run src/Api/Api.csproj", "dotnet run tools/Api/Api.csproj", "dotnet run Web"])
     }
 
     @Test

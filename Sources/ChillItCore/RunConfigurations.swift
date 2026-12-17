@@ -361,8 +361,11 @@ public enum RunConfigurations {
 
         let entries = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
         let projects = dotnetProjects ?? entries.filter { $0.hasSuffix(".csproj") }
-        for project in projects {
-            let name = projects.count == 1 ? "dotnet run" : "dotnet run \(project)"
+        // Named after the project ("dotnet run Api"); the folder is added only when two projects share a name.
+        let projectNames = projects.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
+        for (project, projectName) in zip(projects, projectNames) {
+            let unique = projectNames.filter { $0 == projectName }.count == 1
+            let name = "dotnet run " + (unique ? projectName : project)
             result.append(RunConfiguration(name: name, kind: .dotnet, command: ["dotnet", "run", "--project", project],
                                            directory: folder))
         }

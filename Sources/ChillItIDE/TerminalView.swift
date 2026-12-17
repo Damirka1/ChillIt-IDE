@@ -64,6 +64,9 @@ final class TerminalView: Widget, KeyInputReceiver {
     /// The link under the pointer, in absolute lines; it is underlined.
     private var hoveredLink: TerminalLink?
     private var resolvedFiles: [String: URL?] = [:]
+    /// The caret blinks while the terminal has focus, like the editor's.
+    private var caretVisible = true
+    private var caretBlinkTimer: Float = 0
 
     var isRunning: Bool { terminal != nil && !hasExited }
     var processID: UInt32? { isRunning ? terminal?.processID : nil }
@@ -171,6 +174,7 @@ final class TerminalView: Widget, KeyInputReceiver {
             return code?.generation == current ? code?.code : nil
         }
         guard !chunks.isEmpty || exited != nil else { return }
+        resetBlink()
         let wasAtBottom = isFollowingOutput
         for chunk in chunks { screen.feed(chunk) }
         if let exited {
@@ -221,7 +225,8 @@ final class TerminalView: Widget, KeyInputReceiver {
             let isScreenRow = index >= scrollbackCount
             let line = isScreenRow ? self.screen.lines[index - scrollbackCount] : self.screen.scrollback[index]
             var caret: Int?
-            if isScreenRow, index - scrollbackCount == self.screen.cursorRow, self.screen.cursorVisible, !self.hasExited {
+            if isScreenRow, index - scrollbackCount == self.screen.cursorRow, self.screen.cursorVisible, !self.hasExited,
+               !self.isFocused || self.caretVisible {
                 caret = self.screen.cursorColumn
             }
             let absolute = self.screen.absoluteLine(index)
@@ -246,6 +251,21 @@ final class TerminalView: Widget, KeyInputReceiver {
     override func updateAnimation(dt: Float) {
         super.updateAnimation(dt: dt)
         autoscrollSelection(dt: dt)
+        if isFocused, !hasExited, terminal != nil {
+            requestAnimationTick()
+            caretBlinkTimer += dt
+            if caretBlinkTimer >= 0.55 {
+                caretBlinkTimer = 0
+                caretVisible.toggle()
+                reload()
+            }
+        }
+    }
+
+    /// Shows the caret again and restarts its blink: after typing and new output.
+    private func resetBlink() {
+        caretBlinkTimer = 0
+        caretVisible = true
     }
 
     override func environmentDidChange() {
@@ -284,12 +304,13 @@ final class TerminalView: Widget, KeyInputReceiver {
     var consumesTabKey: Bool { true }
     var consumesEscapeKey: Bool { true }
 
-    func didBecomeFirstResponder() { isFocused = true; reload() }
+    func didBecomeFirstResponder() { isFocused = true; resetBlink(); reload() }
     func didResignFirstResponder() { isFocused = false; reload() }
 
     private func send(_ text: String) {
         // Typing replaces the selection, as in other terminals.
         if selectionRange != nil { clearSelection() }
+        resetBlink()
         if hasExited {
             if text == "\r", programCommandLine == nil { startIfNeeded(in: directory) }
             return
@@ -460,7 +481,7 @@ private final class TerminalRowWidget: Widget {
         // The selection, over the backgrounds and under the text; to the end of the line it reaches the edge.
         if let selection {
             let rect = RectangleWidget()
-            rect.color = isFocused ? palette.selectionActive : palette.selectionInactive
+            rect.color = isFocused ? palette.textSelection : palette.selectionInactive
             let x = CGFloat(selection.lowerBound) * cellWidth
             let maxX = selection.upperBound >= max(cells.count, 1) ? bounds.width : CGFloat(selection.upperBound) * cellWidth
             rect.frame = CGRect(x: x, y: 0, width: max(0, maxX - x), height: bounds.height)
@@ -515,12 +536,12 @@ private final class TerminalRowWidget: Widget {
             label.layout()
         }
 
+        // The caret: a bar like the editor's, so it does not look like selected text; dim without focus.
         if let caretColumn {
-            var color = palette.accent
-            color.w = isFocused ? 0.45 : 0.6
+            var color = palette.text
+            color.w = isFocused ? 1 : 0.35
             caret.color = color
-            caret.frame = CGRect(x: CGFloat(caretColumn) * cellWidth, y: 2,
-                                 width: isFocused ? cellWidth : 2, height: bounds.height - 4)
+            caret.frame = CGRect(x: CGFloat(caretColumn) * cellWidth, y: 2, width: 2, height: bounds.height - 4)
             addChild(caret)
         }
     }
@@ -711,10 +732,12 @@ extension TerminalView {
         reload()
     }
 
+    /// Copies the selection and clears it, as Windows Terminal does.
     func copySelection() {
         let text = selectedText
         guard !text.isEmpty else { return }
         resolvedInputHandler?.platform.clipboardString = text
+        clearSelection()
     }
 
     private func paste() {
@@ -750,7 +773,6 @@ extension TerminalView {
                 return true
             case "c" where selectionRange != nil:
                 copySelection()
-                clearSelection()
                 return true
             case "v" where mods.contains(.shift):
                 paste()
