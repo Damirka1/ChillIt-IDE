@@ -64,6 +64,11 @@ final class TerminalView: Widget, KeyInputReceiver {
     /// The link under the pointer, in absolute lines; it is underlined.
     private var hoveredLink: TerminalLink?
     private var resolvedFiles: [String: URL?] = [:]
+    /// The search field over the output (Ctrl+F), its match count, and where the text was found.
+    private var findField: TerminalFindField?
+    private var findCount: Label?
+    private var findMatches: [TerminalMatch] = []
+    private var findIndex = 0
     /// The caret blinks while the terminal has focus, like the editor's.
     private var caretVisible = true
     private var caretBlinkTimer: Float = 0
@@ -291,6 +296,81 @@ final class TerminalView: Widget, KeyInputReceiver {
             pendingStart = nil
             launch(start.commandLine, in: start.directory)
         }
+        if let field = findField, let count = findCount {
+            let width = min(260, max(120, bounds.width - 120))
+            field.frame = CGRect(x: bounds.width - width - 78, y: 4, width: width, height: 26)
+            field.layout()
+            count.frame = CGRect(x: field.frame.maxX + 8, y: 4, width: 64, height: 26)
+            count.layout()
+        }
+    }
+
+    // MARK: - Find
+
+    /// Ctrl+F: a search field over the output; the newest match is shown first.
+    func showFind() {
+        if findField == nil {
+            let field = TerminalFindField(textRenderer: renderer, placeholder: L("Find in output"))
+            field.fontSize = 12
+            field.onChange = { [weak self] _ in self?.updateFind() }
+            field.onStep = { [weak self] forward in self?.stepFind(forward: forward) }
+            field.onClose = { [weak self] in self?.closeFind() }
+            let count = Label(FontRegistry.shared.renderer(for: .body) ?? renderer, "", size: 11, role: .muted)
+            count.isHitTestVisible = false
+            let selected = selectedText
+            if !selected.isEmpty, !selected.contains("\n") { field.text = selected }
+            addChild(field)
+            addChild(count)
+            findField = field
+            findCount = count
+        }
+        setNeedsLayout()
+        layout()
+        guard let field = findField else { return }
+        resolvedInputHandler?.becomeFirstResponder(field)
+        field.selectAll()
+        updateFind()
+    }
+
+    func closeFind() {
+        findField?.removeFromParent()
+        findCount?.removeFromParent()
+        findField = nil
+        findCount = nil
+        findMatches = []
+        resolvedInputHandler?.becomeFirstResponder(self)
+        setNeedsLayout()
+    }
+
+    private func updateFind() {
+        findMatches = screen.matches(of: findField?.text ?? "")
+        findIndex = max(0, findMatches.count - 1)
+        showMatch()
+    }
+
+    private func stepFind(forward: Bool) {
+        guard !findMatches.isEmpty else { return }
+        findIndex = (findIndex + (forward ? 1 : findMatches.count - 1)) % findMatches.count
+        showMatch()
+    }
+
+    /// Selects the current match, scrolls to it and shows "3/12".
+    private func showMatch() {
+        let query = findField?.text ?? ""
+        findCount?.string = findMatches.isEmpty ? (query.isEmpty ? "" : L("No matches")) : "\(findIndex + 1)/\(findMatches.count)"
+        if findMatches.indices.contains(findIndex) {
+            let match = findMatches[findIndex]
+            anchor = (match.start, match.start)
+            head = (match.end, match.end)
+            granularity = .character
+            list.layout()
+            list.scrollToRow(max(0, screen.lineIndex(match.start.line)), margin: lineHeight * 2)
+        } else {
+            anchor = nil
+            head = nil
+        }
+        reload()
+        setNeedsLayout()
     }
 
     // MARK: - Input
@@ -585,40 +665,103 @@ private final class TerminalRowWidget: Widget {
     }
 }
 
-/// Terminal tool window chrome: a header with restart and hide, above the terminal.
+/// The terminals of one project, each in a tab with a shell of its own.
+final class TerminalGroup {
+    private(set) var terminals: [TerminalView]
+    private(set) var titles: [String]
+    var selected = 0 { didSet { selected = min(max(0, selected), terminals.count - 1) } }
+    private var created = 1
+
+    init(_ first: TerminalView) {
+        terminals = [first]
+        titles = [L("Local")]
+    }
+
+    var current: TerminalView { terminals[selected] }
+
+    func add(_ terminal: TerminalView) {
+        created += 1
+        terminals.append(terminal)
+        titles.append(L("Local (\(created))"))
+        selected = terminals.count - 1
+    }
+
+    /// Takes a tab away; the one to its left (or the first) is shown next.
+    func remove(at index: Int) {
+        guard terminals.indices.contains(index), terminals.count > 1 else { return }
+        terminals.remove(at: index)
+        titles.remove(at: index)
+        if selected >= index { selected = max(0, selected - 1) }
+    }
+}
+
+/// Terminal tool window chrome: a header with the terminal tabs, a new-terminal button, restart and
+/// hide, above the shown terminal.
 final class TerminalPane: Widget {
-    /// The shown terminal; each project has its own (see `show(_:project:)`).
+    /// The shown terminal; each project has its own group of them (see `show(_:project:)`).
     private(set) var terminal: TerminalView
+    private(set) var group: TerminalGroup
     var onCollapse: () -> Void = {}
     var onRestart: () -> Void = {}
+    var onNewTerminal: () -> Void = {}
+    var onSelectTerminal: (Int) -> Void = { _ in }
+    var onCloseTerminal: (Int) -> Void = { _ in }
+    private let renderer: TextRenderer
+    private var project: String?
     private let title: Label
+    private var chips: [TerminalTabChip] = []
+    private let newTerminal: IconButton
     private let restart: IconButton
     private let collapse: IconButton
 
     init(renderer: TextRenderer) {
+        self.renderer = renderer
         terminal = TerminalView(renderer: renderer)
+        group = TerminalGroup(terminal)
         title = Label(renderer, L("Terminal"), size: 13, role: .primary)
+        newTerminal = IconButton(.plus, side: 24, iconSize: 14, accessibility: L("New Terminal")) {}
         restart = IconButton(.refresh, side: 24, iconSize: 14, accessibility: L("Restart shell")) {}
         collapse = IconButton(.minus, side: 24, iconSize: 14, accessibility: L("Hide terminal")) {}
         super.init()
         clipsToBounds = true
         title.isHitTestVisible = false
-        for w in [title, restart, collapse, terminal] as [Widget] { addChild(w) }
+        for w in [title, newTerminal, restart, collapse, terminal] as [Widget] { addChild(w) }
+        newTerminal.onPress = { [weak self] in self?.onNewTerminal() }
         restart.onPress = { [weak self] in self?.onRestart() }
         collapse.onPress = { [weak self] in self?.onCollapse() }
+        rebuildChips()
     }
 
-    /// Swaps in another project's terminal; the one taken out keeps its shell and history.
-    func show(_ next: TerminalView, project: String?) {
+    /// Shows another project's terminals; the ones taken out keep their shells and history.
+    func show(_ next: TerminalGroup, project: String?) {
+        self.project = project
+        group = next
+        refresh()
+    }
+
+    /// Shows the group's selected terminal and its tabs again, after one was added, chosen or closed.
+    func refresh() {
         title.string = project.map { L("Terminal: \($0)") } ?? L("Terminal")
-        guard next !== terminal else {
-            setNeedsLayout()
-            return
+        let next = group.current
+        if next !== terminal {
+            terminal.removeFromParent()
+            terminal = next
+            addChild(next)
         }
-        terminal.removeFromParent()
-        terminal = next
-        addChild(next)
+        rebuildChips()
         setNeedsLayout()
+    }
+
+    private func rebuildChips() {
+        for chip in chips { chip.removeFromParent() }
+        chips = group.titles.enumerated().map { index, name in
+            let chip = TerminalTabChip(renderer: renderer, title: name, isSelected: index == group.selected,
+                                       closable: group.terminals.count > 1)
+            chip.onPress = { [weak self] in self?.onSelectTerminal(index) }
+            chip.onClose = { [weak self] in self?.onCloseTerminal(index) }
+            addChild(chip)
+            return chip
+        }
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
@@ -632,8 +775,79 @@ final class TerminalPane: Widget {
         collapse.layout()
         restart.frame = CGRect(x: bounds.width - 60, y: 6, width: 24, height: 24)
         restart.layout()
+        // Tabs after the title, then the new-terminal button; past the space they are left out.
+        var x = title.frame.maxX + 12
+        let limit = bounds.width - 96
+        for chip in chips {
+            let width = chip.sizeThatFits(CGSize(width: 200, height: 24)).width
+            if x + width > limit - 28 {
+                chip.frame = .zero
+                continue
+            }
+            chip.frame = CGRect(x: x, y: 6, width: width, height: 24)
+            chip.layout()
+            x += width + 4
+        }
+        newTerminal.frame = CGRect(x: min(x, limit - 24), y: 6, width: 24, height: 24)
+        newTerminal.layout()
         terminal.frame = CGRect(x: 0, y: header, width: bounds.width, height: max(0, bounds.height - header - 4))
         terminal.layout()
+    }
+}
+
+/// One terminal tab: its name, highlighted when shown, with a close button when there are several.
+private final class TerminalTabChip: Widget {
+    var onPress: () -> Void = {}
+    var onClose: () -> Void = {}
+    private let background = RectangleWidget()
+    private let label: Label
+    private let close: IconButton?
+    private let isSelected: Bool
+    private var isHovered = false
+
+    init(renderer: TextRenderer, title: String, isSelected: Bool, closable: Bool) {
+        self.isSelected = isSelected
+        label = Label(renderer, title, size: 12, role: isSelected ? .primary : .secondary)
+        close = closable ? IconButton(.close, side: 16, iconSize: 9, accessibility: L("Close Terminal")) {} : nil
+        super.init()
+        background.cornerRadius = 6
+        background.isHitTestVisible = false
+        label.isHitTestVisible = false
+        addChild(background)
+        addChild(label)
+        if let close {
+            close.onPress = { [weak self] in self?.onClose() }
+            addChild(close)
+        }
+        accessibilityLabel = title
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { isHovered = true; setNeedsLayout() }
+    override func hoverEnded() { isHovered = false; setNeedsLayout() }
+
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        let text = label.layoutSize(CGSize(width: 200, height: 24))
+        return CGSize(width: ceil(text.width) + 20 + (close == nil ? 0 : 16), height: 24)
+    }
+
+    override func touchBegan(at localPoint: CGPoint) -> Bool { true }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        if bounds.contains(localPoint) { onPress() }
+        return true
+    }
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        background.frame = bounds
+        background.color = isSelected ? palette.selectionInactive : isHovered ? palette.hover : .zero
+        let text = label.layoutSize(CGSize(width: 200, height: bounds.height))
+        label.frame = CGRect(x: 10, y: ((bounds.height - text.height) / 2).rounded(), width: ceil(text.width) + 1, height: text.height)
+        label.layout()
+        if let close {
+            close.frame = CGRect(x: bounds.width - 22, y: (bounds.height - 16) / 2, width: 16, height: 16)
+            close.layout()
+        }
     }
 }
 
@@ -1158,4 +1372,32 @@ private final class TerminalListWidget: VirtualListWidget {
     override func hoverMoved(to localPoint: CGPoint) { owner?.listHover(localPoint) }
     override func hoverEnded() { owner?.listHover(nil) }
     override func cursor(at localPoint: CGPoint) -> UICursor? { owner?.listCursor(at: localPoint) ?? .iBeam }
+}
+
+// MARK: - Find in the output
+
+/// The search field over a terminal: Enter goes to the next match, Shift+Enter to the previous one,
+/// Escape closes it and gives the keyboard back to the terminal.
+final class TerminalFindField: TextField {
+    var onStep: (Bool) -> Void = { _ in }
+    var onClose: () -> Void = {}
+
+    override var consumesEscapeKey: Bool { true }
+
+    override func handleKey(_ event: KeyEvent) -> Bool {
+        guard event.phase == .down else { return super.handleKey(event) }
+        switch event.key {
+        case .escape:
+            onClose()
+            return true
+        case .return:
+            onStep(!event.modifiers.contains(.shift))
+            return true
+        case .up, .down:
+            onStep(event.key == .down)
+            return true
+        default:
+            return super.handleKey(event)
+        }
+    }
 }

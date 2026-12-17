@@ -78,6 +78,17 @@ struct TerminalTextTests {
     }
 
     @Test
+    func findsEveryMatchIgnoringCase() {
+        let screen = TerminalScreen(columns: 20, rows: 3)
+        screen.feed("Error one\r\nok\r\nerror ERROR")
+        let found = screen.matches(of: "error")
+        #expect(found.map(\.start) == [pos(0, 0), pos(2, 0), pos(2, 6)])
+        #expect(found.first?.end == pos(0, 5))
+        #expect(screen.matches(of: "").isEmpty)
+        #expect(screen.matches(of: "missing").isEmpty)
+    }
+
+    @Test
     func droppedLinesKeepAbsoluteNumbers() {
         let screen = TerminalScreen(columns: 5, rows: 1)
         screen.maxScrollback = 2

@@ -219,3 +219,35 @@ public enum TerminalLinkDetector {
         return .file(path: path, line: location?.line, column: hasColumn ? location?.column : nil)
     }
 }
+
+/// Where the search text was found in the output, in absolute lines.
+public struct TerminalMatch: Equatable, Sendable {
+    public var start: TerminalPosition
+    public var end: TerminalPosition
+}
+
+extension TerminalScreen {
+    /// Every place `query` appears, ignoring case, line by line.
+    public func matches(of query: String, limit: Int = 10_000) -> [TerminalMatch] {
+        let needle = Array(query.lowercased())
+        guard !needle.isEmpty else { return [] }
+        var result: [TerminalMatch] = []
+        for index in 0..<lineCount {
+            let text = Array(TerminalScreen.text(of: line(at: index)).lowercased())
+            guard text.count >= needle.count else { continue }
+            var column = 0
+            while column + needle.count <= text.count {
+                if Array(text[column..<column + needle.count]) == needle {
+                    let line = absoluteLine(index)
+                    result.append(TerminalMatch(start: TerminalPosition(line: line, column: column),
+                                                end: TerminalPosition(line: line, column: column + needle.count)))
+                    if result.count >= limit { return result }
+                    column += needle.count
+                } else {
+                    column += 1
+                }
+            }
+        }
+        return result
+    }
+}

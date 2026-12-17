@@ -56,11 +56,11 @@ final class WorkspaceWindow {
     let openProject: OpenProjectOverlay
     private let accountButton: OpenProjectAccountButton
     private let terminalPane: TerminalPane
-    /// One terminal per project (keyed by `sessionPath`); the hidden ones keep running.
-    private var projectTerminals: [String: TerminalView] = [:]
+    /// Each project's terminal tabs (keyed by `sessionPath`); the hidden ones keep running.
+    private var projectTerminals: [String: TerminalGroup] = [:]
     private var allTerminals: [TerminalView] {
-        var all = Array(projectTerminals.values)
-        if !all.contains(where: { $0 === terminalPane.terminal }) { all.append(terminalPane.terminal) }
+        var all = projectTerminals.values.flatMap(\.terminals)
+        for terminal in terminalPane.group.terminals where !all.contains(where: { $0 === terminal }) { all.append(terminal) }
         return all
     }
     let runPane: RunPane
@@ -667,6 +667,9 @@ final class WorkspaceWindow {
         }
         terminalPane.terminal.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
         connectLinks(of: terminalPane.terminal, plainClick: false)
+        terminalPane.onNewTerminal = { [weak self] in self?.newTerminalTab() }
+        terminalPane.onSelectTerminal = { [weak self] index in self?.selectTerminalTab(index) }
+        terminalPane.onCloseTerminal = { [weak self] index in self?.closeTerminalTab(index) }
         bottomPanel.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         searchButton.onPress = { [weak self] in self?.presentSearchEverywhere() }
         up.onPress = { [weak self] in
@@ -926,7 +929,18 @@ final class WorkspaceWindow {
             [weak self] in self?.showContextActions()
         }
         shortcuts.register(id: "find", title: L("Find"), shortcut: KeyChord(.character("f"), modifiers: .primary)) {
-            [weak self] in self?.openFind(replace: false)
+            [weak self] in
+            guard let self else { return }
+            // In a terminal, Run or Debug console: search its output.
+            if let terminal = self.input.focusedWidget as? TerminalView {
+                terminal.showFind()
+                return
+            }
+            if let field = self.input.focusedWidget as? TerminalFindField {
+                field.selectAll()
+                return
+            }
+            self.openFind(replace: false)
         }
         shortcuts.register(id: "replace", title: L("Replace"), shortcut: KeyChord(.character("h"), modifiers: .primary)) {
             [weak self] in self?.openFind(replace: true)
@@ -1040,7 +1054,12 @@ final class WorkspaceWindow {
         let forwardChord = KeyChord(.right, modifiers: [.control, .alt])
         #endif
         shortcuts.register(id: "closeTab", title: L("Close Tab"), shortcut: closeTabChord) { [weak self] in
-            guard let self, let id = self.tabs.selectedID else { return }
+            guard let self else { return }
+            if self.terminalHasFocus {
+                self.closeTerminalTab(self.terminalPane.group.selected)
+                return
+            }
+            guard let id = self.tabs.selectedID else { return }
             self.closeTabs([id])
         }
         shortcuts.register(id: "closeAllTabs", title: L("Close All Tabs"), shortcut: KeyChord(.f4, modifiers: [.primary, .shift])) {
@@ -1049,10 +1068,15 @@ final class WorkspaceWindow {
             self.closeTabs(self.tabs.tabs.filter { !$0.isPinned }.map(\.id))
         }
         shortcuts.register(id: "reopenTab", title: L("Reopen Closed Tab"), shortcut: KeyChord(.character("t"), modifiers: [.primary, .shift])) {
-            [weak self] in self?.reopenClosedTab()
+            [weak self] in
+            guard let self else { return }
+            if self.terminalHasFocus { self.newTerminalTab() } else { self.reopenClosedTab() }
         }
         shortcuts.register(id: "nextTab", title: L("Next Tab"), shortcut: nextTabChord) { [weak self] in self?.selectAdjacentTab(1) }
         shortcuts.register(id: "previousTab", title: L("Previous Tab"), shortcut: previousTabChord) { [weak self] in self?.selectAdjacentTab(-1) }
+        shortcuts.register(id: "newTerminal", title: L("New Terminal"), shortcut: KeyChord(.f12, modifiers: [.alt, .shift])) {
+            [weak self] in self?.newTerminalTab()
+        }
         shortcuts.register(id: "switchTab", title: L("Switch Tab"), shortcut: KeyChord(.tab, modifiers: .control)) {
             [weak self] in self?.switchTab(reverse: false)
         }
@@ -2306,6 +2330,12 @@ final class WorkspaceWindow {
 
     /// The tab to the right (1) or left (-1) of the shown one, wrapping around.
     private func selectAdjacentTab(_ delta: Int) {
+        if terminalHasFocus {
+            let group = terminalPane.group
+            guard group.terminals.count > 1 else { return }
+            selectTerminalTab((group.selected + delta + group.terminals.count) % group.terminals.count)
+            return
+        }
         let ids = tabs.tabs.map(\.id)
         guard ids.count > 1, let current = tabs.selectedID, let index = ids.firstIndex(of: current) else { return }
         tabs.selectTab(id: ids[(index + delta + ids.count) % ids.count])
@@ -2430,28 +2460,77 @@ final class WorkspaceWindow {
 
     // MARK: - Per-project state
 
-    /// Shows `project`'s own terminal, creating it (in the project folder) the first time.
+    /// Shows `project`'s own terminals, creating the first one (in the project folder) the first time.
     private func switchTerminal(to project: URL) {
         let key = Self.sessionPath(project)
         let wasFocused = input.focusedWidget === terminalPane.terminal
-        let terminal: TerminalView
+        let group: TerminalGroup
         if let existing = projectTerminals[key] {
-            terminal = existing
+            group = existing
         } else if projectTerminals.isEmpty {
             // The first project takes the terminal the pane was created with.
-            terminal = terminalPane.terminal
+            group = terminalPane.group
         } else {
-            terminal = TerminalView(renderer: renderer)
-            apply(settings, to: terminal)
-            terminal.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
-            connectLinks(of: terminal, plainClick: false)
+            group = TerminalGroup(makeTerminal())
         }
-        projectTerminals[key] = terminal
-        terminalPane.show(terminal, project: project.lastPathComponent)
+        projectTerminals[key] = group
+        terminalPane.show(group, project: project.lastPathComponent)
         if bottomVisible && bottomHost.tool == .terminal {
-            terminal.startIfNeeded(in: project)
-            if wasFocused { input.becomeFirstResponder(terminal) }
+            group.current.startIfNeeded(in: project)
+            if wasFocused { input.becomeFirstResponder(group.current) }
         }
+    }
+
+    /// A terminal set up like the others: settings, links, waking the window on output.
+    private func makeTerminal() -> TerminalView {
+        let terminal = TerminalView(renderer: renderer)
+        apply(settings, to: terminal)
+        terminal.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
+        connectLinks(of: terminal, plainClick: false)
+        return terminal
+    }
+
+    /// The + button, or Ctrl+Shift+T in the terminal: another shell in a new tab.
+    private func newTerminalTab() {
+        let terminal = makeTerminal()
+        terminalPane.group.add(terminal)
+        terminalPane.refresh()
+        if !(bottomVisible && bottomHost.tool == .terminal) { showBottomTool(.terminal) }
+        terminal.startIfNeeded(in: folder)
+        input.becomeFirstResponder(terminal)
+    }
+
+    private func selectTerminalTab(_ index: Int) {
+        let group = terminalPane.group
+        guard group.terminals.indices.contains(index) else { return }
+        group.selected = index
+        terminalPane.refresh()
+        group.current.startIfNeeded(in: folder)
+        input.becomeFirstResponder(group.current)
+    }
+
+    /// Stops the tab's shell; closing the last one hides the panel and leaves a fresh terminal.
+    private func closeTerminalTab(_ index: Int) {
+        let group = terminalPane.group
+        guard group.terminals.indices.contains(index) else { return }
+        let closing = group.terminals[index]
+        closing.stop()
+        if group.terminals.count == 1 {
+            group.add(makeTerminal())
+            group.remove(at: 0)
+            terminalPane.refresh()
+            setBottomPanel(visible: false)
+            return
+        }
+        group.remove(at: index)
+        terminalPane.refresh()
+        group.current.startIfNeeded(in: folder)
+        input.becomeFirstResponder(group.current)
+    }
+
+    /// True while a terminal tab of the Terminal tool window has the keyboard.
+    private var terminalHasFocus: Bool {
+        input.focusedWidget === terminalPane.terminal
     }
 
     private static func bottomToolName(_ tool: BottomHost.Tool) -> String {
