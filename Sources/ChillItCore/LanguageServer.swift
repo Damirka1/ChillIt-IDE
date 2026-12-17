@@ -793,9 +793,10 @@ public final class LanguageServerClient: @unchecked Sendable {
         definitionTarget(uri: LSPText.uri(for: url), line: line, character: character, completion: completion)
     }
 
-    public func definitionTarget(uri: String, line: Int, character: Int,
+    /// `method` is textDocument/definition, /implementation or /typeDefinition: they answer alike.
+    public func definitionTarget(uri: String, line: Int, character: Int, method: String = "textDocument/definition",
                                  completion: @escaping @Sendable (DefinitionTarget) -> Void) {
-        sendRequestWithError("textDocument/definition", position(uri: uri, line, character)) { [weak self] result, error in
+        sendRequestWithError(method, position(uri: uri, line, character)) { [weak self] result, error in
             if let error { return completion(.unavailable(error)) }
             let items = result?.arrayValue ?? [result ?? .null]
             let files = items.compactMap(LSPLocation.parse)

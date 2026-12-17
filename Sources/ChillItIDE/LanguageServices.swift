@@ -194,14 +194,16 @@ final class LanguageServices {
         }
     }
 
-    func definition(id: String, line: Int, column: Int, lineText: String) -> Int? {
+    func definition(id: String, line: Int, column: Int, lineText: String,
+                    method: String = "textDocument/definition") -> Int? {
         let document = documents[id]
         guard let client = document?.client ?? metadataOwners[id].flatMap({ clients[$0] }) else { return nil }
         let uri = document.map { LSPText.uri(for: $0.url) } ?? id
         flush(id)
         nextRequest += 1
         let request = nextRequest
-        client.definitionTarget(uri: uri, line: line, character: LSPText.utf16Offset(ofColumn: column, in: lineText)) {
+        client.definitionTarget(uri: uri, line: line, character: LSPText.utf16Offset(ofColumn: column, in: lineText),
+                                method: method) {
             [inbox, wake] target in
             inbox.events.withLock { $0.append(.definition(request, target)) }
             wake()

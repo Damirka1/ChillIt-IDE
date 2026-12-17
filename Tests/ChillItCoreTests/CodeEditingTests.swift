@@ -82,6 +82,26 @@ struct CodeEditingTests {
     }
 
     @Test
+    func findsDeclarationsNotStatements() {
+        let swift = [
+            "struct Model {",            // 0
+            "    var items = [",         // 1 a value
+            "        1, 2, 3,",
+            "    ]",
+            "    func total() -> Int {", // 4
+            "        if items.isEmpty {",  // 5 a statement
+            "            return 0",
+            "        }",
+            "        return items.count",
+            "    }",
+            "}",
+        ]
+        #expect(CodeEditing.declarationLines(swift, byIndentation: false) == [0, 4])
+        let python = ["class A:", "    def run(self):", "        for x in y:", "            pass", "        return 1"]
+        #expect(CodeEditing.declarationLines(python, byIndentation: true) == [0, 1])
+    }
+
+    @Test
     func foldsPythonByIndentation() {
         let python = [
             "def a():",      // 0

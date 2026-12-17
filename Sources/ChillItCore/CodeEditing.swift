@@ -218,6 +218,26 @@ public enum CodeEditing {
         return result
     }
 
+    /// Lines that declare a type or a function: blocks that open with something other than a
+    /// statement (if, for, a variable's value…). For moving between methods with Alt+Up/Down.
+    public static func declarationLines(_ lines: [String], byIndentation: Bool) -> [Int] {
+        let statements: Set<String> = ["if", "else", "for", "foreach", "while", "do", "switch", "case", "default", "try",
+                                       "catch", "finally", "return", "using", "lock", "guard", "defer", "repeat", "with",
+                                       "elif", "except", "match", "when", "let", "var", "val", "const", "await", "yield",
+                                       "throw", "unsafe", "checked", "fixed"]
+        let starts = Set(foldRanges(lines, byIndentation: byIndentation).map(\.lowerBound))
+        return starts.sorted().filter { index in
+            let text = lines[index].trimmingCharacters(in: .whitespaces)
+            guard let first = text.split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "_") }).first,
+                  text.first?.isLetter == true || text.first == "@" || text.first == "_" else { return false }
+            if statements.contains(first.lowercased()) { return false }
+            // `x = [` and `call(` continuation lines are values, not declarations.
+            if text.hasSuffix("[") || text.hasSuffix("(") || text.hasSuffix(",") { return false }
+            if let equals = text.firstIndex(of: "="), !text[..<equals].contains("("), !text.contains("=>") { return false }
+            return true
+        }
+    }
+
     // MARK: - Join Lines
 
     /// Joins the lines of `range` (or the line with the next one) with single spaces, dropping the

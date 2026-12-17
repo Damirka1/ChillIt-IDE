@@ -770,6 +770,18 @@ final class WorkspaceWindow {
                            shortcut: KeyChord(.character("b"), modifiers: .primary)) {
             [weak self] in self?.goToDefinition()
         }
+        shortcuts.register(id: "implementation", title: L("Go to Implementation"),
+                           shortcut: KeyChord(.character("b"), modifiers: [.primary, .alt])) {
+            [weak self] in self?.goToDefinition(method: "textDocument/implementation")
+        }
+        shortcuts.register(id: "typeDeclaration", title: L("Go to Type Declaration"),
+                           shortcut: KeyChord(.character("b"), modifiers: [.primary, .shift])) {
+            [weak self] in self?.goToDefinition(method: "textDocument/typeDefinition")
+        }
+        shortcuts.register(id: "chooseRun", title: L("Choose and Run Configuration"),
+                           shortcut: KeyChord(.f10, modifiers: [.alt, .shift])) {
+            [weak self] in self?.toggleRunMenu()
+        }
         shortcuts.register(id: "definitionF12", title: L("Go to Declaration"), shortcut: KeyChord(.f12)) {
             [weak self] in self?.goToDefinition()
         }
@@ -857,6 +869,10 @@ final class WorkspaceWindow {
              { [weak self] in self?.shownEditor?.foldAll() }),
             ("unfoldAll", L("Unfold All"), KeyChord(.character("]"), modifiers: Self.foldAllModifiers),
              { [weak self] in self?.shownEditor?.unfoldAll() }),
+            ("nextMethod", L("Next Method"), KeyChord(.down, modifiers: Self.methodModifiers),
+             { [weak self] in self?.moveToMethod(forward: true) }),
+            ("previousMethod", L("Previous Method"), KeyChord(.up, modifiers: Self.methodModifiers),
+             { [weak self] in self?.moveToMethod(forward: false) }),
             ("pasteFromHistory", L("Paste from History"), KeyChord(.character("v"), modifiers: [.primary, .shift]),
              { [weak self] in self?.showClipboardHistory() }),
             // Ctrl+Backspace deletes a word in the editor itself.
@@ -2114,7 +2130,10 @@ final class WorkspaceWindow {
     private static let blockEdgeModifiers: KeyModifiers = [.command, .option]
     private static let foldModifiers: KeyModifiers = [.command, .option, .shift]
     private static let foldAllModifiers: KeyModifiers = [.command, .option, .shift, .control]
+    // Option+Up/Down expand and shrink the selection on macOS.
+    private static let methodModifiers: KeyModifiers = .control
     #else
+    private static let methodModifiers: KeyModifiers = .alt
     private static let statementModifiers: KeyModifiers = [.control, .shift]
     private static let blockEdgeModifiers: KeyModifiers = .control
     // Ctrl+Minus / Ctrl+Plus change the interface's scale, so folding takes VS Code's keys.
@@ -2192,6 +2211,18 @@ final class WorkspaceWindow {
             let count = editor.lines[editor.cursorLine].count
             return count > 0 ? 0..<count : nil
         }) { CodeEditing.toggleBlockComment($0, open: comment.open, close: comment.close) }
+    }
+
+    /// Alt+Down / Alt+Up: to the next or previous function or type declaration in the file.
+    private func moveToMethod(forward: Bool) {
+        guard let id = displayedID, let document = documents[id] else { return }
+        let editor = document.editor
+        let byIndentation = CodeEditing.foldsByIndentation(fileName: document.saved.url.lastPathComponent)
+        let lines = CodeEditing.declarationLines(editor.lines, byIndentation: byIndentation)
+        let here = editor.cursorLine
+        guard let target = forward ? lines.first(where: { $0 > here }) : lines.last(where: { $0 < here }) else { return }
+        let column = editor.lines[target].prefix { $0 == " " || $0 == "\t" }.count
+        place(editor, target, column)
     }
 
     private func moveToMatchingBracket() {
@@ -6519,11 +6550,11 @@ final class WorkspaceWindow {
         status.setMessage(action.title)
     }
 
-    private func goToDefinition() {
+    private func goToDefinition(method: String = "textDocument/definition") {
         guard let id = displayedID, let editor = documents[id]?.editor ?? metadataPanes[id]?.editor else { return }
         let line = editor.cursorLine
         definitionRequest = languageServices.definition(id: id, line: line, column: editor.cursorColumn,
-                                                        lineText: editor.lines[line])
+                                                        lineText: editor.lines[line], method: method)
         if definitionRequest == nil { status.setMessage(L("No language server for this file")) }
         root.requestAnimationTick()
     }
