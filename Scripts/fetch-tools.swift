@@ -189,13 +189,26 @@ func which(_ name: String) -> URL? {
 }
 
 @discardableResult
-func run(_ tool: String, _ arguments: [String], quiet: Bool = false) throws -> String {
+func run(_ tool: String, _ arguments: [String], quiet: Bool = false, path prefix: URL? = nil) throws -> String {
     guard let executable = tool.contains("/") ? URL(fileURLWithPath: tool) : which(tool) else {
         throw Failure(description: "\(tool) was not found on PATH.")
     }
     let process = Process()
     process.executableURL = executable
     process.arguments = arguments
+    if let prefix {
+        // Put a folder first on PATH, for child processes that look a tool up by name.
+        var env = ProcessInfo.processInfo.environment
+        #if os(Windows)
+        let key = env.keys.first { $0.uppercased() == "PATH" } ?? "Path"
+        let separator = ";"
+        #else
+        let key = "PATH"
+        let separator = ":"
+        #endif
+        env[key] = prefix.path + separator + (env[key] ?? "")
+        process.environment = env
+    }
     let output = Pipe()
     process.standardOutput = output
     if quiet { process.standardError = FileHandle.nullDevice }
@@ -343,8 +356,10 @@ func installWebServers(into bundle: URL) throws {
     try fm.createDirectory(at: web, withIntermediateDirectories: true)
     // A package.json keeps npm from walking up into a parent folder's project.
     try Data(#"{ "name": "chillit-web-tools", "private": true }"#.utf8).write(to: web.appendingPathComponent("package.json"))
+    // Install scripts of the packages call `node` by name: they get the bundled one, not whatever is on PATH.
     _ = try run(node.path, [npm.path, "install", "--prefix", web.path, "--no-audit", "--no-fund", "--omit=dev",
-                            "--no-package-lock", "--loglevel=error"] + webPackages.map { "\($0.name)@\($0.version)" })
+                            "--no-package-lock", "--loglevel=error"] + webPackages.map { "\($0.name)@\($0.version)" },
+                path: node.deletingLastPathComponent())
 }
 
 // MARK: - Main
