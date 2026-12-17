@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.7.0 — 2026-12-17
+
+### Added
+
+- **Database** tool window on the right: open or create local SQLite files (bundled, no Java or network required) and connect to PostgreSQL, SQL Server, MySQL and MariaDB via a bundled JDBC bridge. Pinned JDBC drivers are downloaded on demand with a live progress bar, cancellation and SHA-256 verification, or installed from a local `.jar` file. Passwords are stored in the macOS Keychain or Windows Credential Manager.
+- Schema browser tree (`connection → schema → tables / views → columns` with PK and NOT NULL markers), instant filter, and context actions (**View data**, **Generate SELECT**, **Show DDL**, **Copy qualified name**, **Ask AI about schema…**).
+- **SQL Console** tabs alongside source code: dialect-aware syntax highlighting and statement splitting for SQLite, PostgreSQL (dollar quoting, nested comments), SQL Server (`GO` batches), MySQL and MariaDB (`DELIMITER`, `#` comments), `Ctrl+Enter` / `Cmd+Enter` to run the selection or statement at the cursor, `Ctrl+Shift+Enter` / `Cmd+Shift+Enter` to run the full script, `Ctrl+Space` metadata-backed completion, query history, destructive SQL warnings (`DROP`, `TRUNCATE`, `UPDATE`/`DELETE` without `WHERE`), `Auto` / `Manual` transaction modes with `Commit` and `Rollback`, and opening `.sql` files directly in a console.
+- **Inline cell editing** in table results: double-click, press `Enter`/`F2` or start typing to edit directly inside the cell, with a floating action bar (`✓`, `NULL`, per-cell revert `↺`, `✕`), `Esc` to cancel, `Tab`/`Shift+Tab` to move across cells, row insert/delete, optimistic conflict detection with rollback, local filtering/sorting, pagination, and CSV / JSON / TSV export.
+- **Database AI actions** (**Generate SQL**, **Explain SQL**, **Fix SQL error**, **Optimize query**, **Generate models**, **Draft migration**) in an isolated chat that never pulls in project files or agent tools and never executes SQL automatically.
+- **Settings → Proxy**: global HTTP and SOCKS5 proxy configuration (**System**, **Manual**, **Direct**, optional credentials stored in the system keychain, bypass host list) applied across JDBC driver downloads, AI Assistant, OpenProject and child tools.
+- Horizontal scrollbar in the code editor, horizontal scrolling with `Shift+Wheel` or trackpad, and code block folding with thin gutter chevrons.
+- **Settings → Keymap**: choose the JetBrains or VS Code preset and rebind any shortcut; new shortcuts for Go to Implementation, Type Declaration, Next/Previous Method, structural editing, tabs, panels, tree, build and debugger.
+- Multiple terminals in tabs, search in terminal output, keyboard and mouse selection, copying, and clickable links in both Terminal and Run consoles.
+
+### Changed
+
+- The editor minimap is narrower (`64 pt`) and the horizontal viewport now reserves space for the minimap, overview ruler and scrollbar so long lines are never covered when scrolled to the end.
+- Dropdown chevrons rotate smoothly when open, and project tree disclosure icons match the editor's fold chevrons.
+
+### Fixed
+
+- Crisp rasterized UI glyphs replace blurry vector icons.
+- The terminal starts its shell reliably when visible on launch, clears selection after copying, and shows a blinking bar caret.
+
 ## 0.6.0 — 2026-12-16
 
 ### Added

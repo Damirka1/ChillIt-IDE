@@ -78,6 +78,8 @@ The pictures show made-up projects and tasks.
 
 ## Features
 
+**Database** works with local SQLite files out of the box (no Java or network needed) and connects to PostgreSQL, SQL Server, MySQL and MariaDB through a bundled JDBC bridge. Pinned drivers download with a progress bar and SHA-256 verification or install offline from a local `.jar`, and credentials stay in the macOS Keychain or Windows Credential Manager. Browse schemas, tables, views and columns in the right panel, run dialect-aware SQL in console tabs (`Ctrl+Enter`, `Ctrl+Shift+Enter`, `Ctrl+Space` completion, `Auto`/`Manual` transactions), edit values inline right inside table cells (`Enter`, `Esc`, `Tab`, `NULL`, per-cell revert), export to CSV/JSON/TSV, and ask AI about schemas or errors in an isolated chat that never runs SQL automatically.
+
 **OpenProject** supports browser sign-in through OpenProject itself or Keycloak device sign-in, project search and task editing. Use the checkmark below AI Assistant to connect. You can grant the agent temporary access to one project and review its drafts before saving. **Start work** creates the task's branch and moves the task to "In progress"; commits then carry its number, and the time spent on the branch can be logged. **Break down with AI** proposes subtasks with types, story points, estimates and order, dragging on the Gantt chart shows which tasks move along, and **Today** prepares the daily stand-up.
 
 **Editor and workspace**
@@ -88,6 +90,8 @@ The pictures show made-up projects and tasks.
 - PDF tabs with scrollable pages, zoom, and the current page number.
 - Each project remembers its open tabs, pins, run configuration, and layout.
 - Tabs, Find/Replace (`Ctrl+F` / `Ctrl+H`), Go to File (`Ctrl+O`), and Find in Files (`Ctrl+Shift+F`).
+- Horizontal scrollbar (`Shift+Wheel` / trackpad), compact minimap that never overlaps the end of long lines, and code block folding.
+- Customizable **Keymap** (JetBrains and VS Code presets), multiple terminal tabs with search and clickable links, and global **Proxy** settings (HTTP / SOCKS5) shared across driver downloads, AI Assistant, OpenProject and child tools.
 - Recent Files (`Ctrl+E`), Go to Line (`Ctrl+L`, `line` or `line:column`), and up to 10 Recent Projects in the app menu, Welcome screen, macOS Dock menu, and Windows Taskbar/Start Jump List.
 - Smart typing: brackets and quotes close themselves (and typing the closer steps over it), Enter after `{`, `(`, `[` or Python's `:` indents the next line, Tab/Shift+Tab indent and outdent the selected lines, Backspace removes a whole indent level and Home goes to the first non-blank character. Each can be turned off in Settings → Editor.
 - Line commands on the caret's line or every selected line: Comment with Line Comment (`Ctrl+/`, in any language with line comments, also shell, YAML, SQL and similar files), Duplicate (`Ctrl+D`), Delete (`Ctrl+Backspace`) and Move Up/Down (`Alt+Shift+Up/Down`). Each is one undo step.
