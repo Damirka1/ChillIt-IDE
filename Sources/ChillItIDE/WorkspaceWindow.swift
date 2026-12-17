@@ -238,6 +238,12 @@ final class WorkspaceWindow {
     private var markdownPanes: [String: MarkdownPane] = [:]
     private var documents: [String: OpenDocument] = [:]
     private var displayedID: String?
+    /// The panels Ctrl+Shift+F12 hid, to bring them back on the next press.
+    private var hiddenPanels: (sidebar: Bool, bottom: Bool, right: Bool)?
+    /// A breakpoint Run to Cursor added, removed again at the next stop.
+    private var runToCursorBreakpoint: (url: URL, line: Int)?
+    /// Speed search in the project tree: what was typed and when.
+    private var treeSearch = (text: "", time: TimeInterval(0))
     /// Text copied in the app, newest first, for Paste from History (Ctrl+Shift+V).
     private var clipboardHistory: [String] = []
     /// Every registered command, for Find Action (Ctrl+Shift+A).
@@ -958,6 +964,34 @@ final class WorkspaceWindow {
             [weak self] in
             guard let self else { return }
             if !(self.sidebarVisible && self.sidebarHost.tool == .commit) { self.showSidebarTool(.commit) }
+        }
+        shortcuts.register(id: "selectInTree", title: L("Select Opened File"), shortcut: KeyChord(.f1, modifiers: .alt)) {
+            [weak self] in self?.revealShownFileInTree()
+        }
+        shortcuts.register(id: "hideAllPanels", title: L("Hide All Tool Windows"), shortcut: KeyChord(.f12, modifiers: [.primary, .shift])) {
+            [weak self] in self?.toggleAllPanels()
+        }
+        shortcuts.register(id: "build", title: L("Build Project"), shortcut: KeyChord(.f9, modifiers: .primary)) {
+            [weak self] in self?.buildProject()
+        }
+        shortcuts.register(id: "toggleBreakpoint", title: L("Toggle Breakpoint"), shortcut: KeyChord(.f8, modifiers: .primary)) {
+            [weak self] in
+            guard let self, let here = self.caretSourceLine else { return }
+            self.toggleBreakpoint(url: here.url, line: here.line, askCondition: false)
+        }
+        shortcuts.register(id: "editBreakpoint", title: L("Edit Breakpoint"), shortcut: KeyChord(.f8, modifiers: [.primary, .shift])) {
+            [weak self] in
+            guard let self, let here = self.caretSourceLine else { return }
+            self.toggleBreakpoint(url: here.url, line: here.line, askCondition: true)
+        }
+        shortcuts.register(id: "runToCursor", title: L("Run to Cursor"), shortcut: KeyChord(.f9, modifiers: .alt)) {
+            [weak self] in self?.runToCursor()
+        }
+        shortcuts.register(id: "evaluate", title: L("Evaluate Expression"), shortcut: KeyChord(.f8, modifiers: .alt)) {
+            [weak self] in self?.evaluateAtCaret()
+        }
+        shortcuts.register(id: "recentLocations", title: L("Recent Locations"), shortcut: KeyChord(.character("e"), modifiers: [.primary, .shift])) {
+            [weak self] in self?.showRecentLocations()
         }
         // Git: Ctrl+K commits (above), Ctrl+Alt+K pushes, Ctrl+T updates the project, Ctrl+Alt+Z rolls back the file.
         shortcuts.register(id: "push", title: L("Push"), shortcut: KeyChord(.character("k"), modifiers: [.primary, .alt])) {
@@ -4504,14 +4538,139 @@ final class WorkspaceWindow {
 
     /// F2 renames and Delete deletes the selected tree item while the Project panel has focus.
     private func handleTreeKey(_ event: KeyEvent) -> Bool {
-        guard browser.isPanelFocused, input.focusedWidget == nil, sidebarVisible,
-              event.modifiers.isEmpty, let url = browser.selectedID?.base as? URL else { return false }
-        switch event.key {
-        case .f2: renameInTree(url)
-        case .delete: confirmDelete(url)
+        guard browser.isPanelFocused, input.focusedWidget == nil, sidebarVisible else { return false }
+        // Alt+Insert: a new file next to the selection.
+        if event.key == .insert, event.modifiers == .alt {
+            createInTree(isFolder: false, near: browser.selectedID)
+            return true
+        }
+        // Typing selects the next item whose name starts with (or contains) the text.
+        if event.modifiers.subtracting(.shift).isEmpty, case .character = event.key,
+           let typed = event.characters.first, !typed.isWhitespace || !treeSearch.text.isEmpty,
+           typed.unicodeScalars.allSatisfy({ $0.properties.generalCategory != .control }) {
+            let now = ProcessInfo.processInfo.systemUptime
+            treeSearch.text = now - treeSearch.time > 1.2 ? String(typed) : treeSearch.text + String(typed)
+            treeSearch.time = now
+            if !browser.selectMatching(treeSearch.text) {
+                status.setMessage(L("No item matches \(treeSearch.text)"))
+            }
+            return true
+        }
+        guard let url = browser.selectedID?.base as? URL else { return false }
+        switch (event.key, event.modifiers) {
+        case (.f2, []), (.f6, .shift): renameInTree(url)
+        case (.delete, []): confirmDelete(url)
         default: return false
         }
         return true
+    }
+
+    /// Alt+F1: shows the open file in the project tree, opening the folders above it.
+    private func revealShownFileInTree() {
+        guard let id = displayedID, let url = documents[id]?.saved.url ?? pdfPanes[id]?.url else { return }
+        if !(sidebarVisible && sidebarHost.tool == .project) { showSidebarTool(.project) }
+        if let folder, let relative = WorkspacePaths.relative(url, to: folder) {
+            var directory = folder
+            for part in relative.split(separator: "/").dropLast() {
+                directory = directory.appendingPathComponent(String(part), isDirectory: true)
+                if folderEntries[directory] == nil { io.list(directory, asRoot: false) }
+                browser.setExpanded(true, for: AnyHashable(directory))
+            }
+        }
+        browser.isPanelFocused = true
+        input.resignFirstResponder()
+        browser.reveal(AnyHashable(url))
+        root.requestAnimationTick()
+    }
+
+    /// Ctrl+Shift+F12: hides every panel around the editor, and brings them back on the next press.
+    private func toggleAllPanels() {
+        if let hidden = hiddenPanels {
+            hiddenPanels = nil
+            if hidden.sidebar && !sidebarVisible { toggleSidebar() }
+            if hidden.bottom { setBottomPanel(visible: true) }
+            if hidden.right { setRightPanel(visible: true) }
+            return
+        }
+        let shown = (sidebar: sidebarVisible, bottom: bottomVisible, right: rightVisible)
+        guard shown.sidebar || shown.bottom || shown.right else { return }
+        hiddenPanels = shown
+        if sidebarVisible { toggleSidebar() }
+        if bottomVisible { setBottomPanel(visible: false) }
+        if rightVisible { setRightPanel(visible: false) }
+        if let editor = shownEditor { input.becomeFirstResponder(editor) }
+    }
+
+    /// Ctrl+F9: runs the project's build configuration (dotnet build, swift build, a Gradle build…).
+    private func buildProject() {
+        refreshRunConfigurations()
+        let builds = runConfigurations.filter { config in
+            config.command.contains("build") || config.command.contains("assembleDebug") || config.name.lowercased().contains("build")
+        }
+        let selectedKind = selectedRunConfiguration?.kind
+        guard let build = builds.first(where: { $0.kind == selectedKind }) ?? builds.first else {
+            status.setMessage(L("This project has no build configuration"))
+            return
+        }
+        if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id) } }
+        start(build)
+    }
+
+    /// The open file and the caret's line, for debugger commands.
+    private var caretSourceLine: (url: URL, line: Int, editor: CodeEditorWidget)? {
+        guard let id = displayedID, let document = documents[id] else { return nil }
+        return (document.saved.url, document.editor.cursorLine, document.editor)
+    }
+
+    /// Alt+F9: continues to the caret's line through a breakpoint that goes away at the next stop.
+    private func runToCursor() {
+        guard debugController.isActive, debugPane.isPaused, let here = caretSourceLine else { return }
+        let key = Self.debugSourceKey(here.url)
+        if breakpointsByPath[key]?.lines[here.line] == nil {
+            setBreakpoint(url: here.url, line: here.line, breakpoint: SourceBreakpoint(line: here.line))
+            runToCursorBreakpoint = (here.url, here.line)
+        }
+        debugController.resume()
+        handle(.continued)
+    }
+
+    /// Alt+F8: shows the value of the selection, or of the word at the caret, while paused.
+    private func evaluateAtCaret() {
+        guard debugController.isActive, debugPane.isPaused, let here = caretSourceLine else { return }
+        let editor = here.editor
+        var expression = editor.selectedText
+        if expression.isEmpty {
+            let range = TextField.wordRange(in: editor.lines[editor.cursorLine], at: editor.cursorColumn)
+            expression = String(Array(editor.lines[editor.cursorLine])[range])
+        }
+        guard !expression.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let caret = editor.caretRect(for: editor.characterIndex(for: CodePosition(line: editor.cursorLine, column: editor.cursorColumn)))
+        let origin = editor.absoluteFrame.origin
+        debugValueInspector.inspectExpression(expression, at: CGPoint(x: origin.x + caret.maxX + 12, y: origin.y + caret.maxY))
+    }
+
+    /// Ctrl+Shift+E: the places jumped from, newest first.
+    private func showRecentLocations() {
+        let places = Array(navigation.backStack.reversed().prefix(20))
+        guard !places.isEmpty else {
+            status.setMessage(L("No recent locations yet"))
+            return
+        }
+        let items: [DropdownMenuOverlay.Item] = places.map { place in
+            let name = (place.id as NSString).lastPathComponent
+            var text = ""
+            if let lines = documents[place.id]?.editor.lines, lines.indices.contains(place.line) {
+                text = lines[place.line].trimmingCharacters(in: .whitespaces)
+                if text.count > 50 { text = String(text.prefix(50)) + "…" }
+            }
+            return .action(icon: .file, title: "\(name):\(place.line + 1)  \(text)") { [weak self] in
+                guard let self else { return }
+                if let here = self.currentLocation { self.navigation.record(here) }
+                self.go(to: place)
+            }
+        }
+        let anchor = CGPoint(x: editorPane.absoluteFrame.minX + 40, y: editorPane.absoluteFrame.minY + 40)
+        presentDropdown(anchor: anchor, width: 520, items: items)
     }
 
     private func createInTree(isFolder: Bool, near id: AnyHashable?) {
@@ -4852,6 +5011,10 @@ final class WorkspaceWindow {
         case .started:
             debugPane.console.appendOutput(L("Debugger attached.\n"))
         case .stopped(_, let reason):
+            if let temporary = runToCursorBreakpoint {
+                runToCursorBreakpoint = nil
+                setBreakpoint(url: temporary.url, line: temporary.line, breakpoint: nil)
+            }
             debugPane.isPaused = true
             status.setMessage(L("Paused: \(reason)"))
             debugController.loadFrames()
