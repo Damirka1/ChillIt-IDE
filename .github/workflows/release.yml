@@ -222,10 +222,118 @@ jobs:
             ChillIt-IDE/dist/ChillIt-*-windows-x64.zip
             ChillIt-IDE/dist/ChillIt-*-windows-x64-setup.exe
 
+  # Ubuntu 22.04 (glibc 2.35) as the oldest base, so the build runs on that and on newer systems.
+  linux-x64:
+    name: Build Linux (x64)
+    runs-on: ubuntu-24.04
+    container: swift:6.4.3-jammy
+    env:
+      SDL_VERSION: "3.4.22"
+      SDL_SHA256: "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
+      APPIMAGETOOL_VERSION: "1.9.1"
+      APPIMAGETOOL_SHA256: "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+    steps:
+      - name: Install build packages
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git file patchelf libarchive-tools xz-utils openjdk-17-jdk-headless \
+            cmake ninja-build pkg-config libsqlite3-dev libvulkan-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols libegl1-mesa-dev libdecor-0-dev libdbus-1-dev libudev-dev
+
+      - name: Checkout ChillIt IDE
+        uses: actions/checkout@v4
+        with:
+          path: ChillIt-IDE
+
+      - name: Checkout AlloyUI (dev)
+        uses: actions/checkout@v4
+        with:
+          repository: Damirka1/AlloyUI
+          ref: dev
+          path: AlloyUI
+          token: ${{ secrets.ALLOYUI_TOKEN || github.token }}
+
+      # SDL3 is not packaged for Ubuntu 22.04: it is built once per version and cached.
+      - name: Cache SDL3
+        id: sdl-cache
+        uses: actions/cache@v4
+        with:
+          path: /opt/sdl3
+          key: sdl3-jammy-${{ env.SDL_VERSION }}
+
+      - name: Build SDL3
+        if: steps.sdl-cache.outputs.cache-hit != 'true'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o sdl.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-$SDL_VERSION.tar.gz"
+          echo "$SDL_SHA256  sdl.tar.gz" | sha256sum -c -
+          tar -xzf sdl.tar.gz
+          cmake -S "SDL3-$SDL_VERSION" -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/sdl3 \
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build sdl-build
+          cmake --install sdl-build
+
+      - name: Use SDL3
+        run: |
+          cp -a /opt/sdl3/include/. /usr/local/include/
+          cp -a /opt/sdl3/lib/. /usr/local/lib/
+          ldconfig
+
+      - name: Install appimagetool
+        run: |
+          curl -fsSL --retry 3 -o /usr/local/bin/appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-x86_64.AppImage"
+          echo "$APPIMAGETOOL_SHA256  /usr/local/bin/appimagetool" | sha256sum -c -
+          chmod +x /usr/local/bin/appimagetool
+          # Containers have no FUSE: AppImages run from a temporary extraction instead.
+          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache bundled tools
+        id: tools-cache
+        uses: actions/cache@v4
+        with:
+          path: ChillIt-IDE/Tools/linux-x64
+          key: tools-linux-x64-${{ hashFiles('ChillIt-IDE/Scripts/fetch-tools.swift') }}
+
+      - name: Fetch bundled tools
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        working-directory: ChillIt-IDE
+        run: swift Scripts/fetch-tools.swift --output Tools/linux-x64
+
+      - name: Run unit tests
+        working-directory: ChillIt-IDE
+        run: swift test
+
+      - name: Package Linux tar.gz and AppImage
+        working-directory: ChillIt-IDE
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: Scripts/package-linux.sh
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: chillit-linux-x64
+          path: |
+            ChillIt-IDE/dist/ChillIt-*-linux-x64.tar.gz
+            ChillIt-IDE/dist/ChillIt-*-linux-x64.AppImage
+
   publish-release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos-arm64, windows-x64]
+    needs: [macos-arm64, windows-x64, linux-x64]
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts

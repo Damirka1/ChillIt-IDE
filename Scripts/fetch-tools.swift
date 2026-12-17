@@ -5,7 +5,8 @@
 //
 //   swift Scripts/fetch-tools.swift [--output DIR]
 //
-// Requires curl and tar (bsdtar), which ship with macOS and Windows 10 or later.
+// Requires curl and tar (bsdtar), which ship with macOS and Windows 10 or later. On Linux,
+// install bsdtar (libarchive-tools on Debian and Ubuntu): GNU tar cannot open zip files.
 
 import Foundation
 
@@ -38,6 +39,9 @@ let exe = ""
 #elseif os(Windows) && arch(x86_64)
 let platform = "windows-x64"
 let exe = ".exe"
+#elseif os(Linux) && arch(x86_64)
+let platform = "linux-x64"
+let exe = ""
 #else
 let platform = "unsupported"
 let exe = ""
@@ -103,6 +107,31 @@ let specific: [Tool] = [
     Tool(name: "netcoredbg", version: "3.2.0-1092",
          url: "https://github.com/Samsung/netcoredbg/releases/download/3.2.0-1092/netcoredbg-osx-arm64.zip",
          digest: .sha256("f4fa33b3ff874910cc184b4bb3b9c56d0abdf5c6521cee0b144d7c6e4a6e59ea"),
+         destination: "netcoredbg", executables: ["netcoredbg"]),
+]
+#elseif os(Linux)
+let specific: [Tool] = [
+    Tool(name: "Node.js (for language servers)", version: "26.15.0",
+         url: "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.gz",
+         digest: .sha256("a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0"),
+         destination: "node", keep: ["bin/node", "LICENSE", "bin/npm", "bin/npx", "lib/node_modules/npm"], executables: ["bin/node"]),
+    // JDT LS 1.64 requires Java 25.
+    Tool(name: "Temurin JRE (for JVM tools)", version: "25.0.5+8",
+         url: "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8/OpenJDK25U-jre_x64_linux_hotspot_25.0.5_8.tar.gz",
+         digest: .sha256("6fac98f0c8202efc3135a9e9e42aa61963ec42d1c5cbb40caf231e7b14a24ef6"),
+         destination: "jre", executables: ["bin/java"]),
+    // The Kotlin compiler inside Kotlin LS 1.3.13 rejects Java 25, so the Kotlin tools get Java 21.
+    Tool(name: "Temurin JRE (for Kotlin tools)", version: "21.0.13.1+2",
+         url: "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz",
+         digest: .sha256("18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0"),
+         destination: "jre-kotlin", executables: ["bin/java"]),
+    Tool(name: "clangd", version: "23.1.0",
+         url: "https://github.com/clangd/clangd/releases/download/23.1.0/clangd-linux-23.1.0.zip",
+         digest: .sha256("e53b1a96196095faedb7642cf64964f7fb9ad4a0c1f00dd2c172a3d9dcbafdfd"),
+         destination: "clangd", executables: ["bin/clangd"]),
+    Tool(name: "netcoredbg", version: "3.2.0-1092",
+         url: "https://github.com/Samsung/netcoredbg/releases/download/3.2.0-1092/netcoredbg-linux-amd64.tar.gz",
+         digest: .sha256("080eb3b2d2152465f599d3b33d1ee6e747794e11cc0a3773ec689f5e5f2c5afa"),
          destination: "netcoredbg", executables: ["netcoredbg"]),
 ]
 #else
@@ -185,6 +214,9 @@ func hexDigest(_ file: URL, bits: Int) throws -> String {
     let lines = try run("certutil", ["-hashfile", file.path, name]).split(whereSeparator: \.isNewline)
     guard lines.count > 1 else { throw Failure(description: "certutil returned no hash for \(file.lastPathComponent).") }
     return lines[1].replacingOccurrences(of: " ", with: "").lowercased()
+    #elseif os(Linux)
+    let output = try run("sha\(bits)sum", [file.path])
+    return String(output.prefix { !$0.isWhitespace }).lowercased()
     #else
     let output = try run("/usr/bin/shasum", ["-a", String(bits), file.path])
     return String(output.prefix { !$0.isWhitespace }).lowercased()
@@ -257,7 +289,11 @@ func install(_ tool: Tool, into bundle: URL, downloads: URL) throws {
     try? fm.removeItem(at: scratch)
     try fm.createDirectory(at: scratch, withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: scratch) }
+    #if os(Linux)
+    try run("bsdtar", ["-xf", archive.path, "-C", scratch.path])
+    #else
     try run("tar", ["-xf", archive.path, "-C", scratch.path])
+    #endif
     var root = try contentRoot(scratch)
     if tool.jdkHome {
         let home = root.appendingPathComponent("Contents/Home", isDirectory: true)
@@ -314,7 +350,7 @@ func installWebServers(into bundle: URL) throws {
 // MARK: - Main
 
 guard platform != "unsupported" else {
-    print("Bundled tools are available for macOS on Apple Silicon and Windows x64.")
+    print("Bundled tools are available for macOS on Apple Silicon, Windows x64 and Linux x64.")
     exit(1)
 }
 

@@ -688,6 +688,7 @@ Line spacing=Межстрочный интервал
 Line {}=Строка {}
 Lines {}–{}=Строки {}–{}
 Linking subtasks in order…=Связываю подзадачи по порядку…
+Linux Secret Service=Хранилище секретов Linux (Secret Service)
 Load more=Показать ещё
 Load more… ({} / {})=Показать ещё… ({} из {})
 Load older commits=Загрузить более старые коммиты
