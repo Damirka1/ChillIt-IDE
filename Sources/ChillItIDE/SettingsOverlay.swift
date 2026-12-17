@@ -478,8 +478,22 @@ private final class SettingsPage: Widget {
 /// outside closes it.
 final class SettingsOverlay: Widget {
     struct Shortcut {
+        let id: String
         let title: String
         let keys: String
+        /// The command that has the same keys, if any.
+        var conflict: String? = nil
+        /// Changed by the user (not the scheme's default).
+        var isCustom = false
+    }
+
+    /// What the Keymap page reports back to the window.
+    struct KeymapActions {
+        var preset: KeymapPreset = .jetBrains
+        var onPreset: (KeymapPreset) -> Void = { _ in }
+        var onChange: (_ id: String, _ chord: KeyChord?) -> Void = { _, _ in }
+        var onReset: (_ id: String) -> Void = { _ in }
+        var onResetAll: () -> Void = {}
     }
 
     private let onDismiss: () -> Void
@@ -523,7 +537,7 @@ final class SettingsOverlay: Widget {
          onSettings: @escaping (EditorSettings) -> Void,
          sdks: SDKSettings, onSDKs: @escaping (SDKSettings) -> Void,
          onOpenProjectChange: @escaping (OPProfile?) -> Void,
-         shortcuts: [Shortcut] = [], category: Int = 0,
+         shortcuts: [Shortcut] = [], keymapActions: KeymapActions = KeymapActions(), category: Int = 0,
          onRebuild: @escaping (_ scrollToEnd: Bool) -> Void = { _ in },
          onShowMenu: @escaping (_ anchor: CGPoint, _ anchorTop: CGFloat, _ width: CGFloat, _ items: [DropdownMenuOverlay.Item]) -> Void = { _, _, _, _ in },
          onRestart: @escaping () -> Void = {},
@@ -982,9 +996,21 @@ final class SettingsOverlay: Widget {
         // Keymap
         if !shortcuts.isEmpty {
             page(L("Keymap"))
+            section(L("Scheme"))
+            let presets = KeymapPreset.allCases
+            row(L("Keymap"), L("The shortcuts to start from; your own changes stay on top"),
+                ChoiceControl(renderer, options: presets.map(\.title),
+                              selectedIndex: presets.firstIndex(of: keymapActions.preset) ?? 0) { index in
+                    keymapActions.onPreset(presets[index])
+                })
+            row(L("Your changes"), L("Click a shortcut and press new keys; Backspace removes it, Esc cancels"),
+                TextButton(renderer, L("Reset all")) { keymapActions.onResetAll() })
             section(L("Shortcuts"))
             for shortcut in shortcuts {
-                row(shortcut.title, nil, Label(renderer, shortcut.keys, size: 12, role: .secondary))
+                let detail = shortcut.conflict.map { L("Also used by \($0)") }
+                row(shortcut.title, detail, KeymapRowControl(renderer: renderer, shortcut: shortcut,
+                                                             onChange: { keymapActions.onChange(shortcut.id, $0) },
+                                                             onReset: { keymapActions.onReset(shortcut.id) }))
             }
         }
 

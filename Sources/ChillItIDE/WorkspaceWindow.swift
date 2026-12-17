@@ -211,7 +211,11 @@ final class WorkspaceWindow {
     private var recentDocumentIDs: [String] = []
     private var shownRecent: [URL] = []
     /// Shortcuts that act on the editor and must not fire while a text field has focus.
-    private var editorOnlyChords: [KeyChord] = []
+    /// Commands that act only while the editor has the keyboard (elsewhere their keys go to the focused widget).
+    private var editorOnlyIDs: Set<String> = []
+    /// Every command's shortcut as registered, before the keymap's scheme and the user's changes.
+    private var defaultShortcuts: [String: KeyChord?] = [:]
+    private var keymapSettings = KeymapSettings.load()
     /// Set when a menu closes; the editor gets focus back unless an action focused a field.
     private var refocusEditor = false
     private var documentationPopup: DocumentationPopup?
@@ -883,7 +887,7 @@ final class WorkspaceWindow {
         ]
         for (id, title, chord, handler) in lineCommands {
             shortcuts.register(id: id, title: title, shortcut: chord, handler: handler)
-            editorOnlyChords.append(chord)
+            editorOnlyIDs.insert(id)
         }
         shortcuts.register(id: "goToLine", title: L("Go to Line"),
                            shortcut: KeyChord(.character("l"), modifiers: .primary)) {
@@ -1028,7 +1032,17 @@ final class WorkspaceWindow {
         let runChord = KeyChord(.f10, modifiers: .shift), debugChord = KeyChord(.f9, modifiers: .shift)
         #endif
         shortcuts.register(id: "run", title: L("Run"), shortcut: runChord) { [weak self] in self?.runSelected() }
-        shortcuts.register(id: "debug", title: L("Debug"), shortcut: debugChord) { [weak self] in self?.startDebugging() }
+        shortcuts.register(id: "debug", title: L("Debug"), shortcut: debugChord) {
+            [weak self] in
+            guard let self else { return }
+            // While paused the same key continues, as F5 does in VS Code.
+            if self.debugController.isActive && self.debugPane.isPaused {
+                self.debugController.resume()
+                self.handle(.continued)
+            } else {
+                self.startDebugging()
+            }
+        }
         shortcuts.register(id: "stop", title: L("Stop"), shortcut: KeyChord(.f2, modifiers: .primary)) { [weak self] in self?.stopRun() }
         shortcuts.register(id: "aiAssistant", title: L("AI Assistant"),
                            shortcut: KeyChord(.character("i"), modifiers: [.primary, .shift])) {
@@ -1089,17 +1103,11 @@ final class WorkspaceWindow {
                            shortcut: KeyChord(.character("\\"), modifiers: .alt)) {
             [weak self] in self?.aiCompletion.triggerNow()
         }
-        var seen: [String: Int] = [:]
-        for command in shortcuts.commands {
-            guard let chord = command.shortcut else { continue }
-            if let index = seen[command.title] {
-                keymap[index] = SettingsOverlay.Shortcut(title: command.title, keys: keymap[index].keys + ", " + chord.displayString)
-            } else {
-                seen[command.title] = keymap.count
-                keymap.append(SettingsOverlay.Shortcut(title: command.title, keys: chord.displayString))
-            }
-        }
+        for command in shortcuts.commands { defaultShortcuts[command.id] = command.shortcut }
+        applyKeymap()
         input.globalKeyInterceptor = { [weak self] event in
+            // Recording a new shortcut in Settings: the keys go to the recorder, not to commands.
+            if self?.input.focusedWidget is KeyCaptureButton { return false }
             // Before a copy or cut replaces the clipboard, keep what it held for Paste from History.
             if let self, event.phase == .down, event.modifiers.contains(.primary), case .character(let c) = event.physicalKey,
                c == "c" || c == "x" || c == "C" || c == "X" {
@@ -1218,8 +1226,8 @@ final class WorkspaceWindow {
                 if event.key == .up { overlay.moveSelection(-1); return true }
                 if event.key == .down { overlay.moveSelection(1); return true }
             }
-            if let self, self.editorOnlyChords.contains(where: { $0.matches(event) }),
-               !(self.input.focusedWidget is CodeEditorWidget) {
+            if let self, let matched = shortcuts.commands.first(where: { $0.shortcut?.matches(event) == true }),
+               self.editorOnlyIDs.contains(matched.id), !(self.input.focusedWidget is CodeEditorWidget) {
                 return false
             }
             return shortcuts.handleKey(event)
@@ -3340,7 +3348,7 @@ final class WorkspaceWindow {
             sdks: Toolchain.sdks,
             onSDKs: { [weak self] in self?.updateSDKs($0) },
             onOpenProjectChange: { [weak self] in self?.openProject.configure($0) },
-            shortcuts: keymap, category: settingsCategory,
+            shortcuts: keymap, keymapActions: keymapActions, category: settingsCategory,
             onRebuild: { [weak self] scrollToEnd in self?.rebuildSettings(scrollToEnd: scrollToEnd) },
             onShowMenu: { [weak self] anchor, top, width, items in
                 self?.presentDropdown(anchor: anchor, width: width, items: items, anchorTop: top)
@@ -3352,6 +3360,42 @@ final class WorkspaceWindow {
         root.addChild(overlay)
         root.setNeedsLayout()
         input.resignFirstResponder()
+    }
+
+    // MARK: - Keymap
+
+    /// Gives every command the shortcut the keymap asks for, keeping the order they were registered in.
+    private func applyKeymap() {
+        guard let manager = commandManager else { return }
+        let commands = manager.commands
+        for command in commands { manager.unregister(id: command.id) }
+        for command in commands {
+            let chord = keymapSettings.shortcut(for: command.id, default: defaultShortcuts[command.id] ?? nil)
+            manager.register(CommandAction(id: command.id, title: command.title, subtitle: command.subtitle,
+                                           icon: command.icon, shortcut: chord, handler: command.handler))
+        }
+        let all = manager.commands
+        keymap = all.map { command in
+            let conflict = command.shortcut.flatMap { chord in all.first { $0.id != command.id && $0.shortcut == chord }?.title }
+            return SettingsOverlay.Shortcut(id: command.id, title: command.title, keys: command.shortcut?.displayString ?? "",
+                                            conflict: conflict, isCustom: keymapSettings.overrides[command.id] != nil)
+        }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    private var keymapActions: SettingsOverlay.KeymapActions {
+        SettingsOverlay.KeymapActions(
+            preset: keymapSettings.preset,
+            onPreset: { [weak self] preset in self?.changeKeymap { $0.preset = preset } },
+            onChange: { [weak self] id, chord in self?.changeKeymap { $0.overrides[id] = chord?.storageName ?? "" } },
+            onReset: { [weak self] id in self?.changeKeymap { $0.overrides[id] = nil } },
+            onResetAll: { [weak self] in self?.changeKeymap { $0.overrides.removeAll() } })
+    }
+
+    private func changeKeymap(_ change: (inout KeymapSettings) -> Void) {
+        change(&keymapSettings)
+        keymapSettings.save()
+        applyKeymap()
+        rebuildSettings(scrollToEnd: false)
     }
 
     /// Builds the Settings window again on the same page, e.g. after a model was added or removed.
