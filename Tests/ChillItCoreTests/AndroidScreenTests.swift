@@ -19,9 +19,16 @@ struct AndroidScreenTests {
         #expect(!splitter.hasPending)
         #expect(!splitter.lostSync)
 
-        // Linux has no system video decoder yet.
-        #if canImport(VideoToolbox) || os(Windows)
+        #if os(Linux)
+        // Linux decodes with the system's FFmpeg, which may be missing.
+        // CI installs it and sets CHILLIT_REQUIRE_FFMPEG, so there the decoder must load.
+        guard let decoder = try? H264Decoder() else {
+            #expect(ProcessInfo.processInfo.environment["CHILLIT_REQUIRE_FFMPEG"] == nil)
+            return
+        }
+        #else
         let decoder = try H264Decoder()
+        #endif
         let frames = try units.compactMap(decoder.decode)
         #expect(frames.count == 4)
         let first = try #require(frames.first), last = try #require(frames.last)
@@ -29,7 +36,6 @@ struct AndroidScreenTests {
         let middle = (24 * 64 + 32) * 4
         #expect(first.bytes[middle + 2] > 200 && first.bytes[middle] < 60)   // BGRA: red
         #expect(last.bytes[middle] > 200 && last.bytes[middle + 2] < 60)     // blue
-        #endif
     }
 
     @Test func noticesAFlushInsideAUnit() {

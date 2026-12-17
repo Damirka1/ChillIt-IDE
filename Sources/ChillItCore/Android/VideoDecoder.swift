@@ -71,7 +71,13 @@ struct NALSplitter {
 /// Decodes H.264 with the system's decoder. Use from one thread.
 final class H264Decoder {
     struct Failure: LocalizedError {
-        var errorDescription: String? { L("This system cannot decode the device's video.") }
+        var errorDescription: String? {
+            #if os(Linux)
+            L("Install FFmpeg (libavcodec) to see the device's screen.")
+            #else
+            L("This system cannot decode the device's video.")
+            #endif
+        }
     }
 
     private var parameters: [UInt8: [UInt8]] = [:]

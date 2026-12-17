@@ -1,6 +1,155 @@
 #include "CVideoDecoder.h"
 
-#ifndef _WIN32
+#if defined(__linux__)
+
+// FFmpeg's libavcodec, loaded at run time rather than bundled: its license and the H.264 patents
+// stay with the system's copy, and a system without it only loses the device's picture.
+// No FFmpeg headers: only the leading fields of AVPacket and AVFrame are used, which have kept
+// their places since libavcodec 57.
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { void *buf; int64_t pts, dts; uint8_t *data; int size; } packet_head;
+typedef struct { uint8_t *data[8]; int linesize[8]; uint8_t **extended_data; int width, height, nb_samples, format; } frame_head;
+
+enum { codec_h264 = 27, format_yuv420p = 0, format_yuvj420p = 12 };
+
+struct chillit_h264 {
+    void *library;
+    void (*free_context)(void **);
+    int (*send_packet)(void *, const void *);
+    int (*receive_frame)(void *, void *);
+    void (*packet_free)(void **);
+    void (*frame_free)(void **);
+    void *context, *packet, *frame;
+    int width, height;
+    uint8_t *bgra;
+    size_t capacity;
+};
+
+static void *load_libavcodec(void) {
+    static const char *names[] = { "libavcodec.so.62", "libavcodec.so.61", "libavcodec.so.60",
+                                   "libavcodec.so.59", "libavcodec.so.58", "libavcodec.so" };
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        void *library = dlopen(names[i], RTLD_NOW | RTLD_LOCAL);
+        if (library) return library;
+    }
+    return NULL;
+}
+
+void chillit_h264_destroy(chillit_h264 *d) {
+    if (!d) return;
+    if (d->frame) d->frame_free(&d->frame);
+    if (d->packet) d->packet_free(&d->packet);
+    if (d->context) d->free_context(&d->context);
+    if (d->library) dlclose(d->library);
+    free(d->bgra);
+    free(d);
+}
+
+chillit_h264 *chillit_h264_create(void) {
+    chillit_h264 *d = calloc(1, sizeof *d);
+    if (!d) return NULL;
+    d->library = load_libavcodec();
+    if (!d->library) { free(d); return NULL; }
+    // dlsym on the handle also searches libavutil, which libavcodec loads.
+    const void *(*find_decoder)(int) = (const void *(*)(int))dlsym(d->library, "avcodec_find_decoder");
+    void *(*alloc_context)(const void *) = (void *(*)(const void *))dlsym(d->library, "avcodec_alloc_context3");
+    int (*open)(void *, const void *, void **) = (int (*)(void *, const void *, void **))dlsym(d->library, "avcodec_open2");
+    void *(*packet_alloc)(void) = (void *(*)(void))dlsym(d->library, "av_packet_alloc");
+    void *(*frame_alloc)(void) = (void *(*)(void))dlsym(d->library, "av_frame_alloc");
+    d->free_context = (void (*)(void **))dlsym(d->library, "avcodec_free_context");
+    d->send_packet = (int (*)(void *, const void *))dlsym(d->library, "avcodec_send_packet");
+    d->receive_frame = (int (*)(void *, void *))dlsym(d->library, "avcodec_receive_frame");
+    d->packet_free = (void (*)(void **))dlsym(d->library, "av_packet_free");
+    d->frame_free = (void (*)(void **))dlsym(d->library, "av_frame_free");
+    if (!find_decoder || !alloc_context || !open || !packet_alloc || !frame_alloc || !d->free_context
+        || !d->send_packet || !d->receive_frame || !d->packet_free || !d->frame_free) {
+        dlclose(d->library);
+        free(d);
+        return NULL;
+    }
+    const void *codec = find_decoder(codec_h264);
+    if (codec) d->context = alloc_context(codec);
+    d->packet = packet_alloc();
+    d->frame = frame_alloc();
+    if (!codec || !d->context || !d->packet || !d->frame || open(d->context, codec, NULL) < 0) {
+        chillit_h264_destroy(d);
+        return NULL;
+    }
+    return d;
+}
+
+static uint8_t clamp(int value) { return value < 0 ? 0 : value > 255 ? 255 : (uint8_t)value; }
+
+/// BT.601: limited range for yuv420p, full range for yuvj420p.
+static int convert(chillit_h264 *d, const frame_head *f) {
+    if (f->format != format_yuv420p && f->format != format_yuvj420p) return -1;
+    if (f->width <= 0 || f->height <= 0) return -1;
+    size_t size = (size_t)f->width * (size_t)f->height * 4;
+    if (size > d->capacity) {
+        uint8_t *grown = realloc(d->bgra, size);
+        if (!grown) return -1;
+        d->bgra = grown;
+        d->capacity = size;
+    }
+    d->width = f->width;
+    d->height = f->height;
+    int full = f->format == format_yuvj420p;
+    for (int y = 0; y < f->height; y++) {
+        const uint8_t *luma = f->data[0] + (size_t)y * f->linesize[0];
+        const uint8_t *cb = f->data[1] + (size_t)(y / 2) * f->linesize[1];
+        const uint8_t *cr = f->data[2] + (size_t)(y / 2) * f->linesize[2];
+        uint8_t *out = d->bgra + (size_t)y * f->width * 4;
+        for (int x = 0; x < f->width; x++, out += 4) {
+            int u = cb[x / 2] - 128, v = cr[x / 2] - 128;
+            int r, g, b;
+            if (full) {
+                int c = luma[x] * 256;
+                r = (c + 359 * v + 128) >> 8;
+                g = (c - 88 * u - 183 * v + 128) >> 8;
+                b = (c + 454 * u + 128) >> 8;
+            } else {
+                int c = (luma[x] - 16) * 298;
+                r = (c + 409 * v + 128) >> 8;
+                g = (c - 100 * u - 208 * v + 128) >> 8;
+                b = (c + 516 * u + 128) >> 8;
+            }
+            out[0] = clamp(b); out[1] = clamp(g); out[2] = clamp(r); out[3] = 255;
+        }
+    }
+    return 0;
+}
+
+int chillit_h264_decode(chillit_h264 *d, const uint8_t *bytes, size_t count) {
+    if (!d || count > (size_t)INT32_MAX) return -1;
+    packet_head *packet = d->packet;
+    packet->data = (uint8_t *)bytes;
+    packet->size = (int)count;
+    int sent = d->send_packet(d->context, d->packet);
+    packet->data = NULL;
+    packet->size = 0;
+    // A damaged unit is skipped; the next key frame recovers the picture.
+    if (sent < 0 && sent != -EAGAIN) return 0;
+    int ready = 0;
+    for (;;) {
+        int received = d->receive_frame(d->context, d->frame);
+        if (received == -EAGAIN || received < 0) break;
+        if (convert(d, (const frame_head *)d->frame) != 0) return -1;
+        ready = 1;
+    }
+    return ready;
+}
+
+int chillit_h264_width(const chillit_h264 *d) { return d ? d->width : 0; }
+int chillit_h264_height(const chillit_h264 *d) { return d ? d->height : 0; }
+void chillit_h264_copy(const chillit_h264 *d, uint8_t *bgra) {
+    if (d && d->bgra) memcpy(bgra, d->bgra, (size_t)d->width * d->height * 4);
+}
+
+#elif !defined(_WIN32)
 
 chillit_h264 *chillit_h264_create(void) { return NULL; }
 void chillit_h264_destroy(chillit_h264 *decoder) { (void)decoder; }

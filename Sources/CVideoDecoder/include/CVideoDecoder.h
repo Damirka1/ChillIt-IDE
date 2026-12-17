@@ -8,8 +8,9 @@
 extern "C" {
 #endif
 
-/// H.264 decoding with Windows Media Foundation. macOS uses VideoToolbox from Swift, so on other
-/// systems `chillit_h264_create` returns NULL. Use one decoder from one thread.
+/// H.264 decoding with Windows Media Foundation, and on Linux with the system's FFmpeg (libavcodec,
+/// loaded at run time). macOS uses VideoToolbox from Swift. `chillit_h264_create` returns NULL
+/// where no decoder is available. Use one decoder from one thread.
 typedef struct chillit_h264 chillit_h264;
 
 chillit_h264 *chillit_h264_create(void);

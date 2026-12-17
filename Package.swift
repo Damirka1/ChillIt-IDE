@@ -36,8 +36,9 @@ let package = Package(
         .package(path: alloyUIPath)
     ],
     targets: [
-        // The Windows video decoder; on other systems an empty shell.
+        // The video decoder for Windows (Media Foundation) and Linux (FFmpeg, loaded at run time).
         .target(name: "CVideoDecoder", linkerSettings: [
+            .linkedLibrary("dl", .when(platforms: [.linux])),
             .linkedLibrary("mfplat", .when(platforms: [.windows])),
             .linkedLibrary("mfuuid", .when(platforms: [.windows])),
             .linkedLibrary("ole32", .when(platforms: [.windows]))

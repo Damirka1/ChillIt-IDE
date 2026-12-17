@@ -238,7 +238,7 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates curl git file patchelf libarchive-tools xz-utils openjdk-17-jdk-headless \
-            cmake make ninja-build pkg-config libsqlite3-dev libvulkan-dev \
+            cmake make ninja-build pkg-config libsqlite3-dev libvulkan-dev libavcodec58 \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libegl1-mesa-dev libdecor-0-dev libdbus-1-dev libudev-dev
 
@@ -331,6 +331,8 @@ jobs:
       - name: Run unit tests
         working-directory: ChillIt-IDE
         timeout-minutes: 20
+        env:
+          CHILLIT_REQUIRE_FFMPEG: "1"
         run: swift test
 
       - name: Package Linux tar.gz and AppImage

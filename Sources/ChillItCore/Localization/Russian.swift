@@ -628,6 +628,7 @@ Inline debug values=Значения в коде при отладке
 Inline problems=Проблемы в тексте
 Insert at the caret=Вставить там, где курсор
 Insert=Вставить
+Install FFmpeg (libavcodec) to see the device's screen.=Установите FFmpeg (libavcodec), чтобы видеть экран устройства.
 Install kotlin-debug-adapter or set CHILLIT_KOTLIN_DAP to its executable.=Установите kotlin-debug-adapter или укажите его файл в CHILLIT_KOTLIN_DAP.
 Install=Установить
 Installed =Установлена 
