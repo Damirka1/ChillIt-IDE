@@ -180,7 +180,7 @@ final class OPSelectButton: Widget {
     private let bg = RectangleWidget()
     private let dot = RectangleWidget()
     private let titleLabel: TextWidget
-    private let chevron: TextWidget
+    private let chevron = AssetIcon(.chevronDown, size: 14)
     private var initials: TextWidget?
     private let dotColor: SIMD4<Float>?
     private let customFill: SIMD4<Float>?
@@ -198,9 +198,6 @@ final class OPSelectButton: Widget {
         titleLabel.string = title
         titleLabel.fontSize = 12
         titleLabel.clipsToBounds = true
-        chevron = TextWidget(textRenderer: renderer)
-        chevron.string = "▾"
-        chevron.fontSize = 11
         super.init()
         clipsToBounds = true
         cursor = enabled ? .pointingHand : .arrow
@@ -251,7 +248,7 @@ final class OPSelectButton: Widget {
 
         if enabled {
             chevron.color = customText ?? palette.textMuted
-            chevron.frame = CGRect(x: bounds.width - 18, y: 0, width: 14, height: bounds.height)
+            chevron.frame = CGRect(x: bounds.width - 18, y: (bounds.midY - 7).rounded(), width: 14, height: 14)
             chevron.layout()
         } else {
             chevron.frame = .zero
@@ -355,7 +352,7 @@ final class OPChip: Widget {
 final class OPProjectRow: Widget {
     private let bg = RectangleWidget()
     private let bar = RectangleWidget()
-    private let chevron: Label?
+    private let chevron: AssetIcon?
     private let title: Label
     private let star: Label?
     private let depth: Int
@@ -375,7 +372,7 @@ final class OPProjectRow: Widget {
         self.onSelect = onSelect
         self.onToggleExpand = onToggleExpand
         self.onToggleFavorite = onToggleFavorite
-        self.chevron = hasChildren ? Label(renderer, isExpanded ? "▾" : "▸", size: 11, role: .muted) : nil
+        self.chevron = hasChildren ? AssetIcon(isExpanded ? .chevronDown : .chevronRight, size: 14) : nil
         self.title = Label(renderer, text, size: 12, role: selected ? .primary : .secondary)
         self.star = showStar ? Label(renderer, isFavorite ? "★" : "☆", size: 12, role: isFavorite ? .warning : .muted) : nil
         super.init()
@@ -398,7 +395,8 @@ final class OPProjectRow: Widget {
         bar.color = palette.accent
         let indent = CGFloat(depth * 14) + 8
         if let chevron {
-            chevron.frame = CGRect(x: indent, y: 0, width: 14, height: bounds.height)
+            chevron.color = palette.textSecondary
+            chevron.frame = CGRect(x: indent, y: (bounds.midY - 7).rounded(), width: 14, height: 14)
             chevron.layout()
         }
         let textX = indent + (chevron != nil ? 16 : 4)
@@ -432,14 +430,15 @@ final class OPProjectRow: Widget {
 }
 
 final class OPGroupHeaderRow: Widget {
+    private let chevron = AssetIcon(.chevronDown, size: 14)
     private let bg = RectangleWidget()
     private let title: Label
 
     init(_ boldRenderer: TextRenderer, title text: String, count: Int) {
-        title = Label(boldRenderer, "▾  \(text)   ·   \(count)", size: 12, role: .secondary)
+        title = Label(boldRenderer, "\(text)   ·   \(count)", size: 12, role: .secondary)
         super.init()
         clipsToBounds = true
-        for w in [bg, title] as [Widget] { w.isHitTestVisible = false; addChild(w) }
+        for w in [bg, chevron, title] as [Widget] { w.isHitTestVisible = false; addChild(w) }
     }
 
     override func layoutSubviews() {
@@ -447,7 +446,10 @@ final class OPGroupHeaderRow: Widget {
         bg.frame = CGRect(x: 0, y: 5, width: max(0, bounds.width - 14), height: max(0, bounds.height - 8))
         bg.cornerRadius = 5
         bg.color = palette.islandAlt
-        title.frame = CGRect(x: 10, y: 5, width: max(0, bounds.width - 34), height: max(0, bounds.height - 8))
+        chevron.color = palette.textSecondary
+        chevron.frame = CGRect(x: 8, y: (bg.frame.midY - 7).rounded(), width: 14, height: 14)
+        chevron.layout()
+        title.frame = CGRect(x: 26, y: 5, width: max(0, bounds.width - 50), height: max(0, bounds.height - 8))
         title.layout()
     }
 }

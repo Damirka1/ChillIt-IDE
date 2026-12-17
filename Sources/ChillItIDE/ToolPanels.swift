@@ -57,6 +57,7 @@ final class RunToolbarGroup: Widget {
     var onDebug: () -> Void = {}
     var onStop: () -> Void = {}
 
+    var configChevron: MenuChevron { configButton.chevron }
     private let configButton: RunConfigPill
     private let configLabel: Label
     private let deviceButton: RunConfigPill
@@ -139,7 +140,7 @@ final class RunConfigPill: Widget {
     private let background = RectangleWidget()
     private let dot = RectangleWidget()
     private let label: Label
-    private let chevron = AssetIcon(.glyph("chevron-down"), size: 16, fallbackSymbol: .chevronDown)
+    let chevron = MenuChevron()
     private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var hoverAmount: Float = 0
     private let purpose: String

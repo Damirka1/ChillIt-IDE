@@ -1348,7 +1348,7 @@ final class OpenProjectOverlay: Widget {
         let groupW: CGFloat = 96
         let searchW = max(120, mainW - sortW - groupW - 16)
         place(search, mainX, bodyTop + 12, searchW, 30)
-        chip(groupByProject ? L("By project ▾") : L("Flat list"), mainX + searchW + 8, bodyTop + 14, groupW, active: groupByProject) {
+        chip(groupByProject ? L("By project") : L("Flat list"), mainX + searchW + 8, bodyTop + 14, groupW, active: groupByProject) {
             $0.groupByProject.toggle()
             $0.reload(1)
         }

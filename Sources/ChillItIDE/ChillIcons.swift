@@ -282,7 +282,15 @@ final class ChillIcons {
 
 /// Renders a crisp raster icon from `Assets/` (template glyph, themed status, or file icon)
 /// with automatic fallback to `IconWidget` when assets are unavailable.
-final class AssetIcon: Widget {
+class AssetIcon: Widget {
+    var rotation: Float {
+        get { image.rotation }
+        set {
+            image.rotation = newValue
+            fallback?.rotation = newValue
+        }
+    }
+
     enum Source {
         case glyph(String)
         case status(String)
@@ -375,5 +383,27 @@ final class AssetIcon: Widget {
                 fallback.layout()
             }
         }
+    }
+}
+
+/// Follows the dropdown lifetime, including dismissal by Escape or an outside click.
+final class MenuChevron: AssetIcon {
+    private var turn = WidgetAnimation(current: 0, target: 0)
+
+    init() {
+        super.init(.glyph("chevron-down"), size: 16, fallbackSymbol: .chevronDown)
+    }
+
+    func setOpen(_ open: Bool) {
+        turn.animate(to: open ? 1 : 0, stiffness: 320, damping: 30)
+        requestAnimationTick()
+    }
+
+    override func updateAnimation(dt: Float) {
+        super.updateAnimation(dt: dt)
+        guard !turn.isSettled else { return }
+        turn.tick(dt: dt)
+        rotation = .pi * min(1, max(0, turn.current))
+        if !turn.isSettled { requestAnimationTick() }
     }
 }

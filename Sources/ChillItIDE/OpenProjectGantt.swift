@@ -80,6 +80,8 @@ final class OPGanttChart: Widget {
     private let barRects = OPRectPool()
     private let barLabels: OPLabelPool
     private let leftRects = OPRectPool()
+    private var disclosures: [AssetIcon] = []
+    private var usedDisclosures = 0
     private let leftLabels: OPLabelPool
     private let cornerRects = OPRectPool()
     private let cornerLabels: OPLabelPool
@@ -465,6 +467,7 @@ final class OPGanttChart: Widget {
         let range = visibleDays
         let pxv = px.value
         for pool in [headerRects, gridRects, rowRects, arrowRects, barRects, leftRects, cornerRects] { pool.begin() }
+        usedDisclosures = 0
         for pool in [headerLabels, barLabels, leftLabels, cornerLabels] { pool.begin() }
 
         splitter.frame = CGRect(x: leftW, y: toolbarH, width: 1, height: bounds.height - toolbarH)
@@ -610,6 +613,7 @@ final class OPGanttChart: Widget {
 
         for pool in [headerRects, gridRects, rowRects, arrowRects, barRects, leftRects, cornerRects] { pool.end() }
         for pool in [headerLabels, barLabels, leftLabels, cornerLabels] { pool.end() }
+        while disclosures.count > usedDisclosures { disclosures.removeLast().removeFromParent() }
         drawTooltip(palette: p)
 
         if range != lastRange {
@@ -634,7 +638,17 @@ final class OPGanttChart: Widget {
         let indent = CGFloat(row.depth) * 14
         var tx = cols.title + indent
         if row.hasChildren {
-            leftLabels.add(collapsed.contains(row.task.id) ? "▸" : "▾", x: tx - 2, y: y - 1, width: 14, color: p.textSecondary, size: 12)
+            if usedDisclosures == disclosures.count {
+                let icon = AssetIcon(.chevronRight, size: 14)
+                leftBody.addChild(icon)
+                disclosures.append(icon)
+            }
+            let icon = disclosures[usedDisclosures]
+            usedDisclosures += 1
+            icon.setSymbol(collapsed.contains(row.task.id) ? .chevronRight : .chevronDown)
+            icon.color = p.textSecondary
+            icon.frame = CGRect(x: tx, y: (top + (rowH - 14) / 2).rounded(), width: 14, height: 14)
+            icon.layout()
         }
         tx += row.hasChildren || row.depth > 0 ? 14 : 0
         leftLabels.add(row.task.subject, x: tx, y: y, width: cols.titleW - (tx - cols.title), color: p.text, size: 12,

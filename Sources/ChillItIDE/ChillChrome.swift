@@ -99,7 +99,7 @@ final class ProjectWidget: Widget {
     private let badgeBg = RectangleWidget()
     private let badgeLetter: TextWidget
     private let nameLabel: Label
-    private let chevron = AssetIcon(.glyph("chevron-down"), size: 16, fallbackSymbol: .chevronDown)
+    let chevron = MenuChevron()
     private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
     private var pressed = false { didSet { setNeedsLayout() } }
     private var hoverAmount: Float = 0
@@ -238,7 +238,7 @@ final class BranchWidget: Widget {
     private let icon = AssetIcon(.glyph("branch"), size: 16, fallbackSymbol: .gitBranch)
     private let label: Label
     private let trackingLabel: Label
-    private let chevron = AssetIcon(.glyph("chevron-down"), size: 16, fallbackSymbol: .chevronDown)
+    let chevron = MenuChevron()
     private var hovered = false { didSet { setNeedsLayout() } }
 
     init(_ renderer: TextRenderer) {

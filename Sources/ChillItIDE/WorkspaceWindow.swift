@@ -177,6 +177,7 @@ final class WorkspaceWindow {
     /// Disk changes already announced, so one external edit raises one balloon.
     private var announcedDiskChange: [String: String] = [:]
     private var dropdownOverlay: DropdownMenuOverlay?
+    private weak var dropdownChevron: MenuChevron?
     var settingsOverlay: SettingsOverlay?
     private let localHistory = LocalHistoryStore()
     private let localHistoryQueue = DispatchQueue(label: "ChillItIDE.localHistory", qos: .utility)
@@ -341,6 +342,7 @@ final class WorkspaceWindow {
         treeMessage = Label(renderer, "", size: 12, role: .muted)
         treeMessage.isHitTestVisible = false
         browser = TreeViewWidget(textRenderer: renderer, rowHeight: 24)
+        browser.animatesDisclosure = false
         tabs = EditorTabBar(textRenderer: renderer)
         status = ChillStatusBar(renderer: renderer)
         bottomPanel = BottomToolPanel(renderer: renderer) {}
@@ -1758,6 +1760,8 @@ final class WorkspaceWindow {
         guard let overlay = dropdownOverlay else { return }
         overlay.removeFromParent()
         dropdownOverlay = nil
+        dropdownChevron?.setOpen(false)
+        dropdownChevron = nil
         showsDeviceMenu = false
         root.setNeedsLayout()
         // Give the keyboard back to the editor on the next frame, after the tap ends.
@@ -1867,7 +1871,7 @@ final class WorkspaceWindow {
             })
         }
         let anchor = CGPoint(x: projectWidget.absoluteFrame.minX, y: topBar.absoluteFrame.maxY + 2)
-        presentDropdown(anchor: anchor, width: 264, items: items)
+        presentDropdown(anchor: anchor, width: 264, items: items, chevron: projectWidget.chevron)
     }
 
     /// Links in a terminal's output open in the browser or the editor; its context menu is a dropdown.
@@ -1887,7 +1891,8 @@ final class WorkspaceWindow {
         }
     }
 
-    private func presentDropdown(anchor: CGPoint, width: CGFloat, items: [DropdownMenuOverlay.Item], anchorTop: CGFloat? = nil) {
+    private func presentDropdown(anchor: CGPoint, width: CGFloat, items: [DropdownMenuOverlay.Item],
+                                 anchorTop: CGFloat? = nil, chevron: MenuChevron? = nil) {
         dismissDropdown()
         dismissSearchEverywhere()
         let menu = DropdownMenuOverlay(renderer: renderer, anchor: anchor, width: width, items: items) { [weak self] in
@@ -1895,6 +1900,8 @@ final class WorkspaceWindow {
         }
         menu.anchorTop = anchorTop
         dropdownOverlay = menu
+        dropdownChevron = chevron
+        chevron?.setOpen(true)
         root.addChild(menu)
         root.setNeedsLayout()
     }
@@ -4206,7 +4213,7 @@ final class WorkspaceWindow {
             })
         }
         let anchor = CGPoint(x: branchWidget.absoluteFrame.minX, y: topBar.absoluteFrame.maxY + 2)
-        presentDropdown(anchor: anchor, width: 260, items: items)
+        presentDropdown(anchor: anchor, width: 260, items: items, chevron: branchWidget.chevron)
     }
 
     private func promptNewBranch() {
@@ -5312,7 +5319,7 @@ final class WorkspaceWindow {
                                                      maximum: max(280, min(640, root.bounds.width - 16)))
         let anchor = CGPoint(x: min(runToolbarGroup.absoluteFrame.minX, root.bounds.width - width - 8),
                              y: topBar.absoluteFrame.maxY + 2)
-        presentDropdown(anchor: anchor, width: width, items: items)
+        presentDropdown(anchor: anchor, width: width, items: items, chevron: runToolbarGroup.configChevron)
     }
 
     /// Opens Run/Debug Configurations on the selected configuration; `adding` also opens the
