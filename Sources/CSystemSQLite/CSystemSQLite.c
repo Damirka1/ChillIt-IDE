@@ -1,5 +1,9 @@
 #include "CSystemSQLite.h"
 
+#ifndef SQLITE_CALLBACK
+#define SQLITE_CALLBACK
+#endif
+
 int chill_bind_text(sqlite3_stmt *statement, int index, const char *text, int count) {
     return sqlite3_bind_text(statement, index, text, count, SQLITE_TRANSIENT);
 }

@@ -369,7 +369,7 @@ final class WorkspaceWindow {
         ChillIcons.shared.style(browser)
 
         let up = IconButton(.arrowUp, side: 24, iconSize: 14, accessibility: L("Return to workspace or open parent folder")) {}
-        #if os(Windows)
+        #if os(Windows) || os(Linux)
         let windowControls = WindowCaptionButtons(
             onMinimize: { [weak context] in context?.minimizeWindow() },
             onToggleMaximize: { [weak context] in context?.toggleMaximizeWindow() },

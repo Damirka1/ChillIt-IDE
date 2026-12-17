@@ -1657,7 +1657,13 @@ final class WindowCaptionButton: Widget {
         }
     }
 
-    override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: 46, height: 40) }
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        #if os(Linux)
+        CGSize(width: 34, height: 40)
+        #else
+        CGSize(width: 46, height: 40)
+        #endif
+    }
 
     override func environmentDidChange() {
         super.environmentDidChange()
@@ -1665,6 +1671,22 @@ final class WindowCaptionButton: Widget {
     }
 
     override func layoutSubviews() {
+        #if os(Linux)
+        // Circular Breeze/Adwaita-style pill centered in the 34×40 slot.
+        let pillSize: CGFloat = 26
+        background.frame = CGRect(
+            x: ((bounds.width - pillSize) / 2).rounded(),
+            y: ((bounds.height - pillSize) / 2).rounded(),
+            width: pillSize,
+            height: pillSize
+        )
+        background.cornerRadius = Float(pillSize / 2)
+        if kind == .close {
+            background.color = pressed ? Self.closePressedFill : (hovered ? Self.closeHoverFill : .zero)
+        } else {
+            background.color = pressed ? theme.controlFillPressed : (hovered ? theme.controlFillHover : .zero)
+        }
+        #else
         background.frame = bounds
         background.cornerRadius = 0
         if kind == .close {
@@ -1672,6 +1694,7 @@ final class WindowCaptionButton: Widget {
         } else {
             background.color = pressed ? theme.controlFillPressed : (hovered ? theme.controlFillHover : .zero)
         }
+        #endif
 
         let fg: SIMD4<Float>
         if kind == .close && (hovered || pressed) {
@@ -1752,10 +1775,20 @@ final class WindowCaptionButtons: Widget {
         addChild(closeButton)
     }
 
-    override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: 46 * 3, height: 40) }
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        #if os(Linux)
+        CGSize(width: 34 * 3 + 8, height: 40)
+        #else
+        CGSize(width: 46 * 3, height: 40)
+        #endif
+    }
 
     override func layoutSubviews() {
+        #if os(Linux)
+        let w: CGFloat = 34
+        #else
         let w: CGFloat = 46
+        #endif
         let h = bounds.height
         minimizeButton.frame = CGRect(x: 0, y: 0, width: w, height: h)
         maximizeButton.frame = CGRect(x: w, y: 0, width: w, height: h)

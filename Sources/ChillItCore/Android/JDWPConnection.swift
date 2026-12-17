@@ -248,7 +248,7 @@ final class JDWPConnection: Sendable {
                 #if os(Windows)
                 Int(send(handle, buffer.bindMemory(to: CChar.self).baseAddress, Int32(buffer.count), 0))
                 #elseif canImport(Glibc)
-                send(handle, buffer.baseAddress, buffer.count, Int32(MSG_NOSIGNAL.rawValue))
+                send(handle, buffer.baseAddress, buffer.count, Int32(MSG_NOSIGNAL))
                 #else
                 send(handle, buffer.baseAddress, buffer.count, 0)
                 #endif

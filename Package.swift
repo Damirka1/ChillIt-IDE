@@ -44,7 +44,7 @@ let package = Package(
         ]),
         .target(name: "CSystemSQLite", linkerSettings: [
             .linkedLibrary("winsqlite3", .when(platforms: [.windows])),
-            .linkedLibrary("sqlite3", .when(platforms: [.macOS]))
+            .linkedLibrary("sqlite3", .when(platforms: [.macOS, .linux]))
         ]),
         .target(name: "ChillItCore", dependencies: ["CVideoDecoder", "CSystemSQLite"]),
         .executableTarget(

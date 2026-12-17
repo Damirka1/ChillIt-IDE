@@ -3,6 +3,13 @@ import Foundation
 import WinSDK
 #elseif canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+@_silgen_name("posix_openpt") private func posix_openpt(_ oflag: Int32) -> Int32
+@_silgen_name("grantpt") private func grantpt(_ fd: Int32) -> Int32
+@_silgen_name("unlockpt") private func unlockpt(_ fd: Int32) -> Int32
+@_silgen_name("ptsname") private func ptsname(_ fd: Int32) -> UnsafeMutablePointer<CChar>?
+private let POSIX_SPAWN_SETSID: Int32 = 0x80
 #endif
 
 /// A shell running in a pseudo console. Output arrives on a background thread
@@ -30,7 +37,7 @@ public final class PseudoTerminal: @unchecked Sendable {
         guard !closed, let processHandle else { return nil }
         let pid = GetProcessId(processHandle)
         return pid == 0 ? nil : pid
-        #elseif canImport(Darwin)
+        #elseif canImport(Darwin) || canImport(Glibc)
         lock.lock()
         defer { lock.unlock() }
         return !closed && !exitedReported && childPID > 0 ? UInt32(childPID) : nil
@@ -45,6 +52,8 @@ public final class PseudoTerminal: @unchecked Sendable {
         if let pwsh = ProcessRunner.locate("pwsh") { return "\"\(pwsh.path)\" -NoLogo" }
         if let powershell = ProcessRunner.locate("powershell") { return "\"\(powershell.path)\" -NoLogo" }
         return "cmd.exe"
+        #elseif os(Linux)
+        return ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/bash"
         #else
         return ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         #endif
@@ -228,7 +237,7 @@ public final class PseudoTerminal: @unchecked Sendable {
         // The exit watcher then closes the console, which ends the reader.
         if let process { TerminateProcess(process, 0) }
     }
-    #elseif canImport(Darwin)
+    #elseif canImport(Darwin) || canImport(Glibc)
     private var masterFD: Int32 = -1
     private var childPID: pid_t = 0
     private let lock = NSLock()
@@ -239,6 +248,44 @@ public final class PseudoTerminal: @unchecked Sendable {
 
     deinit { close() }
 
+    private static func posixClose(_ fd: Int32) {
+        #if canImport(Darwin)
+        Darwin.close(fd)
+        #else
+        Glibc.close(fd)
+        #endif
+    }
+
+    private static func posixRead(_ fd: Int32, _ buf: UnsafeMutableRawPointer?, _ count: Int) -> Int {
+        #if canImport(Darwin)
+        Darwin.read(fd, buf, count)
+        #else
+        Glibc.read(fd, buf, count)
+        #endif
+    }
+
+    private static func posixWrite(_ fd: Int32, _ buf: UnsafeRawPointer?, _ count: Int) -> Int {
+        #if canImport(Darwin)
+        Darwin.write(fd, buf, count)
+        #else
+        Glibc.write(fd, buf, count)
+        #endif
+    }
+
+    private static func setWindowSize(fd: Int32, columns: Int, rows: Int) {
+        var ws = winsize(
+            ws_row: UInt16(clamping: max(1, rows)),
+            ws_col: UInt16(clamping: max(1, columns)),
+            ws_xpixel: 0,
+            ws_ypixel: 0
+        )
+        #if canImport(Darwin)
+        _ = ioctl(fd, TIOCSWINSZ, &ws)
+        #else
+        _ = ioctl(fd, UInt(TIOCSWINSZ), &ws)
+        #endif
+    }
+
     /// Starts `commandLine` in `directory` with a `columns`×`rows` POSIX pseudo-terminal.
     public func start(commandLine: String, directory: URL?, columns: Int, rows: Int) throws {
         let master = posix_openpt(O_RDWR | O_NOCTTY)
@@ -247,31 +294,29 @@ public final class PseudoTerminal: @unchecked Sendable {
         }
         guard grantpt(master) == 0 else {
             let code = UInt32(bitPattern: errno)
-            Darwin.close(master)
+            Self.posixClose(master)
             throw Failure.system("grantpt", code)
         }
         guard unlockpt(master) == 0 else {
             let code = UInt32(bitPattern: errno)
-            Darwin.close(master)
+            Self.posixClose(master)
             throw Failure.system("unlockpt", code)
         }
         guard let namePtr = ptsname(master) else {
             let code = UInt32(bitPattern: errno)
-            Darwin.close(master)
+            Self.posixClose(master)
             throw Failure.system("ptsname", code)
         }
         let slavePath = String(cString: namePtr)
         _ = fcntl(master, F_SETFD, FD_CLOEXEC)
 
-        var ws = winsize(
-            ws_row: UInt16(clamping: max(1, rows)),
-            ws_col: UInt16(clamping: max(1, columns)),
-            ws_xpixel: 0,
-            ws_ypixel: 0
-        )
-        _ = ioctl(master, TIOCSWINSZ, &ws)
+        Self.setWindowSize(fd: master, columns: columns, rows: rows)
 
+        #if canImport(Darwin)
         var fileActions: posix_spawn_file_actions_t?
+        #else
+        var fileActions = posix_spawn_file_actions_t()
+        #endif
         posix_spawn_file_actions_init(&fileActions)
         defer { posix_spawn_file_actions_destroy(&fileActions) }
         // Opening the slave without O_NOCTTY after POSIX_SPAWN_SETSID makes it the controlling tty.
@@ -279,13 +324,25 @@ public final class PseudoTerminal: @unchecked Sendable {
         posix_spawn_file_actions_adddup2(&fileActions, STDIN_FILENO, STDOUT_FILENO)
         posix_spawn_file_actions_adddup2(&fileActions, STDIN_FILENO, STDERR_FILENO)
         if let directory {
+            #if canImport(Darwin)
             posix_spawn_file_actions_addchdir(&fileActions, directory.path)
+            #else
+            posix_spawn_file_actions_addchdir_np(&fileActions, directory.path)
+            #endif
         }
 
+        #if canImport(Darwin)
         var attr: posix_spawnattr_t?
+        #else
+        var attr = posix_spawnattr_t()
+        #endif
         posix_spawnattr_init(&attr)
         defer { posix_spawnattr_destroy(&attr) }
+        #if canImport(Darwin)
         posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        #else
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID))
+        #endif
 
         let executable: String
         let argvStrings: [String]
@@ -312,7 +369,7 @@ public final class PseudoTerminal: @unchecked Sendable {
         var pid: pid_t = 0
         let spawnResult = posix_spawn(&pid, executable, &fileActions, &attr, &cArgv, &cEnvp)
         guard spawnResult == 0 else {
-            Darwin.close(master)
+            Self.posixClose(master)
             throw Failure.system("posix_spawn", UInt32(bitPattern: spawnResult))
         }
 
@@ -331,7 +388,7 @@ public final class PseudoTerminal: @unchecked Sendable {
             var buffer = [UInt8](repeating: 0, count: 16 * 1024)
             while true {
                 let count = buffer.withUnsafeMutableBytes { ptr in
-                    Darwin.read(fd, ptr.baseAddress, ptr.count)
+                    Self.posixRead(fd, ptr.baseAddress, ptr.count)
                 }
                 if count > 0 {
                     self?.onOutput?(Data(buffer[0..<count]))
@@ -356,7 +413,7 @@ public final class PseudoTerminal: @unchecked Sendable {
         masterFD = -1
         lock.unlock()
 
-        if fd >= 0 { Darwin.close(fd) }
+        if fd >= 0 { Self.posixClose(fd) }
         var status: Int32 = 0
         if pid > 0 {
             while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
@@ -377,7 +434,7 @@ public final class PseudoTerminal: @unchecked Sendable {
             guard let base = raw.baseAddress else { return }
             var offset = 0
             while offset < raw.count {
-                let written = Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
+                let written = Self.posixWrite(fd, base.advanced(by: offset), raw.count - offset)
                 if written > 0 {
                     offset += written
                 } else if written < 0 && errno == EINTR {
@@ -394,13 +451,7 @@ public final class PseudoTerminal: @unchecked Sendable {
         let fd = closed ? -1 : masterFD
         lock.unlock()
         guard fd >= 0 else { return }
-        var ws = winsize(
-            ws_row: UInt16(clamping: max(1, rows)),
-            ws_col: UInt16(clamping: max(1, columns)),
-            ws_xpixel: 0,
-            ws_ypixel: 0
-        )
-        _ = ioctl(fd, TIOCSWINSZ, &ws)
+        Self.setWindowSize(fd: fd, columns: columns, rows: rows)
     }
 
     /// Ends the shell and releases the pseudo-terminal.
@@ -417,7 +468,7 @@ public final class PseudoTerminal: @unchecked Sendable {
             _ = kill(-pid, SIGHUP)
             _ = kill(pid, SIGTERM)
         }
-        if fd >= 0 { Darwin.close(fd) }
+        if fd >= 0 { Self.posixClose(fd) }
     }
     #else
     public init() {}

@@ -151,7 +151,7 @@ final class OPLoopback: @unchecked Sendable {
         #if os(Windows)
         _ = bytes.withUnsafeBytes { send(peer, $0.bindMemory(to: CChar.self).baseAddress, Int32($0.count), 0) }
         #elseif canImport(Glibc)
-        _ = bytes.withUnsafeBytes { send(peer, $0.baseAddress, $0.count, Int32(MSG_NOSIGNAL.rawValue)) }
+        _ = bytes.withUnsafeBytes { send(peer, $0.baseAddress, $0.count, Int32(MSG_NOSIGNAL)) }
         #else
         // A browser that already closed the connection must not end the app with SIGPIPE.
         var on: Int32 = 1
