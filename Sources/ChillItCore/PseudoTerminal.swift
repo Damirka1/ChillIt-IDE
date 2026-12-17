@@ -9,6 +9,9 @@ import Glibc
 @_silgen_name("grantpt") private func grantpt(_ fd: Int32) -> Int32
 @_silgen_name("unlockpt") private func unlockpt(_ fd: Int32) -> Int32
 @_silgen_name("ptsname") private func ptsname(_ fd: Int32) -> UnsafeMutablePointer<CChar>?
+// glibc 2.29+ has it, but Swift's Glibc module on Ubuntu 22.04 does not import the declaration.
+@_silgen_name("posix_spawn_file_actions_addchdir_np")
+private func spawnActionsAddChdir(_ actions: UnsafeMutablePointer<posix_spawn_file_actions_t>, _ path: UnsafePointer<CChar>) -> Int32
 private let POSIX_SPAWN_SETSID: Int32 = 0x80
 #endif
 
@@ -327,7 +330,7 @@ public final class PseudoTerminal: @unchecked Sendable {
             #if canImport(Darwin)
             posix_spawn_file_actions_addchdir(&fileActions, directory.path)
             #else
-            posix_spawn_file_actions_addchdir_np(&fileActions, directory.path)
+            _ = spawnActionsAddChdir(&fileActions, directory.path)
             #endif
         }
 
