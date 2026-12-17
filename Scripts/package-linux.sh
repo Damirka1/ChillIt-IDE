@@ -50,6 +50,7 @@ for module in ChillItIDE_ChillItIDE AlloyUI_AlloyUI; do
 done
 cp -a "$ROOT/Assets" "$STAGE/Assets"
 rm -rf "$STAGE/Assets/AppIcon/concepts"
+cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE/"
 
 # Libraries that are not part of every desktop Linux (SDL3 above all) go into lib/, and the
 # executable looks there first. Everything the system must provide itself stays out.

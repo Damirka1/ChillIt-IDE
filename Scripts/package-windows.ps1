@@ -140,6 +140,7 @@ foreach ($Required in @("swiftCore.dll", "swift_Concurrency.dll", "Foundation.dl
 }
 
 Copy-Item (Join-Path $Root "Assets") -Destination (Join-Path $Stage "Assets") -Recurse
+Copy-Item (Join-Path $Root "LICENSE"), (Join-Path $Root "THIRD_PARTY_NOTICES.md") -Destination $Stage
 
 if (-not $SkipTools) {
     Step "Adding bundled tools (windows-x64)"

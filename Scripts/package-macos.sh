@@ -49,6 +49,7 @@ for folder in Icons FileIcons Splash; do
     [ -d "$ROOT/Assets/$folder" ] && ditto "$ROOT/Assets/$folder" "$CONTENTS/Resources/Assets/$folder"
 done
 [ -d "$ROOT/Assets/AppIcon/png" ] && ditto "$ROOT/Assets/AppIcon/png" "$CONTENTS/Resources/Assets/AppIcon/png"
+cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$CONTENTS/Resources/"
 
 # Copy libraries that are not part of macOS (MoltenVK from Homebrew, for example)
 # into Frameworks and point the executable at the copies.

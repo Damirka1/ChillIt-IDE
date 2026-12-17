@@ -275,3 +275,7 @@ Launch is measured from process start, with the system file cache warm; the firs
 | `Sources/ChillItCore/` | UI-independent logic: files and encodings, workspace index and search, Git, LSP and DAP clients, run configurations, test runners, NuGet, Xcode projects, process metrics, and the PTY |
 | `Sources/ChillItIDE/` | AlloyApp entry point, workspace window, editor chrome, and tool panels |
 | `Tests/ChillItCoreTests/` | Unit tests for `ChillItCore` |
+
+## License
+
+ChillIt IDE is proprietary software: the source code is published for reference, not under an open-source license. Official builds may be downloaded and used free of charge, for personal and commercial work. See [LICENSE](LICENSE) for the terms and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the bundled components and their licenses.
