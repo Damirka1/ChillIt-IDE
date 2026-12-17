@@ -36,7 +36,7 @@ final class QuickSearchOverlay: Widget {
     private let shadow = ShadowWidget()
     private let borderRect = RectangleWidget()
     private let cardBg = RectangleWidget()
-    private let searchIcon = IconWidget(.search, size: 16)
+    private let searchIcon = AssetIcon(.search, size: 16)
     private let modeControl: ChoiceControl
     private let divider = Surface(.divider)
     private let statusLabel: Label
@@ -214,7 +214,7 @@ private final class QuickSearchRow: Widget {
     var itemIndex: Int?
     var onPress: () -> Void = {}
     private let background = RectangleWidget()
-    private let icon = IconWidget(.file, size: 14)
+    private let icon = AssetIcon(.file, size: 14)
     private let badge: Label
     private let title: Label
     private let detail: Label
@@ -243,7 +243,7 @@ private final class QuickSearchRow: Widget {
         title.spans = item.title
         detail.string = item.detail
         badgeText = item.badge.text ?? ""
-        icon.symbol = item.badge.icon
+        icon.setSymbol(item.badge.icon)
         badgeColor = item.badge.color
         setNeedsLayout()
     }

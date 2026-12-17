@@ -262,7 +262,7 @@ final class AIPane: Widget {
 
         transcript = AITranscriptContent(renderer: renderer, boldRenderer: boldRenderer, monoRenderer: monoRenderer)
         composerField = ComposerTextField(textRenderer: renderer, placeholder: L("Ask about your code…"))
-        sendButton = IconButton(.arrowUp, side: 28, iconSize: 16, useAsset: false, accessibility: L("Send prompt")) {}
+        sendButton = IconButton(.arrowUp, glyph: "arrow-up", side: 28, iconSize: 16, accessibility: L("Send prompt")) {}
         addFilePill = AIActionPill(renderer: renderer, title: L("@ File"), prominent: false)
         mentionPopup = AIFileMentionPopup(renderer: renderer)
         opDraftCard = OpenProjectDraftCard(renderer: renderer, boldRenderer: boldRenderer)
@@ -1634,7 +1634,7 @@ private final class AIActionPill: Widget {
             setNeedsLayout()
         }
     }
-    private let chevron = IconWidget(.chevronDown, size: 9)
+    private let chevron = AssetIcon(.chevronDown, size: 12)
 
     private let prominent: Bool
     private let bg = RectangleWidget()
@@ -1682,7 +1682,7 @@ private final class AIActionPill: Widget {
         if showsChevron {
             chevron.isHitTestVisible = false
             chevron.color = palette.textSecondary
-            chevron.frame = CGRect(x: bounds.width - 6 - 9, y: ((bounds.height - 9) / 2).rounded(), width: 9, height: 9)
+            chevron.frame = CGRect(x: bounds.width - 6 - 12, y: ((bounds.height - 12) / 2).rounded(), width: 12, height: 12)
             chevron.layout()
         }
         label.frame = CGRect(x: 6, y: 0, width: maxTextW, height: bounds.height)

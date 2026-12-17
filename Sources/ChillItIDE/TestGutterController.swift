@@ -178,7 +178,7 @@ final class TestGutterController {
 
 private final class TestFailureFooterRow: Widget {
     private let bg = RectangleWidget()
-    private let icon = IconWidget(.error, size: 11)
+    private let icon = AssetIcon(.error, size: 11)
     private let label: TextWidget
     private let inset: CGFloat
 

@@ -139,8 +139,8 @@ final class DiffViewerWidget: Widget {
         self.removedPill = DiffStatPill(renderer: self.boldRenderer)
 
         self.hunkCounter = Label(renderer, "", size: 11, role: .secondary)
-        self.prevChangeButton = IconButton(.arrowUp, side: 24, iconSize: 13, useAsset: false, accessibility: L("Previous Change")) {}
-        self.nextChangeButton = IconButton(.arrowDown, side: 24, iconSize: 13, useAsset: false, accessibility: L("Next Change")) {}
+        self.prevChangeButton = IconButton(.arrowUp, glyph: "arrow-up", side: 24, iconSize: 13, accessibility: L("Previous Change")) {}
+        self.nextChangeButton = IconButton(.arrowDown, glyph: "arrow-down", side: 24, iconSize: 13, accessibility: L("Next Change")) {}
         self.modeControl = DiffModeToggle(renderer: renderer)
         self.openFileButton = DiffToolbarButton(renderer: renderer, title: L("Open File")) {}
         self.refreshButton = IconButton(.refresh, side: 24, iconSize: 14, accessibility: L("Refresh Diff")) {}

@@ -174,7 +174,7 @@ final class RefactoringPreviewOverlay: Widget {
 private final class RefactoringFileRow: Widget {
     private let bg = RectangleWidget()
     private let checkBox = RectangleWidget()
-    private let checkIcon = IconWidget(.check, size: 10)
+    private let checkIcon = AssetIcon(.check, size: 10)
     private let titleLabel: Label
     private let isChecked: Bool
     private let isSelected: Bool

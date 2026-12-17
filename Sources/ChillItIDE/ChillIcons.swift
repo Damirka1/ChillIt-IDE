@@ -21,6 +21,44 @@ final class ChillIcons {
     func configure(store: UIImageStore?, scale: CGFloat) {
         self.store = store
         self.scale = max(scale, 1)
+        // Every vector icon in the UI library (tab close buttons, the debugger's arrow, find fields…)
+        // draws the app's crisp glyph instead, where one means the same thing.
+        IconTextureCache.shared.symbolTexture = { [weak self] symbol in
+            Self.crispGlyphName(for: symbol).flatMap { self?.uiGlyph($0) }
+        }
+    }
+
+    /// Glyphs that show exactly what the symbol means; the others keep the vector icon.
+    static func crispGlyphName(for symbol: IconSymbol) -> String? {
+        switch symbol {
+        case .search: "search"
+        case .settings: "settings"
+        case .play: "run"
+        case .stop: "stop"
+        case .plus: "plus"
+        case .minus: "minus"
+        case .close: "close"
+        case .check: "check"
+        case .chevronRight: "chevron-right"
+        case .chevronDown: "chevron-down"
+        case .gitBranch: "branch"
+        case .terminal: "tool-terminal"
+        case .bug: "debug"
+        case .warning: "warning"
+        case .error: "error"
+        case .info: "info"
+        case .refresh: "refresh"
+        case .sidebar: "sidebar"
+        case .splitHorizontal: "split-horizontal"
+        case .splitVertical: "split-vertical"
+        case .pencil: "edit"
+        case .trash: "trash"
+        case .sun: "sun"
+        case .moon: "moon"
+        case .arrowUp: "arrow-up"
+        case .arrowDown: "arrow-down"
+        default: nil
+        }
     }
 
     var windowsIconPath: String? {
@@ -267,6 +305,17 @@ final class AssetIcon: Widget {
 
     private let image = ImageWidget()
     private let fallback: IconWidget?
+
+    /// The app's glyph for a symbol, drawn crisply from the assets (the vector icon only as a fallback).
+    convenience init(_ symbol: IconSymbol, size: CGFloat = 16) {
+        self.init(.glyph(ChillIcons.glyphName(for: symbol)), size: size, fallbackSymbol: symbol)
+    }
+
+    /// Shows another symbol's glyph.
+    func setSymbol(_ symbol: IconSymbol) {
+        source = .glyph(ChillIcons.glyphName(for: symbol))
+        fallback?.symbol = symbol
+    }
 
     init(_ source: Source, size: CGFloat = 16, fallbackSymbol: IconSymbol? = nil) {
         self.source = source

@@ -1769,7 +1769,7 @@ final class WindowCaptionButtons: Widget {
 /// A full-width clickable row: icon, title, and a trailing detail (path or shortcut).
 final class ActionRow: Widget {
     private let background = RectangleWidget()
-    private let icon: IconWidget
+    private let icon: AssetIcon
     private let title: Label
     private let detail: Label
     private let onPress: () -> Void
@@ -1777,7 +1777,7 @@ final class ActionRow: Widget {
 
     init(_ renderer: TextRenderer, icon symbol: IconSymbol, title: String, detail: String,
          onPress: @escaping () -> Void) {
-        icon = IconWidget(symbol, size: 16)
+        icon = AssetIcon(symbol, size: 16)
         self.title = Label(renderer, title, size: 13, role: .accent)
         self.detail = Label(renderer, detail, size: 12, role: .muted)
         self.onPress = onPress
@@ -1913,7 +1913,7 @@ private final class RecentProjectRow: Widget {
 private final class WelcomeActionCard: Widget {
     private let borderRect = RectangleWidget()
     private let bg = RectangleWidget()
-    private let icon: IconWidget
+    private let icon: AssetIcon
     private let titleLabel: TextWidget
     private let subtitleLabel: Label
     private let enabled: Bool
@@ -1923,7 +1923,7 @@ private final class WelcomeActionCard: Widget {
 
     init(_ renderer: TextRenderer, icon symbol: IconSymbol, title: String, subtitle: String,
          enabled: Bool = true, onPress: @escaping () -> Void) {
-        self.icon = IconWidget(symbol, size: 18)
+        self.icon = AssetIcon(symbol, size: 18)
         let boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
         self.titleLabel = TextWidget(textRenderer: boldRenderer)
         self.titleLabel.string = title

@@ -136,7 +136,7 @@ final class FindReplaceBar: Widget {
     private weak var editor: CodeEditorWidget?
     private let background = RectangleWidget()
     private let divider = Surface(.divider)
-    private let searchIcon = IconWidget(.search, size: 14)
+    private let searchIcon = AssetIcon(.search, size: 14)
     private let matchCase: TextToggle
     private let countLabel: Label
     private let previous: IconButton

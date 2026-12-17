@@ -248,7 +248,7 @@ final class DropdownPickerControl: Widget {
     private let bg = RectangleWidget()
     private let border = RectangleWidget()
     private let label: Label
-    private let chevron = IconWidget(.chevronDown, size: 9)
+    private let chevron = AssetIcon(.chevronDown, size: 12)
     private var hovered = false { didSet { if hovered != oldValue { setNeedsLayout() } } }
 
     init(_ renderer: TextRenderer, title: String, onPress: @escaping (DropdownPickerControl) -> Void) {
@@ -288,7 +288,7 @@ final class DropdownPickerControl: Widget {
         label.frame = CGRect(x: 10, y: 0, width: maxTextW, height: bounds.height)
         label.layout()
         chevron.color = palette.textSecondary
-        chevron.frame = CGRect(x: bounds.width - 10 - 9, y: ((bounds.height - 9) / 2).rounded(), width: 9, height: 9)
+        chevron.frame = CGRect(x: bounds.width - 10 - 12, y: ((bounds.height - 12) / 2).rounded(), width: 12, height: 12)
         chevron.layout()
     }
 
