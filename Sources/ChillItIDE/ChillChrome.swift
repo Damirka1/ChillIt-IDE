@@ -2188,6 +2188,14 @@ enum KeyHint {
         KeyChord(key, modifiers: modifiers).displayString
     }
     static func primary(_ character: Character) -> String { of(.character(character), .primary) }
+    /// Tool windows: Alt+digit, Cmd+digit on macOS.
+    static func toolWindow(_ digit: Character) -> String {
+        #if os(macOS)
+        of(.character(digit), .command)
+        #else
+        of(.character(digit), .alt)
+        #endif
+    }
 
     /// Structural selection: Ctrl+W / Ctrl+Shift+W, or Option+Up / Option+Down on macOS.
     static var structuralSelection: String {

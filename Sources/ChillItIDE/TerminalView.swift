@@ -323,6 +323,7 @@ final class TerminalView: Widget, KeyInputReceiver {
     func handleKey(_ event: KeyEvent) -> Bool {
         guard event.phase == .down else { return false }
         if handleClipboardKey(event) { return true }
+        if handleScrollKey(event) { return true }
         if let sequence = Self.sequence(for: event, clipboard: { [weak self] in
             self?.resolvedInputHandler?.platform.clipboardString
         }) {
@@ -352,20 +353,56 @@ final class TerminalView: Widget, KeyInputReceiver {
             }
             return nil
         }
+        let shift = event.modifiers.contains(.shift), alt = event.modifiers.contains(.option)
+        #if os(macOS)
+        // As in Terminal.app and iTerm: Option+arrows jump words, Cmd+arrows go to the line's edges.
+        if event.modifiers.contains(.command) {
+            switch event.key {
+            case .left: return "\u{01}"
+            case .right: return "\u{05}"
+            case .backspace: return "\u{15}"
+            default: return nil
+            }
+        }
+        if alt, !ctrl {
+            switch event.key {
+            case .left: return "\u{1B}b"
+            case .right: return "\u{1B}f"
+            case .backspace: return "\u{1B}\u{7F}"
+            default: break
+            }
+        }
+        #endif
+        // xterm encodes Shift, Alt and Ctrl on cursor and editing keys: ESC [1;5D is Ctrl+Left.
+        let modifierCode = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0)
+        func cursorKey(_ final: String) -> String {
+            modifierCode == 1 ? "\u{1B}[\(final)" : "\u{1B}[1;\(modifierCode)\(final)"
+        }
+        func tildeKey(_ number: Int) -> String {
+            modifierCode == 1 ? "\u{1B}[\(number)~" : "\u{1B}[\(number);\(modifierCode)~"
+        }
         switch event.key {
         case .return: return "\r"
-        case .backspace: return "\u{7F}"
-        case .tab: return "\t"
+        case .backspace:
+            // Ctrl+Backspace deletes a word: ConPTY reads 0x08 as Ctrl+Backspace, Unix shells use ^W.
+            #if os(Windows)
+            if ctrl { return "\u{08}" }
+            #else
+            if ctrl { return "\u{17}" }
+            #endif
+            return alt ? "\u{1B}\u{7F}" : "\u{7F}"
+        case .tab: return shift ? "\u{1B}[Z" : "\t"
         case .escape: return "\u{1B}"
-        case .up: return "\u{1B}[A"
-        case .down: return "\u{1B}[B"
-        case .right: return "\u{1B}[C"
-        case .left: return "\u{1B}[D"
-        case .home: return "\u{1B}[H"
-        case .end: return "\u{1B}[F"
-        case .delete: return "\u{1B}[3~"
-        case .pageUp: return "\u{1B}[5~"
-        case .pageDown: return "\u{1B}[6~"
+        case .up: return cursorKey("A")
+        case .down: return cursorKey("B")
+        case .right: return cursorKey("C")
+        case .left: return cursorKey("D")
+        case .home: return cursorKey("H")
+        case .end: return cursorKey("F")
+        case .insert: return tildeKey(2)
+        case .delete: return tildeKey(3)
+        case .pageUp: return tildeKey(5)
+        case .pageDown: return tildeKey(6)
         default:
             let text = event.characters.filter { ch in
                 ch.unicodeScalars.allSatisfy { $0.properties.generalCategory != .control }
@@ -743,6 +780,33 @@ extension TerminalView {
     private func paste() {
         guard let text = resolvedInputHandler?.platform.clipboardString, !text.isEmpty else { return }
         send(text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r"))
+    }
+
+    /// Scrolls the output without sending anything: Shift+PgUp/PgDn by a page, Ctrl+Shift+Up/Down
+    /// by a line, Ctrl+Shift+Home/End to the top or bottom (Cmd+Shift on macOS).
+    fileprivate func handleScrollKey(_ event: KeyEvent) -> Bool {
+        #if os(macOS)
+        let lineScroll: KeyModifiers = [.command, .shift]
+        #else
+        let lineScroll: KeyModifiers = [.control, .shift]
+        #endif
+        let mods = event.modifiers
+        let page = max(lineHeight, list.bounds.height - lineHeight)
+        var delta: CGFloat?
+        switch event.key {
+        case .pageUp where mods == .shift: delta = -page
+        case .pageDown where mods == .shift: delta = page
+        case .up where mods == lineScroll: delta = -lineHeight
+        case .down where mods == lineScroll: delta = lineHeight
+        case .home where mods == lineScroll: delta = -list.contentOffset.y
+        case .end where mods == lineScroll:
+            scrollToBottom()
+            return true
+        default: break
+        }
+        guard let delta else { return false }
+        _ = list.scroll(by: CGPoint(x: 0, y: delta))
+        return true
     }
 
     /// Clears the output without stopping what runs.

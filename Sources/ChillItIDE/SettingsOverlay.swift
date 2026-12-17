@@ -807,12 +807,12 @@ final class SettingsOverlay: Widget {
         page(L("AI"))
         aiCategoryIndex = pages.count - 1
         section(L("Assistant"))
-        toggle(L("Enable AI Assistant"), L("Turn on AI chat, inline prompt edits (\(KeyHint.primary("k"))), and completions"), \.ai.enabled)
+        toggle(L("Enable AI Assistant"), L("Turn on AI chat, inline prompt edits (\(KeyHint.primary("i"))), and completions"), \.ai.enabled)
         toggle(L("Include active file context"), L("Send active file and selection to chat (the code around the cursor in large files)"), \.ai.includeActiveFileContext)
         choice(L("File context"), L("Code from the active file sent with each message; more is slower to answer"),
                AISettings.fileContextKBOptions.map { ($0 == 160 ? L("Whole file (160 KB)") : L("Around cursor (\($0) KB)"), $0) },
                \.ai.fileContextKB)
-        toggle(L("Thinking in chat"), L("Let reasoning models (Qwen) think before answering; completions and \(KeyHint.primary("k")) always answer directly"), \.ai.chatThinking)
+        toggle(L("Thinking in chat"), L("Let reasoning models (Qwen) think before answering; completions and \(KeyHint.primary("i")) always answer directly"), \.ai.chatThinking)
         let profileOptions = current.ai.profiles.map { ($0.name, $0.id) }
         if !profileOptions.isEmpty {
             func modelPicker(_ title: String, _ detail: String, _ keyPath: WritableKeyPath<EditorSettings, String>) {
@@ -837,7 +837,7 @@ final class SettingsOverlay: Widget {
                     row(title, detail, picker)
                 }
             }
-            modelPicker(L("Chat & Edit model"), L("Active model for the AI panel and \(KeyHint.primary("k")) inline edits"),
+            modelPicker(L("Chat & Edit model"), L("Active model for the AI panel and \(KeyHint.primary("i")) inline edits"),
                         \.ai.activeChatProfileID)
             modelPicker(L("Autocomplete model"), L("Model used for inline ghost-text suggestions"),
                         \.ai.activeCompletionProfileID)

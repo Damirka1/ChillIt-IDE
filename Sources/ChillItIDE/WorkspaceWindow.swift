@@ -786,7 +786,8 @@ final class WorkspaceWindow {
                  guard let self, self.settings.multiCursorEnabled, let id = self.displayedID else { return }
                  self.documents[id]?.editor.addCursorBelow()
              }),
-            ("deleteLine", L("Delete Line"), KeyChord(.backspace, modifiers: .primary),
+            // Ctrl+Backspace deletes a word in the editor itself.
+            ("deleteLine", L("Delete Line"), KeyChord(.character("k"), modifiers: [.primary, .shift]),
              { [weak self] in self?.applyLineEdit { LineEditing.delete($0, range: $1) } }),
             ("moveLineUp", L("Move Line Up"), KeyChord(.up, modifiers: [.alt, .shift]),
              { [weak self] in self?.applyLineEdit { LineEditing.move($0, range: $1, up: true) } }),
@@ -865,15 +866,44 @@ final class WorkspaceWindow {
         shortcuts.register(id: "prevGitChange", title: L("Previous Git Change"), shortcut: KeyChord(.up, modifiers: [.control, .alt, .shift])) {
             [weak self] in self?.gitEditor.navigateChange(forward: false)
         }
-        shortcuts.register(id: "sidebar", title: L("Toggle Sidebar"), shortcut: KeyChord(.character("b"), modifiers: .primary)) {
-            [weak self] in self?.toggleSidebar()
+        // Ctrl+B is Go to Declaration; tool windows take Alt+digit (Cmd+digit on macOS), as in JetBrains IDEs.
+        #if os(macOS)
+        let toolModifier: KeyModifiers = .command
+        #else
+        let toolModifier: KeyModifiers = .alt
+        #endif
+        let toolWindows: [(String, String, Character, () -> Void)] = [
+            ("sidebar", L("Project"), "1", { [weak self] in self?.showSidebarTool(.project) }),
+            ("commitTool", L("Commit"), "0", { [weak self] in self?.showSidebarTool(.commit) }),
+            ("runTool", L("Run"), "4", { [weak self] in self?.showBottomTool(.run) }),
+            ("debugTool", L("Debug"), "5", { [weak self] in self?.showBottomTool(.debug) }),
+            ("problemsTool", L("Problems"), "6", { [weak self] in self?.showBottomTool(.problems) }),
+            ("gitTool", L("Git Log"), "9", { [weak self] in self?.showBottomTool(.git) }),
+        ]
+        for (id, title, digit, handler) in toolWindows {
+            shortcuts.register(id: id, title: title, shortcut: KeyChord(.character(digit), modifiers: toolModifier), handler: handler)
         }
+        shortcuts.register(id: "commit", title: L("Commit"), shortcut: KeyChord(.character("k"), modifiers: .primary)) {
+            [weak self] in
+            guard let self else { return }
+            if !(self.sidebarVisible && self.sidebarHost.tool == .commit) { self.showSidebarTool(.commit) }
+        }
+        // Run, Debug and Stop: Shift+F10 / Shift+F9 / Ctrl+F2 (Ctrl+R / Ctrl+D / Cmd+F2 on macOS).
+        #if os(macOS)
+        let runChord = KeyChord(.character("r"), modifiers: .control), debugChord = KeyChord(.character("d"), modifiers: .control)
+        #else
+        let runChord = KeyChord(.f10, modifiers: .shift), debugChord = KeyChord(.f9, modifiers: .shift)
+        #endif
+        shortcuts.register(id: "run", title: L("Run"), shortcut: runChord) { [weak self] in self?.runSelected() }
+        shortcuts.register(id: "debug", title: L("Debug"), shortcut: debugChord) { [weak self] in self?.startDebugging() }
+        shortcuts.register(id: "stop", title: L("Stop"), shortcut: KeyChord(.f2, modifiers: .primary)) { [weak self] in self?.stopRun() }
         shortcuts.register(id: "aiAssistant", title: L("AI Assistant"),
                            shortcut: KeyChord(.character("i"), modifiers: [.primary, .shift])) {
             [weak self] in self?.showRightTool(.ai)
         }
+        // Ctrl+K is Commit; Ctrl+I opens inline AI editing, as in VS Code.
         shortcuts.register(id: "aiInlineEdit", title: L("Edit with AI"),
-                           shortcut: KeyChord(.character("k"), modifiers: .primary)) {
+                           shortcut: KeyChord(.character("i"), modifiers: .primary)) {
             [weak self] in self?.presentAIInlineEdit()
         }
         shortcuts.register(id: "aiComplete", title: L("Trigger AI Inline Completion"),
@@ -1554,7 +1584,7 @@ final class WorkspaceWindow {
                 [weak self] in self?.showFileStructure()
             },
             .separator,
-            .action(icon: .sidebar, title: sidebarVisible ? L("Hide Project Panel") : L("Show Project Panel"), shortcut: ShortcutLabel.text("Ctrl+B")) { [weak self] in
+            .action(icon: .sidebar, title: sidebarVisible ? L("Hide Project Panel") : L("Show Project Panel"), shortcut: KeyHint.toolWindow("1")) { [weak self] in
                 self?.toggleSidebar()
             },
             .action(icon: .warning, title: bottomVisible ? L("Hide Problems Panel") : L("Show Problems Panel")) { [weak self] in
@@ -3022,7 +3052,7 @@ final class WorkspaceWindow {
         }
         guard aiInlineEditOverlay == nil else { return }
         guard let id = displayedID, let doc = documents[id], doc.editor.isEditable else {
-            notifications.post(kind: .info, title: L("AI Inline Edit"), message: L("Open an editable file to use \(KeyHint.primary("k"))"))
+            notifications.post(kind: .info, title: L("AI Inline Edit"), message: L("Open an editable file to use \(KeyHint.primary("i"))"))
             return
         }
         dismissDropdown()

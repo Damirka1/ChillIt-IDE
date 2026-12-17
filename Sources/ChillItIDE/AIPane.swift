@@ -243,7 +243,7 @@ final class AIPane: Widget {
         modelPill.showsChevron = true
         newChatButton = IconButton(.plus, glyph: "plus", side: 24, iconSize: 13, accessibility: L("New AI Chat")) {}
         historyButton = IconButton(.refresh, glyph: "history", side: 24, iconSize: 14, accessibility: L("Chat history")) {}
-        editButton = IconButton(.pencil, glyph: "edit", side: 24, iconSize: 13, accessibility: L("Inline Edit with AI (\(KeyHint.primary("k")))")) {}
+        editButton = IconButton(.pencil, glyph: "edit", side: 24, iconSize: 13, accessibility: L("Inline Edit with AI (\(KeyHint.primary("i")))")) {}
         settingsButton = IconButton(.settings, glyph: "settings", side: 24, iconSize: 13, accessibility: L("AI Settings")) {}
 
         previewPill = AIActionPill(renderer: renderer, title: L("Preview"), prominent: false)

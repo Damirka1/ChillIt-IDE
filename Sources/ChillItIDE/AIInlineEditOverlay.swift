@@ -2,7 +2,7 @@ import AlloyApp
 import ChillItCore
 import Foundation
 
-/// Floating Cmd+K / Ctrl+K inline edit-by-prompt modal overlay.
+/// Floating Cmd+I / Ctrl+I inline edit-by-prompt modal overlay.
 /// Streams replacement code for the active selection (or current line) and applies it as a
 /// single undoable edit when accepted.
 final class AIInlineEditOverlay: Widget {
