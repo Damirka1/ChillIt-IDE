@@ -13,6 +13,8 @@ public struct TerminalStyle: Sendable, Equatable, Hashable {
     public var bold = false
     public var inverse = false
     public var underline = false
+    /// 1-based index into `TerminalScreen.hyperlinks` (OSC 8); 0 is no link.
+    public var hyperlink: Int32 = 0
 
     public init() {}
 }
@@ -20,6 +22,13 @@ public struct TerminalStyle: Sendable, Equatable, Hashable {
 public struct TerminalCell: Sendable, Equatable {
     public var character: Character
     public var style: TerminalStyle
+    /// Set on the last cell of a line the text wrapped from, so the next line continues it.
+    public var wraps = false
+
+    public init(character: Character, style: TerminalStyle) {
+        self.character = character
+        self.style = style
+    }
 
     public static let blank = TerminalCell(character: " ", style: TerminalStyle())
 }
@@ -38,6 +47,12 @@ public final class TerminalScreen {
     public private(set) var cursorVisible = true
     public private(set) var title = ""
     public var maxScrollback = 5_000
+    /// Targets of OSC 8 hyperlinks; cells refer to them by `TerminalStyle.hyperlink`.
+    public private(set) var hyperlinks: [String] = []
+    /// Lines dropped from the top of the scrollback so far. Adding it to an index gives a
+    /// line number that stays the same while old lines are trimmed (see `absoluteLine`).
+    public private(set) var droppedLines = 0
+    private var hyperlinkIDs: [String: Int32] = [:]
 
     private var style = TerminalStyle()
     private var scrollTop = 0
@@ -234,6 +249,21 @@ public final class TerminalScreen {
             let code = oscText[..<separator]
             if code == "0" || code == "2" { title = String(oscText[oscText.index(after: separator)...]) }
         }
+        // OSC 8 ; params ; URI: the text that follows links to URI; an empty URI ends the link.
+        let parts = oscText.split(separator: ";", maxSplits: 2, omittingEmptySubsequences: false)
+        if parts.count == 3, parts[0] == "8" {
+            let uri = String(parts[2])
+            if uri.isEmpty {
+                style.hyperlink = 0
+            } else if let id = hyperlinkIDs[uri] {
+                style.hyperlink = id
+            } else if hyperlinks.count < 10_000 {
+                hyperlinks.append(uri)
+                let id = Int32(hyperlinks.count)
+                hyperlinkIDs[uri] = id
+                style.hyperlink = id
+            }
+        }
     }
 
     private func selectGraphicRendition(_ codes: [Int]) {
@@ -283,6 +313,7 @@ public final class TerminalScreen {
 
     private func put(_ character: Character) {
         if pendingWrap {
+            lines[cursorRow][columns - 1].wraps = true
             cursorColumn = 0
             lineFeed()
             pendingWrap = false
@@ -325,7 +356,10 @@ public final class TerminalScreen {
 
     private func pushScrollback(_ line: [TerminalCell]) {
         scrollback.append(line)
-        if scrollback.count > maxScrollback { scrollback.removeFirst(scrollback.count - maxScrollback) }
+        if scrollback.count > maxScrollback {
+            droppedLines += scrollback.count - maxScrollback
+            scrollback.removeFirst(scrollback.count - maxScrollback)
+        }
     }
 
     private func insertLines(_ count: Int) {
@@ -362,6 +396,7 @@ public final class TerminalScreen {
         case 2:
             for r in 0..<rows { lines[r] = Array(repeating: blankCell(), count: columns) }
         case 3:
+            droppedLines += scrollback.count
             scrollback.removeAll()
         default:
             eraseLine(0)

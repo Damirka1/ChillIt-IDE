@@ -590,6 +590,7 @@ final class WorkspaceWindow {
         runPane.onRerun = { [weak self] in self?.runSelected() }
         runPane.onStop = { [weak self] in self?.stopRun() }
         runPane.terminal.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
+        connectLinks(of: runPane.terminal, plainClick: true)
         runPane.terminal.onExit = { [weak self] code in
             self?.runToolbarGroup.isRunning = false
             self?.runPane.isRunning = false
@@ -634,6 +635,7 @@ final class WorkspaceWindow {
             self.debugValueInspector.inspectExpression(name, at: pt)
         }
         debugPane.console.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
+        connectLinks(of: debugPane.console, plainClick: true)
         terminalPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         terminalPane.onRestart = { [weak self] in
             guard let self else { return }
@@ -642,6 +644,7 @@ final class WorkspaceWindow {
             self.input.becomeFirstResponder(self.terminalPane.terminal)
         }
         terminalPane.terminal.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
+        connectLinks(of: terminalPane.terminal, plainClick: false)
         bottomPanel.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         searchButton.onPress = { [weak self] in self?.presentSearchEverywhere() }
         up.onPress = { [weak self] in
@@ -1602,6 +1605,23 @@ final class WorkspaceWindow {
         presentDropdown(anchor: anchor, width: 264, items: items)
     }
 
+    /// Links in a terminal's output open in the browser or the editor; its context menu is a dropdown.
+    private func connectLinks(of terminal: TerminalView, plainClick: Bool) {
+        terminal.opensLinksOnPlainClick = plainClick
+        terminal.onOpenURL = { [weak self] in self?.input.platform.openURL($0) }
+        terminal.onOpenFile = { [weak self] url, line, column in
+            guard let self else { return }
+            if let line {
+                reveal(url, line: line, column: column ?? 0, length: 0)
+            } else {
+                open(url)
+            }
+        }
+        terminal.onShowMenu = { [weak self] anchor, items in
+            self?.presentDropdown(anchor: anchor, width: 240, items: items)
+        }
+    }
+
     private func presentDropdown(anchor: CGPoint, width: CGFloat, items: [DropdownMenuOverlay.Item], anchorTop: CGFloat? = nil) {
         dismissDropdown()
         dismissSearchEverywhere()
@@ -1944,6 +1964,7 @@ final class WorkspaceWindow {
             terminal = TerminalView(renderer: renderer)
             apply(settings, to: terminal)
             terminal.onOutputQueued = { [weak context] in context?.wakeFromBackground() }
+            connectLinks(of: terminal, plainClick: false)
         }
         projectTerminals[key] = terminal
         terminalPane.show(terminal, project: project.lastPathComponent)

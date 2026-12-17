@@ -12,7 +12,7 @@ final class TerminalView: Widget, KeyInputReceiver {
     private let screen = TerminalScreen(columns: 120, rows: 30)
     private var terminal: PseudoTerminal?
     private let inbox = TerminalInbox()
-    private let list: VirtualListWidget
+    private let list: TerminalListWidget
     private var directory: URL?
     private var isFocused = false
     private var hasExited = false
@@ -42,6 +42,29 @@ final class TerminalView: Widget, KeyInputReceiver {
     /// `stop()` already printed "Process stopped by user".
     private var stopAnnounced = false
 
+    /// A plain click opens links (Run, Debug); otherwise Ctrl/Cmd+click does, so a click in a shell stays a click.
+    var opensLinksOnPlainClick = false
+    var onOpenURL: (URL) -> Void = { _ in }
+    /// A file from the output, with a 0-based line and column when the output named one.
+    var onOpenFile: (URL, Int?, Int?) -> Void = { _, _, _ in }
+    /// Shows a context menu at a point in window coordinates.
+    var onShowMenu: (CGPoint, [DropdownMenuOverlay.Item]) -> Void = { _, _ in }
+
+    /// Selection ends in absolute line numbers (see `TerminalScreen.absoluteLine`), so they stay on
+    /// their text while old lines are trimmed. `anchor` is where the selection began, `head` where it ends.
+    private var anchor: (start: TerminalPosition, end: TerminalPosition)?
+    private var head: (start: TerminalPosition, end: TerminalPosition)?
+    private enum Granularity { case character, word, line }
+    private var granularity = Granularity.character
+    private var isSelecting = false
+    /// Where the pointer is while selecting, in list coordinates; past an edge it scrolls the output.
+    private var dragPoint: CGPoint = .zero
+    /// A link pressed with the click that opens it; it opens on release unless the press became a selection.
+    private var pressedLink: TerminalLink?
+    /// The link under the pointer, in absolute lines; it is underlined.
+    private var hoveredLink: TerminalLink?
+    private var resolvedFiles: [String: URL?] = [:]
+
     var isRunning: Bool { terminal != nil && !hasExited }
     var processID: UInt32? { isRunning ? terminal?.processID : nil }
     var screenForOutput: TerminalScreen { screen }
@@ -60,11 +83,12 @@ final class TerminalView: Widget, KeyInputReceiver {
 
     init(renderer: TextRenderer) {
         self.renderer = FontRegistry.shared.renderer(for: .mono) ?? renderer
-        list = VirtualListWidget(itemCount: 0, rowHeight: 20, rowSpacing: 0) { _ in Widget() }
+        list = TerminalListWidget(itemCount: 0, rowHeight: 20, rowSpacing: 0) { _ in Widget() }
         super.init()
         cursor = .iBeam
         clipsToBounds = true
         accessibilityLabel = L("Terminal")
+        list.owner = self
         addChild(list)
     }
 
@@ -190,6 +214,8 @@ final class TerminalView: Widget, KeyInputReceiver {
     private func reload() {
         let scrollbackCount = screen.scrollback.count
         let total = scrollbackCount + screen.rows
+        let selection = selectionRange
+        let link = hoveredLink
         list.reloadData(itemCount: total) { [weak self] index in
             guard let self else { return Widget() }
             let isScreenRow = index >= scrollbackCount
@@ -198,13 +224,29 @@ final class TerminalView: Widget, KeyInputReceiver {
             if isScreenRow, index - scrollbackCount == self.screen.cursorRow, self.screen.cursorVisible, !self.hasExited {
                 caret = self.screen.cursorColumn
             }
+            let absolute = self.screen.absoluteLine(index)
             return TerminalRowWidget(renderer: self.renderer, cells: line, fontSize: self.fontSize,
-                                     cellWidth: self.cellWidth, caretColumn: caret, isFocused: self.isFocused)
+                                     cellWidth: self.cellWidth, caretColumn: caret, isFocused: self.isFocused,
+                                     selection: selection.flatMap { Self.columns(of: $0, onLine: absolute) },
+                                     link: link.flatMap { Self.columns(of: ($0.start, $0.end), onLine: absolute) })
         }
         setNeedsLayout()
     }
 
+    /// The columns of `range` on one line; `Int.max` as the end runs to the end of the line.
+    private static func columns(of range: (start: TerminalPosition, end: TerminalPosition), onLine line: Int) -> Range<Int>? {
+        guard line >= range.start.line, line <= range.end.line else { return nil }
+        let from = line == range.start.line ? range.start.column : 0
+        let to = line == range.end.line ? range.end.column : Int.max
+        return from < to ? from..<to : nil
+    }
+
     override func sizeThatFits(_ proposed: CGSize) -> CGSize { proposed }
+
+    override func updateAnimation(dt: Float) {
+        super.updateAnimation(dt: dt)
+        autoscrollSelection(dt: dt)
+    }
 
     override func environmentDidChange() {
         super.environmentDidChange()
@@ -246,6 +288,8 @@ final class TerminalView: Widget, KeyInputReceiver {
     func didResignFirstResponder() { isFocused = false; reload() }
 
     private func send(_ text: String) {
+        // Typing replaces the selection, as in other terminals.
+        if selectionRange != nil { clearSelection() }
         if hasExited {
             if text == "\r", programCommandLine == nil { startIfNeeded(in: directory) }
             return
@@ -257,6 +301,7 @@ final class TerminalView: Widget, KeyInputReceiver {
 
     func handleKey(_ event: KeyEvent) -> Bool {
         guard event.phase == .down else { return false }
+        if handleClipboardKey(event) { return true }
         if let sequence = Self.sequence(for: event, clipboard: { [weak self] in
             self?.resolvedInputHandler?.platform.clipboardString
         }) {
@@ -269,13 +314,14 @@ final class TerminalView: Widget, KeyInputReceiver {
     /// Bytes a key sends to the shell (xterm conventions), or nil when the key is not for the terminal.
     static func sequence(for event: KeyEvent, clipboard: () -> String?) -> String? {
         #if os(macOS)
-        if event.modifiers.contains(.command), case .character(let c) = event.key, c.lowercased() == "v",
+        if event.modifiers.contains(.command), case .character(let c) = event.physicalKey, c.lowercased() == "v",
            let text = clipboard() {
             return text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
         }
         #endif
         let ctrl = event.modifiers.contains(.control)
-        if ctrl, case .character(let c) = event.key {
+        // The physical key, so Ctrl+C still interrupts on a Russian layout.
+        if ctrl, case .character(let c) = event.physicalKey {
             if c == "v", let text = clipboard() {
                 return text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
             }
@@ -361,16 +407,20 @@ private final class TerminalRowWidget: Widget {
     private let cellWidth: CGFloat
     private let caretColumn: Int?
     private let isFocused: Bool
+    private let selection: Range<Int>?
+    private let link: Range<Int>?
     private let caret = RectangleWidget()
 
     init(renderer: TextRenderer, cells: [TerminalCell], fontSize: Float, cellWidth: CGFloat,
-         caretColumn: Int?, isFocused: Bool) {
+         caretColumn: Int?, isFocused: Bool, selection: Range<Int>? = nil, link: Range<Int>? = nil) {
         self.renderer = renderer
         self.cells = cells
         self.fontSize = fontSize
         self.cellWidth = cellWidth
         self.caretColumn = caretColumn
         self.isFocused = isFocused
+        self.selection = selection
+        self.link = link
         super.init()
         isHitTestVisible = false
     }
@@ -407,21 +457,57 @@ private final class TerminalRowWidget: Widget {
             }
         }
 
+        // The selection, over the backgrounds and under the text; to the end of the line it reaches the edge.
+        if let selection {
+            let rect = RectangleWidget()
+            rect.color = isFocused ? palette.selectionActive : palette.selectionInactive
+            let x = CGFloat(selection.lowerBound) * cellWidth
+            let maxX = selection.upperBound >= max(cells.count, 1) ? bounds.width : CGFloat(selection.upperBound) * cellWidth
+            rect.frame = CGRect(x: x, y: 0, width: max(0, maxX - x), height: bounds.height)
+            addChild(rect)
+        }
+
+        // Underlines: styled text, and the link under the pointer in the link color.
+        let underlineY = (bounds.height * 0.5 + CGFloat(fontSize) * 0.62).rounded()
+        i = 0
+        while i < cells.count {
+            guard cells[i].style.underline else { i += 1; continue }
+            let style = cells[i].style, runStart = i
+            while i < cells.count, cells[i].style.underline, cells[i].style == style { i += 1 }
+            let rect = RectangleWidget()
+            rect.color = colors(style).0
+            rect.frame = CGRect(x: CGFloat(runStart) * cellWidth, y: underlineY,
+                                width: CGFloat(i - runStart) * cellWidth, height: 1)
+            addChild(rect)
+        }
+        if let link {
+            let end = min(link.upperBound, cells.count)
+            if link.lowerBound < end {
+                let rect = RectangleWidget()
+                rect.color = palette.link
+                rect.frame = CGRect(x: CGFloat(link.lowerBound) * cellWidth, y: underlineY,
+                                    width: CGFloat(end - link.lowerBound) * cellWidth, height: 1)
+                addChild(rect)
+            }
+        }
+
         // Text: each run of non-blank cells with one style, at its column.
         i = 0
         while i < cells.count {
             guard cells[i].character != " " else { i += 1; continue }
             let style = cells[i].style
             let runStart = i
+            let inLink = link.map { $0.contains(runStart) } ?? false
             var text = ""
-            while i < cells.count, cells[i].character != " ", cells[i].style == style {
+            while i < cells.count, cells[i].character != " ", cells[i].style == style,
+                  (link.map { $0.contains(i) } ?? false) == inLink {
                 text.append(cells[i].character)
                 i += 1
             }
             let label = TextWidget(textRenderer: renderer)
             label.fontSize = fontSize
             label.string = text
-            label.color = colors(style).0
+            label.color = inLink ? palette.link : colors(style).0
             let size = label.layoutSize(CGSize(width: CGFloat.greatestFiniteMagnitude, height: bounds.height))
             label.frame = CGRect(x: CGFloat(runStart) * cellWidth, y: ((bounds.height - size.height) / 2).rounded(),
                                  width: size.width + 1, height: size.height)
@@ -581,4 +667,333 @@ extension TerminalView {
         screenForOutput.feed(text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n"))
         refreshAfterOutput()
     }
+}
+
+// MARK: - Selection and links
+
+extension TerminalView {
+    /// The selected text's ends, in order, in absolute lines; nil when nothing is selected.
+    fileprivate var selectionRange: (start: TerminalPosition, end: TerminalPosition)? {
+        guard let anchor, let head else { return nil }
+        let start = min(anchor.start, head.start), end = max(anchor.end, head.end)
+        return start < end ? (start, end) : nil
+    }
+
+    var selectedText: String {
+        guard let range = selectionRange else { return "" }
+        let start = TerminalPosition(line: max(0, screen.lineIndex(range.start.line)),
+                                     column: screen.lineIndex(range.start.line) < 0 ? 0 : range.start.column)
+        let end = TerminalPosition(line: screen.lineIndex(range.end.line), column: range.end.column)
+        guard end.line >= 0 else { return "" }
+        return screen.text(from: start, to: end)
+    }
+
+    /// The middle of a cell in window coordinates (line index as in `TerminalScreen.line(at:)`); for tests.
+    func windowPoint(line index: Int, column: Int) -> CGPoint {
+        let origin = list.absoluteFrame.origin
+        return CGPoint(x: origin.x + (CGFloat(column) + 0.5) * cellWidth,
+                       y: origin.y + (CGFloat(index) + 0.5) * lineHeight - list.contentOffset.y)
+    }
+
+    var hoveredLinkTarget: TerminalLinkTarget? { hoveredLink?.target }
+
+    func selectAll() {
+        let last = screen.absoluteLine(screen.lineCount - 1)
+        anchor = (TerminalPosition(line: screen.absoluteLine(0), column: 0), TerminalPosition(line: screen.absoluteLine(0), column: 0))
+        head = (TerminalPosition(line: last, column: Int.max), TerminalPosition(line: last, column: Int.max))
+        reload()
+    }
+
+    func clearSelection() {
+        guard anchor != nil || head != nil else { return }
+        anchor = nil
+        head = nil
+        reload()
+    }
+
+    func copySelection() {
+        let text = selectedText
+        guard !text.isEmpty else { return }
+        resolvedInputHandler?.platform.clipboardString = text
+    }
+
+    private func paste() {
+        guard let text = resolvedInputHandler?.platform.clipboardString, !text.isEmpty else { return }
+        send(text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r"))
+    }
+
+    /// Clears the output without stopping what runs.
+    func clearOutput() {
+        clearSelection()
+        hoveredLink = nil
+        screen.feed("\u{1B}[2J\u{1B}[3J\u{1B}[H")
+        reload()
+    }
+
+    /// Copy: Ctrl+Shift+C always, Ctrl+C when text is selected (otherwise it interrupts the program),
+    /// Cmd+C on macOS. Paste: Ctrl+Shift+V. Shift+Insert / Ctrl+Insert as in Windows consoles.
+    fileprivate func handleClipboardKey(_ event: KeyEvent) -> Bool {
+        let mods = event.modifiers
+        #if os(macOS)
+        if mods.contains(.command), case .character(let c) = event.physicalKey {
+            switch c.lowercased() {
+            case "c": copySelection(); return true
+            case "a": selectAll(); return true
+            default: break
+            }
+        }
+        #endif
+        if mods.contains(.control), case .character(let c) = event.physicalKey {
+            switch c.lowercased() {
+            case "c" where mods.contains(.shift):
+                copySelection()
+                return true
+            case "c" where selectionRange != nil:
+                copySelection()
+                clearSelection()
+                return true
+            case "v" where mods.contains(.shift):
+                paste()
+                return true
+            case "a" where mods.contains(.shift):
+                selectAll()
+                return true
+            default: break
+            }
+        }
+        if event.key == .insert {
+            if mods == .control { copySelection(); return true }
+            if mods == .shift { paste(); return true }
+        }
+        return false
+    }
+
+    // MARK: Pointer (list coordinates)
+
+    /// The cell boundary nearest a point (for selecting) or the cell under it (for links).
+    private func position(at point: CGPoint, nearestBoundary: Bool) -> TerminalPosition {
+        let index = Int(((point.y + list.contentOffset.y) / max(1, lineHeight)).rounded(.down))
+        let clampedIndex = min(max(0, index), max(0, screen.lineCount - 1))
+        let x = max(0, point.x) / max(1, cellWidth)
+        var column = nearestBoundary ? Int(x.rounded()) : Int(x)
+        // Above all lines is the start; below them the end.
+        if index < 0 { column = 0 }
+        if index >= screen.lineCount { column = Int.max }
+        return TerminalPosition(line: screen.absoluteLine(clampedIndex), column: column)
+    }
+
+    /// The unit around a position that a click of the current kind selects.
+    private func unit(at position: TerminalPosition) -> (start: TerminalPosition, end: TerminalPosition) {
+        let index = screen.lineIndex(position.line)
+        switch granularity {
+        case .character:
+            return (position, position)
+        case .word:
+            let cells = screen.line(at: index)
+            let column = min(position.column, max(0, cells.count - 1))
+            let range = screen.wordRange(at: TerminalPosition(line: index, column: column))
+            return (TerminalPosition(line: position.line, column: range.lowerBound),
+                    TerminalPosition(line: position.line, column: range.upperBound))
+        case .line:
+            let lines = screen.logicalLine(containing: index)
+            return (TerminalPosition(line: screen.absoluteLine(lines.lowerBound), column: 0),
+                    TerminalPosition(line: screen.absoluteLine(lines.upperBound), column: Int.max))
+        }
+    }
+
+    /// The link at a point, in absolute lines, if it can be opened.
+    private func link(at point: CGPoint) -> TerminalLink? {
+        let index = Int(((point.y + list.contentOffset.y) / max(1, lineHeight)).rounded(.down))
+        guard index >= 0, index < screen.lineCount, point.x >= 0 else { return nil }
+        let column = Int(point.x / max(1, cellWidth))
+        guard var found = screen.link(at: TerminalPosition(line: index, column: column)),
+              resolve(found.target) != nil else { return nil }
+        found.start.line = screen.absoluteLine(found.start.line)
+        found.end.line = screen.absoluteLine(found.end.line)
+        return found
+    }
+
+    private enum Destination { case web(URL), file(URL, Int?, Int?) }
+
+    private func resolve(_ target: TerminalLinkTarget) -> Destination? {
+        switch target {
+        case .url(let text):
+            guard let url = URL(string: text), let scheme = url.scheme?.lowercased(),
+                  ["http", "https", "ftp", "file"].contains(scheme) else { return nil }
+            return .web(url)
+        case .file(let path, let line, let column):
+            if let cached = resolvedFiles[path] { return cached.map { .file($0, line, column) } }
+            let isAbsolute = path.hasPrefix("/") || path.hasPrefix("\\") || path.hasPrefix("~")
+                || (path.count > 2 && path.dropFirst().first == ":")
+            var url: URL?
+            if isAbsolute {
+                url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+            } else if let directory {
+                url = directory.appending(path: path.replacingOccurrences(of: "\\", with: "/"))
+            }
+            var isFolder: ObjCBool = false
+            if let candidate = url, !(FileManager.default.fileExists(atPath: candidate.path(percentEncoded: false), isDirectory: &isFolder) && !isFolder.boolValue) {
+                url = nil
+            }
+            if resolvedFiles.count > 500 { resolvedFiles.removeAll() }
+            resolvedFiles[path] = url
+            return url.map { .file($0, line, column) }
+        }
+    }
+
+    private func open(_ link: TerminalLink) {
+        switch resolve(link.target) {
+        case .web(let url): onOpenURL(url)
+        case .file(let url, let line, let column): onOpenFile(url, line, column)
+        case nil: break
+        }
+    }
+
+    fileprivate func listPointerDown(_ event: PointerEvent) -> Bool {
+        resolvedInputHandler?.becomeFirstResponder(self)
+        if event.button == .secondary {
+            showMenu(at: event.position)
+            return true
+        }
+        guard event.button == .primary else { return false }
+        let wantsLink = opensLinksOnPlainClick || event.modifiers.contains(.primary)
+        pressedLink = event.clickCount == 1 && !event.modifiers.contains(.shift) && wantsLink ? link(at: event.position) : nil
+        granularity = event.clickCount >= 3 ? .line : event.clickCount == 2 ? .word : .character
+        let here = unit(at: position(at: event.position, nearestBoundary: true))
+        if event.modifiers.contains(.shift), anchor != nil {
+            head = here
+        } else {
+            anchor = here
+            head = here
+        }
+        isSelecting = true
+        dragPoint = event.position
+        reload()
+        return true
+    }
+
+    fileprivate func listPointerMoved(_ event: PointerEvent) -> Bool {
+        guard isSelecting else { return true }
+        dragPoint = event.position
+        extendSelection()
+        if dragDistance != 0 { requestAnimationTick() }
+        return true
+    }
+
+    fileprivate func listPointerUp(_ event: PointerEvent) -> Bool {
+        guard isSelecting else { return true }
+        isSelecting = false
+        if let link = pressedLink, selectionRange == nil { open(link) }
+        pressedLink = nil
+        return true
+    }
+
+    private func extendSelection() {
+        let next = unit(at: position(at: dragPoint, nearestBoundary: true))
+        guard head.map({ $0.start != next.start || $0.end != next.end }) ?? true else { return }
+        head = next
+        reload()
+    }
+
+    /// How far the pointer is above or below the list while selecting.
+    private var dragDistance: CGFloat {
+        dragPoint.y < 0 ? dragPoint.y : max(0, dragPoint.y - list.bounds.height)
+    }
+
+    /// Scrolls while the selection is dragged past the top or bottom.
+    fileprivate func autoscrollSelection(dt: Float) {
+        guard isSelecting, dragDistance != 0 else { return }
+        requestAnimationTick()
+        _ = list.scroll(by: CGPoint(x: 0, y: max(-40, min(40, dragDistance)) * CGFloat(min(dt, 0.05)) * 14))
+        extendSelection()
+    }
+
+    fileprivate func listHover(_ point: CGPoint?) {
+        let found = point.flatMap { link(at: $0) }
+        guard found != hoveredLink else { return }
+        hoveredLink = found
+        reload()
+    }
+
+    fileprivate func listCursor(at point: CGPoint) -> UICursor {
+        listHover(point)
+        return hoveredLink == nil || isSelecting ? .iBeam : .pointingHand
+    }
+
+    private func showMenu(at point: CGPoint) {
+        let origin = list.absoluteFrame.origin
+        let anchorPoint = CGPoint(x: origin.x + point.x, y: origin.y + point.y)
+        let hasSelection = selectionRange != nil
+        var items: [DropdownMenuOverlay.Item] = []
+        if let link = link(at: point) {
+            let title: String
+            if case .web = resolve(link.target) { title = L("Open Link") } else { title = L("Open File") }
+            items.append(.action(title: title) { [weak self] in self?.open(link) })
+            if case .url(let text) = link.target {
+                items.append(.action(title: L("Copy Link")) { [weak self] in
+                    self?.resolvedInputHandler?.platform.clipboardString = text
+                })
+            }
+            items.append(.separator)
+        }
+        items.append(.action(icon: .file, title: L("Copy"), shortcut: KeyHint.copyInTerminal, enabled: hasSelection) { [weak self] in
+            self?.copySelection()
+        })
+        items.append(.action(title: L("Paste"), shortcut: KeyHint.pasteInTerminal, enabled: isRunning) { [weak self] in
+            self?.paste()
+        })
+        items.append(.action(title: L("Select All"), shortcut: KeyHint.selectAllInTerminal) { [weak self] in self?.selectAll() })
+        items.append(.separator)
+        items.append(.action(icon: .trash, title: L("Clear")) { [weak self] in self?.clearOutput() })
+        onShowMenu(anchorPoint, items)
+    }
+}
+
+extension KeyHint {
+    static var copyInTerminal: String {
+        #if os(macOS)
+        primary("c")
+        #else
+        of(.character("c"), [.control, .shift])
+        #endif
+    }
+    static var pasteInTerminal: String {
+        #if os(macOS)
+        primary("v")
+        #else
+        of(.character("v"), [.control, .shift])
+        #endif
+    }
+    static var selectAllInTerminal: String {
+        #if os(macOS)
+        primary("a")
+        #else
+        of(.character("a"), [.control, .shift])
+        #endif
+    }
+}
+
+/// The scrolling rows of a terminal. A mouse selects text and opens links here; only touch drags scroll.
+private final class TerminalListWidget: VirtualListWidget {
+    weak var owner: TerminalView?
+
+    override func pointerDown(_ event: PointerEvent) -> Bool {
+        guard event.kind != .touch, let owner else { return super.pointerDown(event) }
+        return owner.listPointerDown(event)
+    }
+
+    override func pointerMoved(_ event: PointerEvent) -> Bool {
+        guard event.kind != .touch, let owner else { return super.pointerMoved(event) }
+        return owner.listPointerMoved(event)
+    }
+
+    override func pointerUp(_ event: PointerEvent) -> Bool {
+        guard event.kind != .touch, let owner else { return super.pointerUp(event) }
+        return owner.listPointerUp(event)
+    }
+
+    override var wantsHover: Bool { true }
+    override func hoverMoved(to localPoint: CGPoint) { owner?.listHover(localPoint) }
+    override func hoverEnded() { owner?.listHover(nil) }
+    override func cursor(at localPoint: CGPoint) -> UICursor? { owner?.listCursor(at: localPoint) ?? .iBeam }
 }
