@@ -71,6 +71,46 @@ import CoreGraphics
         }
     }
 
+    /// Like F12 into a library: the file is one more tab, the project stays, and Back returns.
+    @Test(.timeLimit(.minutes(5))) func fileOutsideTheProjectKeepsTheProject() throws {
+        let library = FileManager.default.temporaryDirectory.appendingPathComponent("ChillItLibrary-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: library) }
+        let outside = library.appendingPathComponent("Swift.swiftinterface")
+        try Data("public struct Int {}\n".utf8).write(to: outside)
+        try open(["main.js": Data("let a = 1\n".utf8)], show: "main.js") { harness, _ in
+            let window = harness.window, project = window.openFolder
+            window.open(path: outside.path)
+            let shown = harness.run(until: { window.displayedDocumentURL?.lastPathComponent == "Swift.swiftinterface" })
+            #expect(shown)
+            for _ in 0..<60 { harness.step() }
+            _ = harness.sleeps(for: 0.3, within: 1)
+            #expect(window.openFolder == project)
+            window.navigate(back: true)
+            let returned = harness.run(until: { window.displayedDocumentURL?.lastPathComponent == "main.js" }, limit: 3)
+            #expect(returned)
+            #expect(window.openFolder == project)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(5))) func recentProjectsScroll() throws {
+        let size = CGSize(width: 800, height: 420)
+        guard let harness = try WindowHarness(size: size) else { return }
+        let welcome = WelcomeView(renderer: try #require(harness.context.textRenderer), onOpen: {}, onRecent: { _ in })
+        welcome.setRecent((1...10).map { "/Projects/Project \($0)" })
+        harness.context.root = welcome
+        welcome.frame = CGRect(origin: .zero, size: size)
+        harness.step()
+        let scroll = try #require(all(ScrollViewWidget.self, in: welcome).first)
+        #expect(scroll.absoluteFrame.maxY <= size.height)
+        #expect(scroll.contentSize.height > scroll.bounds.height)
+        let point = CGPoint(x: scroll.absoluteFrame.midX, y: scroll.absoluteFrame.midY)
+        _ = harness.context.inputHandler.handleScroll(at: point, delta: CGPoint(x: 0, y: 5_000))
+        harness.step()
+        harness.shot("welcome")
+        #expect(abs(scroll.contentOffset.y - (scroll.contentSize.height - scroll.bounds.height)) < 1)
+    }
+
     @Test(.timeLimit(.minutes(5))) func markdownDividerMoves() throws {
         let text = (1...80).map { "## Heading \($0)\n\nSome text of the paragraph." }.joined(separator: "\n\n")
         try open(["a.md": Data(text.utf8)], show: "a.md") { harness, _ in

@@ -2045,6 +2045,7 @@ final class WelcomeView: Widget {
     private let recentHeader: Label
     private let emptyRecentLabel: Label
     private let recentStack = VStackWidget()
+    private let recentScroll = ScrollViewWidget()
     private let actionsHeader: Label
     private let openCard: WelcomeActionCard
     private let newProjectCard: WelcomeActionCard
@@ -2080,7 +2081,8 @@ final class WelcomeView: Widget {
         addChild(subtitleLabel)
         addChild(recentHeader)
         addChild(emptyRecentLabel)
-        addChild(recentStack)
+        recentScroll.setContent(recentStack)
+        addChild(recentScroll)
         addChild(divider)
         addChild(actionsHeader)
         addChild(openCard)
@@ -2126,12 +2128,13 @@ final class WelcomeView: Widget {
 
         recentHeader.frame = CGRect(x: startX, y: colsY, width: leftW, height: 20)
         recentHeader.layout()
-        let recentH = max(48, bounds.height - colsY - 48)
+        // Scrolls when the projects do not fit above the window's bottom edge.
+        let recentH = max(48, bounds.height - colsY - 26 - 16)
         emptyRecentLabel.frame = CGRect(x: startX, y: colsY + 28, width: leftW, height: 20)
         emptyRecentLabel.layout()
-        recentStack.frame = CGRect(x: startX - 6, y: colsY + 26, width: leftW + 6, height: recentH)
-        recentStack.setNeedsLayout()
-        recentStack.layout()
+        recentScroll.frame = CGRect(x: startX - 6, y: colsY + 26, width: leftW + 6, height: recentH)
+        recentScroll.setNeedsLayout()
+        recentScroll.layout()
 
         let divX = startX + leftW + (gap / 2).rounded()
         divider.frame = CGRect(x: divX, y: colsY, width: 1, height: 180)

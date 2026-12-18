@@ -17,6 +17,18 @@ public enum WorkspacePaths {
         return path
     }
 
+    /// System scratch space rather than someone's project: interfaces sourcekit-lsp generates for libraries,
+    /// and the per-user temporary folders of macOS with everything above them.
+    public static func isTemporary(_ url: URL) -> Bool {
+        let path = display(url).replacingOccurrences(of: "\\", with: "/")
+        if path.contains("/sourcekit-lsp/GeneratedInterfaces") { return true }
+        #if os(macOS)
+        return ["/var/folders", "/private/var/folders"].contains { path == $0 || path.hasPrefix($0 + "/") }
+        #else
+        return false
+        #endif
+    }
+
     /// `url`'s path relative to `folder`, or nil when it lies outside it.
     public static func relative(_ url: URL, to folder: URL) -> String? {
         if let direct = relativePath(display(url), to: display(folder)) {

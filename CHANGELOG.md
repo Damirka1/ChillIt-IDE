@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Go to Declaration into a file outside the project opens it as a tab instead of replacing the project with its folder, so Back works and the project no longer reopens in that file.
+- Generated library interfaces and system temporary folders no longer appear in recent projects; existing entries are hidden.
+- The recent projects list on the start page scrolls.
+- On macOS a double click on the title bar's buttons no longer resizes the window, and the second click is not lost.
+
 ## 0.8.1 — 2026-12-18
 
 ### Added

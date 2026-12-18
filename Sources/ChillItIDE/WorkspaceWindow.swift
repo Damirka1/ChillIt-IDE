@@ -2388,7 +2388,7 @@ final class WorkspaceWindow {
         return NavigationLocation(id: id, line: editor.cursorLine, column: editor.cursorColumn)
     }
 
-    private func navigate(back: Bool) {
+    func navigate(back: Bool) {
         let here = currentLocation
         guard let target = back ? navigation.goBack(from: here) : navigation.goForward(from: here) else { return }
         go(to: target)
@@ -2653,6 +2653,13 @@ final class WorkspaceWindow {
         return all.first { bottomToolName($0) == name }
     }
 
+    /// Language servers write interfaces of libraries to a temporary folder; they are not part of a project's state.
+    private static func isWorthReopening(_ path: String, in project: URL?) -> Bool {
+        guard FileManager.default.fileExists(atPath: path) else { return false }
+        let url = URL(fileURLWithPath: path)
+        return !WorkspacePaths.isTemporary(url) || project.map { WorkspacePaths.relative(url, to: $0) != nil } == true
+    }
+
     private func openFilesForSession() -> [WorkspaceSession.OpenFile] {
         tabs.tabs.compactMap { tab -> WorkspaceSession.OpenFile? in
             if let pdf = pdfPanes[tab.id] { return .init(path: WorkspacePaths.display(pdf.url), line: 0, column: 0, pinned: tab.isPinned) }
@@ -2769,7 +2776,7 @@ final class WorkspaceWindow {
 
     private func restoreProjectState(for project: URL, reopeningFiles: Bool) {
         guard let state = ProjectStateStore.load(from: UserDefaults.standard.data(forKey: Self.projectsKey))
-            .state(for: WorkspacePaths.display(project))?.existingOnly() else { return }
+            .state(for: WorkspacePaths.display(project))?.existingOnly(fileExists: { Self.isWorthReopening($0, in: project) }) else { return }
         androidDeviceID = state.androidDevice
         if let run = state.runConfiguration {
             awaitedRunName = run
@@ -3041,10 +3048,10 @@ final class WorkspaceWindow {
         } else {
             tabs.selectTab(id: id)
         }
-        // A file opened on its own brings its folder into the sidebar.
-        let parent = document.url.deletingLastPathComponent()
-        if folder.flatMap({ WorkspacePaths.relative(document.url, to: $0) }) == nil {
-            io.list(parent, asRoot: true)
+        // A file opened on its own brings its folder into the sidebar. With a project open it is only a tab:
+        // a jump into a library or a generated interface must not replace the project.
+        if folder == nil, !WorkspacePaths.isTemporary(document.url) {
+            io.list(document.url.deletingLastPathComponent(), asRoot: true)
             root.requestAnimationTick()
         }
         browser.isPanelFocused = false
@@ -6765,9 +6772,11 @@ final class WorkspaceWindow {
 
     /// Reopens the folder, tabs and layout of the previous launch.
     func restoreSession() {
-        guard let saved = WorkspaceSession.load(from: UserDefaults.standard.data(forKey: Self.sessionKey))?.existingOnly() else {
-            return
-        }
+        guard var saved = WorkspaceSession.load(from: UserDefaults.standard.data(forKey: Self.sessionKey)) else { return }
+        // Earlier versions could leave a server's temporary folder as the project: return to the last real one.
+        if let folder = saved.folder, WorkspacePaths.isTemporary(URL(fileURLWithPath: folder)) { saved.folder = recentWorkspaces.first }
+        let project = saved.folder.map { URL(fileURLWithPath: $0) }
+        saved = saved.existingOnly(fileExists: { Self.isWorthReopening($0, in: project) })
         if saved.sidebarVisible != sidebarVisible { toggleSidebar() }
         sidebarFraction = CGFloat(saved.sidebarFraction)
         if sidebarVisible { split.fraction = sidebarFraction }
@@ -6911,11 +6920,13 @@ final class WorkspaceWindow {
 
     private var recentWorkspaces: [String] {
         (UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []).filter {
-            FileManager.default.fileExists(atPath: ($0 as NSString).expandingTildeInPath)
+            let path = ($0 as NSString).expandingTildeInPath
+            return !WorkspacePaths.isTemporary(URL(fileURLWithPath: path)) && FileManager.default.fileExists(atPath: path)
         }
     }
 
     private func addRecent(_ path: String) {
+        guard !WorkspacePaths.isTemporary(URL(fileURLWithPath: path)) else { return }
         var recent = recentWorkspaces.filter { $0.caseInsensitiveCompare(path) != .orderedSame }
         recent.insert(path, at: 0)
         Preferences.set(Array(recent.prefix(Self.maxRecentProjects)), forKey: Self.recentKey)
