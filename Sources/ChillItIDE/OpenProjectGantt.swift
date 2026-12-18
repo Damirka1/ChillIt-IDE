@@ -29,7 +29,10 @@ final class OPGanttChart: Widget {
         let hasChildren: Bool
     }
 
+    /// A double click on a task's row or bar; a single one selects the task.
     var onOpen: (Int) -> Void = { _ in }
+    var onSelect: (Int) -> Void = { _ in }
+    private var clickCount = 1
     var onReschedule: (_ task: Int, _ start: Int?, _ due: Int?) -> Void = { _, _, _ in }
     var onVisibleRange: (ClosedRange<Int>) -> Void = { _ in }
     /// Right click on a task's row or bar (window coordinates).
@@ -80,6 +83,8 @@ final class OPGanttChart: Widget {
     private let barRects = OPRectPool()
     private let barLabels: OPLabelPool
     private let leftRects = OPRectPool()
+    /// Its own layer: the regions stretch their direct children over themselves.
+    private let disclosureLayer = Widget()
     private var disclosures: [AssetIcon] = []
     private var usedDisclosures = 0
     private let leftLabels: OPLabelPool
@@ -152,6 +157,7 @@ final class OPGanttChart: Widget {
         timeBody.addChild(barLabels.layer)
         leftBody.addChild(leftRects.layer)
         leftBody.addChild(leftLabels.layer)
+        leftBody.addChild(disclosureLayer)
         splitter.isHitTestVisible = false
         addChild(splitter)
         tip.isHitTestVisible = false
@@ -208,11 +214,9 @@ final class OPGanttChart: Widget {
             dependencies = deps.filter(\.isScheduling)
             relatedAll = deps
             rebuildRows()
-            if let waiting = pending, let row = rowOf[waiting.task], rows[row].schedule == waiting.schedule {
-                // The saved dates arrived: the bar no longer needs its override.
-                pending = nil
-                overrides[waiting.task] = nil
-                shifts = [:]
+            if let task = settling {
+                settling = nil
+                if let row = rowOf[task] { restore(task, to: rows[row].schedule) } else { overrides[task] = nil }
             }
         }
         _ = selectionChanged
@@ -335,7 +339,7 @@ final class OPGanttChart: Widget {
         markDirty()
     }
 
-    /// The editor was closed without saving, or saving failed.
+    /// Saving failed, or the editor that asked for more was closed.
     func revertPending() {
         guard let waiting = pending else { return }
         pending = nil
@@ -343,9 +347,15 @@ final class OPGanttChart: Widget {
         if let row = rowOf[waiting.task] { restore(waiting.task, to: rows[row].schedule) } else { overrides[waiting.task] = nil }
     }
 
+    /// The server accepted the dates. It may have moved them (to a working day, say), so the bar
+    /// glides to what the next `update` brings.
     func acceptPending() {
-        // Keep drawing the new dates until the reloaded task arrives.
+        guard let waiting = pending else { return }
+        pending = nil
+        shifts = [:]
+        settling = waiting.task
     }
+    private var settling: Int?
 
     private func markDirty() {
         dirty = true
@@ -640,7 +650,7 @@ final class OPGanttChart: Widget {
         if row.hasChildren {
             if usedDisclosures == disclosures.count {
                 let icon = AssetIcon(.chevronRight, size: 14)
-                leftBody.addChild(icon)
+                disclosureLayer.addChild(icon)
                 disclosures.append(icon)
             }
             let icon = disclosures[usedDisclosures]
@@ -735,7 +745,7 @@ final class OPGanttChart: Widget {
                     barRects.add(CGRect(x: v.x, y: g.y + barH - 3, width: v.w, height: 3), p.accent, radius: 1.5)
                 }
             }
-            let title = row.task.subject + (isPending ? L("  ·  awaiting confirmation") : "")
+            let title = row.task.subject + (isPending ? "  ·  " + L("Saving…") : "")
             let needed = barLabels.measure(title, size: 11, strong: true)
             // A bar that starts left of the view keeps its title readable at the view's edge.
             let inner = max(v.x, 0)
@@ -1017,7 +1027,10 @@ final class OPGanttChart: Widget {
     }
 
     override func pointerDown(_ event: PointerEvent) -> Bool {
-        guard event.button == .secondary else { return super.pointerDown(event) }
+        guard event.button == .secondary else {
+            clickCount = event.clickCount
+            return super.pointerDown(event)
+        }
         if let id = menuTask(at: event.position) {
             let origin = absoluteFrame.origin
             onContextMenu(id, CGPoint(x: origin.x + event.position.x, y: origin.y + event.position.y))
@@ -1119,12 +1132,10 @@ final class OPGanttChart: Widget {
                 if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
                 rebuildRows()
             } else {
-                selected = id
-                onOpen(id)
+                click(id)
             }
         case (.bar(let edit), .pressed):
-            selected = edit.task
-            onOpen(edit.task)
+            click(edit.task)
         case (.bar(let edit), .dragging):
             if edit.current != edit.original, let range = edit.current.range {
                 pending = (edit.task, edit.current)
@@ -1142,6 +1153,11 @@ final class OPGanttChart: Widget {
         }
         gesture = .none
         return true
+    }
+
+    private func click(_ task: Int) {
+        selected = task
+        if clickCount == 2 { onOpen(task) } else if clickCount == 1 { onSelect(task) }
     }
 
     override func touchCancelled() {

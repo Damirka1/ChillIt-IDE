@@ -88,4 +88,35 @@ struct KanbanBoardTests {
         let opacity = board.canvasCards.first { $0.task.id == 2 }?.opacity
         #expect(opacity == 1)
     }
+
+    @Test(.timeLimit(.minutes(5))) func clickSelectsAndDoubleClickOpens() throws {
+        guard let harness = try WindowHarness(size: size) else { return }
+        let board = try board(harness, tasks: 5)
+        var selected: [Int] = [], opened: [Int] = []
+        board.onSelect = { selected.append($0) }
+        board.onOpen = { opened.append($0) }
+        let input = harness.context.inputHandler
+        let card = try #require(board.canvasCards.first { $0.task.id == 2 })
+        let point = CGPoint(x: card.absoluteFrame.midX, y: card.absoluteFrame.midY)
+        func click(_ count: Int) {
+            input.handlePointerDown(PointerEvent(position: point, clickCount: count), viewportSize: size)
+            input.handlePointerUp(PointerEvent(position: point, clickCount: count))
+            harness.step()
+        }
+        click(1)
+        #expect(selected == [2])
+        #expect(opened.isEmpty)
+        click(2)
+        #expect(opened == [2])
+    }
+
+    @Test func iconsAreFoundWithoutAManifest() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ChillItAssets-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let icons = folder.appendingPathComponent("Icons/png")
+        try FileManager.default.createDirectory(at: icons, withIntermediateDirectories: true)
+        #expect(!ChillIcons.isAssetsRoot(folder))
+        try Data().write(to: icons.appendingPathComponent("tool-logcat.png"))
+        #expect(ChillIcons.isAssetsRoot(folder))
+    }
 }

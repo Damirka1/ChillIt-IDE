@@ -251,6 +251,12 @@ final class ChillIcons {
         fileRules = parsed
     }
 
+    /// Looks for an icon the app draws, not for `manifest.json`: the macOS app bundle ships the
+    /// pictures without it, and a project's own `Assets` folder has no such icon.
+    static func isAssetsRoot(_ folder: URL) -> Bool {
+        FileManager.default.fileExists(atPath: folder.appendingPathComponent("Icons/png/tool-logcat.png").path)
+    }
+
     private static func locateAssetsRoot() -> URL? {
         let fm = FileManager.default
         var candidates: [URL] = []
@@ -272,7 +278,7 @@ final class ChillIcons {
             }
         }
         for url in candidates {
-            if fm.fileExists(atPath: url.appendingPathComponent("manifest.json").path) {
+            if isAssetsRoot(url) {
                 return url
             }
         }

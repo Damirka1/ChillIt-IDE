@@ -191,11 +191,21 @@ final class OPPlanningStore {
             lanes[status]?.total += 1
         }
         if timeline[task.id] != nil { timeline[task.id] = task }
+        if let index = unscheduled.firstIndex(where: { $0.id == task.id }) { unscheduled[index] = task }
         boardRevision += 1
         timelineRevision += 1
     }
 
     // MARK: Timeline
+
+    /// Asks for the visible days again, keeping the tasks on screen until the answer: a saved
+    /// change of dates can move other tasks too.
+    func refreshTimeline(visible: ClosedRange<Int>) {
+        guard let key = timelineKey else { return }
+        cancelTimeline()
+        covered = nil
+        showTimeline(key, visible: visible)
+    }
 
     /// Makes sure the tasks for `visible` days are loaded or loading.
     func showTimeline(_ query: OPTaskQuery, visible: ClosedRange<Int>) {

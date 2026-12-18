@@ -204,7 +204,6 @@ final class WorkspaceWindow {
     private var referencesRequest: Int?
     private var formattingRequest: (request: Int, id: String, text: String)?
     private var renameRequest: (request: Int, oldName: String, newName: String)?
-    private var hoverRequest: (request: Int, anchor: CGPoint)?
     private var signatureRequest: (request: Int, anchor: CGPoint)?
     private var signaturePopup: DocumentationPopup?
     private var signatureLine: Int?
@@ -222,7 +221,14 @@ final class WorkspaceWindow {
     private var keymapSettings = KeymapSettings.load()
     /// Set when a menu closes; the editor gets focus back unless an action focused a field.
     private var refocusEditor = false
-    private var documentationPopup: DocumentationPopup?
+    private lazy var quickDocumentation: QuickDocumentationController = {
+        let controller = QuickDocumentationController(renderer: renderer, hostRoot: root, services: languageServices,
+                                                      wake: { [weak context] in context?.wakeFromBackground() })
+        controller.fileIndex = { [weak self] in self?.fileIndex }
+        controller.openLines = { [weak self] url in self?.documents[url.path(percentEncoded: false)]?.editor.lines }
+        controller.onNothingFound = { [weak self] in self?.status.setMessage(L("No documentation found")) }
+        return controller
+    }()
     private var symbolsRequest: (request: Int, id: String)?
     private var fileSymbols: [LSPSymbol] = []
     private var shownSymbols: [LSPSymbol] = []
@@ -327,7 +333,7 @@ final class WorkspaceWindow {
         notificationsStripeButton = ToolStripeButton(.info, glyph: "tool-notifications", accessibility: L("Notifications"), isActive: false) {}
         structureStripeButton = ToolStripeButton(.code, glyph: "tool-structure", accessibility: L("Structure"), isActive: false) {}
         monitoringStripeButton = ToolStripeButton(.refresh, glyph: "history", accessibility: L("Monitoring"), isActive: false) {}
-        logcatStripeButton = ToolStripeButton(.play, glyph: "tool-logcat", accessibility: "Logcat", isActive: false) {}
+        logcatStripeButton = ToolStripeButton(.file, glyph: "tool-logcat", accessibility: "Logcat", isActive: false) {}
         logcatPane = LogcatPane(renderer: renderer)
         androidStripeButton = ToolStripeButton(.play, glyph: "tool-device", accessibility: "Android", isActive: false) {}
         aiStripeButton = ToolStripeButton(.code, glyph: "bulb", accessibility: L("AI Assistant"), isActive: false) {}
@@ -1186,9 +1192,9 @@ final class WorkspaceWindow {
                 let allowInField = event.key == .escape || (event.key == .return && event.modifiers.contains(.primary))
                 if !aiFocused && (!textFieldFocused || allowInField) && self.openProject.handleKey(event) { return true }
             }
-            if event.phase == .down, let self, self.documentationPopup != nil,
+            if event.phase == .down, let self, self.quickDocumentation.isVisible,
                ![.shift, .control, .option, .command].contains(event.key) {
-                self.dismissDocumentation()
+                self.quickDocumentation.dismiss()
                 if event.key == .escape { return true }
             }
             if event.phase == .down, let self, let overlay = self.aiInlineEditOverlay {
@@ -1482,7 +1488,8 @@ final class WorkspaceWindow {
         )
         debugValueInspector.tick()
         runToolbarGroup.showsRerun = runPane.isRunning && !debugController.isActive
-        if debugValueInspector.needsTick { root.requestAnimationTick() }
+        quickDocumentation.tick(displayedID: displayedID)
+        if debugValueInspector.needsTick || quickDocumentation.needsTick { root.requestAnimationTick() }
         testGutter.update(
             editor: source?.editor,
             fileName: source?.saved.url.lastPathComponent,
@@ -2967,6 +2974,9 @@ final class WorkspaceWindow {
             editor.onCodeHover = { [weak self, weak editor] info in
                 guard let self, let editor else { return }
                 self.debugValueInspector.handleCodeHover(info: info, lines: editor.lines, language: language)
+                let target = info.flatMap { self.documentationTarget(id: id, editor: editor, line: $0.line, column: $0.column, language: language) }
+                self.quickDocumentation.hover(target, at: info?.rootPoint)
+                if self.quickDocumentation.needsTick { self.root.requestAnimationTick() }
             }
             editor.onEdit = { [weak self, weak editor] in
                 guard let self, let editor else { return }
@@ -2996,7 +3006,7 @@ final class WorkspaceWindow {
             }
             editor.onCursorChange = { [weak self] line, column in
                 self?.structuralSelection.handleCursorOrEdit()
-                self?.dismissDocumentation()
+                self?.quickDocumentation.dismiss()
                 self?.debugValueInspector.dismissPopup()
                 if let self, self.signaturePopup != nil, self.signatureLine != line { self.dismissSignatureHelp() }
                 self?.updatePosition(line: line, column: column)
@@ -5891,6 +5901,7 @@ final class WorkspaceWindow {
             completionItems = items
             refilterCompletion()
         case .definition(let request, let target):
+            if quickDocumentation.receiveDefinition(request, target) { return }
             guard request == definitionRequest else { return }
             definitionRequest = nil
             let location: LSPLocation
@@ -5927,9 +5938,7 @@ final class WorkspaceWindow {
             guard request == workspaceSymbolRequest else { return }
             addWorkspaceSymbols(symbols)
         case .hover(let request, let text):
-            guard let pending = hoverRequest, pending.request == request else { return }
-            hoverRequest = nil
-            showDocumentation(text, anchor: pending.anchor)
+            _ = quickDocumentation.receiveHover(request, text)
         case .symbols(let request, let symbols):
             if usageLenses.receive(request, symbols: symbols) { return }
             if stickyScroll.receive(request, symbols: symbols) { return }
@@ -6609,33 +6618,29 @@ final class WorkspaceWindow {
     }
 
     private func showQuickDocumentation() {
-        guard let symbol = symbolAtCaret() else { return }
-        guard let request = languageServices.hover(id: symbol.id, line: symbol.line, column: symbol.column,
-                                                   lineText: symbol.editor.lines[symbol.line]) else {
-            status.setMessage(L("No language server for this file"))
+        guard let id = displayedID, let document = documents[id] else { return }
+        let editor = document.editor, language = SourceLanguage(fileName: document.saved.url.lastPathComponent)
+        guard editor.lines.indices.contains(editor.cursorLine),
+              let symbol = DocComment.symbol(in: editor.lines[editor.cursorLine], at: editor.cursorColumn, language: language) else {
+            status.setMessage(L("Place the caret on a symbol"))
             return
         }
-        hoverRequest = (request, caretAnchor(symbol.editor, column: symbol.column))
-        root.requestAnimationTick()
+        quickDocumentation.show(.init(id: id, url: document.saved.url, language: language, lines: editor.lines, line: editor.cursorLine,
+                                      column: symbol.column, name: symbol.name, anchor: caretAnchor(editor, column: symbol.column)))
     }
 
-    private func showDocumentation(_ text: String?, anchor: CGPoint) {
-        dismissDocumentation()
-        guard let text, !DocumentationPopup.clean(text).isEmpty else {
-            status.setMessage(L("No documentation found"))
-            return
-        }
-        let popup = DocumentationPopup(renderer: renderer, anchor: anchor, documentation: text)
-        documentationPopup = popup
-        root.addChild(popup)
-        root.setNeedsLayout()
-    }
-
-    private func dismissDocumentation() {
-        guard let popup = documentationPopup else { return }
-        popup.removeFromParent()
-        documentationPopup = nil
-        root.setNeedsLayout()
+    /// The name under the pointer, unless something more important is said there.
+    private func documentationTarget(id: String, editor: CodeEditorWidget, line: Int, column: Int,
+                                     language: SourceLanguage) -> QuickDocumentationController.Target? {
+        guard settings.showHoverDocumentation, debugController.stoppedThread == nil, completionPopup == nil, signaturePopup == nil,
+              id == displayedID, let url = documents[id]?.saved.url, editor.lines.indices.contains(line),
+              column < editor.lines[line].count,
+              !editor.markers.contains(where: { $0.line == line && column >= $0.startColumn && column <= max($0.endColumn, $0.startColumn + 1) }),
+              DocComment.isName(in: editor.lines[line], at: column, language: language),
+              let symbol = DocComment.symbol(in: editor.lines[line], at: column, language: language) else { return nil }
+        let caret = editor.caretRect(for: editor.characterIndex(for: CodePosition(line: line, column: symbol.column)))
+        let anchor = CGPoint(x: editor.absoluteFrame.minX + caret.minX, y: editor.absoluteFrame.minY + caret.maxY)
+        return .init(id: id, url: url, language: language, lines: editor.lines, line: line, column: symbol.column, name: symbol.name, anchor: anchor)
     }
 
     private func showFileStructure() {

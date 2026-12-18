@@ -69,6 +69,8 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var showCodeAuthor = true
     /// Show inferred type inlay hints from the language server.
     public var showTypeInlayHints = true
+    /// Quick Documentation when the pointer rests on a name.
+    public var showHoverDocumentation = true
     /// Show parameter name inlay hints from the language server.
     public var showParameterInlayHints = true
     /// Pin enclosing scope headers at the top of the editor while scrolling.
@@ -237,6 +239,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         showUsageCounts = value(.showUsageCounts, d.showUsageCounts)
         showCodeAuthor = value(.showCodeAuthor, d.showCodeAuthor)
         showTypeInlayHints = value(.showTypeInlayHints, d.showTypeInlayHints)
+        showHoverDocumentation = value(.showHoverDocumentation, d.showHoverDocumentation)
         showParameterInlayHints = value(.showParameterInlayHints, d.showParameterInlayHints)
         stickyScroll = value(.stickyScroll, d.stickyScroll)
         showMinimap = value(.showMinimap, d.showMinimap)
@@ -296,7 +299,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case language, syntaxColors
         case rainbowBrackets, highlightBracketPair, highlightOccurrences, highlightTasks
         case fontSize, tabWidth, rightMargin, showIndentGuides, autoSave, wrapLines
-        case lineSpacing, showLineNumbers, showUsageCounts, showCodeAuthor, showTypeInlayHints, showParameterInlayHints, stickyScroll, showMinimap, showGitGutterMarkers, showInlineGitBlame, highlightCurrentLine, showInlineProblems, tabOverflow
+        case lineSpacing, showLineNumbers, showUsageCounts, showCodeAuthor, showTypeInlayHints, showHoverDocumentation, showParameterInlayHints, stickyScroll, showMinimap, showGitGutterMarkers, showInlineGitBlame, highlightCurrentLine, showInlineProblems, tabOverflow
         case autoCloseBrackets, smartIndent, smartHome, structuralSelectionEnabled, multiCursorEnabled, previewRefactorings, skipPreviewForSingleFileRefactoring
         case autoSaveDelay, trimTrailingWhitespace, ensureFinalNewline, localHistoryEnabled, localHistoryRetentionDays, localHistoryMaxFileMB, largeFileModeEnabled, largeFileThresholdMB, excludedFolders
         case terminalShell, terminalFontSize, saveBeforeRun, clearRunConsole, showAndroidInIDE, showDebugPanelOnStart, showInlineDebugValues, showTestGutterIcons
@@ -324,6 +327,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(showUsageCounts, forKey: .showUsageCounts)
         try c.encode(showCodeAuthor, forKey: .showCodeAuthor)
         try c.encode(showTypeInlayHints, forKey: .showTypeInlayHints)
+        try c.encode(showHoverDocumentation, forKey: .showHoverDocumentation)
         try c.encode(showParameterInlayHints, forKey: .showParameterInlayHints)
         try c.encode(stickyScroll, forKey: .stickyScroll)
         try c.encode(showMinimap, forKey: .showMinimap)

@@ -64,7 +64,10 @@ final class OPKanbanCard: Widget {
         return CGPoint(x: local.x + a.x - b.x, y: local.y + a.y - b.y)
     }
     override func pointerDown(_ event: PointerEvent) -> Bool {
-        guard event.button == .secondary else { return super.pointerDown(event) }
+        guard event.button == .secondary else {
+            board?.clickCount = event.clickCount
+            return super.pointerDown(event)
+        }
         let origin = absoluteFrame.origin
         board?.onContextMenu(task.id, CGPoint(x: origin.x + event.position.x, y: origin.y + event.position.y))
         return true
@@ -152,7 +155,7 @@ final class OPKanbanCard: Widget {
         text(person ?? L("Unassigned"), 38, 101, width - 130, p.textSecondary)
         let priority = task.links["priority"]?.name ?? ""
         if pending {
-            text(L("Awaiting confirmation"), width - 152, 101, 140, p.accent, 11, strong: true, right: true)
+            text(L("Saving…"), width - 152, 101, 140, p.accent, 11, strong: true, right: true)
         } else if !priority.isEmpty {
             text(priority, width - 96, 101, 84, OPVisualStyle.priorityColor(for: priority, theme: theme), 11, strong: true, right: true)
         }
@@ -169,9 +172,9 @@ func opIsClosed(_ task: OPTask) -> Bool {
 /// Status lanes with animated drag and drop. Dragging lifts a copy of the card
 /// (scale 1.02 and a shadow) that follows the pointer; the card's own slot stays
 /// as a faded placeholder. The lane under the pointer opens a dashed slot at its
-/// top and pushes its cards down. Dropping never shows the task as moved on the
-/// server: the card waits in the slot as "Awaiting confirmation" until the
-/// editor saves, and slides back on cancel or error.
+/// top and pushes its cards down. Dropping saves the move at once: the card waits
+/// in the slot as "Saving…" until the server accepts it, and slides back on an error.
+/// A click selects a card, a double click opens it.
 final class OPKanbanBoard: Widget {
     struct LaneData {
         let status: OPChoice
@@ -182,6 +185,9 @@ final class OPKanbanBoard: Widget {
     }
 
     var onOpen: (Int) -> Void = { _ in }
+    var onSelect: (Int) -> Void = { _ in }
+    /// Clicks in a row at the last press; the second one opens the card.
+    var clickCount = 1
     /// Right click on a card (window coordinates).
     var onContextMenu: (_ task: Int, CGPoint) -> Void = { _, _ in }
     var onMove: (_ task: Int, _ status: Int) -> Void = { _, _ in }
@@ -195,7 +201,8 @@ final class OPKanbanBoard: Widget {
     private let scroll = ScrollViewWidget()
     private let strip = OPPlanningCanvas()
     private let canvas = OPPlanningCanvas()
-    private let dragLayer = Widget()
+    /// Clipped to the board: a card flying home never crosses the panels around it.
+    private let dragLayer = ClipContainer()
     private let headerH: CGFloat = 44
     private let gap: CGFloat = 8
     private var cardStep: CGFloat { OPKanbanCard.height + gap }
@@ -255,7 +262,6 @@ final class OPKanbanBoard: Widget {
             self?.showVisibleCards()
         }
         dragLayer.isHitTestVisible = false
-        dragLayer.clipsToBounds = false
         dragLayer.zIndex = 20
         // Cards come and go below these.
         placeholder.zIndex = 5
@@ -472,7 +478,7 @@ final class OPKanbanBoard: Widget {
         case .pressed:
             drag = nil
             showVisibleCards()
-            onOpen(current.card.task.id)
+            if clickCount == 2 { onOpen(current.card.task.id) } else if clickCount == 1 { onSelect(current.card.task.id) }
         case .dragging:
             if let target = current.target, target != current.lane, isAllowed(target) != false {
                 dropIntoSlot(current, lane: target)

@@ -14,7 +14,14 @@ final class MarkdownPane: Widget {
     private var mode = 1
     private var control: MarkdownModeControl!
     var modeControl: Widget { control }
-    private let divider = RectangleWidget()
+    private let divider = MarkdownDivider()
+    private static let splitKey = "markdownSplitFraction"
+    /// Share of the width the source takes in split mode; shared by every Markdown tab.
+    private(set) var splitFraction: CGFloat = {
+        let saved = UserDefaults.standard.double(forKey: MarkdownPane.splitKey)
+        return saved > 0.05 && saved < 0.95 ? CGFloat(saved) : 0.5
+    }()
+    static let minimumSide: CGFloat = 160
 
     init(renderer: TextRenderer, editor: CodeEditorWidget, url: URL, images: UIImageStore?, openLink: @escaping (URL) -> Void) {
         self.editor = editor
@@ -33,6 +40,21 @@ final class MarkdownPane: Widget {
         addChild(editor)
         addChild(preview)
         addChild(divider)
+        divider.onDrag = { [weak self] x in
+            guard let self, self.bounds.width > 0 else { return }
+            self.splitFraction = self.splitPosition(x) / self.bounds.width
+            self.setNeedsLayout()
+        }
+        divider.onEnd = { [weak self] in
+            guard let self else { return }
+            Preferences.set(Double(self.splitFraction), forKey: Self.splitKey)
+        }
+    }
+
+    /// Keeps both sides readable; a pane too narrow for that is halved.
+    private func splitPosition(_ x: CGFloat) -> CGFloat {
+        let side = min(Self.minimumSide, bounds.width / 2)
+        return min(max(x, side), bounds.width - side).rounded()
     }
 
     func update(_ text: String) { scrollDriver = .editor; body.update(text); preview.setNeedsLayout(); setNeedsLayout() }
@@ -80,11 +102,13 @@ final class MarkdownPane: Widget {
         layingOut = true
         defer { layingOut = false }
         let height = max(0, bounds.height)
-        let left = mode == 0 ? bounds.width : (mode == 1 ? bounds.width / 2 : 0)
+        let left = mode == 0 ? bounds.width : (mode == 1 ? splitPosition(bounds.width * splitFraction) : 0)
         editor.frame = CGRect(x: 0, y: 0, width: left, height: height)
         preview.frame = CGRect(x: left, y: 0, width: mode == 0 ? 0 : bounds.width - left, height: height)
-        divider.color = theme.dividerColor
-        divider.frame = mode == 1 ? CGRect(x: left, y: 0, width: 1, height: height) : .zero
+        // The grab area lies mostly over the preview's margin, clear of the editor's scroll bar.
+        divider.isHitTestVisible = mode == 1
+        divider.frame = mode == 1 ? CGRect(x: left - MarkdownDivider.lineInset, y: 0, width: 9, height: height) : .zero
+        divider.layout()
         editor.layout()
         preview.layout()
         if scrollDriver == .preview, mode != 0 {
@@ -98,6 +122,54 @@ final class MarkdownPane: Widget {
         }
         synchronize(from: scrollDriver)
     }
+}
+
+final class MarkdownDivider: Widget {
+    static let lineInset: CGFloat = 2
+    /// New position of the line in the parent's coordinates.
+    var onDrag: ((CGFloat) -> Void)?
+    var onEnd: (() -> Void)?
+    private let line = RectangleWidget()
+    private var hovered = false { didSet { setNeedsLayout() } }
+    private var dragging = false { didSet { setNeedsLayout() } }
+    private var grabOffset: CGFloat = 0
+
+    override init() {
+        super.init()
+        cursor = .resizeHorizontal
+        line.isHitTestVisible = false
+        addChild(line)
+    }
+    override func layoutSubviews() {
+        let active = hovered || dragging
+        line.color = active ? theme.accent : theme.dividerColor
+        line.frame = bounds.width > 0 ? CGRect(x: Self.lineInset, y: 0, width: active ? 2 : 1, height: bounds.height) : .zero
+    }
+    override func touchBegan(at localPoint: CGPoint) -> Bool {
+        dragging = true
+        grabOffset = localPoint.x - Self.lineInset
+        return true
+    }
+    override func touchMoved(at localPoint: CGPoint) -> Bool {
+        guard dragging else { return false }
+        onDrag?(frame.minX + localPoint.x - grabOffset)
+        return true
+    }
+    override func touchEnded(at localPoint: CGPoint) -> Bool {
+        guard dragging else { return false }
+        dragging = false
+        onEnd?()
+        return true
+    }
+    override func touchCancelled() {
+        guard dragging else { return }
+        dragging = false
+        onEnd?()
+    }
+    override var preventsScrollSteal: Bool { true }
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true }
+    override func hoverEnded() { hovered = false }
 }
 
 final class MarkdownBody: Widget {

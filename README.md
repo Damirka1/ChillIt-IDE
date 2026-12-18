@@ -36,7 +36,7 @@ The pictures show made-up projects and tasks.
 
 ![Kanban board with New, In progress, In review and On hold lanes](docs/Screenshots/openproject-kanban.png)
 
-**Dragging a card**: the card lifts, the target lane opens a slot, and the move waits for confirmation in the editor
+**Dragging a card**: the card lifts, the target lane opens a slot, and the drop saves the new status at once
 
 ![A lifted task card over the In progress lane, which shows a dashed drop slot](docs/Screenshots/openproject-kanban-drag.png)
 
@@ -116,7 +116,7 @@ The pictures show made-up projects and tasks.
 - Rename Symbol (`Shift+F6` / `F2`): open files change in their editors and can be undone; other files are rewritten on disk with their encoding and line endings kept.
 - Reformat File (`Ctrl+Alt+L`) with the server's formatter, for example clangd or SourceKit-LSP.
 - Show Context Actions (`Alt+Enter`): the server's quick fixes and refactorings at the caret, such as clangd's fix-its.
-- Quick Documentation (`F1` / `Ctrl+Q`): signature and doc comment of the symbol under the caret.
+- Quick Documentation on hover or with `F1` / `Ctrl+Q`: signature and doc comment of a symbol, in any language, also without a language server.
 - File Structure (`Ctrl+F12`): classes, functions and fields of the file, with a filter.
 - Go to Symbol (`Ctrl+Alt+O`, the Symbols tab of Search Everywhere): classes and functions across the project from every running language server.
 - Parameter Info: the signature of the call being typed appears after `(` or `,` with the current parameter highlighted; `Ctrl+P` shows it on demand.

@@ -40,6 +40,10 @@ enum OPEvent: Sendable {
     case conflict(OPConflict)
     case validationFailed([String: String])
     case saved(Int)
+    /// A card or a bar was dropped and the server took the change: the task as it is now.
+    case planSaved(OPTask)
+    /// The statuses the workflow allows for a task, asked for from its menu.
+    case statuses(OPDraft)
     case imageLoaded(String, Data?)
     case failed(OPError)
 }
@@ -173,21 +177,56 @@ final class OpenProjectOverlay: Widget {
         render()
     }
 
-    /// Right click on a task in the board or the timeline.
+    /// Right click on a task in the table, the board or the timeline.
     func presentTaskMenu(_ id: Int, at point: CGPoint) {
         let task = planningStore.timeline[id] ?? planningStore.unscheduled.first { $0.id == id }
             ?? planningStore.lanes.values.lazy.compactMap { $0.tasks.first { $0.id == id } }.first
+            ?? page?.items.first { $0.id == id }
         guard let task, let server = client?.profile.server else { return }
         let items: [DropdownMenuOverlay.Item] = [
             .action(icon: .file, title: L("Open #\(id)")) { [weak self] in self?.planningSelection = id; self?.openTask(id) },
+            .action(title: L("Change status…"), enabled: !busy) { [weak self] in self?.askStatuses(of: id, at: point) },
             .separator,
             .action(icon: .play, title: L("Start work…")) { [weak self] in self?.prepareWork(on: id) },
             .action(icon: .check, title: L("Log time…")) { [weak self] in self?.presentTimeCard(task) },
             .action(icon: .code, title: L("Break down with AI…")) { [weak self] in self?.breakDown(task) },
             .separator,
+            .action(title: L("Copy number and title")) { [weak self] in self?.onCopy("#\(id) \(task.subject)") },
+            .action(title: L("Copy Link")) { [weak self] in self?.onCopy(server.appendingPathComponent("work_packages/\(id)").absoluteString) },
             .action(title: L("Open in browser ↗")) { [weak self] in self?.open(server.appendingPathComponent("work_packages/\(id)")) }
         ]
         onShowMenu(point, point.y, 240, items)
+    }
+
+    /// The workflow decides which statuses to offer, so the menu opens once the server has answered.
+    private func askStatuses(of id: Int, at point: CGPoint) {
+        guard let api = client, !busy else { return }
+        statusMenuPoint = point
+        run { _ in .statuses(try await api.prepare(OPDraft(try await api.task(id)))) }
+    }
+
+    private func presentStatusMenu(_ draft: OPDraft) {
+        let current = draft.original.links["status"]?.id
+        let choices = draft.writable.contains("status") ? draft.choices["status"] ?? [] : []
+        guard choices.contains(where: { $0.id != current }) else {
+            status.string = Localization.text(OPError.transition.rawValue)
+            return
+        }
+        onShowMenu(statusMenuPoint, statusMenuPoint.y, 240, choices.map { choice in
+            .action(dot: OPVisualStyle.statusBadge(for: choice.name, theme: theme).dot, title: choice.name,
+                    shortcut: choice.id == current ? "✓" : "", enabled: choice.id != current) { [weak self] in
+                self?.change(draft, to: choice)
+            }
+        })
+    }
+
+    private func change(_ draft: OPDraft, to choice: OPChoice) {
+        guard let api = client, !busy else { return }
+        var draft = draft
+        draft.task.links["status"] = choice
+        let changed = draft
+        saving = true
+        run { _ in try await Self.savePlan(changed, api) }
     }
 
     /// Loads the open task again after a change made outside the editor.
@@ -204,6 +243,10 @@ final class OpenProjectOverlay: Widget {
     private var page: OPPage?
     private var lastUpdatedAt: Date?
     private var selectedRowIndex: Int?
+    private(set) weak var taskTable: OPTaskTable?
+    /// Where the table was scrolled to; kept while the same page is drawn again.
+    private var tableOffset = CGPoint.zero
+    private var statusMenuPoint = CGPoint.zero
     private var offset = 1
     private var state = "all"
     private var sort = "updatedAt"
@@ -211,7 +254,7 @@ final class OpenProjectOverlay: Widget {
     let planningStore = OPPlanningStore()
     lazy var board = makeBoard()
     private lazy var gantt = makeGantt()
-    /// A board move or timeline change waiting for the user to confirm it in the editor.
+    /// A board move or timeline change being saved, or completed in the editor when the server asks for more.
     private enum PendingPlan { case move(Int), reschedule(Int) }
     private var pendingPlan: PendingPlan?
     private var pageStale = false
@@ -437,8 +480,27 @@ final class OpenProjectOverlay: Widget {
                 previewingMarkdown = false
                 saved = id
                 reload(1)
+            case .planSaved(let task):
+                allowedStatuses.removeAll()
+                if let old = page {
+                    page = OPPage(items: old.items.map { $0.id == task.id ? task : $0 }, total: old.total, size: old.size)
+                }
+                pageStale = workspaceView != .table
+                // Only the dropped card changes; a reload would blank the whole board.
+                let moved = pendingPlan
+                planningStore.replace(task)
+                settlePlan(accepted: true)
+                if case .reschedule = moved { planningStore.refreshTimeline(visible: gantt.visibleDays) }
+            case .statuses(let draft):
+                presentStatusMenu(draft)
             case .failed(let error):
+                let wasDropped = draft == nil && pendingPlan != nil
                 if draft == nil { settlePlan(accepted: false) }
+                if wasDropped, error == .uncertain || error == .conflict {
+                    // What the board shows may be wrong now.
+                    planningStore.invalidate()
+                    refreshPlanning()
+                }
                 if account.isEmpty {
                     // Only a refused token ends a stored sign-in; without a connection it waits for another try.
                     let retry = restore == .running && error != .login
@@ -446,7 +508,7 @@ final class OpenProjectOverlay: Widget {
                     if retry { restore = .failed }
                     status.role = .danger
                 }
-                if error == .uncertain {
+                if error == .uncertain, !wasDropped {
                     frozen = true
                     if reviewing { agent?.discard() }
                 }
@@ -492,21 +554,24 @@ final class OpenProjectOverlay: Widget {
             && !asking && !busy && workspaceView == .table,
            let items = page?.items, !items.isEmpty {
             if event.key == .down {
-                selectedRowIndex = min(items.count - 1, (selectedRowIndex ?? -1) + 1)
-                render()
+                selectRow(min(items.count - 1, (selectedRowIndex ?? -1) + 1), reveal: true)
                 return true
             }
             if event.key == .up {
-                selectedRowIndex = max(0, (selectedRowIndex ?? 1) - 1)
-                render()
+                selectRow(max(0, (selectedRowIndex ?? 1) - 1), reveal: true)
                 return true
             }
-            if event.key == .return, let idx = selectedRowIndex, items.indices.contains(idx) {
+            if event.key == .return, event.modifiers.isEmpty, let idx = selectedRowIndex, items.indices.contains(idx) {
                 openTask(items[idx].id)
                 return true
             }
         }
         return false
+    }
+
+    private func selectRow(_ index: Int, reveal: Bool = false) {
+        selectedRowIndex = index
+        taskTable?.select(index, reveal: reveal)
     }
 
     func escape() {
@@ -555,7 +620,7 @@ final class OpenProjectOverlay: Widget {
         planningStore.fetch = nil
         planningStore.relations = nil
         allowedStatuses.removeAll()
-        pendingPlan = nil
+        settlePlan(accepted: false)
         job?.cancel()
         inbox = OPInbox()
         restore = .idle
@@ -673,6 +738,7 @@ final class OpenProjectOverlay: Widget {
         fetchingPage = true
         searchDeadline = nil
         selectedRowIndex = nil
+        tableOffset = .zero
         offset = number
         let query = search.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let projectIDs = Array(selectedProjectIDs).sorted()
@@ -685,9 +751,12 @@ final class OpenProjectOverlay: Widget {
     }
 
     private func proposeMove(_ taskID: Int, to statusID: Int) {
+        // One change at a time, also after switching between the board and the timeline.
+        guard pendingPlan == nil else { board.revertPending(); return }
         pendingPlan = .move(taskID)
         guard let api = client, !busy else { settlePlan(accepted: false); return }
         planningSelection = taskID
+        saving = true
         run { _ in
             // The current form decides: the workflow may have changed since the drag started.
             let task = try await api.task(taskID)
@@ -697,21 +766,32 @@ final class OpenProjectOverlay: Widget {
                 throw OPError.transition
             }
             draft.task.links["status"] = next
-            return .editor(draft)
+            return try await Self.savePlan(draft, api)
         }
     }
 
+    /// Saves a dropped card or bar without the editor. It opens only when the server needs more
+    /// from the user, such as a field this status requires.
+    private nonisolated static func savePlan(_ draft: OPDraft, _ api: OpenProjectClient) async throws -> OPEvent {
+        let checked = try await api.prepare(draft)
+        guard checked.validationErrors.isEmpty else { return .editor(checked) }
+        let id = try await api.submit(checked)
+        guard let task = try? await api.task(id) else { return .saved(id) }
+        return .planSaved(task)
+    }
+
     private func proposeReschedule(_ taskID: Int, start: Int?, due: Int?) {
+        guard pendingPlan == nil else { gantt.revertPending(); return }
         pendingPlan = .reschedule(taskID)
         guard let api = client, !busy else { settlePlan(accepted: false); return }
         planningSelection = taskID
+        saving = true
         let startText = start.map(OPDay.iso) ?? "", dueText = due.map(OPDay.iso) ?? ""
         run { _ in
             let task = try await api.task(taskID)
             var draft = try await api.prepare(OPDraft(task))
             do { try draft.reschedule(start: startText, due: dueText) } catch { throw OPError.schedule }
-            // Ask the form again with the new dates, so its validation and derived values show up.
-            return .editor(try await api.prepare(draft))
+            return try await Self.savePlan(draft, api)
         }
     }
 
@@ -1459,12 +1539,18 @@ final class OpenProjectOverlay: Widget {
                     renderer: renderer, bold: boldRenderer, mono: monoRenderer,
                     entries: entries, taskIndexForEntry: taskIndexForEntry,
                     selectedRowIndex: selectedRowIndex, showProject: showProjectSubtitle,
-                    closedFilter: state == "closed", viewportWidth: mainW
-                ) { [weak self] taskID, rowIdx in
-                    self?.selectedRowIndex = rowIdx
-                    self?.openTask(taskID)
-                }
+                    closedFilter: state == "closed", viewportWidth: mainW,
+                    onSelectTask: { [weak self] index in self?.selectRow(index) },
+                    onOpenTask: { [weak self] id in self?.openTask(id) },
+                    onContextMenu: { [weak self] id, index, point in
+                        if let index { self?.selectRow(index) }
+                        self?.presentTaskMenu(id, at: point)
+                    }
+                )
                 place(table, mainX, tableTop, mainW, tableH)
+                table.scrollOffset = tableOffset
+                table.onScroll = { [weak self] in self?.tableOffset = $0 }
+                taskTable = table
             }
         }
 
@@ -2107,6 +2193,7 @@ extension OpenProjectOverlay {
             self?.openTask(id)
         }
         view.onContextMenu = { [weak self] id, point in self?.presentTaskMenu(id, at: point) }
+        view.onSelect = { [weak self] id in self?.selectPlanned(id) }
         view.onMove = { [weak self] id, status in self?.proposeMove(id, to: status) }
         view.onDragStart = { [weak self] id in self?.loadAllowedStatuses(id) }
         view.onLoadMore = { [weak self] status in
@@ -2120,12 +2207,19 @@ extension OpenProjectOverlay {
         return view
     }
 
+    private func selectPlanned(_ id: Int) {
+        guard planningSelection != id else { return }
+        planningSelection = id
+        updatePlanningViews()
+    }
+
     fileprivate func makeGantt() -> OPGanttChart {
         let view = OPGanttChart(font: renderer, bold: boldRenderer)
         view.onOpen = { [weak self] id in
             self?.planningSelection = id
             self?.openTask(id)
         }
+        view.onSelect = { [weak self] id in self?.selectPlanned(id) }
         view.calendar = workCalendar
         view.onContextMenu = { [weak self] id, point in self?.presentTaskMenu(id, at: point) }
         view.onReschedule = { [weak self] id, start, due in self?.proposeReschedule(id, start: start, due: due) }

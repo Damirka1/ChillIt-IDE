@@ -624,7 +624,7 @@ private final class CompletionRow: Widget {
     }
 }
 
-/// Floating card with a symbol's documentation, shown below the caret.
+/// Floating card with parameter hints, shown above the caret.
 final class DocumentationPopup: Widget {
     private let anchor: CGPoint
     private let shadow = ShadowWidget()
@@ -636,17 +636,6 @@ final class DocumentationPopup: Widget {
 
     /// Above the anchor line instead of below it (used for parameter hints).
     private let prefersAbove: Bool
-
-    init(renderer: TextRenderer, anchor: CGPoint, documentation: String) {
-        self.anchor = anchor
-        prefersAbove = false
-        text = TextWidget(textRenderer: FontRegistry.shared.renderer(for: .mono) ?? renderer)
-        super.init()
-        text.wrapsContent = true
-        text.fontSize = 12
-        text.string = Self.clean(documentation)
-        setUp()
-    }
 
     /// Parameter hint: the signature with the active parameter highlighted.
     init(renderer: TextRenderer, anchor: CGPoint, signature: LSPSignatureHelp, highlight: SIMD4<Float>) {
@@ -676,22 +665,6 @@ final class DocumentationPopup: Widget {
         addChild(border)
         addChild(card)
         addChild(text)
-    }
-
-    /// Drops Markdown code fences and horizontal rules, and trims blank runs.
-    static func clean(_ documentation: String) -> String {
-        var lines: [String] = []
-        for line in documentation.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") || trimmed == "---" || trimmed == "***" {
-                if lines.last?.isEmpty == false { lines.append("") }
-                continue
-            }
-            if trimmed.isEmpty, lines.last?.isEmpty ?? true { continue }
-            lines.append(line)
-        }
-        while lines.last?.isEmpty == true { lines.removeLast() }
-        return lines.prefix(40).joined(separator: "\n")
     }
 
     private var width: CGFloat {

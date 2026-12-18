@@ -660,7 +660,7 @@ public final class LanguageServerClient: @unchecked Sendable {
                         "dataSupport": true,
                         "resolveSupport": ["properties": ["edit"]]
                     ],
-                    "hover": ["contentFormat": ["plaintext"]],
+                    "hover": ["contentFormat": ["markdown", "plaintext"]],
                     "inlayHint": ["dynamicRegistration": false],
                     "selectionRange": ["dynamicRegistration": false]
                 ],
@@ -816,10 +816,13 @@ public final class LanguageServerClient: @unchecked Sendable {
 
     public func hover(_ url: URL, line: Int, character: Int, completion: @escaping @Sendable (String?) -> Void) {
         sendRequest("textDocument/hover", position(url, line, character)) { result in
+            // MarkupContent, a string, `{language, value}` (code) or a list of the last two.
+            func text(_ value: JSONValue) -> String? {
+                guard let body = value["value"]?.stringValue else { return value.stringValue }
+                return value["language"]?.stringValue.map { "```\($0)\n\(body)\n```" } ?? body
+            }
             let contents = result?["contents"]
-            let text = contents?["value"]?.stringValue ?? contents?.stringValue
-                ?? contents?.arrayValue?.compactMap { $0.stringValue ?? $0["value"]?.stringValue }.joined(separator: "\n")
-            completion(text)
+            completion(contents?.arrayValue.map { $0.compactMap(text).joined(separator: "\n\n") } ?? contents.flatMap(text))
         }
     }
 

@@ -477,19 +477,24 @@ final class OPTaskRow: Widget {
 
     private let task: OPTask
     private let cols: OPTableLayout
-    private let selected: Bool
+    var selected: Bool { didSet { if selected != oldValue { setNeedsLayout() } } }
     private let overdue: Bool
     private let hasAssignee: Bool
-    private let action: () -> Void
+    /// A finished click and its number in a row: 1 selects, 2 opens.
+    private let onClick: (Int) -> Void
+    private let onContextMenu: (CGPoint) -> Void
+    private var clickCount = 1
     private var hover = false
 
     init(_ renderer: TextRenderer, bold: TextRenderer, mono: TextRenderer, task: OPTask, cols: OPTableLayout,
-         showProject: Bool, selected: Bool, overdue: Bool, action: @escaping () -> Void) {
+         showProject: Bool, selected: Bool, overdue: Bool, onClick: @escaping (Int) -> Void,
+         onContextMenu: @escaping (CGPoint) -> Void) {
         self.task = task
         self.cols = cols
         self.selected = selected
         self.overdue = overdue
-        self.action = action
+        self.onClick = onClick
+        self.onContextMenu = onContextMenu
         let assigneeName = task.links["assignee"]?.name
         self.hasAssignee = (assigneeName != nil)
 
@@ -639,9 +644,18 @@ final class OPTaskRow: Widget {
     override var wantsHover: Bool { true }
     override func hoverBegan() { hover = true; setNeedsLayout() }
     override func hoverEnded() { hover = false; setNeedsLayout() }
+    override func pointerDown(_ event: PointerEvent) -> Bool {
+        guard event.button == .secondary else {
+            clickCount = event.clickCount
+            return super.pointerDown(event)
+        }
+        let origin = absoluteFrame.origin
+        onContextMenu(CGPoint(x: origin.x + event.position.x, y: origin.y + event.position.y))
+        return true
+    }
     override func touchBegan(at localPoint: CGPoint) -> Bool { true }
     override func touchEnded(at localPoint: CGPoint) -> Bool {
-        if bounds.contains(localPoint) { action() }
+        if bounds.contains(localPoint) { onClick(clickCount) }
         return true
     }
 }
@@ -658,12 +672,39 @@ final class OPTaskTable: Widget {
     private let cols: OPTableLayout
     private let headerH: CGFloat = 30
     private let rowH: CGFloat = 44
+    private var taskRows: [Int: OPTaskRow] = [:]
+    private var selectedRow: Int?
+    var onScroll: (CGPoint) -> Void = { _ in }
+    var scrollOffset: CGPoint {
+        get { scroll.contentOffset }
+        set {
+            scroll.contentOffset = newValue
+            scroll.setNeedsLayout()
+        }
+    }
+
+    /// Moves the selection in place, so the table keeps its scroll position.
+    func select(_ index: Int?, reveal: Bool = false) {
+        if let selectedRow { taskRows[selectedRow]?.selected = false }
+        selectedRow = index
+        guard let index, let row = taskRows[index] else { return }
+        row.selected = true
+        guard reveal, scroll.bounds.height > 0 else { return }
+        let offset = scroll.contentOffset
+        if row.frame.minY < offset.y {
+            scrollOffset = CGPoint(x: offset.x, y: max(0, row.frame.minY - 2))
+        } else if row.frame.maxY > offset.y + scroll.bounds.height {
+            scrollOffset = CGPoint(x: offset.x, y: row.frame.maxY + 2 - scroll.bounds.height)
+        }
+    }
 
     init(renderer: TextRenderer, bold: TextRenderer, mono: TextRenderer,
          entries: [OPTaskListEntry], taskIndexForEntry: [Int: Int],
          selectedRowIndex: Int?, showProject: Bool, closedFilter: Bool,
-         viewportWidth: CGFloat, onOpenTask: @escaping (Int, Int?) -> Void) {
+         viewportWidth: CGFloat, onSelectTask: @escaping (Int) -> Void, onOpenTask: @escaping (Int) -> Void,
+         onContextMenu: @escaping (_ task: Int, _ index: Int?, CGPoint) -> Void) {
         self.cols = OPTableLayout(viewportWidth: viewportWidth)
+        self.selectedRow = selectedRowIndex
         super.init()
         clipsToBounds = true
         headerScroll.axes = .horizontal
@@ -711,10 +752,12 @@ final class OPTaskTable: Widget {
                 let ti = taskIndexForEntry[i]
                 let isSelected = (ti != nil && ti == selectedRowIndex)
                 let overdue = task.isOverdue() && !closedFilter
-                row = OPTaskRow(renderer, bold: bold, mono: mono, task: task, cols: cols,
-                                showProject: showProject, selected: isSelected, overdue: overdue) {
-                    onOpenTask(task.id, ti)
-                }
+                let taskRow = OPTaskRow(renderer, bold: bold, mono: mono, task: task, cols: cols,
+                                showProject: showProject, selected: isSelected, overdue: overdue, onClick: { clicks in
+                    if clicks == 2 { onOpenTask(task.id) } else if clicks == 1, let ti { onSelectTask(ti) }
+                }, onContextMenu: { onContextMenu(task.id, ti, $0) })
+                if let ti { taskRows[ti] = taskRow }
+                row = taskRow
             }
             row.frame = CGRect(x: 0, y: y, width: cols.contentWidth, height: rowH)
             body.addChild(row)
@@ -728,6 +771,7 @@ final class OPTaskTable: Widget {
             guard let self else { return }
             self.headerScroll.contentOffset = CGPoint(x: offset.x, y: 0)
             self.headerScroll.setNeedsLayout()
+            self.onScroll(offset)
         }
         addChild(scroll)
     }

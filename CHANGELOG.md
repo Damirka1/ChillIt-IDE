@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Documentation on hover**: rest the pointer on a name to see its signature and the comment above its declaration; `F1` / `Ctrl+Q` shows the same for the name under the caret. Language servers answer first; without one, ChillIt reads the comments (`//`, `/* */`, `#`, `--`, `<!-- -->`, Python docstrings) in the file and the project, in any language. Settings → Editor → Documentation on hover.
+- OpenProject tasks: a click selects a row, card or bar, a double click opens it, and the context menu changes the status or copies the number, title and link.
+
+### Changed
+
+- Dropping a Kanban card or a Gantt bar saves at once. The editor opens only when the server asks for more, such as a required field.
+- PDF files are drawn as separate sheets on a darker desk with their real relative sizes, and render in the background. On Linux they need `poppler-utils`.
+
+### Fixed
+
+- The border between the Markdown source and its preview can be dragged.
+- Icons missing from the packaged macOS app, such as the plus in New task, and the same icon for Run and Logcat.
+- Text clipped at the edge of a lifted Kanban card, a card flying home over the rest of the window, and a huge arrow flashing over the Gantt chart.
+- Selecting a task no longer scrolls the table back to the top.
+
 ## 0.8.0 — 2026-12-17
 
 ### Added

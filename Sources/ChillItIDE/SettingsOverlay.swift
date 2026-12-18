@@ -663,6 +663,7 @@ final class SettingsOverlay: Widget {
         toggle(L("Line numbers"), nil, \.showLineNumbers)
         toggle(L("CodeLens usage counts"), L("Show clickable references above types and functions"), \.showUsageCounts)
         toggle(L("CodeLens author"), L("Show who last changed a declaration and when, from Git blame"), \.showCodeAuthor)
+        toggle(L("Documentation on hover"), L("Show the signature and comment of the name under the pointer"), \.showHoverDocumentation)
         toggle(L("Inlay hints: types"), L("Show inferred type hints from the language server"), \.showTypeInlayHints)
         toggle(L("Inlay hints: parameters"), L("Show parameter name hints at call sites"), \.showParameterInlayHints)
         toggle(L("Sticky scroll"), L("Pin enclosing class, function and block headers at the top"), \.stickyScroll)
