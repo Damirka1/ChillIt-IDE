@@ -55,8 +55,13 @@ import Testing
         #expect(terminal.selectedText.isEmpty)
 
         // Shift+click extends; dragging from a link selects rather than opens.
-        press(terminal.windowPoint(line: 1, column: 0)); release(terminal.windowPoint(line: 1, column: 0))
-        press(terminal.windowPoint(line: 1, column: 3), modifiers: .shift); release(terminal.windowPoint(line: 1, column: 3))
+        // Left of the cells' middle: exactly there the nearest boundary depends on rounding.
+        func before(_ column: Int) -> CGPoint {
+            let middle = terminal.windowPoint(line: 1, column: column)
+            return CGPoint(x: middle.x - 2, y: middle.y)
+        }
+        press(before(0)); release(before(0))
+        press(before(3), modifiers: .shift); release(before(3))
         #expect(terminal.selectedText == "see")
         press(link)
         input.handlePointerMoved(PointerEvent(position: terminal.windowPoint(line: 1, column: 14)))
