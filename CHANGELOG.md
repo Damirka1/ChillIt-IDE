@@ -1,11 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.8.1 — 2026-12-18
 
 ### Added
 
 - **Documentation on hover**: rest the pointer on a name to see its signature and the comment above its declaration; `F1` / `Ctrl+Q` shows the same for the name under the caret. Language servers answer first; without one, ChillIt reads the comments (`//`, `/* */`, `#`, `--`, `<!-- -->`, Python docstrings) in the file and the project, in any language. Settings → Editor → Documentation on hover.
 - OpenProject tasks: a click selects a row, card or bar, a double click opens it, and the context menu changes the status or copies the number, title and link.
+- On Linux the Android device's screen is shown with the system's FFmpeg.
+- A proprietary license and third-party notices.
 
 ### Changed
 
