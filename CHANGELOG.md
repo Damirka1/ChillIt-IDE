@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.2 — 2026-12-20
+
 ### Fixed
 
 - Go to Declaration into a file outside the project opens it as a tab instead of replacing the project with its folder, so Back works and the project no longer reopens in that file.
