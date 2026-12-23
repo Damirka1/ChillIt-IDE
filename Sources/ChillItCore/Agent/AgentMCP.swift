@@ -83,10 +83,12 @@ final class MCPConnection: @unchecked Sendable {
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         let pipes = try FileIOGate.launch(process, input: true, captureError: true)
         self.pipes = pipes
+        // Pipes may not go to other threads on Windows and Linux, their handles may.
+        let output = pipes.output.fileHandleForReading, errors = pipes.error?.fileHandleForReading
         Thread { [weak self] in
             var buffer = Data()
             while true {
-                let chunk = pipes.output.fileHandleForReading.availableData
+                let chunk = output.availableData
                 if chunk.isEmpty { break }
                 buffer.append(chunk)
                 while let end = buffer.firstIndex(of: 0x0A) {
@@ -99,7 +101,7 @@ final class MCPConnection: @unchecked Sendable {
             self?.close()
         }.start()
         Thread { [weak self] in
-            while let chunk = pipes.error?.fileHandleForReading.availableData, !chunk.isEmpty {
+            while let chunk = errors?.availableData, !chunk.isEmpty {
                 self?.lock.locked { self.map { $0.errorTail = String(($0.errorTail + String(decoding: chunk, as: UTF8.self)).suffix(2000)) } }
             }
         }.start()
@@ -165,9 +167,9 @@ final class MCPConnection: @unchecked Sendable {
     }
 
     private func send(_ message: JSONValue) {
-        guard let input = pipes?.input else { return }
+        guard let input = pipes?.input?.fileHandleForWriting else { return }
         let data = message.encoded() + Data([0x0A])
-        sending.async { try? input.fileHandleForWriting.write(contentsOf: data) }
+        sending.async { try? input.write(contentsOf: data) }
     }
 
     func close() {
