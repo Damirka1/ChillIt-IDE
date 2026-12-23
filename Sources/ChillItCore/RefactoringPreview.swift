@@ -87,8 +87,8 @@ public enum RefactoringPlan {
             let oldText: String
             if let open = openTexts[key] {
                 oldText = open
-            } else if let data = try? FileIOGate.read(url), let str = String(data: data, encoding: .utf8) {
-                oldText = str.replacingOccurrences(of: "\r\n", with: "\n")
+            } else if case .document(let document)? = try? WorkspaceFiles.open(url, includeHidden: true) {
+                oldText = document.text
             } else {
                 oldText = ""
             }

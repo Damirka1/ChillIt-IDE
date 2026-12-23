@@ -27,6 +27,11 @@ final class QuickSearchOverlay: Widget {
     /// Index of the chosen item, or nil when Enter was pressed with no results.
     var onActivate: (Mode, Int?) -> Void = { _, _ in }
     var onDismiss: () -> Void = {}
+    /// How Text mode compares.
+    private(set) var options: TextSearchOptions
+    var onOptionsChange: (TextSearchOptions) -> Void = { _ in }
+    /// The query and what to put in its place.
+    var onReplace: (String, String) -> Void = { _, _ in }
 
     private static let visibleRows = 12
     private static let rowHeight: CGFloat = 28
@@ -38,6 +43,9 @@ final class QuickSearchOverlay: Widget {
     private let cardBg = RectangleWidget()
     private let searchIcon = AssetIcon(.search, size: 16)
     private let modeControl: ChoiceControl
+    private let replaceField: TextField
+    private var optionToggles: [TextToggle] = []
+    private let replaceButton: TextButton
     private let divider = Surface(.divider)
     private let statusLabel: Label
     private var rows: [QuickSearchRow] = []
@@ -46,9 +54,12 @@ final class QuickSearchOverlay: Widget {
     private var firstVisible = 0
     private var appearProgress: Float = 0
 
-    init(renderer: TextRenderer, mode: Mode) {
+    init(renderer: TextRenderer, mode: Mode, options: TextSearchOptions = .init()) {
         self.renderer = renderer
         self.mode = mode
+        self.options = options
+        replaceField = TextField(textRenderer: renderer, placeholder: L("Replace with…"))
+        replaceButton = TextButton(renderer, L("Replace All…")) {}
         field = TextField(textRenderer: renderer, placeholder: "")
         statusLabel = Label(renderer, "", size: 12, role: .muted)
         modeControl = ChoiceControl(renderer, options: [L("Files"), L("Text"), L("Symbols")], selectedIndex: min(mode.rawValue, 2)) { _ in }
@@ -67,6 +78,20 @@ final class QuickSearchOverlay: Widget {
         addChild(searchIcon)
         addChild(field)
         addChild(modeControl)
+        replaceField.fontSize = 13
+        addChild(replaceField)
+        addChild(replaceButton)
+        for (text, name, key) in [("Aa", L("Match case"), \TextSearchOptions.caseSensitive), ("W", L("Whole words"), \.wholeWord),
+                                  (".*", L("Regular expression"), \.isRegex)] {
+            let toggle = TextToggle(renderer, text, accessibility: name, isOn: options[keyPath: key]) { [weak self] isOn in
+                guard let self else { return }
+                self.options[keyPath: key] = isOn
+                self.onOptionsChange(self.options)
+                self.onQueryChange(self.mode, self.field.text)
+            }
+            optionToggles.append(toggle)
+            addChild(toggle)
+        }
         addChild(divider)
         addChild(statusLabel)
         for _ in 0..<Self.visibleRows {
@@ -84,6 +109,8 @@ final class QuickSearchOverlay: Widget {
             self.onQueryChange(self.mode, text)
         }
         field.onSubmit = { [weak self] _ in self?.activateSelection() }
+        replaceField.onSubmit = { [weak self] _ in self?.replace() }
+        replaceButton.onPress = { [weak self] in self?.replace() }
         modeControl.onChange = { [weak self] index in
             guard let self, let mode = Mode(rawValue: index) else { return }
             self.setMode(mode)
@@ -120,6 +147,17 @@ final class QuickSearchOverlay: Widget {
         setNeedsLayout()
     }
 
+    /// Changes the note below the results and keeps them.
+    func setStatus(_ status: String) {
+        statusLabel.string = status
+        setNeedsLayout()
+    }
+
+    private func replace() {
+        guard mode == .text, !items.isEmpty else { return }
+        onReplace(field.text, replaceField.text)
+    }
+
     func moveSelection(_ delta: Int) {
         guard !items.isEmpty else { return }
         selected = (selected + delta + items.count) % items.count
@@ -132,10 +170,12 @@ final class QuickSearchOverlay: Widget {
         onActivate(mode, items.isEmpty ? nil : selected)
     }
 
+    private var headerHeight: CGFloat { mode == .text ? 92 : 52 }
+
     private var cardFrame: CGRect {
         let width = min(680, max(320, bounds.width - 48))
         let shown = min(items.count, Self.visibleRows)
-        let height = 52 + 1 + CGFloat(shown) * Self.rowHeight + (shown > 0 ? 8 : 0) + 30
+        let height = headerHeight + 1 + CGFloat(shown) * Self.rowHeight + (shown > 0 ? 8 : 0) + 30
         return CGRect(x: ((bounds.width - width) / 2).rounded(), y: 52, width: width, height: height)
     }
 
@@ -182,10 +222,25 @@ final class QuickSearchOverlay: Widget {
         modeControl.layout()
         field.frame = CGRect(x: card.minX + 40, y: card.minY + 10, width: modeControl.frame.minX - card.minX - 52, height: 32)
         field.layout()
-        divider.frame = CGRect(x: card.minX + 1, y: card.minY + 52, width: card.width - 2, height: 1)
+        if mode == .text {
+            let y = card.minY + 50
+            let button = replaceButton.sizeThatFits(.zero)
+            replaceButton.isEnabled = !items.isEmpty
+            replaceButton.frame = CGRect(x: card.maxX - 14 - button.width, y: y + 2, width: button.width, height: button.height)
+            var x = replaceButton.frame.minX - 10 - CGFloat(optionToggles.count) * 28
+            replaceField.frame = CGRect(x: card.minX + 40, y: y, width: x - card.minX - 48, height: 32)
+            for toggle in optionToggles {
+                toggle.frame = CGRect(x: x, y: y + 4, width: 26, height: 24)
+                x += 28
+            }
+        } else {
+            for widget in [replaceField, replaceButton] + optionToggles as [Widget] { widget.frame = .zero }
+        }
+        for widget in [replaceField, replaceButton] + optionToggles as [Widget] { widget.layout() }
+        divider.frame = CGRect(x: card.minX + 1, y: card.minY + headerHeight, width: card.width - 2, height: 1)
         divider.layout()
 
-        var y = card.minY + 57
+        var y = card.minY + headerHeight + 5
         for (slot, row) in rows.enumerated() {
             let index = firstVisible + slot
             guard index < items.count else {

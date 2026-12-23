@@ -37,7 +37,9 @@ final class WorkspaceIO: Sendable {
         /// A git pull finished (may report `.diverged` when `--ff-only` cannot fast-forward).
         case gitPull(root: URL, Result<GitPullOutcome, any Error>)
         /// Find-in-files results for the query of request `generation`.
-        case textSearched(generation: Int, query: String, hits: [TextSearchHit], isTruncated: Bool)
+        case textSearched(generation: Int, hits: [TextSearchHit], isTruncated: Bool)
+        /// The edits of a replacement in files with their preview.
+        case replacementPlanned(generation: Int, edit: LSPWorkspaceEdit, plan: [RefactoringFileChange], isTruncated: Bool)
     }
 
     struct GitHistory: Sendable {
@@ -104,7 +106,7 @@ final class WorkspaceIO: Sendable {
     func index(_ root: URL, excluding excluded: Set<String>) {
         let generation = indexGeneration.add(1, ordering: .relaxed).newValue
         searchQueue.async {
-            let index = WorkspaceFileIndex.build(root: root, excluding: excluded) {
+            let index = WorkspaceFileIndex.build(root: root, excluding: excluded, includesDotFiles: true) {
                 self.indexGeneration.load(ordering: .relaxed) != generation
             }
             guard self.indexGeneration.load(ordering: .relaxed) == generation else { return }
@@ -208,14 +210,29 @@ final class WorkspaceIO: Sendable {
 
     /// Starts a text search; a newer call cancels this one. Returns its generation.
     @discardableResult
-    func searchText(_ query: String, caseSensitive: Bool, in index: WorkspaceFileIndex) -> Int {
+    func searchText(_ matcher: TextMatcher, in index: WorkspaceFileIndex, openTexts: [String: String]) -> Int {
         let generation = searchGeneration.add(1, ordering: .relaxed).newValue
         searchQueue.async {
             let isStale = { self.searchGeneration.load(ordering: .relaxed) != generation }
             guard !isStale() else { return }
-            let result = WorkspaceTextSearch.search(query, in: index, caseSensitive: caseSensitive, isCancelled: isStale)
+            let result = WorkspaceTextSearch.search(matcher, in: index, openTexts: openTexts, isCancelled: isStale)
             guard !isStale() else { return }
-            self.deliver(.textSearched(generation: generation, query: query, hits: result.hits, isTruncated: result.isTruncated))
+            self.deliver(.textSearched(generation: generation, hits: result.hits, isTruncated: result.isTruncated))
+        }
+        return generation
+    }
+
+    /// Prepares a replacement in files; cancelled like a search. Nothing is written yet.
+    func planReplacement(_ matcher: TextMatcher, with replacement: String, in index: WorkspaceFileIndex,
+                         openTexts: [String: String]) -> Int {
+        let generation = searchGeneration.add(1, ordering: .relaxed).newValue
+        searchQueue.async {
+            let isStale = { self.searchGeneration.load(ordering: .relaxed) != generation }
+            guard !isStale() else { return }
+            let result = WorkspaceTextSearch.replace(matcher, with: replacement, in: index, openTexts: openTexts, isCancelled: isStale)
+            guard !isStale() else { return }
+            let plan = result.isTruncated ? [] : RefactoringPlan.build(edit: result.edit, openTexts: openTexts)
+            self.deliver(.replacementPlanned(generation: generation, edit: result.edit, plan: plan, isTruncated: result.isTruncated))
         }
         return generation
     }

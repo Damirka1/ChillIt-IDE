@@ -15,44 +15,62 @@ public struct WorkspaceFileIndex: Sendable {
         "bin", "obj", "build", ".venv", "venv"
     ]
 
+    /// Folders with a dot that hold a project's own files, unlike the caches of its tools.
+    static let projectDotFolders: Set<String> = [
+        ".github", ".gitlab", ".gitea", ".forgejo", ".circleci", ".azuredevops", ".devcontainer", ".vscode", ".config",
+        ".husky", ".changeset", ".storybook", ".claude", ".cursor", ".run"
+    ]
+
     public let root: URL
     public let entries: [Entry]
+    /// Hidden files such as `.github/workflows/ci.yml`: for searches only, project views leave them out.
+    public let dotEntries: [Entry]
     /// True when the walk stopped at `limit` files.
     public let isTruncated: Bool
 
-    public init(root: URL, entries: [Entry], isTruncated: Bool = false) {
+    public init(root: URL, entries: [Entry], dotEntries: [Entry] = [], isTruncated: Bool = false) {
         self.root = root
         self.entries = entries
+        self.dotEntries = dotEntries
         self.isTruncated = isTruncated
     }
 
     public static func build(root: URL, excluding excluded: Set<String> = skippedFolders, limit: Int = 50_000,
-                             isCancelled: () -> Bool = { false }) -> WorkspaceFileIndex {
+                             includesDotFiles: Bool = false, isCancelled: () -> Bool = { false }) -> WorkspaceFileIndex {
         let fm = FileManager.default
-        var entries: [Entry] = []
-        var pending: [(URL, String)] = [(root, "")]
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
-        while let (folder, prefix) = pending.popLast() {
+        var entries: [Entry] = [], dotEntries: [Entry] = []
+        var pending: [(folder: URL, prefix: String, isDot: Bool)] = [(root, "", false)]
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isHiddenKey]
+        while let (folder, prefix, isInDotFolder) = pending.popLast() {
             if isCancelled() { break }
             guard let children = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys,
-                                                              options: [.skipsHiddenFiles]) else { continue }
+                                                              options: includesDotFiles ? [] : [.skipsHiddenFiles]) else { continue }
             for child in children {
                 guard let values = try? child.resourceValues(forKeys: Set(keys)), values.isSymbolicLink != true else {
                     continue
                 }
                 let name = child.lastPathComponent
+                let hasDot = name.hasPrefix(".")
+                if includesDotFiles, values.isHidden == true, !hasDot || name == ".DS_Store" { continue }
                 let path = prefix.isEmpty ? name : prefix + "/" + name
                 if values.isDirectory == true {
-                    if !excluded.contains(name) && !name.hasPrefix(".") { pending.append((child, path)) }
+                    if !excluded.contains(name), !hasDot || (includesDotFiles && projectDotFolders.contains(name)) {
+                        pending.append((child, path, isInDotFolder || hasDot))
+                    }
                 } else if values.isRegularFile == true {
-                    entries.append(Entry(url: child, relativePath: path))
-                    if entries.count >= limit {
-                        return WorkspaceFileIndex(root: root, entries: sorted(entries), isTruncated: true)
+                    // Windows has no rule that a dot hides a file, so views there show `.gitignore` as before.
+                    if isInDotFolder || values.isHidden == true {
+                        dotEntries.append(Entry(url: child, relativePath: path))
+                    } else {
+                        entries.append(Entry(url: child, relativePath: path))
+                    }
+                    if entries.count + dotEntries.count >= limit {
+                        return WorkspaceFileIndex(root: root, entries: sorted(entries), dotEntries: sorted(dotEntries), isTruncated: true)
                     }
                 }
             }
         }
-        return WorkspaceFileIndex(root: root, entries: sorted(entries))
+        return WorkspaceFileIndex(root: root, entries: sorted(entries), dotEntries: sorted(dotEntries))
     }
 
     private static func sorted(_ entries: [Entry]) -> [Entry] {
@@ -66,7 +84,7 @@ public struct WorkspaceFileIndex: Sendable {
             return entries.prefix(limit).map { ($0, FuzzyMatch(score: 0, positions: [])) }
         }
         var results: [(entry: Entry, match: FuzzyMatch)] = []
-        for entry in entries {
+        for entry in entries + dotEntries {
             if let match = FuzzyMatcher.match(trimmed, in: entry.relativePath) {
                 results.append((entry, match))
             }
@@ -148,39 +166,79 @@ public struct TextSearchHit: Sendable, Equatable {
     public let length: Int
     /// The line, trimmed of leading whitespace and cut to a readable length.
     public let preview: String
+    /// Where the match starts in `preview`; may be past its end.
+    public let previewColumn: Int
 }
 
 public enum WorkspaceTextSearch {
     public static let maxFileSize = 2 * 1024 * 1024
 
-    /// Plain-text search over indexed files. Binary, oversized and non-UTF-8
-    /// files are skipped; stops after `limit` hits.
-    public static func search(_ query: String, in index: WorkspaceFileIndex, caseSensitive: Bool = false,
+    /// Search over indexed files, line by line. Binary and oversized files are skipped; stops after `limit`
+    /// hits. `openTexts` has the unsaved text of open files by `key(_:)`, which counts instead of the file's.
+    public static func search(_ matcher: TextMatcher, in index: WorkspaceFileIndex, openTexts: [String: String] = [:],
                               limit: Int = 1_000, isCancelled: () -> Bool = { false }) -> (hits: [TextSearchHit], isTruncated: Bool) {
-        guard !query.isEmpty, !query.contains("\n") else { return ([], false) }
-        let options: String.CompareOptions = caseSensitive ? [] : [.caseInsensitive]
         var hits: [TextSearchHit] = []
-        for entry in index.entries {
+        let isComplete = forEachLine(matcher, index, openTexts, isCancelled) { entry, number, line in
+            for range in matcher.ranges(in: line) {
+                let column = line.distance(from: line.startIndex, to: range.lowerBound)
+                let indent = line.prefix { $0 == " " || $0 == "\t" }.count
+                hits.append(TextSearchHit(
+                    url: entry.url, relativePath: entry.relativePath, line: number, column: column,
+                    length: line.distance(from: range.lowerBound, to: range.upperBound),
+                    preview: preview(of: line[...]), previewColumn: max(0, column - indent)))
+                if hits.count >= limit { return false }
+            }
+            return true
+        }
+        return (hits, !isComplete)
+    }
+
+    /// Edits that put `replacement` in place of every match; `isTruncated` when there are more than `limit`.
+    public static func replace(_ matcher: TextMatcher, with replacement: String, in index: WorkspaceFileIndex,
+                               openTexts: [String: String] = [:], limit: Int = 10_000,
+                               isCancelled: () -> Bool = { false }) -> (edit: LSPWorkspaceEdit, isTruncated: Bool) {
+        var changes: [URL: [LSPTextEdit]] = [:]
+        var count = 0
+        let isComplete = forEachLine(matcher, index, openTexts, isCancelled) { entry, number, line in
+            for (range, text) in matcher.replacements(in: line, with: replacement) where line[range] != text {
+                func offset(_ index: String.Index) -> Int { line.utf16.distance(from: line.startIndex, to: index) }
+                changes[entry.url, default: []].append(LSPTextEdit(
+                    range: LSPRange(startLine: number, startCharacter: offset(range.lowerBound),
+                                    endLine: number, endCharacter: offset(range.upperBound)), newText: text))
+                count += 1
+                if count > limit { return false }
+            }
+            return true
+        }
+        return (LSPWorkspaceEdit(changes: changes), !isComplete)
+    }
+
+    /// The key of a file in `openTexts`.
+    public static func key(_ url: URL) -> String { WorkspacePaths.display(url).lowercased() }
+
+    /// Calls `body` with the lines of every file that can match, until it returns false; returns false then.
+    private static func forEachLine(_ matcher: TextMatcher, _ index: WorkspaceFileIndex, _ openTexts: [String: String],
+                                    _ isCancelled: () -> Bool,
+                                    _ body: (WorkspaceFileIndex.Entry, Int, String) -> Bool) -> Bool {
+        guard !matcher.query.isEmpty, !matcher.query.contains("\n") else { return true }
+        for entry in index.entries + index.dotEntries {
             if isCancelled() { break }
-            guard let size = try? entry.url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= maxFileSize,
-                  let data = try? FileIOGate.read(entry.url), !data.contains(0),
-                  let text = String(data: data, encoding: .utf8) else { continue }
-            var lineNumber = 0
+            guard let text = openTexts.isEmpty ? contents(entry.url) : openTexts[key(entry.url)] ?? contents(entry.url),
+                  matcher.mayMatch(text, isCancelled: isCancelled) else { continue }
+            var number = 0
             // "\r\n" is a single Character in Swift, so split on every newline form.
             for line in text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }) {
-                var searchStart = line.startIndex
-                while let range = line.range(of: query, options: options, range: searchStart..<line.endIndex) {
-                    hits.append(TextSearchHit(
-                        url: entry.url, relativePath: entry.relativePath, line: lineNumber,
-                        column: line.distance(from: line.startIndex, to: range.lowerBound),
-                        length: query.count, preview: preview(of: line)))
-                    if hits.count >= limit { return (hits, true) }
-                    searchStart = range.upperBound
-                }
-                lineNumber += 1
+                if !body(entry, number, String(line)) { return false }
+                number += 1
             }
         }
-        return (hits, false)
+        return true
+    }
+
+    private static func contents(_ url: URL) -> String? {
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= maxFileSize,
+              let data = try? FileIOGate.read(url), !data.contains(0) else { return nil }
+        return WorkspaceDocument.text(of: data)
     }
 
     static func preview(of line: Substring) -> String {

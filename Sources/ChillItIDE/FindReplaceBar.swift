@@ -138,6 +138,8 @@ final class FindReplaceBar: Widget {
     private let divider = Surface(.divider)
     private let searchIcon = AssetIcon(.search, size: 14)
     private let matchCase: TextToggle
+    private let wholeWord: TextToggle
+    private let isRegex: TextToggle
     private let countLabel: Label
     private let previous: IconButton
     private let next: IconButton
@@ -152,7 +154,9 @@ final class FindReplaceBar: Widget {
         replaceField = TextField(textRenderer: renderer, placeholder: L("Replace"))
         countLabel = Label(renderer, "", size: 12, role: .muted)
         matchCase = TextToggle(renderer, "Aa", accessibility: L("Match case")) { _ in }
-        previous = IconButton(.arrowUp, side: 24, iconSize: 13, accessibility: L("Previous occurrence (Shift+F3)")) {}
+        wholeWord = TextToggle(renderer, "W", accessibility: L("Whole words")) { _ in }
+        isRegex = TextToggle(renderer, ".*", accessibility: L("Regular expression")) { _ in }
+        previous = IconButton(.arrowUp, glyph: "arrow-up", side: 24, iconSize: 13, accessibility: L("Previous occurrence (Shift+F3)")) {}
         next = IconButton(.arrowDown, side: 24, iconSize: 13, accessibility: L("Next occurrence (F3)")) {}
         close = IconButton(.close, side: 24, iconSize: 11, accessibility: L("Close search (Esc)")) {}
         replaceOne = TextButton(renderer, L("Replace")) {}
@@ -163,14 +167,16 @@ final class FindReplaceBar: Widget {
         background.isHitTestVisible = false
         searchIcon.isHitTestVisible = false
         countLabel.isHitTestVisible = false
-        for child in [background, divider, searchIcon, findField, matchCase, countLabel, previous, next, close,
+        for child in [background, divider, searchIcon, findField, matchCase, wholeWord, isRegex, countLabel, previous, next, close,
                       replaceField, replaceOne, replaceAll] as [Widget] {
             addChild(child)
         }
         findField.onChange = { [weak self] _ in self?.refresh(selectNearest: true) }
         findField.onSubmit = { [weak self] _ in self?.findNext() }
         replaceField.onSubmit = { [weak self] _ in self?.replaceCurrent() }
-        matchCase.onChange = { [weak self] _ in self?.refresh(selectNearest: true) }
+        for toggle in [matchCase, wholeWord, isRegex] {
+            toggle.onChange = { [weak self] _ in self?.refresh(selectNearest: true) }
+        }
         previous.onPress = { [weak self] in self?.findPrevious() }
         next.onPress = { [weak self] in self?.findNext() }
         close.onPress = { [weak self] in self?.onClose() }
@@ -204,16 +210,32 @@ final class FindReplaceBar: Widget {
 
     private var query: String { findField.text }
 
+    /// Nil while the regular expression is not finished.
+    private var matcher: TextMatcher? {
+        try? TextMatcher(query, .init(caseSensitive: matchCase.isOn, wholeWord: wholeWord.isOn, isRegex: isRegex.isOn))
+    }
+
+    private func matches(in editor: CodeEditorWidget) -> [(start: CodePosition, end: CodePosition)] {
+        guard let matcher else { return [] }
+        return editor.lines.enumerated().flatMap { index, line in
+            matcher.ranges(in: line).map { range in
+                let start = line.distance(from: line.startIndex, to: range.lowerBound)
+                return (CodePosition(line: index, column: start),
+                        CodePosition(line: index, column: start + line.distance(from: range.lowerBound, to: range.upperBound)))
+            }
+        }
+    }
+
     func refresh(selectNearest: Bool) {
         guard let editor, !query.isEmpty else {
             matchCount = 0
             updateCount()
             return
         }
-        let matches = editor.findMatches(query: query, caseSensitive: matchCase.isOn)
+        let matches = matches(in: editor)
         matchCount = matches.count
         if selectNearest, !matches.isEmpty {
-            let caret = CodePosition(line: editor.cursorLine, column: max(0, editor.cursorColumn - query.count))
+            let caret = editor.selectionRange?.start ?? CodePosition(line: editor.cursorLine, column: editor.cursorColumn)
             currentIndex = matches.firstIndex { $0.start >= caret } ?? 0
             select(matches[currentIndex])
         } else {
@@ -227,7 +249,7 @@ final class FindReplaceBar: Widget {
 
     private func step(_ delta: Int) {
         guard let editor, !query.isEmpty else { return }
-        let matches = editor.findMatches(query: query, caseSensitive: matchCase.isOn)
+        let matches = matches(in: editor)
         matchCount = matches.count
         guard !matches.isEmpty else { updateCount(); return }
         currentIndex = (currentIndex + delta + matches.count) % matches.count
@@ -240,16 +262,34 @@ final class FindReplaceBar: Widget {
     }
 
     private func replaceCurrent() {
-        guard let editor, editor.isEditable, !query.isEmpty else { return }
-        if editor.replaceCurrentMatch(query: query, with: replaceField.text, caseSensitive: matchCase.isOn) {
-            refresh(selectNearest: true)
-        }
+        guard let editor, editor.isEditable, let matcher else { return }
+        let found = matches(in: editor)
+        let caret = editor.selectionRange?.start ?? CodePosition(line: editor.cursorLine, column: editor.cursorColumn)
+        guard let match = found.first(where: { $0.start >= caret }) ?? found.first else { return }
+        let line = editor.lines[match.start.line]
+        let replacements = matcher.replacements(in: line, with: replaceField.text)
+        guard let text = replacements.first(where: { line.distance(from: line.startIndex, to: $0.range.lowerBound) == match.start.column })?.text
+        else { return }
+        select(match)
+        editor.insertString(text)
+        refresh(selectNearest: true)
     }
 
     private func replaceEverything() {
-        guard let editor, editor.isEditable, !query.isEmpty else { return }
+        guard let editor, editor.isEditable, let matcher, matchCount > 0 else { return }
         onBeforeReplaceAll?()
-        let count = editor.replaceAll(query: query, with: replaceField.text, caseSensitive: matchCase.isOn)
+        var count = 0
+        editor.replaceText(editor.lines.map { line in
+            let replacements = matcher.replacements(in: line, with: replaceField.text)
+            guard !replacements.isEmpty else { return line }
+            count += replacements.count
+            var result = "", end = line.startIndex
+            for (range, text) in replacements {
+                result += line[end..<range.lowerBound] + text
+                end = range.upperBound
+            }
+            return result + line[end...]
+        }.joined(separator: "\n"))
         refresh(selectNearest: false)
         countLabel.string = count == 1 ? L("1 replaced") : L("\(count) replaced")
         countLabel.role = .muted
@@ -259,6 +299,8 @@ final class FindReplaceBar: Widget {
     private func updateCount() {
         if query.isEmpty {
             countLabel.string = ""
+        } else if matcher == nil {
+            countLabel.string = L("Bad pattern")
         } else if matchCount == 0 {
             countLabel.string = L("No results")
         } else {
@@ -280,7 +322,7 @@ final class FindReplaceBar: Widget {
     }
 
     override func layoutSubviews() {
-        let all: [Widget] = [background, divider, searchIcon, findField, matchCase, countLabel, previous, next, close,
+        let all: [Widget] = [background, divider, searchIcon, findField, matchCase, wholeWord, isRegex, countLabel, previous, next, close,
                              replaceField, replaceOne, replaceAll]
         guard isOpen, bounds.height > 0 else {
             for child in all { child.frame = .zero }
@@ -300,7 +342,7 @@ final class FindReplaceBar: Widget {
         // Reserve room for right-side controls so buttons never overflow or overlap close.
         let oneSize = replaceOne.sizeThatFits(.zero)
         let allSize = replaceAll.sizeThatFits(.zero)
-        let topControlsW: CGFloat = 6 + 26 + 6 + countW + 6 + 24 + 2 + 24 + 8 + 32
+        let topControlsW: CGFloat = 6 + 26 + 28 + 28 + 6 + countW + 6 + 24 + 2 + 24 + 8 + 32
         let replaceControlsW: CGFloat = showsReplace ? (6 + oneSize.width + 6 + allSize.width + 12) : 0
         let maxFieldW = max(100, bounds.width - 32 - max(topControlsW, replaceControlsW))
         let fieldW = min(360, min(maxFieldW, max(120, bounds.width * 0.42)))
@@ -311,9 +353,12 @@ final class FindReplaceBar: Widget {
         findField.frame = CGRect(x: 32, y: y, width: fieldW, height: rowH)
         findField.layout()
         var x = 32 + fieldW + 6
-        matchCase.frame = CGRect(x: x, y: y + 1, width: 26, height: 24)
-        matchCase.layout()
-        x += 32
+        for toggle in [matchCase, wholeWord, isRegex] {
+            toggle.frame = CGRect(x: x, y: y + 1, width: 26, height: 24)
+            toggle.layout()
+            x += 28
+        }
+        x += 4
         countLabel.frame = CGRect(x: x, y: y, width: countW, height: rowH)
         countLabel.layout()
         x += countW + 6

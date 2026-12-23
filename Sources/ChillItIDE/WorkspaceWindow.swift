@@ -169,6 +169,7 @@ final class WorkspaceWindow {
     private var quickFileResults: [WorkspaceFileIndex.Entry] = []
     private var textResults: [TextSearchHit] = []
     private var textSearchGeneration = 0
+    private var textSearchOptions = TextSearchOptions()
     /// Range to select once the document with this id finishes opening.
     private var pendingReveal: (id: String, line: Int, column: Int, length: Int)?
     /// Session state is written shortly after the last change.
@@ -1692,9 +1693,19 @@ final class WorkspaceWindow {
                     runPane.isRunning = false
                     runToolbarGroup.isRunning = false
                 }
-            case .textSearched(let generation, let query, let hits, let isTruncated):
+            case .textSearched(let generation, let hits, let isTruncated):
                 guard generation == textSearchGeneration else { continue }
-                showTextResults(hits, query: query, isTruncated: isTruncated)
+                showTextResults(hits, isTruncated: isTruncated)
+            case .replacementPlanned(let generation, let edit, let plan, let isTruncated):
+                guard generation == textSearchGeneration, let overlay = searchOverlay else { continue }
+                if isTruncated {
+                    overlay.setStatus(L("Too many matches to replace at once. Narrow the search."))
+                } else if edit.changes.isEmpty {
+                    overlay.setStatus(L("Nothing to replace"))
+                } else {
+                    dismissSearchEverywhere()
+                    showEditPreview(plan, title: L("Replace in files"))
+                }
             case .gitState(let gitFolder, let result):
                 guard gitFolder == folder else { continue }
                 applyGit(result)
@@ -2065,9 +2076,11 @@ final class WorkspaceWindow {
             existing.field.selectAll()
             return
         }
-        let overlay = QuickSearchOverlay(renderer: renderer, mode: mode)
+        let overlay = QuickSearchOverlay(renderer: renderer, mode: mode, options: textSearchOptions)
         overlay.onQueryChange = { [weak self] mode, query in self?.runQuickSearch(mode, query) }
         overlay.onActivate = { [weak self] mode, index in self?.activateQuickSearch(mode, index) }
+        overlay.onOptionsChange = { [weak self] options in self?.textSearchOptions = options }
+        overlay.onReplace = { [weak self] query, replacement in self?.planReplacement(query, with: replacement) }
         overlay.onDismiss = { [weak self] in self?.dismissSearchEverywhere() }
         if mode == .text, let selected = displayedID.flatMap({ documents[$0]?.editor.selectedText }),
            !selected.isEmpty, !selected.contains("\n") {
@@ -2128,24 +2141,41 @@ final class WorkspaceWindow {
                 overlay.setItems([], status: folder == nil ? L("Open a folder to search its files") : L("Indexing project files…"))
                 return
             }
-            textSearchGeneration = io.searchText(query, caseSensitive: false, in: index)
+            guard let matcher = try? TextMatcher(query, overlay.options) else {
+                overlay.setItems([], status: L("This is not a valid regular expression"))
+                return
+            }
+            textSearchGeneration = io.searchText(matcher, in: index, openTexts: unsavedTexts)
             overlay.setItems([], status: L("Searching…"))
             root.requestAnimationTick()
         }
     }
 
-    private func showTextResults(_ hits: [TextSearchHit], query: String, isTruncated: Bool) {
+    /// Text of the open files whose edits are not on disk, for searches.
+    private var unsavedTexts: [String: String] {
+        Dictionary(documents.values.filter(\.isDirty).map { (WorkspaceTextSearch.key($0.saved.url), $0.text) }) { first, _ in first }
+    }
+
+    /// Finds what a replacement in files changes; its preview opens when that is ready.
+    private func planReplacement(_ query: String, with replacement: String) {
+        guard let overlay = searchOverlay, let index = fileIndex, !query.isEmpty else { return }
+        guard let matcher = try? TextMatcher(query, overlay.options) else {
+            return overlay.setStatus(L("This is not a valid regular expression"))
+        }
+        textSearchGeneration = io.planReplacement(matcher, with: replacement, in: index, openTexts: unsavedTexts)
+        overlay.setStatus(L("Preparing the preview…"))
+        root.requestAnimationTick()
+    }
+
+    private func showTextResults(_ hits: [TextSearchHit], isTruncated: Bool) {
         guard let overlay = searchOverlay, overlay.mode == .text else { return }
         textResults = hits
         let palette = ChillPalette.of(appearance)
         overlay.setItems(hits.map { hit in
-            // Highlight the first occurrence in the preview.
-            var spans = [TextSpan(hit.preview)]
-            if let range = hit.preview.range(of: query, options: .caseInsensitive) {
-                spans = [TextSpan(String(hit.preview[..<range.lowerBound])),
-                         TextSpan(String(hit.preview[range]), color: palette.accent),
-                         TextSpan(String(hit.preview[range.upperBound...]))]
-            }
+            let rest = hit.preview.dropFirst(hit.previewColumn)
+            let spans = [TextSpan(String(hit.preview.prefix(hit.previewColumn))),
+                         TextSpan(String(rest.prefix(hit.length)), color: palette.accent),
+                         TextSpan(String(rest.dropFirst(hit.length)))]
             let name = hit.url.lastPathComponent
             let badge = ChillPalette.fileBadge(for: name)
             return .init(title: spans, detail: "\(hit.relativePath):\(hit.line + 1)", badge: (badge.badge, badge.icon, badge.color))
@@ -6525,7 +6555,10 @@ final class WorkspaceWindow {
         for doc in documents.values {
             openTexts[WorkspacePaths.display(doc.saved.url).lowercased()] = doc.text
         }
-        let plan = RefactoringPlan.build(edit: edit, openTexts: openTexts)
+        showEditPreview(RefactoringPlan.build(edit: edit, openTexts: openTexts), title: title)
+    }
+
+    private func showEditPreview(_ plan: [RefactoringFileChange], title: String) {
         guard !plan.isEmpty else { return }
 
         dismissRefactoringPreview()
@@ -6553,7 +6586,7 @@ final class WorkspaceWindow {
             }
             do {
                 recordLocalHistoryFile(url: url, label: label)
-                guard case .document(let document) = try WorkspaceFiles.open(url) else { continue }
+                guard case .document(let document) = try WorkspaceFiles.open(url, includeHidden: true) else { continue }
                 _ = try document.save(LSPTextEdit.apply(edits, to: document.text))
             } catch {
                 failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
