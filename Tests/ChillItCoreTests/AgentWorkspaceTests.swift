@@ -121,7 +121,32 @@ struct AgentWorkspaceTests {
             #expect(throws: AgentToolError.self) { try ws.read(path: path) }
         }
         #expect(throws: AgentToolError.self) { try ws.create(path: ".git/config2", content: "x") }
+        for path in [".GIT/config", ".git./config", ".git /config", "GIT~1/config", "vendor/lib/.git/config"] {
+            #expect(throws: AgentToolError.self, "\(path)") { try ws.create(path: path, content: "x") }
+        }
         #expect(try ws.read(path: "./a.txt")["path"]?.stringValue == "a.txt")
+        _ = try ws.create(path: ".github/workflows/ci.yml", content: "x")
+        _ = try ws.create(path: ".gitignore", content: "x")
+    }
+
+    /// A folder link inside the project must not let new files out of it or into `.git`.
+    @Test func followsFolderLinksBeforeCreatingFiles() throws {
+        let (ws, root) = try project([".git/config": "x", "a.txt": "a\n"])
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent("agent-out-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { for url in [root, outside] { try? FileManager.default.removeItem(at: url) } }
+        for (name, target) in [("out", outside), ("repo", root.appendingPathComponent(".git"))] {
+            let link = root.appendingPathComponent(name)
+            #if os(Windows)
+            // Junctions need no special rights, unlike symbolic links.
+            let made = try ProcessRunner.run("cmd", ["/c", "mklink", "/J", link.path.windowsPath, target.path.windowsPath])
+            #expect(made.succeeded)
+            #else
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+            #endif
+            #expect(throws: AgentToolError.self) { try ws.create(path: name + "/new/file.txt", content: "x") }
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: outside.path).isEmpty)
     }
 
     @Test func showsBigFilesInPartsWithWhereToContinue() throws {
@@ -133,3 +158,10 @@ struct AgentWorkspaceTests {
         #expect(read["total_lines"]?.intValue == 1000)
     }
 }
+
+#if os(Windows)
+private extension String {
+    /// `C:\a\b` for `C:/a/b` or `/C:/a/b`, as `mklink` wants it.
+    var windowsPath: String { (hasPrefix("/") ? String(dropFirst()) : self).replacingOccurrences(of: "/", with: "\\") }
+}
+#endif

@@ -104,20 +104,38 @@ public final class AgentWorkspace: @unchecked Sendable {
                 parts.append(String(component))
             }
         }
-        if forWrite, parts.first == ".git" {
-            throw AgentToolError("PROTECTED_PATH", "The .git folder is not changed by file tools", recovery: "Use git commands for repository changes")
-        }
         let url = parts.reduce(root) { $0.appendingPathComponent($1) }
         let fm = FileManager.default
-        if fm.fileExists(atPath: url.path) {
-            guard WorkspacePaths.relative(url.resolvingSymlinksInPath(), to: root) != nil || url.resolvingSymlinksInPath() == root else {
-                throw AgentToolError("OUTSIDE_WORKSPACE", "The path leads outside the project through a link")
-            }
-        } else if mustExist {
+        if mustExist, !fm.fileExists(atPath: url.path) {
             throw AgentToolError("NOT_FOUND", "\(parts.joined(separator: "/")) does not exist",
                                  recovery: "Check the name with list_files or search_text")
         }
+        // Follow the links of what exists already: a new file goes where its folder leads.
+        var existing = url, depth = parts.count
+        while depth > 0, !fm.fileExists(atPath: existing.path) {
+            guard (try? fm.destinationOfSymbolicLink(atPath: existing.path)) == nil else {
+                throw AgentToolError("OUTSIDE_WORKSPACE", "The path leads through a broken link")
+            }
+            existing.deleteLastPathComponent()
+            depth -= 1
+        }
+        let resolved = existing.resolvingSymlinksInPath()
+        let inside = depth == 0 || resolved == root ? "" : WorkspacePaths.relative(resolved, to: root)
+        guard let inside else {
+            throw AgentToolError("OUTSIDE_WORKSPACE", "The path leads outside the project through a link")
+        }
+        if forWrite, (parts + inside.split(separator: "/").map(String.init)).contains(where: Self.isGitFolder) {
+            throw AgentToolError("PROTECTED_PATH", "The .git folder is not changed by file tools", recovery: "Use git commands for repository changes")
+        }
         return url
+    }
+
+    /// `.git` in every spelling the file system takes for it: other letter case, trailing dots and
+    /// spaces, and the short name of Windows. Submodules have one at any depth.
+    private static func isGitFolder(_ component: String) -> Bool {
+        var name = component.lowercased()
+        while let last = name.last, last == "." || last == " " { name.removeLast() }
+        return name == ".git" || name == "git~1"
     }
 
     /// Workspace-relative path with `/` separators; the root itself is "".
