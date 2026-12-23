@@ -59,7 +59,13 @@ public struct WorkspaceFileIndex: Sendable {
                     }
                 } else if values.isRegularFile == true {
                     // Windows has no rule that a dot hides a file, so views there show `.gitignore` as before.
-                    if isInDotFolder || values.isHidden == true {
+                    #if os(Windows)
+                    let isHidden = values.isHidden == true
+                    #else
+                    // Foundation on Linux skips such files in a listing but does not call them hidden.
+                    let isHidden = values.isHidden == true || hasDot
+                    #endif
+                    if isInDotFolder || isHidden {
                         dotEntries.append(Entry(url: child, relativePath: path))
                     } else {
                         entries.append(Entry(url: child, relativePath: path))

@@ -216,7 +216,8 @@ public struct ProcessTreeSampler: Sendable {
               let close = stat.lastIndex(of: ")") else { return nil }
         let rest = stat[stat.index(after: close)...].split(separator: " ")
         // After ") ": [11]=utime, [12]=stime, [19]=starttime, [21]=rss (in pages)
-        guard rest.count > 21,
+        // A process that ended stays listed as a zombie until its parent asks for the exit code; in a container perhaps forever.
+        guard rest.count > 21, rest[0] != "Z", rest[0] != "X",
               let utime = Double(rest[11]),
               let stime = Double(rest[12]),
               let starttime = UInt64(rest[19]),
