@@ -3083,7 +3083,7 @@ final class WorkspaceWindow {
     private func display(_ id: String?) {
         guard displayedID != id || id == nil else { return }
         if settings.autoSave == .onSwitch, let previous = displayedID, previous != id {
-            save(previous)
+            save(previous, automatic: true)
         }
         usageLenses.reset()
         definitionRequest = nil
@@ -3243,7 +3243,12 @@ final class WorkspaceWindow {
         save(id)
     }
 
-    private func save(_ id: String) {
+    /// `automatic`: not asked for by the user, so a file deleted on disk is not brought back.
+    private func save(_ id: String, automatic: Bool = false) {
+        if automatic, announcedDiskChange[id] == "deleted" {
+            pendingAutoSave[id] = nil
+            return
+        }
         if let document = documents[id], document.isDirty, !saving.contains(id) {
             // An undoable edit, so the clean-up shows in the editor and the saved text matches it.
             document.editor.replaceText(settings.preparedForSave(document.text))
@@ -3252,7 +3257,7 @@ final class WorkspaceWindow {
         guard let document = documents[id], document.isDirty, saving.insert(id).inserted else { return }
         let text = document.text
         savingRevision[id] = document.editor.textRevision
-        io.save(document.saved, id: id, text: text)
+        io.save(document.saved, id: id, text: text, recreating: !automatic)
         recordLocalHistory(url: document.saved.url, text: text, label: L("Saved"))
         status.setMessage(L("Saving \(document.saved.url.lastPathComponent)…"))
     }
@@ -3266,7 +3271,7 @@ final class WorkspaceWindow {
         for (id, edited) in pendingAutoSave where now.timeIntervalSince(edited) >= settings.autoSaveDelay {
             // A save already running for this file picks the edit up on the next pass.
             guard !saving.contains(id) else { continue }
-            save(id)
+            save(id, automatic: true)
         }
         // A save that is running wakes the window when it ends.
         let next = pendingAutoSave.filter { !saving.contains($0.key) }.values.min()
@@ -5196,7 +5201,8 @@ final class WorkspaceWindow {
             for id in dirty { self.save(id) }
             self.root.requestAnimationTick()
         }
-        guard !dirty.isEmpty, settings.autoSave == .off else { return save() }
+        // Auto-save does not decide about a file that was deleted on disk.
+        guard !dirty.isEmpty, settings.autoSave == .off || dirty.contains(where: { announcedDiskChange[$0] == "deleted" }) else { return save() }
         let names = dirty.compactMap { documents[$0]?.saved.url.lastPathComponent }.sorted()
         ask(L("Save changes before closing?"), items: names, confirm: (dirty.count == 1 ? L("Save") : L("Save All"), save),
             discard: (L("Don't Save"), action))
@@ -5333,7 +5339,7 @@ final class WorkspaceWindow {
                                actions: [.init(title: L("Dismiss")) {}])
             return
         }
-        if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id) } }
+        if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id, automatic: true) } }
         if saving.isEmpty { beginDebugging(config) } else { debugAfterSaving = config }
     }
 
@@ -5565,7 +5571,7 @@ final class WorkspaceWindow {
                                actions: [.init(title: L("Dismiss")) {}])
             return
         }
-        if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id) } }
+        if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id, automatic: true) } }
         if saving.isEmpty { start(config) } else { runAfterSaving = config }
         root.requestAnimationTick()
     }

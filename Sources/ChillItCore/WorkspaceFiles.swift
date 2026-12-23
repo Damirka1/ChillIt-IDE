@@ -11,25 +11,30 @@ public struct WorkspaceDocument: Sendable {
     public let text: String
 
     private let original: Data
-    private let hasByteOrderMark: Bool
-    private let lineEnding: String
+    private let encoding: TextFileEncoding
+    /// nil when the lines end differently; each then keeps its own ending.
+    private let lineEnding: String?
 
-    fileprivate init(url: URL, original: Data) throws {
-        let hasByteOrderMark = original.starts(with: Self.utf8BOM)
-        let contents = hasByteOrderMark ? original.dropFirst(Self.utf8BOM.count) : original[...]
-        guard let decoded = String(data: contents, encoding: .utf8), !decoded.utf8.contains(0) else {
+    /// `encoding` is known when the bytes were just written from it.
+    fileprivate init(url: URL, original: Data, encoding: TextFileEncoding? = nil) throws {
+        guard let encoding = encoding ?? TextFileEncoding.detect(original),
+              let decoded = encoding.decode(original), !decoded.utf8.contains(0) else {
             throw WorkspaceFileError.unsupportedText
         }
-
-        guard let lineEnding = Self.lineEnding(of: contents) else {
-            throw WorkspaceFileError.unsupportedLineEndings
-        }
-
         self.url = url
         self.original = original
-        self.hasByteOrderMark = hasByteOrderMark
-        self.lineEnding = lineEnding
-        self.text = lineEnding == "\r\n" ? decoded.replacingOccurrences(of: "\r\n", with: "\n") : decoded
+        self.encoding = encoding
+        lineEnding = Self.lineEnding(of: encoding == .utf8 ? original[...] : Data(decoded.utf8)[...])
+        switch lineEnding {
+        case "\r\n"?: text = decoded.replacingOccurrences(of: "\r\n", with: "\n")
+        case nil: text = MixedLines(decoded).lines.joined(separator: "\n")
+        default: text = decoded
+        }
+    }
+
+    /// The text of a file's bytes as the editor would show them; nil when they are not text.
+    static func text(of data: Data) -> String? {
+        try? WorkspaceDocument(url: URL(fileURLWithPath: "/"), original: data).text
     }
 
     /// The one line ending the UTF-8 bytes use ("\n" when there is none), or nil when they mix
@@ -62,24 +67,39 @@ public struct WorkspaceDocument: Sendable {
         return sawCRLF ? "\r\n" : "\n"
     }
 
-    /// "UTF-8" or "UTF-8 with BOM", for the status bar.
-    public var encodingName: String { hasByteOrderMark ? "UTF-8 with BOM" : "UTF-8" }
-    /// "LF" or "CRLF".
-    public var lineEndingName: String { lineEnding == "\r\n" ? "CRLF" : "LF" }
+    /// "UTF-8", "windows-1251" and so on, for the status bar.
+    public var encodingName: String { encoding.rawValue }
+    /// "LF", "CRLF" or "Mixed".
+    public var lineEndingName: String { lineEnding == nil ? L("Mixed") : lineEnding == "\r\n" ? "CRLF" : "LF" }
 
-    public func save(_ editedText: String) throws -> WorkspaceDocument {
-        guard try FileIOGate.read(url) == original else {
-            throw WorkspaceFileError.changedOnDisk
+    /// Writes the text the way the file was stored. A file that was deleted meanwhile comes back
+    /// only with `recreating`: the user asked for it, auto-save must not.
+    public func save(_ editedText: String, recreating: Bool = false) throws -> WorkspaceDocument {
+        if FileManager.default.fileExists(atPath: url.path) {
+            guard try FileIOGate.read(url) == original else {
+                throw WorkspaceFileError.changedOnDisk
+            }
+        } else {
+            guard recreating else { throw WorkspaceFileError.deletedOnDisk }
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         }
         guard !editedText.utf8.contains(0) else {
             throw WorkspaceFileError.unsupportedText
         }
         let normalizedText = editedText.replacingOccurrences(of: "\r\n", with: "\n")
-        let encodedText = normalizedText.replacingOccurrences(of: "\n", with: lineEnding)
-        var updated = hasByteOrderMark ? Data(Self.utf8BOM) : Data()
-        updated.append(contentsOf: encodedText.utf8)
+        let storedText = if let lineEnding {
+            normalizedText.replacingOccurrences(of: "\n", with: lineEnding)
+        } else {
+            MixedLines(encoding.decode(original) ?? "").restoringEndings(in: normalizedText)
+        }
+        let updated: Data
+        switch encoding.encode(storedText) {
+        case .success(let data): updated = data
+        case .failure(let error):
+            throw WorkspaceFileError.unencodable(String(error.character), encoding: encoding.rawValue)
+        }
 
-        let savedDocument = try WorkspaceDocument(url: url, original: updated)
+        let savedDocument = try WorkspaceDocument(url: url, original: updated, encoding: encoding)
         try FileIOGate.write(updated, to: url, options: .atomic)
         return savedDocument
     }
@@ -89,7 +109,7 @@ public struct WorkspaceDocument: Sendable {
         /// Another program changed the file; the payload is the new version.
         case modified(WorkspaceDocument)
         case deleted
-        /// The file changed into something this editor cannot open (binary, mixed line endings…).
+        /// The file changed into something this editor cannot open, such as a binary.
         case unreadable(String)
     }
 
@@ -99,13 +119,12 @@ public struct WorkspaceDocument: Sendable {
         guard let data = try? FileIOGate.read(url) else { return .deleted }
         if data == original { return .unchanged }
         do {
-            return .modified(try WorkspaceDocument(url: url, original: data))
+            return .modified(try WorkspaceDocument(url: url, original: data,
+                                                   encoding: TextFileEncoding.detect(data, previous: encoding)))
         } catch {
             return .unreadable(error.localizedDescription)
         }
     }
-
-    private static let utf8BOM: [UInt8] = [0xEF, 0xBB, 0xBF]
 }
 
 public enum WorkspaceItem: Sendable {
@@ -152,15 +171,19 @@ public enum WorkspaceFiles {
 public enum WorkspaceFileError: LocalizedError, Equatable {
     case unsupportedItem
     case unsupportedText
-    case unsupportedLineEndings
     case changedOnDisk
+    case deletedOnDisk
+    /// The text has a character the file's encoding lacks.
+    case unencodable(String, encoding: String)
 
     public var errorDescription: String? {
         switch self {
         case .unsupportedItem: L("Choose a file or folder.")
-        case .unsupportedText: L("This prototype opens UTF-8 text files.")
-        case .unsupportedLineEndings: L("This file uses mixed or unsupported line endings.")
+        case .unsupportedText: L("This file is not text.")
         case .changedOnDisk: L("The file changed on disk. Your edits are still open.")
+        case .deletedOnDisk: L("The file no longer exists on disk. Save it yourself to create it again.")
+        case .unencodable(let character, let encoding):
+            L("The file is stored as \(encoding), which has no “\(character)”. Remove it to save.")
         }
     }
 }

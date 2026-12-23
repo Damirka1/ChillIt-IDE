@@ -339,9 +339,9 @@ final class WorkspaceIO: Sendable {
         }
     }
 
-    func save(_ document: WorkspaceDocument, id: String, text: String) {
+    func save(_ document: WorkspaceDocument, id: String, text: String, recreating: Bool) {
         queue.async {
-            let result = Result { try document.save(text) }
+            let result = Result { try document.save(text, recreating: recreating) }
             self.deliver(.saved(id, result))
         }
     }

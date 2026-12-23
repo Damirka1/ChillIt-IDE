@@ -70,16 +70,81 @@ struct WorkspaceFilesTests {
     }
 
     @Test
-    func rejectsBinaryAndMixedLineEndings() throws {
+    func rejectsBinaries() throws {
         let folder = try makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let binary = folder.appendingPathComponent("binary")
         try FileIOGate.write(Data([0, 1, 2]), to: binary)
-        let mixed = folder.appendingPathComponent("mixed.txt")
-        try FileIOGate.write(Data("first\nsecond\r\n".utf8), to: mixed)
 
         #expect(throws: WorkspaceFileError.unsupportedText) { _ = try WorkspaceFiles.open(binary) }
-        #expect(throws: WorkspaceFileError.unsupportedLineEndings) { _ = try WorkspaceFiles.open(mixed) }
+        // UTF-8 with a broken byte stays closed: any other encoding would garble all of it.
+        try FileIOGate.write(Data("привет, мир".utf8) + Data([0xFF, 0x0A]), to: binary)
+        #expect(throws: WorkspaceFileError.unsupportedText) { _ = try WorkspaceFiles.open(binary) }
+    }
+
+    @Test
+    func keepsMixedLineEndingsOfUntouchedLines() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("mixed.c")
+        func edited(_ original: String, _ text: String) throws -> String {
+            try FileIOGate.write(Data(original.utf8), to: file)
+            _ = try readDocument(file).save(text)
+            return String(decoding: try FileIOGate.read(file), as: UTF8.self)
+        }
+        let original = "one\r\ntwo\nthree\r\n\u{0C}\nfour\rfive\r\nsix"
+        try FileIOGate.write(Data(original.utf8), to: file)
+        let document = try readDocument(file)
+        #expect(document.text == "one\ntwo\nthree\n\n\nfour\nfive\nsix")
+        #expect(document.lineEndingName == "Mixed")
+        #expect(try edited(original, document.text) == original)
+        // Two edits far apart: the lines between them keep their endings, new ones get the usual one.
+        #expect(try edited(original, "ONE\ntwo\nthree\n\n\nfour\nnew\nfive\nsix\n")
+            == "ONE\r\ntwo\nthree\r\n\u{0C}\nfour\rnew\r\nfive\r\nsix\r\n")
+        #expect(try edited(original, "two\n") == "two\n")
+        #expect(try edited(original, "") == "")
+    }
+
+    @Test
+    func keepsLegacyEncodings() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("старый.txt")
+        let samples: [(name: String, bytes: [UInt8], text: String)] = [
+            ("windows-1251", [0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2, 0x2C, 0x20, 0xEC, 0xE8, 0xF0, 0x0D, 0x0A], "Привет, мир\n"),
+            ("CP866", [0x8F, 0xE0, 0xA8, 0xA2, 0xA5, 0xE2, 0x2C, 0x20, 0xAC, 0xA8, 0xE0, 0x0A], "Привет, мир\n"),
+            ("windows-1252", [0x63, 0x61, 0x66, 0xE9, 0x20, 0x80, 0x35], "café €5"),
+            ("UTF-16 LE", [0xFF, 0xFE, 0x1F, 0x04, 0x3D, 0xD8, 0x00, 0xDE], "П😀"),
+            ("UTF-16 BE", [0xFE, 0xFF, 0x04, 0x1F, 0x00, 0x0A], "П\n")
+        ]
+        for sample in samples {
+            try FileIOGate.write(Data(sample.bytes), to: file)
+            let document = try readDocument(file)
+            #expect(document.encodingName == sample.name)
+            #expect(document.text == sample.text)
+            // A longer text comes back byte for byte once the addition is taken out again.
+            let longer = try document.save(sample.text + "ok")
+            #expect(longer.text == sample.text + "ok" && longer.encodingName == sample.name)
+            _ = try longer.save(sample.text)
+            #expect(try FileIOGate.read(file) == Data(sample.bytes))
+        }
+        try FileIOGate.write(Data(samples[0].bytes), to: file)
+        #expect(throws: WorkspaceFileError.unencodable("😀", encoding: "windows-1251")) { _ = try readDocument(file).save("мир 😀") }
+        #expect(try FileIOGate.read(file) == Data(samples[0].bytes))
+    }
+
+    @Test
+    func bringsADeletedFileBackOnlyWhenAsked() throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("sub/a.txt")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileIOGate.write(Data("one\r\n".utf8), to: file)
+        let document = try readDocument(file)
+        try FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        #expect(throws: WorkspaceFileError.deletedOnDisk) { _ = try document.save("two\n") }
+        _ = try document.save("two\n", recreating: true)
+        #expect(try FileIOGate.read(file) == Data("two\r\n".utf8))
     }
 
     @Test
