@@ -45,6 +45,8 @@ public final class AgentProcesses: @unchecked Sendable {
     private let workspace: AgentWorkspace
     private let lock = NSLock()
     private var running: [String: Running] = [:]
+    /// The run was stopped: a program that starts at the same moment stops too.
+    private var isStopping = false
 
     public init(workspace: AgentWorkspace) {
         self.workspace = workspace
@@ -104,7 +106,7 @@ public final class AgentProcesses: @unchecked Sendable {
             entry.lock.locked { entry.exitCode = process.terminationStatus }
             entry.finished.signal()
         }.start()
-        lock.locked { running[id] = entry }
+        if lock.locked({ running[id] = entry; return isStopping }) { stop(entry) }
 
         if background {
             return ["process_id": .string(id), "state": "running", "background": true,
@@ -113,7 +115,7 @@ public final class AgentProcesses: @unchecked Sendable {
         let timeout = DispatchTime.now() + .milliseconds(min(max(timeoutMs, 1_000), 600_000))
         if entry.finished.wait(timeout: timeout) == .timedOut {
             entry.lock.locked { entry.timedOut = true }
-            process.terminate()
+            end(entry)
             _ = entry.finished.wait(timeout: .now() + 5)
         } else {
             entry.finished.signal()
@@ -125,7 +127,7 @@ public final class AgentProcesses: @unchecked Sendable {
     /// that mention failures or errors, and its end, where test runners put the summary. Live Gemma runs given only
     /// the first page started the same command again.
     private func headAndTail(_ entry: Running) -> JSONValue {
-        let (output, exitCode, timedOut) = entry.lock.locked { (entry.output, entry.exitCode, entry.timedOut) }
+        let (output, exitCode, timedOut, stopped) = entry.lock.locked { (entry.output, entry.exitCode, entry.timedOut, entry.stopped) }
         var text = output
         var note: String?
         if output.count > Self.pageChars {
@@ -150,7 +152,7 @@ public final class AgentProcesses: @unchecked Sendable {
         }
         var result: [String: JSONValue] = [
             "process_id": .string(entry.id), "argv": .array(entry.argv.map(JSONValue.string)),
-            "state": .string(timedOut ? "timed_out" : (exitCode == nil ? "running" : "exited")),
+            "state": .string(timedOut ? "timed_out" : stopped ? "stopped" : (exitCode == nil ? "running" : "exited")),
             "output": .string(text), "cursor": .number(Double(output.count))
         ]
         if let exitCode, !timedOut { result["exit_code"] = .number(Double(exitCode)) }
@@ -182,18 +184,38 @@ public final class AgentProcesses: @unchecked Sendable {
         guard let entry = lock.locked({ running[id] }) else {
             throw AgentToolError("UNKNOWN_PROCESS", "No process \(id) in this request")
         }
-        if entry.process.isRunning {
-            entry.lock.locked { entry.stopped = true }
-            entry.process.terminate()
-        }
+        stop(entry)
         return ["process_id": .string(id), "state": "stopped"]
     }
 
-    /// Stops everything still running; called when the run ends.
+    /// A new run may start programs again.
+    func begin() { lock.locked { isStopping = false } }
+
+    /// Stops everything still running; called when the run ends or the user stops it.
     public func stopAll() {
-        let all = lock.locked { Array(running.values) }
-        for entry in all where entry.process.isRunning { entry.process.terminate() }
+        let all = lock.locked { isStopping = true; return Array(running.values) }
+        for entry in all { stop(entry) }
     }
+
+    private func stop(_ entry: Running) {
+        guard entry.process.isRunning else { return }
+        entry.lock.locked { entry.stopped = true }
+        end(entry)
+    }
+
+    /// Ends a program with everything it started: `npm test` or `dotnet test` only wait for the
+    /// process that does the work, and that one would go on.
+    private func end(_ entry: Running) {
+        let tree = ProcessTree(root: UInt32(entry.process.processIdentifier))
+        tree.terminate()
+        #if !os(Windows)
+        // Windows ends them at once; elsewhere a program may ignore the request.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { tree.terminate(force: true) }
+        #endif
+    }
+
+    /// For tests.
+    var processIDs: [UInt32] { lock.locked { running.values.map { UInt32($0.process.processIdentifier) } } }
 
     /// Programs started in this run, with their exit codes, for the turn result.
     public var summary: [(argv: [String], exitCode: Int32?, timedOut: Bool)] {

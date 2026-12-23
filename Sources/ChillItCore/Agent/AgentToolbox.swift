@@ -75,6 +75,7 @@ public final class AgentToolbox: @unchecked Sendable {
             imagesThisRun = 0
             plan = []
         }
+        processes.begin()
     }
 
     public func finishRun() {
@@ -286,10 +287,12 @@ public final class AgentToolbox: @unchecked Sendable {
             let cwd = args.string("cwd", default: ".")
             let timeout = args.int("timeout_ms", 60_000)
             let background = args.bool("background")
-            // The wait blocks a thread, not the cooperative pool.
-            let value = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<JSONValue, Error>) in
-                Thread { continuation.resume(with: Result { try processes.start(argv: argv, cwd: cwd, timeoutMs: timeout, background: background) }) }.start()
-            }
+            // The wait blocks a thread, not the cooperative pool. Stop ends the program right away.
+            let value = try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<JSONValue, Error>) in
+                    Thread { continuation.resume(with: Result { try processes.start(argv: argv, cwd: cwd, timeoutMs: timeout, background: background) }) }.start()
+                }
+            } onCancel: { processes.stopAll() }
             return .success(value)
         case "read_process":
             return try processes.read(id: try args.string("process_id"), cursor: args.int("cursor", 0))

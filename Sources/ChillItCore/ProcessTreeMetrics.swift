@@ -21,6 +21,41 @@ public struct ProcessTreeMetrics: Equatable, Sendable {
     public let mainProcess: String?
 }
 
+/// A process and everything it started, as they were when this value was made.
+struct ProcessTree: Sendable {
+    /// The root first, so that it does not start replacements. `identity` tells a process from a
+    /// later one with the same number.
+    let members: [(pid: UInt32, identity: UInt64)]
+
+    init(root: UInt32) {
+        var members: [(pid: UInt32, identity: UInt64)] = []
+        var known: [UInt32: UInt64] = [:]
+        for entry in ProcessTreeSampler.descendants(of: root, in: ProcessTreeSampler.processes()) {
+            guard let identity = ProcessTreeSampler.counters(entry.pid)?.identity else { continue }
+            // Windows keeps the number of a parent that ended: a process older than its "parent" is someone else's.
+            if entry.pid != root {
+                guard let parent = known[entry.parent], parent <= identity else { continue }
+            }
+            known[entry.pid] = identity
+            members.append((entry.pid, identity))
+        }
+        self.members = members
+    }
+
+    /// Asks the processes to end; with `force`, and always on Windows, they get no say in it.
+    func terminate(force: Bool = false) {
+        for (pid, identity) in members where ProcessTreeSampler.counters(pid)?.identity == identity {
+            #if os(Windows)
+            guard let handle = OpenProcess(DWORD(PROCESS_TERMINATE), false, DWORD(pid)) else { continue }
+            TerminateProcess(handle, 1)
+            CloseHandle(handle)
+            #else
+            _ = kill(pid_t(pid), force ? SIGKILL : SIGTERM)
+            #endif
+        }
+    }
+}
+
 public struct ProcessTreeSampler: Sendable {
     struct Entry: Sendable, Equatable {
         let pid: UInt32
@@ -95,7 +130,7 @@ public struct ProcessTreeSampler: Sendable {
         return result
     }
 
-    private static func processes() -> [Entry] {
+    static func processes() -> [Entry] {
         #if os(Windows)
         let snapshot = CreateToolhelp32Snapshot(DWORD(TH32CS_SNAPPROCESS), 0)
         guard snapshot != INVALID_HANDLE_VALUE else { return [] }
@@ -153,7 +188,7 @@ public struct ProcessTreeSampler: Sendable {
         #endif
     }
 
-    private static func counters(_ pid: UInt32) -> Counters? {
+    static func counters(_ pid: UInt32) -> Counters? {
         #if os(Windows)
         guard let handle = OpenProcess(DWORD(PROCESS_QUERY_LIMITED_INFORMATION), false, DWORD(pid)) else { return nil }
         defer { CloseHandle(handle) }
