@@ -41,6 +41,7 @@ final class LanguageServices {
     private enum SendableEvent: Sendable {
         case usageCount(Int, [LSPLocation]?)
         case refresh(ObjectIdentifier)
+        case exited(ObjectIdentifier)
         case semantic(String, UUID, SemanticHighlighting?)
         case diagnostics(URL, [LSPDiagnostic])
         case completion(Int, [LSPCompletionItem])
@@ -63,7 +64,7 @@ final class LanguageServices {
 
     private struct Document {
         let url: URL
-        let client: LanguageServerClient
+        var client: LanguageServerClient
         /// Extra servers for the same file (Tailwind CSS); completions only.
         var companions: [LanguageServerClient] = []
         var text: String
@@ -84,6 +85,18 @@ final class LanguageServices {
     private let wake: @Sendable () -> Void
     private let inbox = Inbox()
     private var clients: [String: LanguageServerClient] = [:]
+    /// How each server was started and when it was started again after it ended by itself.
+    private struct Launch {
+        let entry: LanguageServerCatalog.Entry
+        let root: URL
+        let showsDiagnostics: Bool
+        let solution: String?
+        var restarts: [Date] = []
+    }
+    private var launches: [String: Launch] = [:]
+    /// A server that ends this often within `restartWindow` stays off.
+    private static let maxRestarts = 3
+    private static let restartWindow: TimeInterval = 300
     // Metadata belongs to the server that produced it. Never send didOpen,
     // didSave or didClose for these server-managed virtual documents.
     private var metadataOwners: [String: String] = [:]
@@ -154,12 +167,45 @@ final class LanguageServices {
         for (key, client) in clients where !used.contains(ObjectIdentifier(client)) {
             client.stop()
             clients[key] = nil
+            launches[key] = nil
+        }
+    }
+
+    /// Replaces a server that ended by itself and opens its documents in the new one.
+    private func restart(_ ended: ObjectIdentifier) {
+        guard let (key, client) = clients.first(where: { ObjectIdentifier($0.value) == ended }), var launch = launches[key] else { return }
+        let now = Date()
+        launch.restarts.removeAll { now.timeIntervalSince($0) > Self.restartWindow }
+        guard launch.restarts.count < Self.maxRestarts else {
+            return onLog(L("\(launch.entry.name) keeps stopping and stays off. Restart the language servers in Settings to try again."))
+        }
+        launch.restarts.append(now)
+        clients[key] = nil
+        guard let fresh = self.client(for: launch.entry, root: launch.root, showsDiagnostics: launch.showsDiagnostics,
+                                      solution: launch.solution) else {
+            clients[key] = client
+            return
+        }
+        launches[key] = launch
+        for (id, document) in documents {
+            let isMain = document.client === client
+            guard isMain || document.companions.contains(where: { $0 === client }) else { continue }
+            let text = document.textSource?() ?? document.text
+            fresh.open(document.url, languageID: launch.entry.languageID, text: text)
+            if isMain {
+                documents[id]?.client = fresh
+                documents[id]?.semanticDirty = true
+                documents[id]?.semanticRequest = nil
+            } else {
+                documents[id]?.companions = document.companions.map { $0 === client ? fresh : $0 }
+            }
         }
     }
 
     func stopAll() {
         for client in clients.values { client.stop() }
         clients.removeAll()
+        launches.removeAll()
         documents.removeAll()
         // A server missing before may be available now (for example after choosing an SDK).
         reportedMissing.removeAll()
@@ -387,6 +433,10 @@ final class LanguageServices {
             }
         }
         return events.compactMap { event -> Event? in
+            if case .exited(let client) = event {
+                restart(client)
+                return nil
+            }
             if case .refresh(let client) = event {
                 for (id, doc) in documents where ObjectIdentifier(doc.client) == client {
                     documents[id]?.semanticDirty = true
@@ -402,7 +452,7 @@ final class LanguageServices {
                 return documents[id]?.semanticDirty == false ? .semantic(id, tokens) : nil
             }
             return switch event {
-            case .refresh, .semantic: nil
+            case .refresh, .semantic, .exited: nil
             case .usageCount(let request, let locations): .usageCount(request, locations)
             case .diagnostics(let url, let items): .diagnostics(url, items)
             case .completion(let request, let items): .completion(request: request, items)
@@ -455,11 +505,14 @@ final class LanguageServices {
             inbox.events.withLock { $0.append(.applyEdit(edit)) }
             wake()
         }
-        client.onExit = { [inbox, wake] message in
+        client.onExit = { [inbox, wake, key = ObjectIdentifier(client)] message in
+            inbox.events.withLock { $0 += [.log(message), .exited(key)] }
+            wake()
+        }
+        client.onServerMessage = { [inbox, wake] message in
             inbox.events.withLock { $0.append(.log(message)) }
             wake()
         }
-        client.onServerMessage = client.onExit
         client.onSemanticRefresh = { [inbox, wake, key = ObjectIdentifier(client)] in
             inbox.events.withLock { $0.append(.refresh(key)) }
             wake()
@@ -472,6 +525,7 @@ final class LanguageServices {
             return nil
         }
         clients[key] = client
+        launches[key] = Launch(entry: entry, root: root, showsDiagnostics: showsDiagnostics, solution: solution)
         return client
     }
 }

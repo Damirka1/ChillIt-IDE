@@ -116,6 +116,30 @@ struct LanguageServerTests {
         #expect(LSPCompletionItem.stripSnippet("plain") == "plain")
     }
 
+    /// Whoever waits for an answer of a server that crashed hears about it.
+    @Test func requestsFailWhenTheServerEnds() throws {
+        #if os(Windows)
+        let command = ["cmd", "/c", "ping -n 2 127.0.0.1 >nul & exit 3"]
+        #else
+        let command = ["sh", "-c", "sleep 1; exit 3"]
+        #endif
+        let folder = FileManager.default.temporaryDirectory
+        let client = LanguageServerClient(name: "Crashing", command: command, root: folder)
+        let events = Mutex<[String]>([])
+        let answered = DispatchSemaphore(value: 0)
+        client.onExit = { message in events.withLock { $0.append(message) } }
+        try client.start()
+        for _ in 0..<2 {
+            // The first one waits for the server, the second is sent after its end.
+            client.rename(folder.appendingPathComponent("a.c"), line: 0, character: 0, newName: "b") { result in
+                if case .failure(let error) = result { events.withLock { $0.append(error.message) } }
+                answered.signal()
+            }
+            #expect(answered.wait(timeout: .now() + 20) == .success)
+        }
+        #expect(events.withLock { $0 } == ["Crashing stopped (exit code 3).", "Crashing is not running.", "Crashing is not running."])
+    }
+
     /// End to end against a real server: diagnostics, completion and definition.
     @Test(.enabled(if: ProcessRunner.locate("clangd") != nil))
     func clangdReportsDiagnosticsCompletesAndFindsDefinitions() throws {

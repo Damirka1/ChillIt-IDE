@@ -568,6 +568,7 @@ public final class LanguageServerClient: @unchecked Sendable {
     public var onDiagnostics: (@Sendable (URL, [LSPDiagnostic]) -> Void)?
     /// `workspace/applyEdit` from the server (usually after a command); the reply says it was applied.
     public var onApplyEdit: (@Sendable (LSPWorkspaceEdit) -> Void)?
+    /// The server ended without being asked to. Requests still waiting fail right after this call.
     public var onExit: (@Sendable (String) -> Void)?
     public var onServerMessage: (@Sendable (String) -> Void)?
     public var onSemanticRefresh: (@Sendable () -> Void)?
@@ -594,6 +595,7 @@ public final class LanguageServerClient: @unchecked Sendable {
         var versions: [String: Int] = [:]
         var decoder = LSPFrameDecoder()
         var stopped = false
+        var exited = false
     }
 
     public init(name: String, command: [String], root: URL) {
@@ -614,8 +616,13 @@ public final class LanguageServerClient: @unchecked Sendable {
 
         process.terminationHandler = { [weak self] proc in
             guard let self else { return }
-            let wasStopped = self.state.withLock { $0.stopped }
+            let (wasStopped, unanswered) = self.state.withLock { state in
+                state.exited = true
+                defer { state.pending.removeAll() }
+                return (state.stopped, state.pending.sorted { $0.key < $1.key }.map(\.value))
+            }
             if !wasStopped { self.onExit?(L("\(self.name) stopped (exit code \(proc.terminationStatus)).")) }
+            for reply in unanswered { reply(nil, self.notRunning) }
         }
         let pipes = try FileIOGate.launch(process, input: true, captureError: false)
         input = pipes.input
@@ -671,7 +678,7 @@ public final class LanguageServerClient: @unchecked Sendable {
             ]
         ]
         sendRequest("initialize", params, beforeInitialized: true) { [weak self] result in
-            guard let self else { return }
+            guard let self, !self.state.withLock({ $0.exited }) else { return }
             let provider = result?["capabilities"]?["semanticTokensProvider"]
             let caps = result?["capabilities"]
             func enabled(_ value: JSONValue?) -> Bool {
@@ -985,15 +992,19 @@ public final class LanguageServerClient: @unchecked Sendable {
     /// Like `sendRequest`, but also passes the error message of a failed request.
     private func sendRequestWithError(_ method: String, _ params: JSONValue?, beforeInitialized: Bool = false,
                                       reply: @escaping @Sendable (JSONValue?, String?) -> Void) {
-        let id = state.withLock { state -> Int in
+        let id = state.withLock { state -> Int? in
+            guard !state.exited else { return nil }
             defer { state.nextID += 1 }
             state.pending[state.nextID] = reply
             return state.nextID
         }
+        guard let id else { return reply(nil, notRunning) }
         var message: [String: JSONValue] = ["jsonrpc": "2.0", "id": .number(Double(id)), "method": .string(method)]
         if let params { message["params"] = params }
         enqueue(.object(message), beforeInitialized: beforeInitialized)
     }
+
+    private var notRunning: String { L("\(name) is not running.") }
 
     private func sendNotification(_ method: String, _ params: JSONValue?, beforeInitialized: Bool = false) {
         var message: [String: JSONValue] = ["jsonrpc": "2.0", "method": .string(method)]
