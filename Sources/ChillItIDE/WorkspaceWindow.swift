@@ -308,6 +308,10 @@ final class WorkspaceWindow {
     /// Visual diff tabs, keyed by tab id ("diff:<path>").
     private var diffViews: [String: (viewer: DiffViewerWidget, path: String)] = [:]
     private(set) var promptOverlay: TextPromptOverlay?
+    private(set) var confirmOverlay: ConfirmOverlay?
+    /// Runs when the documents with these ids are written, unless one of them could not be.
+    /// `again`: edited while an earlier save of theirs was still running.
+    private var afterSaving: (ids: [String], again: [String], action: () -> Void)?
     private var newProjectOverlay: NewProjectOverlay?
 
     init(context: AlloyAppContext, renderer: TextRenderer, appearance: Appearance) {
@@ -720,6 +724,7 @@ final class WorkspaceWindow {
             self.root.requestAnimationTick()
         }
         tabs.onSelect = { [weak self] in self?.display($0) }
+        tabs.onCloseRequest = { [weak self] in self?.closeTabs([$0]) }
         tabs.overflow = settings.tabOverflow == .wrap ? .wrap : .scroll
         tabs.onContextMenu = { [weak self] id, point in self?.presentTabMenu(for: id, at: point) }
         tabs.onUnpin = { [weak self] id in
@@ -1160,6 +1165,10 @@ final class WorkspaceWindow {
         for command in shortcuts.commands { defaultShortcuts[command.id] = command.shortcut }
         applyKeymap()
         input.globalKeyInterceptor = { [weak self] event in
+            if let question = self?.confirmOverlay {
+                question.handleKey(event)
+                return true
+            }
             // Recording a new shortcut in Settings: the keys go to the recorder, not to commands.
             if self?.input.focusedWidget is KeyCaptureButton { return false }
             // Before a copy or cut replaces the clipboard, keep what it held for Paste from History.
@@ -1433,6 +1442,17 @@ final class WorkspaceWindow {
         if let pending = runAfterSaving, saving.isEmpty {
             runAfterSaving = nil
             start(pending)
+        }
+        if let pending = afterSaving, !pending.ids.contains(where: saving.contains) {
+            afterSaving = nil
+            if !pending.again.isEmpty {
+                afterSaving = (pending.ids, [], pending.action)
+                for id in pending.again { save(id) }
+                root.requestAnimationTick()
+            } else if !pending.ids.contains(where: { documents[$0]?.isDirty == true }) {
+                pending.action()
+            }
+            // Otherwise a file could not be written: it stays open with its edits, and the notification says why.
         }
         if let pending = debugAfterSaving, saving.isEmpty {
             debugAfterSaving = nil
@@ -2698,18 +2718,13 @@ final class WorkspaceWindow {
         editorPane.setNeedsLayout()
     }
 
-    /// Closes tabs; ones with unsaved edits stay open (save them first), and say so.
+    /// Closes tabs; ones with unsaved edits close once the edits are saved or given up.
     private func closeTabs(_ ids: [String]) {
-        var kept = 0
-        for id in ids {
-            if documents[id]?.isDirty == true {
-                kept += 1
-            } else {
-                tabs.closeTab(id: id)
-            }
-        }
-        if kept > 0 {
-            status.setMessage(L("\(kept) tab\(kept == 1 ? " has" : "s have") unsaved changes and stayed open"))
+        let unsaved = ids.filter(hasUnwrittenEdits)
+        for id in ids where !unsaved.contains(id) { tabs.closeTab(id: id) }
+        resolveEdits(in: unsaved) { [weak self] in
+            for id in unsaved { self?.tabs.closeTab(id: id) }
+            self?.editorPane.setNeedsLayout()
         }
         editorPane.setNeedsLayout()
         root.requestAnimationTick()
@@ -3214,7 +3229,6 @@ final class WorkspaceWindow {
         var items = tabs.tabs
         guard items[index].isDirty != dirty else { return }
         items[index].isDirty = dirty
-        items[index].isClosable = !dirty
         tabs.setTabs(items, selectedID: tabs.selectedID)
     }
 
@@ -5134,15 +5148,83 @@ final class WorkspaceWindow {
     private(set) var restartsAfterQuit = false
 
     private func restart() {
-        let unsaved = documents.values.filter(\.isDirty).map(\.saved.url.lastPathComponent).sorted()
-        guard unsaved.isEmpty else {
-            dismissSettings()
-            notifications.post(kind: .warning, title: L("Save files before restarting"), message: unsaved.joined(separator: ", "),
-                               actions: [.init(title: L("Dismiss")) {}])
-            return
+        quit { [weak self] in self?.restartsAfterQuit = true }
+    }
+
+    /// The user closes the window. False keeps it open: a question is on screen or files are being
+    /// written, and the window closes by itself afterwards.
+    func canClose() -> Bool {
+        guard confirmOverlay == nil else { return false }
+        if !documents.keys.contains(where: hasUnwrittenEdits), unsavedWork.isEmpty { return true }
+        quit()
+        return false
+    }
+
+    private func quit(_ before: @escaping () -> Void = {}) {
+        resolveEdits(in: Array(documents.keys)) { [weak self] in
+            guard let self else { return }
+            let finish = { [weak self] in
+                before()
+                self?.context.requestQuit()
+            }
+            let work = self.unsavedWork
+            guard !work.isEmpty else { return finish() }
+            self.ask(L("Quit and lose this work?"), items: work, confirm: nil, discard: (L("Quit anyway"), finish))
         }
-        restartsAfterQuit = true
-        context.requestQuit()
+    }
+
+    /// What ends with the window and cannot be saved for the user in one step.
+    private var unsavedWork: [String] {
+        let consoles = database.consoles.filter(\.value.protected).map { id, console in
+            L("SQL console: \(databaseTabTitles[id] ?? console.profile.name)")
+        }
+        return consoles.sorted() + (openProject.draft?.hasChanges == true ? [L("OpenProject: edits of the open task")] : [])
+    }
+
+    private func hasUnwrittenEdits(_ id: String) -> Bool { documents[id]?.isDirty == true || saving.contains(id) }
+
+    /// Runs `action` once the documents have no unwritten edits. Auto-save writes them; otherwise the
+    /// user decides, and may cancel.
+    private func resolveEdits(in ids: [String], then action: @escaping () -> Void) {
+        guard ids.contains(where: hasUnwrittenEdits) else { return action() }
+        let dirty = ids.filter { documents[$0]?.isDirty == true }
+        let save = { [weak self] in
+            guard let self else { return }
+            self.afterSaving = (ids, dirty.filter(self.saving.contains), action)
+            for id in dirty { self.save(id) }
+            self.root.requestAnimationTick()
+        }
+        guard !dirty.isEmpty, settings.autoSave == .off else { return save() }
+        let names = dirty.compactMap { documents[$0]?.saved.url.lastPathComponent }.sorted()
+        ask(L("Save changes before closing?"), items: names, confirm: (dirty.count == 1 ? L("Save") : L("Save All"), save),
+            discard: (L("Don't Save"), action))
+    }
+
+    private func ask(_ title: String, items: [String], confirm: (title: String, action: () -> Void)?,
+                     discard: (title: String, action: () -> Void)) {
+        guard confirmOverlay == nil else { return }
+        dismissDropdown()
+        dismissSearchEverywhere()
+        let close = { [weak self] (action: () -> Void) in
+            self?.dismissConfirm()
+            action()
+        }
+        let shown = items.count > 8 ? items.prefix(7) + [L("and \(items.count - 7) more")] : items[...]
+        let overlay = ConfirmOverlay(renderer: renderer, title: title, message: shown.joined(separator: "\n"),
+                                     confirm: confirm.map { confirm in (confirm.title, { close(confirm.action) }) },
+                                     discard: (discard.title, { close(discard.action) }), onCancel: { close({}) })
+        confirmOverlay = overlay
+        // Typed text must not reach the editor behind the question.
+        input.resignFirstResponder()
+        root.addChild(overlay)
+        root.setNeedsLayout()
+    }
+
+    private func dismissConfirm() {
+        confirmOverlay?.removeFromParent()
+        confirmOverlay = nil
+        root.setNeedsLayout()
+        if let id = displayedID, let document = documents[id] { input.becomeFirstResponder(document.editor) }
     }
 
     /// Starts a new copy of the app, which opens the saved session.

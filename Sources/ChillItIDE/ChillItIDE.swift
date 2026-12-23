@@ -91,6 +91,7 @@ struct ChillItIDE {
                 let workspace = WorkspaceWindow(context: context, renderer: renderer, appearance: appearance)
                 StartupProfile.mark("workspace window")
                 window = workspace
+                context.shouldClose = { [weak workspace] in workspace?.canClose() ?? true }
                 // `-key value` pairs are UserDefaults overrides, not paths.
                 if benchmark != nil {
                     // The benchmark opens its own folder and file.
