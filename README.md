@@ -147,7 +147,7 @@ The pictures show made-up projects and tasks.
 - NuGet (shown automatically in C# / F# `.NET` projects, configurable in Settings → View): search, install, update, remove, and restore packages, including central package management through `Directory.Packages.props`.
 - Monitoring: live CPU, memory, and thread metrics of the running or debugged process.
 
-Right-click a file in the Project tree for file-level Git actions.
+Right-click a file in the Project tree for file-level Git actions. Right-click a commit in the log to cherry-pick or revert it, start a branch from it, or rebase interactively. Amend and stash are in the Commit window.
 
 ## Language support
 

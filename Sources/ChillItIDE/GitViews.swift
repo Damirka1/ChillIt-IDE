@@ -190,7 +190,7 @@ final class TextPromptOverlay: Widget {
     private let titleText: String
     private var appearProgress: Float = 0
 
-    init(renderer: TextRenderer, title: String, placeholder: String, hint: String,
+    init(renderer: TextRenderer, title: String, placeholder: String, hint: String, allowsEmpty: Bool = false,
          anchor: CGPoint? = nil, submitIcon: IconSymbol? = nil,
          onSubmit: @escaping (String) -> Void, onDismiss: @escaping () -> Void) {
         let isPopover = anchor != nil
@@ -220,7 +220,7 @@ final class TextPromptOverlay: Widget {
         let submit = { [weak self] in
             guard let self else { return }
             let trimmed = self.field.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
+            guard allowsEmpty || !trimmed.isEmpty else { return }
             self.onSubmit(trimmed)
         }
         field.onSubmit = { _ in submit() }
@@ -436,6 +436,25 @@ final class CommitPane: Widget {
     var onCommit: (String, [String]) -> Void = { _, _ in }
     var onCommitAndPush: (String, [String]) -> Void = { _, _ in }
     var onInitRepository: () -> Void = {}
+    /// The selected files and where the menu opens.
+    var onStashMenu: ([String], CGPoint) -> Void = { _, _ in }
+    /// The last commit is changed instead of adding one: its message is asked for when it is switched on.
+    var onAmend: (Bool) -> Void = { _ in }
+    private(set) var isAmending = false
+    private let amendToggle: TextToggle
+    private let stashButton: IconButton
+    private var draft = ""
+
+    func setAmending(_ on: Bool, message: String = "") {
+        guard on != isAmending || on else { return }
+        if on, !isAmending { draft = messageField.text }
+        isAmending = on
+        amendToggle.isOn = on
+        messageField.text = on && !message.isEmpty && draft.isEmpty ? message : on ? messageField.text : draft
+        if !on { draft = "" }
+        updateButton()
+        setNeedsLayout()
+    }
     /// Write the message with AI (or stop): the text typed so far and the selected files.
     var onWriteMessage: (String, [String]) -> Void = { _, _ in }
     var isWriting = false {
@@ -483,6 +502,8 @@ final class CommitPane: Widget {
         refresh = IconButton(.refresh, side: 24, iconSize: 14, accessibility: L("Refresh changes")) {}
         operationCard = GitOperationCard(renderer: renderer)
         groupHeader = CommitGroupHeader(renderer: renderer) {}
+        amendToggle = TextToggle(renderer, L("Amend"), accessibility: L("Change the last commit instead of adding one"), isOn: false) { _ in }
+        stashButton = IconButton(.folder, glyph: "stash", side: 24, iconSize: 16, accessibility: L("Stash")) {}
         list = VirtualListWidget(itemCount: 0, rowHeight: 26, rowSpacing: 1) { _ in Widget() }
         emptyLabel = Label(renderer, "", size: 12, role: .muted)
         initRepoButton = PrimaryButton(renderer, title: L("Initialize Git Repository")) {}
@@ -507,8 +528,15 @@ final class CommitPane: Widget {
         messageBg.isHitTestVisible = false
         hintLabel.isHitTestVisible = false
         for w in [title, refresh, operationCard, groupHeader, list, emptyIcon, emptyLabel, initRepoButton, divider,
-                  messageBorder, messageBg, messageField, commitButton, commitAndPushButton, writeButton, hintLabel] as [Widget] {
+                  messageBorder, messageBg, messageField, commitButton, commitAndPushButton, writeButton, hintLabel,
+                  amendToggle, stashButton] as [Widget] {
             addChild(w)
+        }
+        amendToggle.onChange = { [weak self] in self?.onAmend($0) }
+        stashButton.onPress = { [weak self] in
+            guard let self else { return }
+            let frame = stashButton.absoluteFrame
+            onStashMenu(selectedPaths, CGPoint(x: frame.minX, y: frame.maxY + 4))
         }
         refresh.onPress = { [weak self] in self?.onRefresh() }
         initRepoButton.onPress = { [weak self] in self?.onInitRepository() }
@@ -562,7 +590,11 @@ final class CommitPane: Widget {
         setNeedsLayout()
     }
 
-    func clearMessage() { messageField.text = "" }
+    func clearMessage() {
+        draft = ""
+        if isAmending { setAmending(false) }
+        messageField.text = ""
+    }
 
     private func toggle(_ path: String) {
         if !excluded.insert(path).inserted { excluded.remove(path) }
@@ -580,9 +612,9 @@ final class CommitPane: Widget {
 
     private func updateButton() {
         let count = selectedPaths.count
-        commitButton.title = count == 0 ? L("Commit") : L("Commit \(count) file\(count == 1 ? "" : "s")")
-        commitButton.isEnabled = isRepository && count > 0 && !isWriting
-        commitAndPushButton.isEnabled = commitButton.isEnabled
+        commitButton.title = isAmending ? L("Amend Commit") : count == 0 ? L("Commit") : L("Commit \(count) file\(count == 1 ? "" : "s")")
+        commitButton.isEnabled = isRepository && (count > 0 || isAmending) && !isWriting
+        commitAndPushButton.isEnabled = commitButton.isEnabled && !isAmending
         writeButton.isEnabled = isRepository && count > 0
         writeButton.opacity = writeButton.isEnabled ? 1.0 : 0.42
         commitAndPushButton.opacity = commitAndPushButton.isEnabled ? 1.0 : 0.42
@@ -603,6 +635,8 @@ final class CommitPane: Widget {
         title.layout()
         refresh.frame = CGRect(x: bounds.width - 34, y: 7, width: 24, height: 24)
         refresh.layout()
+        stashButton.frame = isRepository ? CGRect(x: bounds.width - 62, y: 7, width: 24, height: 24) : .zero
+        stashButton.layout()
         let cardWidth = max(0, bounds.width - 20), cardHeight = operationCard.preferredHeight(forWidth: cardWidth)
         operationCard.frame = CGRect(x: 10, y: titleHeight, width: cardWidth, height: cardHeight)
         operationCard.layout()
@@ -616,7 +650,7 @@ final class CommitPane: Widget {
             groupHeader.frame = .zero
         }
 
-        let footer: CGFloat = 148
+        let footer: CGFloat = 178
         let listTop = header + groupH + (groupH > 0 ? 2 : 0)
         let listHeight = max(0, bounds.height - listTop - footer)
         list.frame = CGRect(x: 6, y: listTop, width: max(0, bounds.width - 12), height: listHeight)
@@ -647,7 +681,10 @@ final class CommitPane: Widget {
         divider.layout()
 
         // Framed commit message editor (JetBrains New UI style: clean island surface, accent border on focus)
-        let msgCard = CGRect(x: 10, y: footerTop + 10, width: max(0, bounds.width - 20), height: 84)
+        let amendSize = amendToggle.sizeThatFits(CGSize(width: bounds.width, height: 22))
+        amendToggle.frame = isRepository ? CGRect(x: 10, y: footerTop + 9, width: amendSize.width, height: 22) : .zero
+        amendToggle.layout()
+        let msgCard = CGRect(x: 10, y: footerTop + 40, width: max(0, bounds.width - 20), height: 84)
         let borderThickness: CGFloat = messageFocused ? 1.5 : 1.0
         messageBorder.frame = msgCard
         messageBorder.cornerRadius = 6
@@ -658,7 +695,7 @@ final class CommitPane: Widget {
         messageField.frame = msgCard.insetBy(dx: 2, dy: 2)
         messageField.layout()
 
-        let buttonY = footerTop + 104
+        let buttonY = footerTop + 134
         let buttonSize = commitButton.sizeThatFits(.zero)
         commitButton.frame = CGRect(x: 10, y: buttonY, width: buttonSize.width, height: 28)
         commitButton.layout()
@@ -801,6 +838,8 @@ private final class CommitFileRow: Widget {
 }
 
 final class GitLogPane: Widget {
+    /// Right click on a commit, in window coordinates.
+    var onCommitMenu: (GitCommit, CGPoint) -> Void = { _, _ in }
     var onCollapse: () -> Void = {}
     /// Request id, branch ref, message search, file path filter, page offset.
     var onHistory: (UUID, String?, String, String?, Int) -> Void = { _, _, _, _, _ in }
@@ -988,10 +1027,12 @@ final class GitLogPane: Widget {
             let commit = self.commits[index]
             let subtitle = ([String(commit.hash.prefix(8)), commit.author] + commit.refs).joined(separator: " · ")
             let graph = GitHistoryGraphRow(self.graph.rows[index], columnCount: self.graph.columnCount)
-            return GitLogRow(renderer: self.renderer, title: commit.subject, subtitle: subtitle,
-                             selected: commit.hash == self.selectedCommit?.hash, graph: graph) { [weak self] in
+            let row = GitLogRow(renderer: self.renderer, title: commit.subject, subtitle: subtitle,
+                                selected: commit.hash == self.selectedCommit?.hash, graph: graph) { [weak self] in
                 self?.selectCommit(commit)
             }
+            row.onContextMenu = { [weak self] in self?.onCommitMenu(commit, $0) }
+            return row
         }
         setNeedsLayout()
     }
@@ -1224,7 +1265,14 @@ private final class GitLogRow: Widget {
     private let graph: GitHistoryGraphRow?
     private let selected: Bool
     private let onPress: () -> Void
+    var onContextMenu: ((CGPoint) -> Void)?
     private var hovered = false { didSet { setNeedsLayout() } }
+
+    override func pointerDown(_ event: PointerEvent) -> Bool {
+        guard event.button == .secondary, let onContextMenu else { return super.pointerDown(event) }
+        onContextMenu(CGPoint(x: absoluteFrame.minX + event.position.x, y: absoluteFrame.minY + event.position.y))
+        return true
+    }
 
     init(renderer: TextRenderer, title: String, subtitle: String? = nil, selected: Bool = false,
          graph: GitHistoryGraphRow? = nil,

@@ -37,7 +37,11 @@ final class WorkspaceIO: Sendable {
         /// A git pull finished (may report `.diverged` when `--ff-only` cannot fast-forward).
         case gitPull(root: URL, Result<GitPullOutcome, any Error>)
         /// A rebase or the like went on; it holds where it stopped again, nil when it is finished.
-        case gitContinued(Result<GitOperation?, any Error>)
+        case gitContinued(Result<GitOperation?, any Error>, action: String?)
+        case gitLastMessage(String)
+        case gitStashes([GitStash])
+        case gitStashApplied(Result<Bool, any Error>)
+        case gitRebase(first: GitCommit, isPushed: Bool, Result<[GitRebaseStep], any Error>)
         /// Find-in-files results for the query of request `generation`.
         case filesChanged(folder: URL, FolderWatcher.Change)
         case textSearched(generation: Int, hits: [TextSearchHit], isTruncated: Bool)
@@ -342,11 +346,21 @@ final class WorkspaceIO: Sendable {
         }
     }
 
+    /// A cherry-pick, revert or rebase, which may stop at conflicts.
+    func gitRewrite(_ root: URL, action: String, _ body: @escaping @Sendable (GitClient) throws -> GitOperation?) {
+        queue.async { self.deliver(.gitContinued(Result { try body(GitClient(root: root)) }, action: action)) }
+    }
+
+    /// Reads something for the interface; an error shows nothing.
+    func gitRead(_ root: URL, _ body: @escaping @Sendable (GitClient) throws -> Completion) {
+        queue.async { if let result = try? body(GitClient(root: root)) { self.deliver(result) } }
+    }
+
     /// On the file queue like `git`, so files saved just before are on disk.
     func gitContinue(_ root: URL, skipping: Bool) {
         queue.async {
             let client = GitClient(root: root)
-            self.deliver(.gitContinued(Result { try skipping ? client.skipCommit() : client.continueOperation() }))
+            self.deliver(.gitContinued(Result { try skipping ? client.skipCommit() : client.continueOperation() }, action: nil))
         }
     }
 

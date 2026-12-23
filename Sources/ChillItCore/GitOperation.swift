@@ -122,6 +122,7 @@ extension GitClient {
     @discardableResult
     public func skipCommit() throws -> GitOperation? {
         guard let operation = operation(), operation.canSkip else { throw GitError(message: L("There is nothing to skip.")) }
+        if operation.kind == .rebase { dropMessageOfStoppedCommit() }
         return try proceed(operation, "--skip")
     }
 

@@ -26,7 +26,9 @@ final class TextToggle: Widget {
         addChild(label)
     }
 
-    override func sizeThatFits(_ proposed: CGSize) -> CGSize { CGSize(width: 26, height: 24) }
+    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
+        CGSize(width: max(26, ceil(label.layoutSize(CGSize(width: 400, height: 24)).width) + 14), height: 24)
+    }
 
     override func environmentDidChange() {
         super.environmentDidChange()

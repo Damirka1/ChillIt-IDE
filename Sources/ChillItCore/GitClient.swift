@@ -266,8 +266,8 @@ public struct GitClient: Sendable {
         try git(["checkout", branch])
     }
 
-    public func createBranch(_ name: String, checkout: Bool = true) throws {
-        try git(checkout ? ["checkout", "-b", name] : ["branch", name])
+    public func createBranch(_ name: String, checkout: Bool = true, from start: String? = nil) throws {
+        try git((checkout ? ["checkout", "-b", name] : ["branch", name]) + (start.map { [$0] } ?? []))
     }
 
     /// Unified diff of `path` against HEAD; untracked files show as fully added.

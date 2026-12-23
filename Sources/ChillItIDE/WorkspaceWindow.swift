@@ -234,6 +234,8 @@ final class WorkspaceWindow {
     /// The chat is in the middle of the window and the editor is put away.
     private(set) var isChatMode = false
     private(set) lazy var chatMode = makeChatMode()
+    private(set) var rebaseOverlay: RebaseOverlay?
+    private var stashMenu: (paths: [String], point: CGPoint)?
     /// The project of the opened chat while its folder is being read.
     private var followedProject: String?
     /// Set when a menu closes; the editor gets focus back unless an action focused a field.
@@ -516,6 +518,12 @@ final class WorkspaceWindow {
         commitPane.onCommit = { [weak self] message, paths in self?.commit(message: message, paths: paths, pushAfter: false) }
         commitPane.onCommitAndPush = { [weak self] message, paths in self?.commit(message: message, paths: paths, pushAfter: true) }
         commitPane.onWriteMessage = { [weak self] draft, paths in self?.writeCommitMessage(draft: draft, paths: paths) }
+        commitPane.onStashMenu = { [weak self] paths, point in self?.showStashMenu(paths, at: point) }
+        commitPane.onAmend = { [weak self] on in
+            guard let self, let root = self.gitSnapshot?.root else { return }
+            self.commitPane.setAmending(on)
+            if on { self.io.gitRead(root) { .gitLastMessage(try $0.lastMessage()) } }
+        }
         commitPane.onInitRepository = { [weak self] in self?.initializeGitRepository() }
         bottomHost = bottom
         problemsStripeButton.onPress = { [weak self] in self?.showBottomTool(.problems) }
@@ -648,6 +656,7 @@ final class WorkspaceWindow {
             guard let self, let folder = self.folder else { return }
             self.io.gitHistory(folder, id: id, branch: branch, search: search, path: path, offset: offset)
         }
+        gitLogPane.onCommitMenu = { [weak self] commit, point in self?.showCommitMenu(commit, at: point) }
         gitLogPane.onFiles = { [weak self] root, id, commit in
             self?.io.gitCommitFiles(root, id: id, commit: commit)
         }
@@ -1198,6 +1207,10 @@ final class WorkspaceWindow {
         input.globalKeyInterceptor = { [weak self] event in
             if let question = self?.confirmOverlay {
                 question.handleKey(event)
+                return true
+            }
+            if let self, let rebase = self.rebaseOverlay, self.promptOverlay == nil, self.dropdownOverlay == nil {
+                rebase.handleKey(event)
                 return true
             }
             self?.keepFocusInChats()
@@ -1810,7 +1823,35 @@ final class WorkspaceWindow {
                 }
                 refreshGit()
                 checkOpenDocuments()
-            case .gitContinued(let result):
+            case .gitLastMessage(let message):
+                if commitPane.isAmending { commitPane.setAmending(true, message: message) }
+            case .gitStashes(let stashes):
+                if let (paths, point) = stashMenu { stashMenu = nil; presentStashes(stashes, paths: paths, at: point) }
+            case .gitStashApplied(let result):
+                switch result {
+                case .success(false): status.setMessage(L("Stash applied"))
+                case .success(true): announceConflicts(title: L("The stash has conflicts; it was kept"))
+                case .failure(let error): reportGit(L("Apply stash"), error)
+                }
+                refreshGit()
+                checkOpenDocuments()
+            case .gitRebase(let first, let isPushed, let result):
+                switch result {
+                case .success(let steps): presentRebase(steps, from: first, isPushed: isPushed)
+                case .failure(let error): reportGit(L("Rebase"), error)
+                }
+            case .gitContinued(let result, let action?):
+                switch result {
+                case .success(let operation?): announceConflicts(title: GitOperationCard.title(operation))
+                case .success(.none):
+                    bottomPanel.recordLog(action)
+                    status.setMessage(action)
+                case .failure(let error): reportGit(action, error)
+                }
+                if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
+                refreshGit()
+                checkOpenDocuments()
+            case .gitContinued(let result, .none):
                 switch result {
                 case .success(let operation?):
                     let title = GitOperationCard.title(operation)
@@ -4315,6 +4356,111 @@ final class WorkspaceWindow {
         updateMonitoring()
     }
 
+    // MARK: Stash, cherry-pick, revert and rebase
+
+    private func reportGit(_ action: String, _ error: any Error) {
+        status.setMessage("")
+        bottomPanel.recordProblem(L("\(action) failed: \(error.localizedDescription)"))
+        notifications.post(kind: .error, title: L("\(action) failed"), message: error.localizedDescription, actions: [.init(title: L("Dismiss")) {}])
+    }
+
+    private func showStashMenu(_ paths: [String], at point: CGPoint) {
+        guard let root = gitSnapshot?.root else { return }
+        stashMenu = (paths, point)
+        io.gitRead(root) { .gitStashes(try $0.stashes()) }
+    }
+
+    /// Edits in tabs are not on disk yet, and these commands rewrite the files.
+    private func hasUnsavedEdits() -> Bool {
+        guard documents.values.contains(where: \.isDirty) else { return false }
+        notifications.post(kind: .warning, title: L("Save the open files first"), message: L("This command rewrites files on disk."),
+                           actions: [.init(title: L("Dismiss")) {}])
+        return true
+    }
+
+    private func presentStashes(_ stashes: [GitStash], paths: [String], at point: CGPoint) {
+        guard let root = gitSnapshot?.root else { return }
+        var items: [DropdownMenuOverlay.Item] = [
+            .action(icon: .plus, title: paths.isEmpty ? L("Stash Changes…") : L("Stash \(paths.count) selected…"), enabled: !paths.isEmpty) { [weak self] in
+                guard let self, !self.hasUnsavedEdits() else { return }
+                self.promptText(title: L("Stash Changes"), initial: "", hint: L("A name to find them by, or nothing · Enter to stash"), allowsEmpty: true) { [weak self] name in
+                    self?.io.git(root, action: L("Changes stashed")) { try $0.stash(message: name, paths: paths) }
+                }
+            }
+        ]
+        if !stashes.isEmpty { items.append(.separator) }
+        for stash in stashes.prefix(12) {
+            items.append(.action(title: String(stash.title.prefix(44)), shortcut: GitBlameLine.relativeDate(from: stash.date)) { [weak self] in
+                guard let self else { return }
+                @MainActor func apply(_ dropping: Bool) {
+                    guard !self.hasUnsavedEdits() else { return }
+                    self.io.gitRead(root) { client in .gitStashApplied(Result { try client.apply(stash, dropping: dropping) }) }
+                }
+                self.presentDropdown(anchor: point, width: 240, items: [
+                    .action(icon: .check, title: L("Apply and Remove")) { apply(true) },
+                    .action(title: L("Apply, Keep the Stash")) { apply(false) },
+                    .separator,
+                    .action(icon: .trash, title: L("Delete Stash")) { [weak self] in
+                        self?.ask(L("Delete this stash?"), items: [String(stash.title.prefix(60))], confirm: nil, discard: (L("Delete"), {
+                            self?.io.git(root, action: L("Stash deleted")) { try $0.drop(stash) }
+                        }))
+                    }
+                ])
+            })
+        }
+        presentDropdown(anchor: point, width: 340, items: items)
+    }
+
+    private func showCommitMenu(_ commit: GitCommit, at point: CGPoint) {
+        guard let root = gitSnapshot?.root else { return }
+        let subject = String(commit.subject.prefix(40)), isIdle = gitSnapshot?.operation == nil
+        presentDropdown(anchor: point, width: 300, items: [
+            .action(icon: .file, title: L("Copy Hash")) { [weak self] in self?.input.platform.clipboardString = commit.hash },
+            .action(icon: .plus, title: L("New Branch from Here…")) { [weak self] in
+                self?.promptText(title: L("New Branch"), initial: "", hint: L("Created from \(String(commit.hash.prefix(7))) and checked out · Enter to create")) { [weak self] name in
+                    self?.io.git(root, action: L("Created branch \(name)")) { try $0.createBranch(name, from: commit.hash) }
+                }
+            },
+            .separator,
+            .action(icon: .arrowDown, title: L("Cherry-Pick"), enabled: isIdle) { [weak self] in
+                guard let self, !self.hasUnsavedEdits() else { return }
+                self.io.gitRewrite(root, action: L("Cherry-pick “\(subject)”")) { try $0.cherryPick(commit) }
+            },
+            .action(icon: .refresh, title: L("Revert Commit"), enabled: isIdle) { [weak self] in
+                guard let self, !self.hasUnsavedEdits() else { return }
+                self.io.gitRewrite(root, action: L("Revert “\(subject)”")) { try $0.revert(commit) }
+            },
+            .action(icon: .pencil, title: L("Interactive Rebase from Here…"), enabled: isIdle) { [weak self] in
+                guard let self, !self.hasUnsavedEdits() else { return }
+                self.io.gitRead(root) { client in
+                    .gitRebase(first: commit, isPushed: client.isPushed(commit.hash), Result { try client.rebaseSteps(from: commit) })
+                }
+            }
+        ])
+    }
+
+    private func presentRebase(_ steps: [GitRebaseStep], from first: GitCommit, isPushed: Bool) {
+        guard rebaseOverlay == nil, let snapshot = gitSnapshot else { return }
+        let overlay = RebaseOverlay(renderer: renderer, steps: steps, branch: snapshot.branch, isPushed: isPushed, start: { [weak self] steps in
+            self?.dismissRebase()
+            self?.io.gitRewrite(snapshot.root, action: L("Rebase of \(snapshot.branch)")) { try $0.rebase(steps, from: first) }
+        }, onCancel: { [weak self] in self?.dismissRebase() })
+        overlay.onShowMenu = { [weak self] in self?.presentDropdown(anchor: $0, width: 240, items: $1) }
+        overlay.onRename = { [weak self] subject, done in
+            self?.promptText(title: L("Rename Commit"), initial: subject, hint: L("Enter to rename"), onSubmit: done)
+        }
+        rebaseOverlay = overlay
+        input.resignFirstResponder()
+        root.addChild(overlay)
+        root.setNeedsLayout()
+    }
+
+    private func dismissRebase() {
+        rebaseOverlay?.removeFromParent()
+        rebaseOverlay = nil
+        root.setNeedsLayout()
+    }
+
     // MARK: Chat mode
 
     /// The chat in the middle and the chats by project in place of the editor and its panels. The editor keeps
@@ -4953,6 +5099,12 @@ final class WorkspaceWindow {
         }
         let message = commitPane.taskID.map { OPTaskBranch.commitMessage(message, task: $0) } ?? message
         let count = paths.count
+        if commitPane.isAmending {
+            let action = L("Changed the last commit")
+            commitAction = action
+            io.git(snapshot.root, action: action) { try $0.amend(message: message, paths: paths) }
+            return
+        }
         if pushAfter {
             status.setMessage(L("Committing and pushing…"))
             let action = L("Committed & pushed \(count) file\(count == 1 ? "" : "s")")
@@ -6254,8 +6406,8 @@ final class WorkspaceWindow {
         }
     }
 
-    private func promptText(title: String, initial: String, hint: String, onSubmit: @escaping (String) -> Void) {
-        let overlay = TextPromptOverlay(renderer: renderer, title: title, placeholder: initial, hint: hint,
+    private func promptText(title: String, initial: String, hint: String, allowsEmpty: Bool = false, onSubmit: @escaping (String) -> Void) {
+        let overlay = TextPromptOverlay(renderer: renderer, title: title, placeholder: initial, hint: hint, allowsEmpty: allowsEmpty,
                                         onSubmit: { [weak self] value in
                                             self?.dismissPrompt()
                                             onSubmit(value)
