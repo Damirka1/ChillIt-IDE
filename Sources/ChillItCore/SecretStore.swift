@@ -25,7 +25,11 @@ public struct SystemSecretStore: SecretStore {
     #if os(Windows)
     public static let name = L("Windows Credential Manager")
     #elseif os(Linux)
-    public static let name = L("Linux Secret Service")
+    /// Without a keyring the secrets are in a plain file, and the settings say so.
+    public static var name: String {
+        ProcessRunner.locate("secret-tool") != nil && readFallback().isEmpty
+            ? L("Linux Secret Service") : L("\(WorkspacePaths.display(fallbackFile)) (not encrypted)")
+    }
     #else
     public static let name = L("macOS Keychain")
     #endif
@@ -118,7 +122,10 @@ public struct SystemSecretStore: SecretStore {
     private static func writeFallback(_ dict: [String: String]) -> Bool {
         let file = fallbackFile
         do {
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let folder = file.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            // The folder first: the new file is readable by others until its own permissions are set.
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
             let data = try JSONEncoder().encode(dict)
             try data.write(to: file, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
@@ -162,7 +169,12 @@ public struct SystemSecretStore: SecretStore {
                 input.fileHandleForWriting.write(Data(secret.utf8))
                 input.fileHandleForWriting.closeFile()
                 p.waitUntilExit()
-                if p.terminationStatus == 0 { return true }
+                if p.terminationStatus == 0 {
+                    // A copy from the time before the keyring worked.
+                    var dict = Self.readFallback()
+                    if dict.removeValue(forKey: fallbackKey(account)) != nil { _ = Self.writeFallback(dict) }
+                    return true
+                }
             }
         }
         var dict = Self.readFallback()

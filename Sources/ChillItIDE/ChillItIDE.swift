@@ -39,6 +39,11 @@ struct ChillItIDE {
         #if os(Windows)
         WindowsConsole.attachHiddenIfNeeded()
         #endif
+        #if !os(Windows)
+        // Writing to a program that has just ended must fail, not end the IDE. A handler and not
+        // SIG_IGN: programs the IDE starts would inherit an ignored signal.
+        signal(SIGPIPE) { _ in }
+        #endif
         // Foundation on Windows reports GMT as the local zone; dates would show hours off.
         LocalTimeZone.install()
         // Widgets and menus keep the text they are made with, so the language comes first.

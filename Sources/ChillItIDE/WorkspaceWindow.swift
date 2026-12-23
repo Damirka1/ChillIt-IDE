@@ -5136,6 +5136,20 @@ final class WorkspaceWindow {
     }
 
     private func revealInFileManager(_ url: URL) {
+        #if os(Linux)
+        // File managers select the file when asked over D-Bus; the plain way is to open its folder.
+        let selects = url != folder
+        let opened = selects ? url.deletingLastPathComponent() : url
+        DispatchQueue.global().async {
+            // dbus-send separates the items of an array with commas.
+            let uri = url.absoluteString.replacingOccurrences(of: ",", with: "%2C")
+            let shown = selects ? try? ProcessRunner.run("dbus-send", [
+                "--session", "--print-reply", "--reply-timeout=3000", "--dest=org.freedesktop.FileManager1",
+                "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems", "array:string:" + uri, "string:"
+            ]) : nil
+            if shown?.succeeded != true { _ = try? ProcessRunner.run("xdg-open", [opened.path]) }
+        }
+        #else
         let process = Process()
         #if os(Windows)
         process.executableURL = URL(fileURLWithPath: "C:\\Windows\\explorer.exe")
@@ -5146,6 +5160,7 @@ final class WorkspaceWindow {
         process.arguments = ["-R", url.path]
         #endif
         try? FileIOGate.start(process)
+        #endif
     }
 
     private func reportFileError(_ title: String, _ error: Error) {
