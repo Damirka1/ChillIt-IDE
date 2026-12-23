@@ -18,11 +18,13 @@
 - **Test coverage**: With Coverage in the Test Runner colors the line numbers by what the tests ran and lists the files with their shares (Swift, pytest with `coverage`, .NET with `coverlet.collector`, Gradle with JaCoCo).
 - **Agents in parallel**: an agent can work in its own copy of the project (`git worktree`, in the menu of the chat mode button), so several of them change one project at once. Take the changes into the project when you like them; what was not taken stays on a branch.
 - **MCP servers for the agent**: list them in `mcp.json` (Edit MCP Servers in Search Everywhere, or the model menu of the chat) in the format other programs use. Their tools work while programs are allowed.
+- **Pull requests**: the open ones of the repository with their checks, reviews and changes by file; check one out or open a new one from the current branch (Pull Requests in the branch menu). Uses the GitHub CLI `gh` and its sign-in.
+- **HTTP client**: `▶` next to a request in an `.http` file sends it and shows the answer. Variables and environments (`http-client.env.json`) work as in JetBrains IDEs; response scripts are not run.
 - **The agent uses the language servers**: it goes to definitions, finds usages and reads the errors of a file, and runs the project's tests (Swift, pytest, .NET, Gradle, CTest). Before it says it is done it checks the files it changed for errors and, when it may start programs, runs the tests.
 - **Git conflicts**: a bar above a conflicted file goes through the conflicts and takes your version, theirs or both; the Commit window continues, skips or aborts a merge, rebase, cherry-pick or revert. Pull with Merge or Rebase says when it stopped at conflicts.
 - **Replace in files**: Find in Files has whole words, regular expressions and a replacement with a preview; the bar in the editor has the same options. Files such as `.github/workflows/ci.yml` are searched too.
 - Files in Windows-1251, Windows-1252, CP866 and UTF-16 and files with mixed line endings open and are saved as they were.
-- The project tree, Git status and open files follow changes made by other programs at once (Windows and macOS).
+- The project tree, Git status and open files follow changes made by other programs at once.
 - A completed name brings its import when the language server offers one.
 - Breakpoints stay with their line of code while you edit and are kept between launches.
 - Closing the window or a tab with unsaved changes asks what to do with them.

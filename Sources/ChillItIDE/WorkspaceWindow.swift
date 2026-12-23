@@ -55,6 +55,11 @@ final class WorkspaceWindow {
     let logcatPane: LogcatPane
     let todoPane: TodoPane
     let hierarchyPane: HierarchyPane
+    let pullsPane: PullRequestsPane
+    let httpPane: HTTPPane
+    private var httpTask: (id: UUID, task: Task<Void, Never>)?
+    /// The `▶` icons of the shown `.http` file, by the state they were made for.
+    private var httpIcons: (editor: ObjectIdentifier, revision: UInt64)?
     /// Which node of the hierarchy each request is for; nil for the root.
     private var hierarchyRequests: [Int: Int?] = [:]
     private let todoStripeButton: ToolStripeButton
@@ -378,6 +383,8 @@ final class WorkspaceWindow {
         logcatPane = LogcatPane(renderer: renderer)
         todoPane = TodoPane(renderer: renderer)
         hierarchyPane = HierarchyPane(renderer: renderer)
+        pullsPane = PullRequestsPane(renderer: renderer)
+        httpPane = HTTPPane(renderer: renderer)
         todoStripeButton = ToolStripeButton(.check, glyph: "tool-todo", accessibility: L("TODO and Bookmarks"), isActive: false) {}
         androidStripeButton = ToolStripeButton(.play, glyph: "tool-device", accessibility: "Android", isActive: false) {}
         aiStripeButton = ToolStripeButton(.code, glyph: "bulb", accessibility: L("AI Assistant"), isActive: false) {}
@@ -487,7 +494,9 @@ final class WorkspaceWindow {
             .packages: packagesPane,
             .logcat: logcatPane,
             .todo: todoPane,
-            .hierarchy: hierarchyPane
+            .hierarchy: hierarchyPane,
+            .pulls: pullsPane,
+            .http: httpPane
         ])
         let bottomIsland = Island(bottom, cornerRadius: 10)
         verticalSplit = SplitViewWidget(axis: .vertical, fraction: 1.0, first: rightSplit, second: bottomIsland)
@@ -551,6 +560,34 @@ final class WorkspaceWindow {
         commitPane.onInitRepository = { [weak self] in self?.initializeGitRepository() }
         bottomHost = bottom
         todoStripeButton.onPress = { [weak self] in self?.showBottomTool(.todo) }
+        httpPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        httpPane.onStop = { [weak self] in self?.httpTask?.task.cancel() }
+        httpPane.onEnvironments = { [weak self] point in
+            guard let self else { return }
+            let names = (displayedID.flatMap { documents[$0]?.saved.url }).map { requestEnvironments(for: $0).keys.sorted() } ?? []
+            var items: [DropdownMenuOverlay.Item] = [.action(icon: httpPane.environmentName == nil ? .check : nil, title: L("No environment")) { [weak self] in self?.httpPane.environmentName = nil }]
+            items += names.map { name in
+                .action(icon: httpPane.environmentName == name ? .check : nil, title: name) { [weak self] in self?.httpPane.environmentName = name }
+            }
+            if names.isEmpty { items.append(.action(icon: .info, title: L("Environments are in http-client.env.json"), enabled: false) {}) }
+            presentDropdown(anchor: point, width: 300, items: items)
+        }
+        pullsPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        pullsPane.onRefresh = { [weak self] in self?.readPulls() }
+        pullsPane.onBrowse = { [weak self] in if let url = URL(string: $0.url), url.scheme == "https" { self?.input.platform.openURL(url) } }
+        pullsPane.onOpenFile = { [weak self] in self?.showDiff($2, for: $1, pull: $0.number) }
+        pullsPane.onLoadFiles = { [weak self] request in
+            guard let self, let root = gitSnapshot?.root else { return }
+            io.pulls(root) { gh in .pullFiles(request.number, Result { try gh.diff(request.number) }) }
+        }
+        pullsPane.onCheckOut = { [weak self] request in
+            guard let self, let root = gitSnapshot?.root else { return }
+            io.git(root, action: L("Checked out #\(request.number)")) { _ in try GitHubCLI(root: root).checkOut(request.number) }
+        }
+        pullsPane.onCreate = { [weak self] in
+            guard let self, let root = gitSnapshot?.root else { return }
+            io.pulls(root) { gh in let made = gh.suggestion(); return .pullSuggestion(title: made.title, body: made.body) }
+        }
         hierarchyPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         hierarchyPane.onOpen = { [weak self] in self?.reveal($0.url, line: $0.line, column: $0.character, length: 0) }
         hierarchyPane.onChange = { [weak self] in self?.showHierarchy($0, again: true) }
@@ -922,6 +959,14 @@ final class WorkspaceWindow {
         }
         shortcuts.register(id: "findUsages", title: L("Find Usages"), shortcut: KeyChord(.f7, modifiers: .alt)) {
             [weak self] in self?.findUsages()
+        }
+        shortcuts.register(id: "pullRequests", title: L("Pull Requests"), shortcut: nil) { [weak self] in
+            guard let self, gitSnapshot != nil, !(bottomVisible && bottomHost.tool == .pulls) else { return }
+            showBottomTool(.pulls)
+        }
+        shortcuts.register(id: "sendRequest", title: L("Send the HTTP Request"), shortcut: nil) { [weak self] in
+            guard let self, let id = displayedID, let document = documents[id], HTTPRequestFile.isRequestFile(document.saved.url.lastPathComponent) else { return }
+            sendRequest(at: document.editor.cursorLine, in: id)
         }
         shortcuts.register(id: "callHierarchy", title: L("Call Hierarchy"), shortcut: KeyChord(.character("h"), modifiers: [.control, .alt])) {
             [weak self] in self?.showHierarchy(.callers)
@@ -1651,11 +1696,12 @@ final class WorkspaceWindow {
             editor: source?.editor,
             fileName: source?.saved.url.lastPathComponent,
             language: source.map { SourceLanguage(fileName: $0.saved.url.lastPathComponent) } ?? .plainText,
-            enabled: settings.showTestGutterIcons,
+            enabled: settings.showTestGutterIcons && source.map { !HTTPRequestFile.isRequestFile($0.saved.url.lastPathComponent) } != false,
             renderer: renderer,
             wake: { [weak context] in context?.wakeFromBackground() }
         )
         followFocusInSplit()
+        updateRequestIcons()
         updateBookmarks()
         if let pending = fileRename, pending.deadline <= Date() {
             fileRename = nil
@@ -1889,6 +1935,7 @@ final class WorkspaceWindow {
                         showSidebarTool(.commit)
                     }
                     if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
+                    if bottomVisible && bottomHost.tool == .pulls { readPulls() }
                 case .failure(let error):
                     status.setMessage("")
                     bottomPanel.recordProblem(L("\(action) failed: \(error.localizedDescription)"))
@@ -1968,6 +2015,36 @@ final class WorkspaceWindow {
                     notifications.post(kind: .warning, title: L("Could not remove the copy of the project"), message: error.localizedDescription, actions: [])
                 }
                 refreshGit()
+            case .pulls(let root, let result):
+                guard let snapshot = gitSnapshot, snapshot.root == root else { continue }
+                pullsPane.show(result, branch: snapshot.branch)
+            case .pullFiles(let number, let result):
+                switch result {
+                case .success(let files): pullsPane.show(files: files, of: number)
+                case .failure(let error): reportGit(L("Reading the changes of #\(number)"), error)
+                }
+            case .pullSuggestion(let title, let body):
+                guard let snapshot = gitSnapshot else { continue }
+                promptText(title: L("New Pull Request"), initial: title, hint: L("Enter pushes the branch \(snapshot.branch) and opens the pull request")) { [weak self] title in
+                    self?.status.setMessage(L("Opening the pull request…"))
+                    self?.io.pulls(snapshot.root) { gh in .pullCreated(Result { try gh.create(title: title, body: body, isDraft: false) }) }
+                }
+            case .pullCreated(let result):
+                switch result {
+                case .success(let address):
+                    status.setMessage("")
+                    let link = URL(string: address).flatMap { $0.scheme == "https" ? $0 : nil }
+                    notifications.post(kind: .info, title: L("The pull request is open"), message: address, actions: link.map { url in
+                        [.init(title: L("Open on GitHub")) { [weak self] in self?.input.platform.openURL(url) }]
+                    } ?? [])
+                    readPulls()
+                    refreshGit()
+                case .failure(let error): reportGit(L("New Pull Request"), error)
+                }
+            case .http(let id, let result):
+                guard httpTask?.id == id else { continue }
+                httpTask = nil
+                httpPane.finish(result)
             case .gitStashes(let stashes):
                 if let (paths, point) = stashMenu { stashMenu = nil; presentStashes(stashes, paths: paths, at: point) }
             case .gitStashApplied(let result):
@@ -2989,6 +3066,8 @@ final class WorkspaceWindow {
         case .logcat: "logcat"
         case .todo: "todo"
         case .hierarchy: "hierarchy"
+        case .pulls: "pulls"
+        case .http: "http"
         }
     }
 
@@ -3338,7 +3417,7 @@ final class WorkspaceWindow {
             editor.lineNumberColor = palette.lineNumber
             editor.indentGuideColor = palette.indentGuide
             editor.rightMarginColor = palette.rightMargin
-            editor.highlighter = ChillHighlighter.make(for: language)
+            editor.highlighter = HTTPRequestFile.isRequestFile(fileName) ? HTTPHighlighter.make() : ChillHighlighter.make(for: language)
             let byIndentation = CodeEditing.foldsByIndentation(fileName: fileName)
             editor.foldRangesProvider = { CodeEditing.foldRanges($0, byIndentation: byIndentation) }
             // The same thin chevrons as the project tree.
@@ -3908,14 +3987,14 @@ final class WorkspaceWindow {
         if bottomVisible {
             let currentHidden = switch bottomHost.tool {
             case .packages: !showNuGet
-            case .git: !showGit
+            case .git, .pulls: !showGit
             case .run: !settings.showRunPanelButton
             case .debug: !settings.showDebugPanelButton
             case .tests: !settings.showTestsPanelButton
             case .terminal: !settings.showTerminalPanelButton
             case .problems: !settings.showProblemsPanelButton
             case .logcat: closesAndroid
-            case .todo, .hierarchy: false
+            case .todo, .hierarchy, .http: false
             }
             if currentHidden { setBottomPanel(visible: false) }
         }
@@ -5022,6 +5101,7 @@ final class WorkspaceWindow {
         setBottomPanel(visible: true)
         updateBottomStripe()
         if tool == .todo { findTodos() }
+        if tool == .pulls { readPulls() }
         if tool == .terminal {
             terminalPane.terminal.startIfNeeded(in: folder)
             input.becomeFirstResponder(terminalPane.terminal)
@@ -5065,7 +5145,9 @@ final class WorkspaceWindow {
     private func applyGit(_ result: Result<GitSnapshot?, any Error>) {
         switch result {
         case .success(let snapshot):
+            let wasElsewhere = gitSnapshot?.root != snapshot?.root || gitSnapshot?.branch != snapshot?.branch
             gitSnapshot = snapshot
+            if wasElsewhere, bottomVisible, bottomHost.tool == .pulls { readPulls() }
             gitEditor.invalidate()
             var statuses: [String: GitFileStatus.Kind] = [:]
             if let snapshot {
@@ -5244,6 +5326,10 @@ final class WorkspaceWindow {
             pushTitle = "Push"
         }
         var items: [DropdownMenuOverlay.Item] = [
+            .action(icon: .gitBranch, title: L("Pull Requests")) { [weak self] in
+                guard let self, !(bottomVisible && bottomHost.tool == .pulls) else { return }
+                showBottomTool(.pulls)
+            },
             .action(icon: .refresh, title: "Fetch") { [weak self] in self?.gitFetch(root: snapshot.root) },
             .action(icon: .arrowDown, title: pullTitle) { [weak self] in self?.gitPull(root: snapshot.root, strategy: .fastForwardOnly) },
             .action(icon: .arrowUp, title: pushTitle) { [weak self] in self?.gitPush(root: snapshot.root) },
@@ -5525,6 +5611,52 @@ final class WorkspaceWindow {
             ])
     }
 
+    // MARK: - HTTP requests
+
+    private func updateRequestIcons() {
+        guard let id = displayedID, let document = documents[id], HTTPRequestFile.isRequestFile(document.saved.url.lastPathComponent) else { return httpIcons = nil }
+        let editor = document.editor, state = (ObjectIdentifier(editor), editor.textRevision)
+        guard httpIcons.map({ $0 == state }) != true else { return }
+        httpIcons = state
+        var icons = editor.gutterIcons.filter { $0.value.tag == "bookmark" }
+        for request in HTTPRequestFile(editor.lines).requests {
+            icons[request.line] = EditorGutterIcon(symbol: .play, color: ChillPalette.of(appearance).success, tag: "http")
+        }
+        editor.gutterIcons = icons
+        editor.onGutterIconClick = { [weak self] line, tag, _, _ in if tag == "http" { self?.sendRequest(at: line, in: id) } }
+    }
+
+    /// The environments in the folders from the file up to the project.
+    private func requestEnvironments(for file: URL) -> [String: [String: String]] {
+        var place = file.deletingLastPathComponent(), found: [Data] = []
+        while true {
+            found += HTTPRequestFile.environmentFiles.compactMap { try? FileIOGate.read(place.appendingPathComponent($0)) }
+            let parent = place.deletingLastPathComponent()
+            guard found.isEmpty, let folder, WorkspacePaths.relative(place, to: folder) != nil, parent.path.count < place.path.count else { break }
+            place = parent
+        }
+        return HTTPRequestFile.environments(found)
+    }
+
+    private func sendRequest(at line: Int, in id: String) {
+        guard let document = documents[id] else { return }
+        let file = HTTPRequestFile(document.editor.lines), url = document.saved.url
+        guard let request = file.request(at: line) else { return status.setMessage(L("There is no request here")) }
+        httpTask?.task.cancel()
+        let run = UUID(), environments = requestEnvironments(for: url)
+        if let name = httpPane.environmentName, environments[name] == nil { httpPane.environmentName = nil }
+        let environment = httpPane.environmentName.flatMap { environments[$0] } ?? [:]
+        httpPane.begin(request.name.isEmpty ? "\(request.method) \(request.address)" : request.name)
+        if !(bottomVisible && bottomHost.tool == .http) { showBottomTool(.http) }
+        httpTask = (run, io.sendRequest(run) { try await file.send(request, environment: environment, folder: url.deletingLastPathComponent()) })
+    }
+
+    private func readPulls() {
+        pullsPane.startLoading()
+        guard let root = gitSnapshot?.root else { return }
+        io.pulls(root) { gh in .pulls(root, Result { try gh.open() }) }
+    }
+
     private func openDiff(_ path: String) {
         guard let snapshot = gitSnapshot else { return }
         setChatMode(false)
@@ -5535,14 +5667,16 @@ final class WorkspaceWindow {
         io.gitDiff(snapshot.root, path: path)
     }
 
-    private func showDiff(_ diff: String, for path: String) {
-        let id = "diff:" + path
+    /// `pull`: the changes of a pull request instead of the uncommitted ones.
+    private func showDiff(_ diff: String, for path: String, pull: Int? = nil) {
+        if pull != nil { setChatMode(false) }
+        let id = pull.map { "diff#\($0):" + path } ?? "diff:" + path
         if let existing = diffViews[id] {
             existing.viewer.update(rawDiff: diff)
             tabs.selectTab(id: id)
             return
         }
-        let viewer = DiffViewerWidget(renderer: renderer, path: path, rawDiff: diff)
+        let viewer = DiffViewerWidget(renderer: renderer, path: path, rawDiff: diff, comparison: pull == nil ? .workingTree : .pullRequest)
         viewer.apply(settings: settings)
         viewer.onOpenFile = { [weak self] line in
             guard let self, let root = self.gitSnapshot?.root else { return }
@@ -5554,11 +5688,11 @@ final class WorkspaceWindow {
                 self.open(url)
             }
         }
-        viewer.onRefresh = { [weak self] in self?.openDiff(path) }
+        if pull == nil { viewer.onRefresh = { [weak self] in self?.openDiff(path) } }
         diffViews[id] = (viewer, path)
         let name = path.split(separator: "/").last.map(String.init) ?? path
         let iconTex = ChillIcons.shared.fileIcon(forFileName: name, dark: appearance == .dark)
-        tabs.openTab(EditorTabItem(id: id, title: L("Diff: ") + name, icon: .gitBranch, iconTexture: iconTex))
+        tabs.openTab(EditorTabItem(id: id, title: (pull.map { "#\($0): " } ?? L("Diff: ")) + name, icon: .gitBranch, iconTexture: iconTex))
     }
 
     // MARK: - Project tree actions

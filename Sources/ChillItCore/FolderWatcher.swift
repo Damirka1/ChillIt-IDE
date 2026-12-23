@@ -4,10 +4,17 @@ import Synchronization
 import WinSDK
 #elseif os(macOS)
 import CoreServices
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
+#if os(Android)
+import Android
 #endif
 
 /// Tells when files of a project change, whoever changes them. The system reports the changes, so
-/// waiting costs nothing. Not available on Linux, whose inotify cannot watch a whole tree.
+/// waiting costs nothing. Linux watches every folder on its own, so a very large project is not watched there.
 public final class FolderWatcher: Sendable {
     public struct Change: Sendable, Equatable {
         /// Files or folders were added, removed or renamed; otherwise only contents changed.
@@ -210,8 +217,148 @@ public final class FolderWatcher: Sendable {
         queue.sync {}
     }
     #else
+    /// inotify knows single folders: each one gets a watch, new ones as they appear.
+    private final class Tree: @unchecked Sendable {
+        private static let mask = UInt32(IN_CREATE) | UInt32(IN_DELETE) | UInt32(IN_MOVED_FROM) | UInt32(IN_MOVED_TO) | UInt32(IN_CLOSE_WRITE)
+            | UInt32(IN_MODIFY) | UInt32(IN_ONLYDIR) | UInt32(IN_DONT_FOLLOW)
+        /// The system allows a user 8192 watches at least, usually many more, for all programs together.
+        private static let limit = 20_000
+
+        let descriptor: Int32
+        /// Written to end the thread that reads.
+        let stop: (read: Int32, write: Int32)
+        private let root: String
+        private let ignored: Set<String>
+        private let collector: Collector
+        /// Only the reading thread uses this after the start.
+        private var folders: [Int32: String] = [:]
+
+        init?(_ root: String, ignoring ignored: Set<String>, _ collector: Collector) {
+            let descriptor = inotify_init1(Int32(IN_NONBLOCK) | Int32(IN_CLOEXEC))
+            guard descriptor >= 0 else { return nil }
+            var ends: [Int32] = [-1, -1]
+            guard pipe(&ends) == 0 else { close(descriptor); return nil }
+            for end in ends { _ = fcntl(end, F_SETFD, FD_CLOEXEC) }
+            self.descriptor = descriptor
+            stop = (ends[0], ends[1])
+            self.root = root
+            self.ignored = ignored
+            self.collector = collector
+        }
+
+        private func closeAll() {
+            close(descriptor)
+            close(stop.read)
+            close(stop.write)
+        }
+
+        /// Of `.git` only what `matters` is about: objects have hundreds of folders.
+        private func isWatched(_ path: String) -> Bool {
+            path.isEmpty || path == ".git" || FolderWatcher.matters(path, ignoring: ignored)
+        }
+
+        /// `path` with everything under it; false when the system allows no more watches.
+        private func watch(_ path: String) -> Bool {
+            var waiting = [path]
+            while let next = waiting.popLast() {
+                guard isWatched(next) else { continue }
+                let full = next.isEmpty ? root : root + "/" + next
+                // Named before its contents are read: what appears in between is told about.
+                let id = inotify_add_watch(descriptor, full, Self.mask)
+                if id < 0 {
+                    if errno == ENOSPC || errno == ENOMEM { return false }
+                    continue
+                }
+                folders[id] = next
+                if folders.count > Self.limit { return false }
+                guard let directory = opendir(full) else { continue }
+                defer { closedir(directory) }
+                while let entry = readdir(directory) {
+                    let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                        $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: entry.pointee.d_name)) { String(cString: $0) }
+                    }
+                    guard name != ".", name != ".." else { continue }
+                    let child = next.isEmpty ? name : next + "/" + name
+                    var isFolder = entry.pointee.d_type == UInt8(DT_DIR)
+                    if entry.pointee.d_type == UInt8(DT_UNKNOWN) {
+                        // Some file systems do not say.
+                        var info = stat()
+                        isFolder = lstat(root + "/" + child, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+                    }
+                    if isFolder { waiting.append(child) }
+                }
+            }
+            return true
+        }
+
+        func run() {
+            let size = 64 * 1024
+            let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: MemoryLayout<inotify_event>.alignment)
+            defer { buffer.deallocate(); closeAll() }
+            // With no watches left for all folders, some are better than none: the window looks again when it gets the focus.
+            _ = watch("")
+            while true {
+                var waits = [pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0), pollfd(fd: stop.read, events: Int16(POLLIN), revents: 0)]
+                if poll(&waits, 2, -1) < 0 {
+                    if errno == EINTR { continue }
+                    return
+                }
+                if waits[1].revents != 0 { return }
+                let count = read(descriptor, buffer, size)
+                if count <= 0 {
+                    if count < 0, errno == EAGAIN || errno == EINTR { continue }
+                    return
+                }
+                var offset = 0
+                while offset + MemoryLayout<inotify_event>.size <= count {
+                    let event = buffer.load(fromByteOffset: offset, as: inotify_event.self)
+                    let name = event.len > 0 ? String(cString: (buffer + offset + MemoryLayout<inotify_event>.size).assumingMemoryBound(to: CChar.self)) : ""
+                    offset += MemoryLayout<inotify_event>.size + Int(event.len)
+                    take(event, name)
+                }
+            }
+        }
+
+        private func take(_ event: inotify_event, _ name: String) {
+            // Too much at once: some of it was lost.
+            if event.mask & UInt32(IN_Q_OVERFLOW) != 0 { return collector.add("", affectsList: true) }
+            if event.mask & UInt32(IN_IGNORED) != 0 { folders[event.wd] = nil; return }
+            guard let folder = folders[event.wd], !name.isEmpty else { return }
+            let path = folder.isEmpty ? name : folder + "/" + name
+            let isListed = event.mask & (UInt32(IN_CREATE) | UInt32(IN_DELETE) | UInt32(IN_MOVED_FROM) | UInt32(IN_MOVED_TO)) != 0
+            if event.mask & UInt32(IN_ISDIR) != 0 {
+                if event.mask & UInt32(IN_MOVED_FROM) != 0 {
+                    // The watches go with the folder: forget its old names, a new place inside the project is watched anew.
+                    for (id, old) in folders where old == path || old.hasPrefix(path + "/") {
+                        inotify_rm_watch(descriptor, numericCast(id))
+                        folders[id] = nil
+                    }
+                } else if event.mask & (UInt32(IN_CREATE) | UInt32(IN_MOVED_TO)) != 0 {
+                    _ = watch(path)
+                }
+            }
+            collector.add(path, affectsList: isListed)
+        }
+    }
+
+    private let stopEnd: Int32
+
     public init?(_ folder: URL, ignoring ignored: Set<String>, onChange: @escaping @Sendable (Change) -> Void) {
-        return nil
+        collector = Collector(ignoring: ignored, report: onChange)
+        guard let real = realpath(folder.path(percentEncoded: false), nil) else { return nil }
+        let root = String(cString: real)
+        free(real)
+        guard let tree = Tree(root == "/" ? "" : root, ignoring: ignored, collector) else { return nil }
+        stopEnd = tree.stop.write
+        let thread = Thread { tree.run() }
+        thread.name = "ChillIt.FolderWatcher"
+        thread.start()
+    }
+
+    deinit {
+        collector.stop()
+        var end: UInt8 = 0
+        _ = write(stopEnd, &end, 1)
     }
     #endif
 }

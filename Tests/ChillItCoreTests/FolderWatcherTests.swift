@@ -17,7 +17,6 @@ struct FolderWatcherTests {
         #expect(!matters("bin"))
     }
 
-    #if !os(Linux)
     @Test func reportsChangesOnceTheyPause() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("watch-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("папка/bin"), withIntermediateDirectories: true)
@@ -52,5 +51,25 @@ struct FolderWatcherTests {
         try FileManager.default.removeItem(at: folder)
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
-    #endif
+
+    /// A folder made later is watched too, with what is in it already.
+    @Test func followsNewFolders() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("watch-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let count = Mutex(0)
+        let watcher = FolderWatcher(folder, ignoring: ["bin"]) { _ in count.withLock { $0 += 1 } }
+        #expect(watcher != nil)
+        func grows(_ action: () throws -> Void) async throws -> Bool {
+            try await Task.sleep(for: .seconds(1.5))
+            count.withLock { $0 = 0 }
+            try action()
+            for _ in 0..<100 where count.withLock({ $0 }) == 0 { try await Task.sleep(for: .milliseconds(100)) }
+            return count.withLock { $0 } > 0
+        }
+        let deep = folder.appendingPathComponent("a/b/c", isDirectory: true)
+        #expect(try await grows { try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true) })
+        #expect(try await grows { try FileIOGate.write(Data("1".utf8), to: deep.appendingPathComponent("x.txt")) })
+        withExtendedLifetime(watcher) {}
+    }
 }

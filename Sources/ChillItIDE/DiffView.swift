@@ -65,7 +65,7 @@ final class DiffViewerWidget: Widget {
 
     /// What the two sides are.
     enum Comparison {
-        case workingTree, preview, history, chat
+        case workingTree, preview, history, chat, pullRequest
 
         var titles: (before: String, after: String) {
             switch self {
@@ -73,6 +73,7 @@ final class DiffViewerWidget: Widget {
             case .preview: (L("Now"), L("After the change"))
             case .history: (L("This version"), L("Current file"))
             case .chat: (L("Before the chat"), L("After the chat"))
+            case .pullRequest: (L("Before the pull request"), L("After the pull request"))
             }
         }
     }

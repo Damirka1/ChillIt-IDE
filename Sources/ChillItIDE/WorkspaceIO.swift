@@ -41,6 +41,11 @@ final class WorkspaceIO: Sendable {
         case gitLastMessage(String)
         case todosFound(generation: Int, hits: [TextSearchHit], isTruncated: Bool)
         case gitStashes([GitStash])
+        case http(UUID, Result<HTTPResponse, any Error>)
+        case pulls(URL, Result<[PullRequest], any Error>)
+        case pullFiles(Int, Result<[(path: String, diff: String)], any Error>)
+        case pullSuggestion(title: String, body: String)
+        case pullCreated(Result<String, any Error>)
         case copyMade(UUID, Result<GitCopy, any Error>)
         case copyTaken(UUID, GitCopy, Result<[String], any Error>)
         case copyDropped(GitCopy, Result<Bool, any Error>)
@@ -370,6 +375,17 @@ final class WorkspaceIO: Sendable {
 
     func makeCopy(of root: URL, for chat: UUID, in folder: URL) {
         queue.async { self.deliver(.copyMade(chat, Result { try GitClient(root: root).makeCopy(for: chat, in: folder) })) }
+    }
+
+    /// Talks to GitHub, so it must not hold the queue of files.
+    func pulls(_ root: URL, _ body: @escaping @Sendable (GitHubCLI) -> Completion) {
+        DispatchQueue.global(qos: .userInitiated).async { self.deliver(body(GitHubCLI(root: root))) }
+    }
+
+    func sendRequest(_ id: UUID, _ send: @escaping @Sendable () async throws -> HTTPResponse) -> Task<Void, Never> {
+        Task.detached {
+            do { self.deliver(.http(id, .success(try await send()))) } catch { self.deliver(.http(id, .failure(error))) }
+        }
     }
 
     func takeCopy(_ copy: GitCopy, of chat: UUID) {
