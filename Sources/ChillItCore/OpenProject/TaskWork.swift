@@ -280,7 +280,7 @@ extension OpenProjectClient {
 }
 
 /// A task given to the AI chat as context.
-public struct AIAttachedTask: Equatable, Sendable {
+public struct AIAttachedTask: Equatable, Sendable, Codable {
     public let id: Int
     public let text: String
 

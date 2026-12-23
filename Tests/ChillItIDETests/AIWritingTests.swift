@@ -14,23 +14,46 @@ final class FakeAI: @unchecked Sendable {
     var received: String { lock.withLock { bodies } }
     var port: UInt16 { listener.port?.rawValue ?? 0 }
 
-    init(answer: [String], pause: Double = 0) throws {
+    /// A call of a tool, as a part of an answer.
+    static func call(_ name: String, _ arguments: JSONValue, id: String = UUID().uuidString) -> JSONValue {
+        ["choices": [["index": 0, "delta": ["tool_calls": [["index": 0, "id": .string(id), "type": "function", "function": [
+            "name": .string(name), "arguments": .string(String(decoding: arguments.encoded(), as: UTF8.self))]]]]]]]
+    }
+
+    static func text(_ text: String) -> JSONValue { ["choices": [["index": 0, "delta": ["content": .string(text)]]]] }
+
+    /// Answers by what was asked: `respond` gets the body of a request. Each answer comes after `delay` seconds.
+    init(delay: Double = 0, respond: @escaping @Sendable (String) -> [JSONValue]) throws {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
-        let chunks = answer.map { text -> String in
-            let json: JSONValue = ["choices": [["index": 0, "delta": ["content": .string(text)]]]]
-            return "data: " + String(decoding: json.encoded(), as: UTF8.self) + "\n\n"
-        }.joined() + "data: [DONE]\n\n"
-        let reply = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: \(chunks.utf8.count)\r\nConnection: close\r\n\r\n" + chunks
         listener.newConnectionHandler = { [weak self] connection in
             connection.start(queue: .global())
-            self?.read(connection, Data(), reply, pause)
+            self?.read(connection, Data(), { body in
+                Self.stream(respond(body).map { String(decoding: $0.encoded(), as: UTF8.self) })
+            }, 0, delay)
         }
         listener.start(queue: .global())
     }
 
-    private func read(_ connection: NWConnection, _ data: Data, _ reply: String, _ pause: Double) {
+    private static func stream(_ parts: [String]) -> String {
+        let chunks = parts.map { "data: \($0)\n\n" }.joined() + "data: [DONE]\n\n"
+        return "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: \(chunks.utf8.count)\r\nConnection: close\r\n\r\n" + chunks
+    }
+
+    init(answer: [String], pause: Double = 0) throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        let reply = Self.stream(answer.map { String(decoding: Self.text($0).encoded(), as: UTF8.self) })
+        listener.newConnectionHandler = { [weak self] connection in
+            connection.start(queue: .global())
+            self?.read(connection, Data(), { _ in reply }, pause, 0)
+        }
+        listener.start(queue: .global())
+    }
+
+    private func read(_ connection: NWConnection, _ data: Data, _ respond: @escaping @Sendable (String) -> String, _ pause: Double, _ delay: Double) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] part, _, done, error in
             let all = data + (part ?? Data())
             let text = String(decoding: all, as: UTF8.self)
@@ -39,7 +62,7 @@ final class FakeAI: @unchecked Sendable {
                 .flatMap { Int($0.prefix { $0.isNumber }) } ?? 0
             let head = pieces[0].utf8.count + 4
             guard pieces.count > 1, all.count >= head + length else {
-                if !done, error == nil { self?.read(connection, all, reply, pause) }
+                if !done, error == nil { self?.read(connection, all, respond, pause, delay) }
                 return
             }
             self?.lock.withLock { self?.bodies += text }
@@ -47,14 +70,18 @@ final class FakeAI: @unchecked Sendable {
             let list = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(models.utf8.count)\r\nConnection: close\r\n\r\n" + models
             if pause > 0, !text.hasPrefix("GET") {
                 // The answer comes line by line.
-                for (index, line) in reply.components(separatedBy: "\n\n").enumerated() {
+                for (index, line) in respond(pieces[1]).components(separatedBy: "\n\n").enumerated() {
                     DispatchQueue.global().asyncAfter(deadline: .now() + Double(index) * pause) {
                         connection.send(content: Data((line + "\n\n").utf8), completion: .idempotent)
                     }
                 }
                 return
             }
-            connection.send(content: Data((text.hasPrefix("GET") ? list : reply).utf8), completion: .contentProcessed { _ in connection.cancel() })
+            let isList = text.hasPrefix("GET")
+            DispatchQueue.global().asyncAfter(deadline: .now() + (isList ? 0 : delay)) {
+                connection.send(content: Data((isList ? list : respond(pieces.dropFirst().joined(separator: "\r\n\r\n"))).utf8),
+                                completion: .contentProcessed { _ in connection.cancel() })
+            }
         }
     }
 

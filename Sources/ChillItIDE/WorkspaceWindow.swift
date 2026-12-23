@@ -2641,6 +2641,10 @@ final class WorkspaceWindow {
         rebuildTree()
         let name = url.lastPathComponent
         projectWidget.projectName = name
+        if workspaceChanged {
+            let saved = ProjectStateStore.load(from: UserDefaults.standard.data(forKey: Self.projectsKey)).state(for: WorkspacePaths.display(url))
+            rightPanel.aiPane.projectChanged(to: url, chat: saved?.chat)
+        }
         // Foundation on Windows cannot abbreviate the home folder.
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         projectWidget.hoverHint = url.path.hasPrefix(home + "/") ? "~" + url.path.dropFirst(home.count) : url.path
@@ -2794,7 +2798,9 @@ final class WorkspaceWindow {
             androidDevice: androidDeviceID,
             breakpoints: Dictionary(breakpointsByPath.values.map { entry in
                 (WorkspacePaths.display(entry.url), entry.lines.values.sorted { $0.line < $1.line })
-            }) { first, _ in first })
+            }) { first, _ in first },
+            chat: rightPanel.aiPane.chat.isBlank || ChatLibrary.key(rightPanel.aiPane.chat.root) != ChatLibrary.key(project)
+                ? nil : rightPanel.aiPane.chat.id)
         var store = ProjectStateStore.load(from: UserDefaults.standard.data(forKey: Self.projectsKey))
         store.set(state, for: WorkspacePaths.display(project))
         Preferences.set(store.encoded(), forKey: Self.projectsKey)
@@ -3784,11 +3790,18 @@ final class WorkspaceWindow {
         }
         pane.workspaceRootProvider = { [weak self] in self?.folder }
         pane.imageStore = context.renderer.imageStore
-        pane.onAgentFilesChanged = { [weak self] changes, recordHistory in
-            self?.agentChangedFiles(changes, recordHistory: recordHistory)
+        pane.onRenameChat = { [weak self] chat in self?.promptChatName(chat) }
+        pane.onShowChat = { [weak self] in self?.markSessionDirty() }
+        pane.onChatNeedsAttention = { [weak self] chat, asks in self?.announce(chat, asks: asks) }
+        if !Preferences.isReadOnly {
+            pane.library.store = ChatStore()
+            pane.library.load(wake: wake)
         }
-        pane.onAgentWillUndo = { [weak self] changes in
-            guard let self, let root = self.folder else { return }
+        pane.onAgentFilesChanged = { [weak self] changes, root, recordHistory in
+            self?.agentChangedFiles(changes, in: root, recordHistory: recordHistory)
+        }
+        pane.onAgentWillUndo = { [weak self] changes, root in
+            guard let self else { return }
             for change in changes {
                 let url = root.appendingPathComponent(change.path)
                 if FileManager.default.fileExists(atPath: url.path) { self.recordLocalHistoryFile(url: url, label: L("Before undoing AI agent changes")) }
@@ -3820,8 +3833,7 @@ final class WorkspaceWindow {
 
     /// After the agent wrote files: their earlier versions go to Local History, open editors reload what changed on
     /// disk (unsaved edits are asked about), and the tree shows new and removed files.
-    private func agentChangedFiles(_ changes: [AgentFileChange], recordHistory: Bool) {
-        guard let root = folder else { return }
+    private func agentChangedFiles(_ changes: [AgentFileChange], in root: URL, recordHistory: Bool) {
         var folders = Set<URL>()
         for change in changes {
             let url = root.appendingPathComponent(change.path)
@@ -3832,8 +3844,29 @@ final class WorkspaceWindow {
             if let moved = change.movedFrom { folders.insert(root.appendingPathComponent(moved).deletingLastPathComponent().standardizedFileURL) }
         }
         checkOpenDocuments()
+        // A chat may work in a project that is not open here.
+        guard ChatLibrary.key(root) == ChatLibrary.key(folder) else { return }
         for directory in folders { reloadListing(directory) }
         refreshGit()
+    }
+
+    /// A chat in the background finished or cannot go on without an answer.
+    private func announce(_ chat: ChatSession, asks: Bool) {
+        let failed = !asks && chat.entries.last?.error != nil
+        notifications.post(kind: asks ? .warning : failed ? .error : .info, title: String(chat.summary.title.prefix(60)),
+                           message: asks ? L("The agent is waiting for your answer.")
+                               : failed ? chat.entries.last?.error ?? "" : L("The answer is ready."),
+                           actions: [.init(title: L("Open Chat")) { [weak self] in
+                               guard let self else { return }
+                               self.rightPanel.aiPane.openChat(chat.id)
+                               if !(self.rightVisible && self.rightPanel.tool == .ai) { self.showRightTool(.ai) }
+                           }])
+    }
+
+    private func promptChatName(_ chat: ChatSummary) {
+        promptText(title: L("Rename Chat"), initial: chat.title, hint: L("Enter to rename")) { [weak self] name in
+            self?.rightPanel.aiPane.renameChat(chat.id, to: name)
+        }
     }
 
     private func currentAIEditorContext() -> AIEditorContext? {
@@ -3999,8 +4032,11 @@ final class WorkspaceWindow {
 
     // MARK: - Local History
 
+    /// Tests, captures and benchmarks work next to the user's own history and must not add to it or clean it up.
+    private var keepsLocalHistory: Bool { settings.localHistoryEnabled && !Preferences.isReadOnly }
+
     func recordLocalHistory(url: URL, text: String, label: String, wasDeleted: Bool = false) {
-        guard settings.localHistoryEnabled else { return }
+        guard keepsLocalHistory else { return }
         let store = localHistory
         let policy = LocalHistoryPolicy(
             maxAgeDays: settings.localHistoryRetentionDays,
@@ -4014,7 +4050,7 @@ final class WorkspaceWindow {
     }
 
     func recordLocalHistoryFile(url: URL, label: String, wasDeleted: Bool = false) {
-        guard settings.localHistoryEnabled else { return }
+        guard keepsLocalHistory else { return }
         let policy = LocalHistoryPolicy(
             maxAgeDays: settings.localHistoryRetentionDays,
             maxFileBytes: max(1, settings.localHistoryMaxFileMB) * 1024 * 1024
@@ -4031,7 +4067,7 @@ final class WorkspaceWindow {
     }
 
     func pruneLocalHistory() {
-        guard settings.localHistoryEnabled else { return }
+        guard keepsLocalHistory else { return }
         let store = localHistory
         let policy = LocalHistoryPolicy(
             maxAgeDays: settings.localHistoryRetentionDays,
@@ -5429,7 +5465,8 @@ final class WorkspaceWindow {
         let consoles = database.consoles.filter(\.value.protected).map { id, console in
             L("SQL console: \(databaseTabTitles[id] ?? console.profile.name)")
         }
-        return consoles.sorted() + (openProject.draft?.hasChanges == true ? [L("OpenProject: edits of the open task")] : [])
+        let chats = rightPanel.aiPane.library.running.map { L("AI Assistant is working: \(String($0.summary.title.prefix(60)))") }
+        return consoles.sorted() + chats + (openProject.draft?.hasChanges == true ? [L("OpenProject: edits of the open task")] : [])
     }
 
     private func hasUnwrittenEdits(_ id: String) -> Bool { documents[id]?.isDirty == true || saving.contains(id) }
@@ -5496,6 +5533,7 @@ final class WorkspaceWindow {
         io.monitor(ide: nil, app: nil, id: UUID())
         if sessionDirtySince != nil { saveSession() }
         openProject.saveFocus()
+        rightPanel.aiPane.shutdown()
         aiKeys.flush()
         debugController.stop()
         runPane.terminal.stop()
@@ -5895,7 +5933,7 @@ final class WorkspaceWindow {
             } else {
                 let base = self.folder ?? FileManager.default.homeDirectoryForCurrentUser
                 let suggested = WorkspacePaths.display(base.appendingPathComponent("database.sqlite"))
-                self.promptPath(title: L("Create SQLite file"), initial: suggested, hint: L("Enter to choose")) { path in
+                self.promptText(title: L("Create SQLite file"), initial: suggested, hint: L("Enter to choose")) { path in
                     done(path)
                 }
             }
@@ -5933,7 +5971,7 @@ final class WorkspaceWindow {
             guard let self else { return }
             let base = self.folder ?? FileManager.default.homeDirectoryForCurrentUser
             let suggested = WorkspacePaths.display(base.appendingPathComponent(name))
-            self.promptPath(title: L("Save file"), initial: suggested, hint: L("Enter to save")) { [weak self] path in
+            self.promptText(title: L("Save file"), initial: suggested, hint: L("Enter to save")) { [weak self] path in
                 guard let self else { return }
                 let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { return }
@@ -5953,7 +5991,7 @@ final class WorkspaceWindow {
         }
     }
 
-    private func promptPath(title: String, initial: String, hint: String, onSubmit: @escaping (String) -> Void) {
+    private func promptText(title: String, initial: String, hint: String, onSubmit: @escaping (String) -> Void) {
         let overlay = TextPromptOverlay(renderer: renderer, title: title, placeholder: initial, hint: hint,
                                         onSubmit: { [weak self] value in
                                             self?.dismissPrompt()

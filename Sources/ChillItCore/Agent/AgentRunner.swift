@@ -91,20 +91,53 @@ public final class AgentRunner: @unchecked Sendable {
         systemMessage = nil
     }
 
+    /// What the model remembers of a conversation, to go on with it after a restart.
+    public struct Memory: Codable, Sendable, Equatable {
+        public struct Turn: Codable, Sendable, Equatable {
+            public var id: UUID
+            public var start: Int
+        }
+        public var transcript: [AgentMessage]
+        public var turns: [Turn]
+
+        /// Leaves requests, their tool calls and answers out.
+        public mutating func forget(_ dropped: Set<UUID>) {
+            guard turns.contains(where: { dropped.contains($0.id) }) else { return }
+            var kept: [AgentMessage] = [], starts: [Turn] = []
+            for (index, turn) in turns.enumerated() where !dropped.contains(turn.id) {
+                let end = index + 1 < turns.count ? turns[index + 1].start : transcript.count
+                starts.append(Turn(id: turn.id, start: kept.count))
+                kept += transcript[turn.start..<end]
+            }
+            transcript = kept
+            turns = starts
+        }
+    }
+
+    /// Read and set it only between runs: a run changes it all the time.
+    public var memory: Memory {
+        get {
+            var memory = Memory(transcript: transcript, turns: turns.map { .init(id: $0.id, start: $0.start) })
+            memory.forget(lock.withLock { forgotten })
+            return memory
+        }
+        set {
+            transcript = newValue.transcript
+            turns = newValue.turns.filter { $0.start <= newValue.transcript.count }.map { ($0.id, $0.start) }
+            systemMessage = nil
+        }
+    }
+
     /// Leaves a request, its tool calls and its answer out of the conversation from the next request on.
     public func forget(_ turn: UUID) { lock.withLock { _ = forgotten.insert(turn) } }
 
     private func dropForgottenTurns() {
         let dropped = lock.withLock { defer { forgotten = [] }; return forgotten }
         guard !dropped.isEmpty else { return }
-        var kept: [AgentMessage] = [], starts: [(id: UUID, start: Int)] = []
-        for (index, turn) in turns.enumerated() where !dropped.contains(turn.id) {
-            let end = index + 1 < turns.count ? turns[index + 1].start : transcript.count
-            starts.append((turn.id, kept.count))
-            kept += transcript[turn.start..<end]
-        }
-        transcript = kept
-        turns = starts
+        var memory = Memory(transcript: transcript, turns: turns.map { .init(id: $0.id, start: $0.start) })
+        memory.forget(dropped)
+        transcript = memory.transcript
+        turns = memory.turns.map { ($0.id, $0.start) }
     }
 
     /// The system message is built once per conversation, so the server's prompt cache covers it on every round.

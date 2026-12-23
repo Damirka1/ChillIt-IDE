@@ -35,7 +35,7 @@ public struct AgentToolSpec: Sendable {
 }
 
 /// A file change made by a tool, for the turn result and undo.
-public struct AgentFileChange: Sendable, Equatable {
+public struct AgentFileChange: Sendable, Equatable, Codable {
     public let id: String
     /// Workspace-relative path after the change (the destination of a move).
     public let path: String

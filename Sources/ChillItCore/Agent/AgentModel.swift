@@ -4,7 +4,7 @@ import FoundationNetworking
 #endif
 
 /// A tool call as the model wrote it; `arguments` is the raw JSON text.
-public struct AgentToolCall: Sendable, Equatable {
+public struct AgentToolCall: Sendable, Equatable, Codable {
     public var id: String
     public var name: String
     public var arguments: String
@@ -17,8 +17,8 @@ public struct AgentToolCall: Sendable, Equatable {
 }
 
 /// One message of the agent transcript in OpenAI chat form.
-public struct AgentMessage: Sendable, Equatable {
-    public enum Role: String, Sendable { case system, user, assistant, tool }
+public struct AgentMessage: Sendable, Equatable, Codable {
+    public enum Role: String, Sendable, Codable { case system, user, assistant, tool }
     public var role: Role
     public var content: String
     /// The model's reasoning for this reply. Sent back only within the current turn, where reasoning templates expect it.

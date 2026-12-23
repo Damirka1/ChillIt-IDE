@@ -5,7 +5,7 @@ import FoundationNetworking
 #endif
 
 /// Performance and usage statistics for a completed or in-progress AI generation.
-public struct AIStreamMetrics: Equatable, Sendable {
+public struct AIStreamMetrics: Equatable, Sendable, Codable {
     public var promptTokens: Int?
     public var completionTokens: Int
     public var elapsedSeconds: Double

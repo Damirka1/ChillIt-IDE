@@ -16,11 +16,13 @@ public struct ProjectState: Codable, Equatable, Sendable {
     public var bottomTool: String?
     /// Breakpoints by file (absolute path).
     public var breakpoints: [String: [SourceBreakpoint]]
+    /// The chat with the AI Assistant that was open.
+    public var chat: UUID?
 
     public init(openFiles: [WorkspaceSession.OpenFile] = [], activeFile: String? = nil, runConfiguration: String? = nil,
                 expandedFolders: [String] = [], treeView: ProjectTreeView = .workspace,
                 bottomPanelVisible: Bool = false, bottomTool: String? = nil, androidDevice: String? = nil,
-                breakpoints: [String: [SourceBreakpoint]] = [:]) {
+                breakpoints: [String: [SourceBreakpoint]] = [:], chat: UUID? = nil) {
         self.openFiles = openFiles
         self.activeFile = activeFile
         self.runConfiguration = runConfiguration
@@ -30,10 +32,11 @@ public struct ProjectState: Codable, Equatable, Sendable {
         self.bottomTool = bottomTool
         self.androidDevice = androidDevice
         self.breakpoints = breakpoints
+        self.chat = chat
     }
 
     private enum CodingKeys: String, CodingKey {
-        case openFiles, activeFile, runConfiguration, expandedFolders, treeView, bottomPanelVisible, bottomTool, androidDevice, breakpoints
+        case openFiles, activeFile, runConfiguration, expandedFolders, treeView, bottomPanelVisible, bottomTool, androidDevice, breakpoints, chat
     }
 
     /// Tolerates fields added later.
@@ -48,6 +51,7 @@ public struct ProjectState: Codable, Equatable, Sendable {
         bottomTool = try c.decodeIfPresent(String.self, forKey: .bottomTool)
         androidDevice = try c.decodeIfPresent(String.self, forKey: .androidDevice)
         breakpoints = (try? c.decodeIfPresent([String: [SourceBreakpoint]].self, forKey: .breakpoints)) ?? [:]
+        chat = try? c.decodeIfPresent(UUID.self, forKey: .chat)
     }
 
     /// The state without files and folders that no longer exist.

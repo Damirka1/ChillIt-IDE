@@ -123,6 +123,7 @@ The pictures show made-up projects and tasks.
 
 **AI assistant** for any OpenAI-compatible server (vLLM, llama.cpp, Ollama, LM Studio, DeepSeek):
 - Chat panel (`Ctrl+Shift+I`) about the open file or selection. Answers stream with the model's thinking and Markdown; code blocks have Copy, Insert and Apply, and Apply shows a diff first.
+- Every project keeps its chats, also after a restart. They work in the background: a notification says when an answer is ready or the agent asks something.
 - Inline completions as ghost text: `Tab` accepts, `Alt+Right` takes the next word, `Alt+\` asks right away.
 - `Ctrl+K` edits the selection from a prompt, with a preview before it is applied.
 - Server addresses and API keys are set in Settings → AI. Keys are kept in the macOS Keychain or Windows Credential Manager, not in the settings file. For a self-hosted server the model is picked by its context length. The same page has profiles, the context size sent with chat, and a thinking switch.

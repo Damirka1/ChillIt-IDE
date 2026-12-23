@@ -98,15 +98,18 @@ final class AIPane: Widget {
     /// The open project folder, where the agent works.
     var workspaceRootProvider: () -> URL? = { nil }
     var imageStore: UIImageStore? { didSet { transcript.imageStore = imageStore } }
-    /// Files the agent changed: with `true` their earlier versions go to Local History; editors and the tree reload.
-    var onAgentFilesChanged: ([AgentFileChange], Bool) -> Void = { _, _ in }
+    /// Files the agent changed in a project: with `true` their earlier versions go to Local History; editors and the tree reload.
+    var onAgentFilesChanged: ([AgentFileChange], URL, Bool) -> Void = { _, _, _ in }
     /// About to undo these changes: keep the current versions in Local History.
-    var onAgentWillUndo: ([AgentFileChange]) -> Void = { _ in }
+    var onAgentWillUndo: ([AgentFileChange], URL) -> Void = { _, _ in }
     /// A file the agent wants the user to see.
     var onOpenAgentFile: (URL) -> Void = { _ in }
 
     private(set) var aiSettings = AISettings()
-    private(set) var isStreaming = false
+    /// The chat on the screen; others may be working at the same time.
+    private(set) var chat: ChatSession
+    let library: ChatLibrary
+    var isStreaming: Bool { chat.isStreaming }
 
     private let renderer: TextRenderer
     private let boldRenderer: TextRenderer
@@ -136,7 +139,10 @@ final class AIPane: Widget {
     private var isPlacing = false
     private var lastOffset: CGFloat = 0
     private let transcript: AITranscriptContent
-    private var entries: [AIMessageEntry] = []
+    private var entries: [AIMessageEntry] {
+        get { chat.entries }
+        set { chat.entries = newValue }
+    }
 
     // Bottom composer
     private let composerBg = RectangleWidget()
@@ -146,7 +152,10 @@ final class AIPane: Widget {
     private var promptFocused = false
     private let sendButton: IconButton
     private let addFilePill: AIActionPill
-    private var attachedFiles: [AIFileCandidate] = []
+    private var attachedFiles: [AIFileCandidate] {
+        get { chat.files }
+        set { chat.files = newValue }
+    }
     /// The OpenProject task being worked on: sent with every request until it is removed.
     var attachedTask: AIAttachedTask? {
         didSet {
@@ -169,23 +178,18 @@ final class AIPane: Widget {
     private var mentionSelectedIndex = 0
     private let mentionPopup: AIFileMentionPopup
 
-    // Streaming state (lock-protected bridge from background URLSession task -> UI tick)
-    private let streamBuffer = AIStreamBuffer()
-    private var streamTask: Task<Void, Never>?
-    private var lastStreamFlush = Date.distantPast
-
     // Agent mode
-    private(set) var agentMode = false
-    /// A database discussion never inherits workspace context or agent tools,
-    /// including on retry, settings refresh and returning from chat history.
-    private var databaseOnly = false
+    private(set) var agentMode: Bool {
+        get { chat.agentMode }
+        set { chat.agentMode = newValue }
+    }
+    private var databaseOnly: Bool { chat.databaseOnly }
+    /// The open file belongs to the open project: a chat about another one does not send it.
+    private var editorContext: AIEditorContext? {
+        guard !databaseOnly, chat.root == nil || ChatLibrary.key(chat.root) == ChatLibrary.key(workspaceRootProvider()) else { return nil }
+        return contextProvider()
+    }
     private var agentPermissions = AgentPermissions(mode: .changes)
-    private var agentRunner: AgentRunner?
-    private var agentRoot: URL?
-    private var agentTask: Task<Void, Never>?
-    private var lastAgentTask: Task<Void, Never>?
-    private let agentBuffer = AgentEventBuffer()
-    private let agentQuestions = AgentQuestionBox()
     private let modePill: AIActionPill
     private let planPill: AIActionPill
     private let processPill: AIActionPill
@@ -210,34 +214,10 @@ final class AIPane: Widget {
     private var connectionOK: Bool?
     private var lastContextBadge = ""
 
-    /// When the current answer was requested, to show how long the server has been reading.
-    private var streamStartedAt = Date()
-    private var lastWaitSecond = -1
-
-    private struct AIMessageEntry {
-        let isUser: Bool
-        /// A question and everything that answers it.
-        let turn: UUID
-        /// What was attached to the question, to send it again.
-        var files: [AIFileCandidate] = []
-        var task: AIAttachedTask?
-        var content: String
-        var reasoning: String
-        var metrics: AIStreamMetrics?
-        var error: String?
-        var isAgent = false
-        var steps: [AgentStepRow] = []
-        var plan: [AgentPlanStep] = []
-        var changes: [AgentFileChange] = []
-        var images: [URL] = []
-        var undone = false
-        var round = 0
-        /// The call being written right now.
-        var draft = ""
-        var question: String?
-    }
-
-    init(renderer: TextRenderer) {
+    init(renderer: TextRenderer, library: ChatLibrary = ChatLibrary()) {
+        self.library = library
+        chat = ChatSession(root: nil)
+        library.add(chat)
         self.renderer = renderer
         self.boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
         self.monoRenderer = FontRegistry.shared.renderer(for: .mono) ?? renderer
@@ -362,7 +342,7 @@ final class AIPane: Widget {
         transcript.viewport = { [weak self] in self?.scroll.absoluteFrame ?? .zero }
 
         modelPill.onPress = { [weak self] in self?.showModelMenu() }
-        newChatButton.onPress = { [weak self] in self?.switchChat(to: nil) }
+        newChatButton.onPress = { [weak self] in self?.newChat() }
         historyButton.onPress = { [weak self] in self?.showChatHistory() }
         editButton.onPress = { [weak self] in self?.onOpenInlineEdit() }
         settingsButton.onPress = { [weak self] in self?.onOpenSettings() }
@@ -389,6 +369,7 @@ final class AIPane: Widget {
         }
         promptField.onFocusChange = { [weak self] focused in
             self?.promptFocused = focused
+            if !focused { self?.keepDraft() }
             self?.setNeedsLayout()
         }
         promptField.onChange = { [weak self] _ in
@@ -417,7 +398,7 @@ final class AIPane: Widget {
     func setAgentMode(_ on: Bool) {
         if databaseOnly && on {
             guard !isStreaming else { return }
-            switchChat(to: nil)
+            newChat()
         }
         guard on != agentMode else { return }
         stopStreaming()
@@ -433,7 +414,7 @@ final class AIPane: Widget {
     func runAgent(_ prompt: String) {
         if databaseOnly {
             guard !isStreaming else { return }
-            switchChat(to: nil)
+            newChat()
         }
         if isStreaming { focusComposer(prefill: prompt); return }
         agentPermissions.mode = .changes
@@ -443,8 +424,8 @@ final class AIPane: Widget {
 
     /// Leave the draft editable. Only a later send action should contact the provider.
     func prepareDatabasePrompt(_ draft: String) -> Bool {
-        guard !isStreaming, !agentQuestions.isWaiting else { return false }
-        switchChat(to: nil, database: true)
+        guard !isStreaming, !chat.questions.isWaiting else { return false }
+        newChat(database: true)
         promptField.text = draft
         promptField.moveCursor(by: Int.max)
         setNeedsLayout()
@@ -456,7 +437,7 @@ final class AIPane: Widget {
         if let prefill {
             if databaseOnly && editingTurn == nil {
                 guard !isStreaming else { return }
-                switchChat(to: nil)
+                newChat()
             }
             promptField.text = prefill
             promptField.moveCursor(by: Int.max)
@@ -580,54 +561,54 @@ final class AIPane: Widget {
         setNeedsLayout()
     }
 
+    /// Says why nothing was sent and puts the text back.
+    private func refuse(_ reason: String, _ text: String, files: [AIFileCandidate]) {
+        connectionStatusText = reason
+        statusBanner.string = reason
+        promptField.text = text
+        promptField.moveCursor(by: Int.max)
+        attachedFiles = files
+        rebuildAttachedFilePills()
+        setNeedsLayout()
+    }
+
     private func sendAgentPrompt(_ text: String, files: [AIFileCandidate], task: AIAttachedTask?) {
-        guard let root = workspaceRootProvider() else {
-            connectionStatusText = L("Open a project folder to use the agent.")
-            statusBanner.string = connectionStatusText
-            setNeedsLayout()
-            return
+        guard let root = chat.root else { return refuse(L("Open a project folder to use the agent."), text, files: files) }
+        guard FileManager.default.fileExists(atPath: root.path) else {
+            return refuse(L("The project folder was not found: \(WorkspacePaths.display(root))"), text, files: files)
         }
+        if let reason = library.refusal(for: chat, writes: agentPermissions.mode == .changes) { return refuse(reason, text, files: files) }
         let profile = aiSettings.activeChatProfile
-        let configuration = AgentConfiguration(profile: profile, thinking: aiSettings.chatThinking)
-        let discoverImages: Bool
-        if let runner = agentRunner, agentRoot == root {
-            runner.configuration = configuration
-            discoverImages = runner.toolbox.images == nil
-        } else {
-            let toolbox = AgentToolbox(root: root, limits: AgentReadLimits.forContextWindow(profile.contextWindow))
-            agentRunner = AgentRunner(toolbox: toolbox, configuration: configuration)
-            agentRoot = root
-            discoverImages = true
-        }
-        guard let runner = agentRunner else { return }
+        guard let runner = chat.makeRunner(configuration: AgentConfiguration(profile: profile, thinking: aiSettings.chatThinking),
+                                           limits: AgentReadLimits.forContextWindow(profile.contextWindow)) else { return }
+        let discoverImages = runner.toolbox.images == nil
         runner.toolbox.openProject = openProjectAgent
-        let questions = agentQuestions
+        let questions = chat.questions
         runner.toolbox.askUser = { _, _ in await questions.wait() }
 
         connectionStatusText = ""
         let turn = UUID()
-        entries.append(AIMessageEntry(isUser: true, turn: turn, files: files, task: task, content: text, reasoning: "", metrics: nil, error: nil))
-        var reply = AIMessageEntry(isUser: false, turn: turn, content: "", reasoning: "", metrics: nil, error: nil)
+        entries.append(AIMessageEntry(isUser: true, turn: turn, files: files, task: task, content: text))
+        var reply = AIMessageEntry(isUser: false, turn: turn, content: "")
         reply.isAgent = true
         entries.append(reply)
-        isStreaming = true
-        streamStartedAt = Date()
-        lastWaitSecond = -1
+        chat.writesFiles = agentPermissions.mode == .changes
+        chat.beginAnswer()
         updateSendButton()
         rebuildTranscript(scrollToBottom: true)
 
         let missingRefs = files.map(\.relativePath).filter { !text.contains($0) }
         var agentInput = missingRefs.isEmpty ? text : "Referenced files: \(missingRefs.joined(separator: ", "))\n\n\(text)"
-        if aiSettings.includeActiveFileContext, let ctx = contextProvider() {
+        if aiSettings.includeActiveFileContext, let ctx = editorContext {
             let budget = min(48_000, max(2048, min(aiSettings.fileContextKB * 1024, profile.contextWindow - profile.maxOutputTokens)))
             agentInput = ctx.agentContext(maxBytes: budget) + "\n\nUser request:\n" + agentInput
         }
         if let task { agentInput = task.text + "\n\n" + agentInput }
-        let gen = agentBuffer.reset()
-        let buffer = agentBuffer
+        let buffer = chat.agentBuffer
+        let gen = buffer.reset()
         let wake = self.wake
         let permissions = agentPermissions
-        let previous = lastAgentTask
+        let previous = chat.lastAgentTask
         let run = Task.detached(priority: .userInitiated) { [agentInput] in
             // A stopped run still writes to the same conversation until it ends.
             await previous?.value
@@ -641,94 +622,21 @@ final class AIPane: Widget {
             buffer.finish(result, generation: gen)
             wake()
         }
-        agentTask = run
-        lastAgentTask = run
-    }
-
-    /// Applies agent events to the reply being written; returns true when the run ended.
-    private func drainAgentEvents() -> Bool {
-        let (events, result) = agentBuffer.drain()
-        guard !events.isEmpty || result != nil, let index = entries.lastIndex(where: { $0.isAgent }) else { return false }
-        var entry = entries[index]
-        var changed: [AgentFileChange] = []
-        for event in events {
-            switch event {
-            case .roundStarted(let round):
-                entry.round = round
-                entry.draft = ""
-                // Text written before a tool call and the next round's text are separate paragraphs.
-                if !entry.content.isEmpty && !entry.content.hasSuffix("\n\n") {
-                    entry.content = entry.content.trimmingTrailingNewlines() + "\n\n"
-                }
-            case .content(let text):
-                entry.content += text
-            case .reasoning(let text):
-                entry.reasoning += text
-            case .toolDraft(let name, let target):
-                entry.draft = target.isEmpty ? name : "\(name) \(target)"
-            case .toolStarted(let id, let name, let arguments):
-                entry.draft = ""
-                entry.steps.append(AgentStepRow(id: id, text: AgentStepRow.describe(name: name, arguments: arguments), state: .running))
-                if name == "ask_user", let args = try? JSONDecoder().decode(JSONValue.self, from: Data(arguments.utf8)) {
-                    let options = (args["options"]?.arrayValue ?? []).compactMap(\.stringValue)
-                    entry.question = (args["question"]?.stringValue ?? "") + (options.isEmpty ? "" : "\nOptions: " + options.joined(separator: " / "))
-                }
-            case .toolFinished(let id, let name, let result):
-                if let row = entry.steps.lastIndex(where: { $0.id == id && $0.state == .running }) {
-                    entry.steps[row].state = result.ok ? .ok : .failed(result.errorCode ?? "error")
-                }
-                if name == "ask_user" { entry.question = nil }
-                if let change = result.change {
-                    entry.changes.append(change)
-                    changed.append(change)
-                }
-            case .plan(let steps):
-                entry.plan = steps
-            case .show(let path):
-                guard let root = agentRoot else { break }
-                let url = root.appendingPathComponent(path)
-                if ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(url.pathExtension.lowercased()) {
-                    if !entry.images.contains(url) { entry.images.append(url) }
-                } else {
-                    onOpenAgentFile(url)
-                }
-            case .notice(let text):
-                entry.steps.append(AgentStepRow(id: UUID().uuidString, text: text, state: .note))
-            case .usage(let prompt, let completion):
-                let elapsed = Date().timeIntervalSince(streamStartedAt)
-                entry.metrics = AIStreamMetrics(promptTokens: prompt, completionTokens: completion ?? 0, elapsedSeconds: elapsed,
-                                                tokensPerSecond: 0)
-            }
-        }
-        if !changed.isEmpty { onAgentFilesChanged(changed, true) }
-        var finished = false
-        if let result {
-            finished = true
-            entry.draft = ""
-            entry.question = nil
-            for row in entry.steps.indices where entry.steps[row].state == .running { entry.steps[row].state = .failed("stopped") }
-            switch result.stop {
-            case .failed: entry.error = result.error ?? L("The request failed")
-            case .cancelled: entry.steps.append(AgentStepRow(id: "stop", text: L("Stopped by you"), state: .note))
-            case .roundLimit: entry.steps.append(AgentStepRow(id: "limit", text: L("Stopped at the step limit"), state: .note))
-            case .repeatedFailure, .answered: break
-            }
-
-        }
-        entries[index] = entry
-        return finished
+        chat.agentTask = run
+        chat.lastAgentTask = run
     }
 
     private func undoAgentChanges(at index: Int) {
-        guard entries.indices.contains(index), !entries[index].undone, !entries[index].changes.isEmpty, let runner = agentRunner else { return }
+        guard entries.indices.contains(index), !entries[index].undone, !entries[index].changes.isEmpty else { return }
         if isStreaming && index == entries.lastIndex(where: { $0.isAgent }) { return }
         let changes = entries[index].changes
-        onAgentWillUndo(changes)
-        let failed = runner.undo(changes)
+        if let root = chat.root { onAgentWillUndo(changes, root) }
+        let failed = chat.undo(changes)
         entries[index].undone = true
         entries[index].steps.append(AgentStepRow(
             id: "undo", text: failed.isEmpty ? L("Changes undone") : L("Undone except: ") + failed.joined(separator: ", ") + L(" (changed since)"), state: .note))
-        onAgentFilesChanged(changes, false)
+        if let root = chat.root { onAgentFilesChanged(changes, root, false) }
+        chat.needsSave = true
         rebuildTranscript(scrollToBottom: false)
     }
 
@@ -759,7 +667,7 @@ final class AIPane: Widget {
     }
 
     func refreshContextPill() {
-        let ctx = databaseOnly ? nil : contextProvider()
+        let ctx = editorContext
         let enabled = !databaseOnly && aiSettings.includeActiveFileContext
         let selection = enabled ? ctx?.selectedText ?? "" : ""
         let nextTitle: String
@@ -792,101 +700,128 @@ final class AIPane: Widget {
         }
     }
 
-    private struct Chat {
-        let title: String
-        let entries: [AIMessageEntry]
-        let runner: AgentRunner?
-        let root: URL?
-        let draft: String
-        let files: [AIFileCandidate]
-        let agentMode: Bool
-        let databaseOnly: Bool
-    }
+    // MARK: - Chats
 
-    private var previousChats: [Chat] = []
+    /// The user asked for a chat's new name.
+    var onRenameChat: (ChatSummary) -> Void = { _ in }
+    /// A chat that is not on the screen finished or asks something.
+    var onChatNeedsAttention: (ChatSession, _ asks: Bool) -> Void = { _, _ in }
+    /// The shown chat is another one now.
+    var onShowChat: () -> Void = {}
 
     private func showChatHistory() {
         let (anchor, top) = menuAnchor(historyButton)
         var items: [DropdownMenuOverlay.Item] = [
-            .action(icon: .plus, title: L("New chat")) { [weak self] in self?.switchChat(to: nil) },
-            .separator,
-            .action(icon: .check, title: String(topic.prefix(36))) {}
+            .action(icon: .plus, title: L("New chat")) { [weak self] in self?.newChat() },
+            .separator
         ]
-        for (index, chat) in previousChats.enumerated() {
-            items.append(.action(icon: nil, title: String(chat.title.prefix(36))) { [weak self] in
-                self?.switchChat(to: index)
-            })
+        let root = chat.root ?? workspaceRootProvider()
+        for summary in library.summaries(of: root).prefix(20) {
+            let session = library.opened(summary.id)
+            let mark = session?.isWaiting == true ? L("asks") : session?.isStreaming == true ? L("working") : summary.age()
+            items.append(.action(icon: summary.id == chat.id ? .check : nil,
+                                 dot: summary.id != chat.id && (summary.isUnread || session?.isStreaming == true) ? ChillPalette.of(theme).accent : nil,
+                                 title: String(summary.title.prefix(40)), shortcut: mark) { [weak self] in self?.openChat(summary.id) })
         }
-        items.append(.separator)
-        items.append(.action(icon: .refresh, title: L("Test AI connection")) { [weak self] in self?.testConnection() })
-        onShowMenu(anchor, top, 300, items)
+        if !chat.isBlank {
+            items += [.separator,
+                      .action(icon: .pencil, title: L("Rename chat…")) { [weak self] in self.map { $0.onRenameChat($0.chat.summary) } },
+                      .action(icon: .trash, title: L("Delete chat")) { [weak self] in self.map { $0.deleteChat($0.chat.id) } }]
+        }
+        items += [.separator, .action(icon: .refresh, title: L("Test AI connection")) { [weak self] in self?.testConnection() }]
+        onShowMenu(anchor, top, 340, items)
     }
 
-    private func switchChat(to index: Int?, database: Bool = false) {
-        guard !isStreaming else {
-            connectionStatusText = L("Stop generation before switching chats.")
+    /// An empty chat in the open project. The one on the screen goes on working.
+    func newChat(in root: URL? = nil, database: Bool = false) {
+        let root = root ?? workspaceRootProvider()
+        if chat.isBlank, !chat.isStreaming, chat.databaseOnly == database {
+            chat.root = root
+            chat.summary.project = root.map(WorkspacePaths.display)
+            rebuildTranscript(scrollToBottom: true)
+            onShowChat()
             return
         }
-        cancelEditing()
-        let target = index.map { previousChats.remove(at: $0) }
-        if !entries.isEmpty || !promptField.text.isEmpty || !attachedFiles.isEmpty {
-            let title = entries.isEmpty ? L("Draft · ") + Self.conversationTitle(promptField.text) : topic
-            previousChats.insert(Chat(title: title, entries: entries, runner: agentRunner, root: agentRoot,
-                                      draft: promptField.text, files: attachedFiles, agentMode: agentMode,
-                                      databaseOnly: databaseOnly), at: 0)
+        let next = ChatSession(root: root)
+        next.databaseOnly = database
+        next.agentMode = !database && aiSettings.agentMode
+        library.add(next)
+        show(next)
+    }
+
+    @discardableResult func openChat(_ id: UUID) -> Bool {
+        guard let next = library.session(id) else { return false }
+        show(next)
+        return true
+    }
+
+    /// Deletes a chat; an agent working in it is stopped, the files it changed stay as they are.
+    func deleteChat(_ id: UUID) {
+        if id == chat.id {
+            // The next chat of the project takes its place.
+            let next = library.summaries(of: chat.root).first { $0.id != id }.flatMap { library.session($0.id) } ?? {
+                let blank = ChatSession(root: chat.root)
+                blank.agentMode = aiSettings.agentMode
+                library.add(blank)
+                return blank
+            }()
+            show(next)
         }
+        library.delete(id)
+    }
+
+    func renameChat(_ id: UUID, to title: String) {
+        library.rename(id, to: title)
+        topic = chat.summary.title
+    }
+
+    /// The window opened another folder: back to the chat that was used there.
+    func projectChanged(to root: URL?, chat id: UUID?) {
+        if chat.entries.isEmpty {
+            chat.root = root
+            chat.summary.project = root.map(WorkspacePaths.display)
+        }
+        guard ChatLibrary.key(chat.root) != ChatLibrary.key(root) || chat.isBlank else { return }
+        if let id, id != chat.id, openChat(id) { return }
+        if ChatLibrary.key(chat.root) != ChatLibrary.key(root) { newChat(in: root) }
+    }
+
+    private func show(_ next: ChatSession) {
+        guard next !== chat else { return }
+        cancelEditing()
+        chat.draft = promptField.text
+        library.save(chat)
+        library.dropIfBlank(chat)
         dismissMentions()
         showingSelection = false
         transcript.clearSelection()
         transcript.setMessages([])
-        entries = target?.entries ?? []
-        agentRunner = target?.runner
-        agentRoot = target?.root
-        let leavingDatabase = databaseOnly
-        databaseOnly = target?.databaseOnly ?? database
-        if databaseOnly || leavingDatabase {
-            agentMode = !databaseOnly && (target?.agentMode ?? aiSettings.agentMode)
-            promptField.placeholder = agentMode ? L("Describe a task for the agent…") : L("Ask about your code…")
-            updateAgentPills()
-        }
+        chat = next
+        library.markRead(next.id)
         contextPill.isEnabled = !databaseOnly
         modePill.isEnabled = !databaseOnly
-        attachedFiles = target?.files ?? []
         rebuildAttachedFilePills()
-        promptField.text = target?.draft ?? ""
+        promptField.text = next.draft
         promptField.moveCursor(by: Int.max)
-        if let target, !databaseOnly { setAgentMode(target.agentMode) }
+        promptField.placeholder = agentMode ? L("Describe a task for the agent…") : L("Ask about your code…")
         connectionStatusText = ""
+        updateAgentPills()
+        // The mode is remembered for the next chat; settings that agree with the chat never stop it.
+        if !databaseOnly, agentMode != aiSettings.agentMode { onAgentSettingsChange(agentMode, agentPermissions) }
+        updateSendButton()
         refreshContextPill()
         if opDraftCard.update(agent: openProjectAgent) { setNeedsLayout() }
         rebuildTranscript(scrollToBottom: true)
         setNeedsLayout()
+        onShowChat()
     }
 
     func stopStreaming() {
-        streamTask?.cancel()
-        streamTask = nil
-        _ = streamBuffer.reset()
-        if let agentTask {
-            agentQuestions.answer("(The user stopped the request.)")
-            agentTask.cancel()
-            self.agentTask = nil
-            // The run reports its end with the changes it made; keep reading events until then.
-            if isStreaming, drainAgentEvents() == false, let index = entries.lastIndex(where: { $0.isAgent }) {
-                for row in entries[index].steps.indices where entries[index].steps[row].state == .running {
-                    entries[index].steps[row].state = .failed("stopped")
-                }
-                entries[index].steps.append(AgentStepRow(id: "stop", text: L("Stopped by you"), state: .note))
-                entries[index].question = nil
-                rebuildTranscript(scrollToBottom: followsEnd)
-            }
-        }
-        if isStreaming {
-            isStreaming = false
-            updateSendButton()
-        }
+        guard isStreaming else { return }
+        chat.stop()
+        rebuildTranscript(scrollToBottom: followsEnd)
+        updateSendButton()
     }
-
     func testConnection() {
         let profile = aiSettings.activeChatProfile
         connectionStatusText = L("Testing \(profile.name)…")
@@ -925,11 +860,11 @@ final class AIPane: Widget {
             return
         }
 
-        if !databaseOnly && agentQuestions.isWaiting {
+        if !databaseOnly && chat.questions.isWaiting {
             promptField.text = ""
-            entries.insert(AIMessageEntry(isUser: true, turn: entries.last?.turn ?? UUID(), content: text, reasoning: "", metrics: nil, error: nil),
+            entries.insert(AIMessageEntry(isUser: true, turn: entries.last?.turn ?? UUID(), content: text),
                            at: max(0, entries.count - 1))
-            agentQuestions.answer(text)
+            chat.questions.answer(text)
             rebuildTranscript(scrollToBottom: true)
             return
         }
@@ -953,7 +888,7 @@ final class AIPane: Widget {
         }
 
         let profile = aiSettings.activeChatProfile
-        let ctx = databaseOnly ? nil : contextProvider()
+        let ctx = editorContext
         let taskPayload = task.map { [AIAttachedFile(relativePath: "OpenProject task #\($0.id)", language: "text", content: $0.text)] } ?? []
         let attachedPayloads: [AIAttachedFile] = taskPayload + files.compactMap { file in
             guard let content = fileContentProvider(file.url) else { return nil }
@@ -961,10 +896,11 @@ final class AIPane: Widget {
             return AIAttachedFile(relativePath: file.relativePath, language: lang, content: content)
         }
 
+        if let reason = library.refusal(for: chat, writes: false) { return refuse(reason, text, files: files) }
         connectionStatusText = ""
         let turn = UUID()
-        entries.append(AIMessageEntry(isUser: true, turn: turn, files: files, task: task, content: text, reasoning: "", metrics: nil, error: nil))
-        entries.append(AIMessageEntry(isUser: false, turn: turn, content: "", reasoning: "", metrics: nil, error: nil))
+        entries.append(AIMessageEntry(isUser: true, turn: turn, files: files, task: task, content: text))
+        entries.append(AIMessageEntry(isUser: false, turn: turn, content: ""))
 
         // A question whose answer was deleted or failed is left out together with it.
         let answered = Set(entries.filter { !$0.isUser && !$0.content.isEmpty }.map(\.turn))
@@ -981,18 +917,15 @@ final class AIPane: Widget {
             attachedFiles: attachedPayloads
         )
 
-        isStreaming = true
-        streamStartedAt = Date()
-        lastWaitSecond = -1
+        chat.writesFiles = false
+        chat.beginAnswer()
         updateSendButton()
         rebuildTranscript(scrollToBottom: true)
 
-        let gen = streamBuffer.reset()
-        lastStreamFlush = .distantPast
-
-        let buffer = streamBuffer
+        let buffer = chat.streamBuffer
+        let gen = buffer.reset()
         let wake = self.wake
-        streamTask = AIClient.shared.streamChat(profile: profile, messages: messages,
+        chat.streamTask = AIClient.shared.streamChat(profile: profile, messages: messages,
                                                 thinking: aiSettings.chatThinking) { event in
             buffer.append(event, generation: gen)
             wake()
@@ -1053,7 +986,8 @@ final class AIPane: Widget {
         guard !isStreaming, entries.indices.contains(index) else { return }
         let turn = entries[index].turn
         if isQuestion(index) { entries.removeAll { $0.turn == turn } } else { entries.remove(at: index) }
-        agentRunner?.forget(turn)
+        chat.forget(turn)
+        chat.needsSave = true
         if editingTurn == turn { cancelEditing() }
         transcript.clearSelection()
         rebuildTranscript(scrollToBottom: false)
@@ -1062,7 +996,7 @@ final class AIPane: Widget {
     /// Removes a question and everything after it, also from what the agent remembers.
     private func forget(from turn: UUID) {
         guard let first = entries.firstIndex(where: { $0.turn == turn }) else { return }
-        for entry in entries[first...] { agentRunner?.forget(entry.turn) }
+        for turn in Set(entries[first...].map(\.turn)) { chat.forget(turn) }
         entries.removeSubrange(first...)
         transcript.clearSelection()
     }
@@ -1145,60 +1079,46 @@ final class AIPane: Widget {
             statusBanner.string = connectionStatusText
             setNeedsLayout()
         }
-        guard isStreaming else { return }
+        library.take()
+        for session in library.active { advance(session) }
+        library.saveChanged()
+    }
 
-        if agentTask != nil {
-            wakeSoon()
-            let second = Int(Date().timeIntervalSince(streamStartedAt))
-            let ended = drainAgentEvents()
-            if ended {
-                isStreaming = false
-                agentTask = nil
+    private func advance(_ session: ChatSession) {
+        let isShown = session === chat
+        let effects = session.drain()
+        if !effects.changed.isEmpty, let root = session.root { onAgentFilesChanged(effects.changed, root, true) }
+        if isShown { for url in effects.opened { onOpenAgentFile(url) } }
+        if session.isWaiting != session.askedAttention {
+            session.askedAttention = session.isWaiting
+            if session.isWaiting, !isShown { onChatNeedsAttention(session, true) }
+            library.onChange()
+        }
+        if effects.isFinished {
+            if isShown {
+                if !session.isAgentAnswer { connectionOK = session.entries.last?.error == nil }
+                connectionStatusText = ""
                 updateSendButton()
-            }
-            if ended || second != lastWaitSecond || Date().timeIntervalSince(lastStreamFlush) >= 0.05 {
-                lastWaitSecond = second
-                lastStreamFlush = Date()
-                rebuildTranscript(scrollToBottom: followsEnd)
-            }
-            return
-        }
-
-        let now = Date()
-        // No token yet: the server is still reading the prompt. Keep a visible timer going.
-        if let last = entries.last, !last.isUser, last.content.isEmpty, last.reasoning.isEmpty, last.error == nil {
-            wakeSoon(within: 1)
-            let second = Int(now.timeIntervalSince(streamStartedAt))
-            if second != lastWaitSecond {
-                lastWaitSecond = second
-                rebuildTranscript(scrollToBottom: followsEnd)
+            } else {
+                session.summary.isUnread = true
+                onChatNeedsAttention(session, false)
             }
         }
-        guard let snap = streamBuffer.drainIfReady(forceIntervalReached: now.timeIntervalSince(lastStreamFlush) >= 0.033) else {
-            // New text came too early for another frame.
-            if now.timeIntervalSince(lastStreamFlush) < 0.033 { wakeSoon(within: 0.034) }
-            return
-        }
+        if effects.isUpdated, isShown { rebuildTranscript(scrollToBottom: followsEnd) }
+        // A chat nobody looks at needs no smooth timer.
+        if let next = effects.next { wakeSoon(within: isShown ? next : 1) }
+    }
 
-        lastStreamFlush = now
-        if !entries.isEmpty {
-            let lastIdx = entries.count - 1
-            if !snap.content.isEmpty { entries[lastIdx].content += snap.content }
-            if !snap.reasoning.isEmpty { entries[lastIdx].reasoning += snap.reasoning }
-            if let metrics = snap.metrics { entries[lastIdx].metrics = metrics }
-            if let err = snap.error { entries[lastIdx].error = err }
-        }
+    private func keepDraft() {
+        guard chat.draft != promptField.text, editingTurn == nil else { return }
+        chat.draft = promptField.text
+        chat.needsSave = true
+    }
 
-        if snap.finished {
-            isStreaming = false
-            streamTask = nil
-            connectionOK = snap.error == nil
-            connectionStatusText = ""
-
-            updateSendButton()
-        }
-
-        rebuildTranscript(scrollToBottom: followsEnd)
+    /// The IDE closes.
+    func shutdown() {
+        keepDraft()
+        library.shutdown()
     }
 
     /// Runs a frame a little later. Answers take minutes, so the window must not draw all the time
@@ -1262,7 +1182,7 @@ final class AIPane: Widget {
                 error: entry.error,
                 isStreaming: live && !entry.isUser && entry.error == nil,
                 waitingSeconds: !entry.isAgent && live && entry.content.isEmpty && entry.reasoning.isEmpty && !entry.isUser
-                    && entry.error == nil ? max(0, lastWaitSecond) : nil
+                    && entry.error == nil ? max(0, chat.lastWaitSecond) : nil
             )
             if !live, !entry.content.isEmpty { model.actions.insert(.copy) }
             if !isStreaming {
@@ -1287,12 +1207,13 @@ final class AIPane: Widget {
                     images: entry.images,
                     canUndo: !entry.changes.isEmpty && !entry.undone && !live,
                     question: entry.question,
-                    status: live ? (entry.round > 0 ? L("Step \(entry.round) · \(max(0, lastWaitSecond)) s") : L("Starting…")) : nil
+                    status: live ? (entry.round > 0 ? L("Step \(entry.round) · \(max(0, chat.lastWaitSecond)) s") : L("Starting…")) : nil
                 )
             }
             return model
         }
-        topic = Self.conversationTitle(entries.first?.content ?? "")
+        chat.updateTitle()
+        topic = chat.summary.title
         transcript.onResize = { [weak self] in self?.layoutTranscript(scrollToBottom: false) }
         transcript.setMessages(items)
         layoutTranscript(scrollToBottom: scrollToBottom)
@@ -1356,7 +1277,13 @@ final class AIPane: Widget {
             let profile = aiSettings.activeChatProfile
             banner = [URL(string: profile.baseURL)?.host, profile.modelID].compactMap { $0 }.joined(separator: " · ")
         }
-        let row1H: CGFloat = banner.isEmpty ? 40 : 60
+        // A short state fits on a line; a reason has to be read to its end.
+        statusBanner.wrapsContent = false
+        statusBanner.string = banner
+        let bannerSize = CGSize(width: max(40, w - 2 * pad), height: 60)
+        let wraps = statusBanner.layoutSize(CGSize(width: 4000, height: 20)).width > bannerSize.width
+        statusBanner.wrapsContent = wraps
+        let row1H: CGFloat = banner.isEmpty ? 40 : wraps ? 46 + min(48, ceil(statusBanner.layoutSize(bannerSize).height)) : 60
 
         let dotSize: CGFloat = 7
         statusDot.frame = CGRect(x: pad, y: ((40 - dotSize) / 2).rounded(), width: dotSize, height: dotSize)
@@ -1377,8 +1304,6 @@ final class AIPane: Widget {
         chatTitle.setString(topic, truncatingTo: titleW)
         chatTitle.frame = CGRect(x: statusX, y: 0, width: titleW, height: 40)
         chatTitle.layout()
-        statusBanner.wrapsContent = false
-        statusBanner.setString(banner, truncatingTo: max(0, w - 2 * pad))
         statusBanner.frame = CGRect(x: pad, y: 37, width: max(0, w - 2 * pad), height: row1H - 40)
 
         statusBanner.layout()

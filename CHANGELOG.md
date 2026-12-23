@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Chats are kept**: every project has its own chats with the AI Assistant, and they are still there after a restart, with the draft, the changed files and what the agent remembers. The history menu opens, renames and deletes them.
+- **Chats work in the background**: open another chat or project while the agent works. A notification says when an answer is ready or the agent asks something; two agents never change the same project at once.
 - **Git conflicts**: a bar above a conflicted file goes through the conflicts and takes your version, theirs or both; the Commit window continues, skips or aborts a merge, rebase, cherry-pick or revert. Pull with Merge or Rebase says when it stopped at conflicts.
 - **Replace in files**: Find in Files has whole words, regular expressions and a replacement with a preview; the bar in the editor has the same options. Files such as `.github/workflows/ci.yml` are searched too.
 - Files in Windows-1251, Windows-1252, CP866 and UTF-16 and files with mixed line endings open and are saved as they were.
@@ -25,6 +27,7 @@
 - Rolling back or staging a file such as `[id].tsx` no longer touches files its name matches as a pattern.
 - A merge can be committed after its conflicts are resolved, and Git works before the first commit.
 - The terminal no longer crashes when it is resized under a full-screen program.
+- Closing the window asks first when the AI Assistant is still working.
 - Stop in the AI Assistant ends the running program with everything it started, and the agent cannot reach `.git` under another spelling or through a folder link.
 - A language server that crashed starts again by itself.
 - A file deleted on disk can be saved again.

@@ -32,12 +32,13 @@ struct ProjectStateTests {
     func forgetsFilesThatAreGone() {
         let state = ProjectState(openFiles: [.init(path: "/a"), .init(path: "/b")], activeFile: "/b",
                                  expandedFolders: ["/src", "/gone"],
-                                 breakpoints: ["/a": [SourceBreakpoint(line: 3, condition: "i == 2", isEnabled: false)], "/gone": []])
+                                 breakpoints: ["/a": [SourceBreakpoint(line: 3, condition: "i == 2", isEnabled: false)], "/gone": []], chat: UUID())
         let existing = state.existingOnly { $0 != "/b" && $0 != "/gone" }
         #expect(existing.openFiles.map(\.path) == ["/a"])
         #expect(existing.activeFile == "/a")
         #expect(existing.expandedFolders == ["/src"])
         #expect(Array(existing.breakpoints.keys) == ["/a"])
+        #expect(existing.chat == state.chat)
         var store = ProjectStateStore()
         store.set(existing, for: "/p")
         #expect(ProjectStateStore.load(from: store.encoded()).state(for: "/p") == existing)

@@ -23,8 +23,8 @@ public struct AgentPermissions: Sendable, Equatable {
 }
 
 /// A checklist step from update_plan.
-public struct AgentPlanStep: Sendable, Equatable {
-    public enum Status: String, Sendable { case pending, inProgress = "in_progress", done, skipped }
+public struct AgentPlanStep: Sendable, Equatable, Codable {
+    public enum Status: String, Sendable, Codable { case pending, inProgress = "in_progress", done, skipped }
     public var step: String
     public var status: Status
 }
