@@ -207,6 +207,16 @@ jobs:
             "version=$('${{ github.ref_name }}'.TrimStart('v'))" >> $env:GITHUB_OUTPUT
           }
 
+      # Windows Server comes without Media Foundation, which decodes the Android screen.
+      - name: Install Media Foundation
+        shell: pwsh
+        run: Install-WindowsFeature Server-Media-Foundation
+
+      - name: Run unit tests
+        working-directory: ChillIt-IDE
+        shell: pwsh
+        run: swift test
+
       - name: Package Windows ZIP and Installer
         working-directory: ChillIt-IDE
         shell: pwsh
