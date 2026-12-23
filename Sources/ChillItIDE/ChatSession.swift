@@ -293,7 +293,7 @@ final class ChatSession {
         case .plan(let steps):
             entry.plan = steps
         case .show(let path):
-            guard let root else { break }
+            guard let root = workRoot else { break }
             let url = root.appendingPathComponent(path)
             if ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(url.pathExtension.lowercased()) {
                 if !entry.images.contains(url) { entry.images.append(url) }

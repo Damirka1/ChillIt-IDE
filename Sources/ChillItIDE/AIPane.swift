@@ -619,6 +619,7 @@ final class AIPane: Widget {
         // The language servers and the test runner know the open project, not its copies.
         if runner.toolbox.code == nil, chat.summary.copy == nil { runner.toolbox.code = makeCodeService() }
         runner.toolbox.openProject = openProjectAgent
+        runner.toolbox.mcp = mcp
         let questions = chat.questions
         runner.toolbox.askUser = { _, _ in await questions.wait() }
 
@@ -762,7 +763,10 @@ final class AIPane: Widget {
     var onRenameChat: (ChatSummary) -> Void = { _ in }
     /// A chat that is not on the screen finished or asks something.
     var onChatNeedsAttention: (ChatSession, _ asks: Bool) -> Void = { _, _ in }
+    /// The user's MCP servers, for every chat.
+    let mcp = MCPHub()
     var onMakeCopy: (ChatSession) -> Void = { _ in }
+    var onEditServers: () -> Void = {}
     var onTakeCopy: (ChatSession) -> Void = { _ in }
     var onOpenCopy: (ChatSession) -> Void = { _ in }
 
@@ -1187,8 +1191,10 @@ final class AIPane: Widget {
 
     /// The IDE closes.
     func shutdown() {
+        mcp.close()
         keepDraft()
         library.shutdown()
+        mcp.close()
     }
 
     /// Runs a frame a little later. Answers take minutes, so the window must not draw all the time
@@ -1239,6 +1245,7 @@ final class AIPane: Widget {
             }
         }
         items.append(.separator)
+        items.append(.action(icon: .pencil, title: L("MCP servers for the agent…")) { [weak self] in self?.onEditServers() })
         items.append(.action(icon: .settings, title: L("Add or edit models…")) { [weak self] in self?.onOpenSettings() })
         onShowMenu(anchor, top, 280, items)
     }

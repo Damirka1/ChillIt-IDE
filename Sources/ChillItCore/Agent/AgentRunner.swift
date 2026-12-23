@@ -164,7 +164,14 @@ public final class AgentRunner: @unchecked Sendable {
         let profile = configuration.agentProfile ?? AgentProfile.resolve(modelID: modelID, displayName: configuration.profile.name)
         let sampling = AgentProfile.recommendedSampling(modelID: modelID, displayName: configuration.profile.name)
             ?? AgentSampling(temperature: configuration.profile.temperature)
-        let offered = toolbox.specs.filter { profile.tools?.contains($0.name) ?? true }
+        if let hub = toolbox.mcp, !hub.isEmpty, permissions.allows(.process) {
+            for problem in await hub.start() { onEvent(.notice(problem)) }
+        }
+        let offered = toolbox.specs.filter { spec in
+            // Tools of servers only take room while they may not be used.
+            if spec.name.hasPrefix(MCPHub.prefix) { return permissions.allows(.process) }
+            return profile.tools?.contains(spec.name) ?? true
+        }
         let offeredNames = Set(offered.map(\.name))
         let enabled = Set(offered.filter { permissions.allows($0.effect) }.map(\.name))
         let system = system(profile: profile, offered: offered)

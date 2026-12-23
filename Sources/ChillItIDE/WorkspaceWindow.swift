@@ -1179,6 +1179,7 @@ final class WorkspaceWindow {
         shortcuts.register(id: "showBookmarks", title: L("TODO and Bookmarks"), shortcut: KeyChord(.f11, modifiers: [.primary])) {
             [weak self] in self?.showBottomTool(.todo)
         }
+        shortcuts.register(id: "editServers", title: L("Edit MCP Servers"), shortcut: nil) { [weak self] in self?.editUserFile(MCPServerConfig.file, example: MCPServerConfig.example) }
         shortcuts.register(id: "editTemplates", title: L("Edit Code Templates"), shortcut: nil) { [weak self] in self?.editTemplates() }
         shortcuts.register(id: "editBreakpoint", title: L("Edit Breakpoint"), shortcut: KeyChord(.f8, modifiers: [.primary, .shift])) {
             [weak self] in
@@ -2022,6 +2023,7 @@ final class WorkspaceWindow {
                     documents[id]?.saved = document
                     if document.url.lastPathComponent == EditorConfig.fileName { readFileStyles() }
                     if document.url.lastPathComponent == CodeTemplate.file { userTemplates = Self.readTemplates() }
+                    if document.url == Self.userFile(MCPServerConfig.file) { readServers() }
                     if bottomVisible && bottomHost.tool == .todo { findTodos() }
                     // Edits made while the file was being written keep it dirty.
                     if let savedRevision, documents[id]?.editor.textRevision == savedRevision {
@@ -4108,6 +4110,7 @@ final class WorkspaceWindow {
         pane.workspaceRootProvider = { [weak self] in self?.folder }
         pane.imageStore = context.renderer.imageStore
         pane.makeCodeService = { [agentQuestions] in AgentCodeBridge(agentQuestions) }
+        pane.onEditServers = { [weak self] in self?.editUserFile(MCPServerConfig.file, example: MCPServerConfig.example) }
         pane.onMakeCopy = { [weak self] chat in
             guard let self, let root = chat.root, !chat.isCopyBusy, chat.summary.copy == nil else { return }
             chat.isCopyBusy = true
@@ -4134,6 +4137,7 @@ final class WorkspaceWindow {
         if !Preferences.isReadOnly {
             pane.library.store = ChatStore()
             pane.library.load(wake: wake)
+            readServers()
         }
         pane.onAgentFilesChanged = { [weak self] changes, root, recordHistory in
             self?.agentChangedFiles(changes, in: root, recordHistory: recordHistory)
@@ -7237,21 +7241,33 @@ final class WorkspaceWindow {
 
     // MARK: - Code templates
 
-    private static var templatesURL: URL? {
+    private static func userFile(_ name: String) -> URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("ChillItIDE", isDirectory: true).appendingPathComponent(CodeTemplate.file)
+            .appendingPathComponent("ChillItIDE", isDirectory: true).appendingPathComponent(name)
     }
 
     private static func readTemplates() -> [CodeTemplate] {
-        guard !Preferences.isReadOnly, let url = templatesURL, let data = try? FileIOGate.read(url) else { return [] }
+        guard !Preferences.isReadOnly, let url = userFile(CodeTemplate.file), let data = try? FileIOGate.read(url) else { return [] }
         return (try? JSONDecoder().decode([CodeTemplate].self, from: data)) ?? []
     }
 
-    private func editTemplates() {
-        guard !Preferences.isReadOnly, let url = Self.templatesURL else { return }
+    private func editTemplates() { editUserFile(CodeTemplate.file, example: CodeTemplate.example) }
+
+    /// Reads the user's MCP servers. A project's own file is not read: opening a folder must not start programs from it.
+    private func readServers() {
+        guard !Preferences.isReadOnly, let url = Self.userFile(MCPServerConfig.file), FileManager.default.fileExists(atPath: url.path) else { return }
+        do {
+            rightPanel.aiPane.mcp.configure(try MCPServerConfig.read(FileIOGate.read(url)))
+        } catch {
+            notifications.post(kind: .warning, title: L("Could not read \(MCPServerConfig.file)"), message: error.localizedDescription, actions: [])
+        }
+    }
+
+    private func editUserFile(_ name: String, example: String) {
+        guard !Preferences.isReadOnly, let url = Self.userFile(name) else { return }
         if !FileManager.default.fileExists(atPath: url.path) {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? FileIOGate.write(Data(CodeTemplate.example.utf8), to: url)
+            try? FileIOGate.write(Data(example.utf8), to: url)
         }
         open(url)
     }

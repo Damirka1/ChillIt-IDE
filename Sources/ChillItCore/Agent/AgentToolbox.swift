@@ -52,6 +52,12 @@ public final class AgentToolbox: @unchecked Sendable {
         set { lock.locked { codeService = newValue; cachedSpecs = nil } }
     }
     private var codeService: (any AgentCodeService)?
+    /// The user's MCP servers. Set it before a run, not during one.
+    public var mcp: MCPHub? {
+        get { lock.locked { mcpHub } }
+        set { lock.locked { mcpHub = newValue } }
+    }
+    private var mcpHub: MCPHub?
     /// Files the current run changed that are still there.
     var changedPaths: Set<String> { lock.locked { changedFiles } }
     private var changedFiles: Set<String> = []
@@ -96,7 +102,7 @@ public final class AgentToolbox: @unchecked Sendable {
     // MARK: - Specs
 
     public var specs: [AgentToolSpec] {
-        let extra = openProject?.active == true ? OpenProjectAgent.specs : []
+        let extra = (openProject?.active == true ? OpenProjectAgent.specs : []) + (mcp?.specs ?? [])
         if let cached = lock.locked({ cachedSpecs }) { return cached + extra }
         let made = makeSpecs()
         lock.locked { cachedSpecs = made }
@@ -210,8 +216,10 @@ public final class AgentToolbox: @unchecked Sendable {
             return .failure("INVALID_ARGUMENTS", "Arguments must be one JSON object", recovery: "Send the arguments as a JSON object matching the tool schema")
         }
         do {
-            try AgentSchema.validate(arguments, schema: spec.parameters)
-            var result = try await run(call.name, AgentArguments(values: arguments))
+            let hub = call.name.hasPrefix(MCPHub.prefix) ? mcp : nil
+            // An MCP server checks its arguments itself.
+            if hub == nil { try AgentSchema.validate(arguments, schema: spec.parameters) }
+            var result = if let hub { try await hub.call(call.name, arguments) } else { try await run(call.name, AgentArguments(values: arguments)) }
             let text = result.modelText
             // A read is already bounded by the read limits; anything else this large is kept as an artifact and the
             // model gets a preview and the id to page through it.
