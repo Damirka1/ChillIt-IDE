@@ -98,6 +98,8 @@ final class WorkspaceWindow {
     private var breakpointsByPath: [String: (url: URL, lines: [Int: SourceBreakpoint])] = [:]
     /// Text of the open documents with breakpoints as of the last edit, to move them with their lines.
     private var breakpointLines: [String: [String]] = [:]
+    /// A completion was inserted and its server is looking for the import.
+    private var pendingImport: (request: Int, id: String, linesAbove: [String])?
     /// The text is being replaced with the version on disk; nobody typed it.
     private var isReloading = false
     /// Where the debugger stopped: lowercased display path and line.
@@ -6099,6 +6101,12 @@ final class WorkspaceWindow {
             guard request == completionRequest else { return }
             completionItems = items
             refilterCompletion()
+        case .completionEdits(let request, let edits):
+            guard let pending = pendingImport, pending.request == request else { return }
+            pendingImport = nil
+            // The edits are for the text above the completed line; it must still be the same.
+            guard let editor = documents[pending.id]?.editor, editor.lines.starts(with: pending.linesAbove) else { return }
+            applyCompletionEdits(edits, in: editor)
         case .definition(let request, let target):
             if quickDocumentation.receiveDefinition(request, target) { return }
             guard request == definitionRequest else { return }
@@ -6297,10 +6305,26 @@ final class WorkspaceWindow {
     private func insertCompletion(_ item: LSPCompletionItem) {
         guard let id = displayedID, let editor = documents[id]?.editor, let prefix = completionPrefix() else { return }
         dismissCompletion()
-        editor.select(from: CodePosition(line: editor.cursorLine, column: prefix.start),
-                      to: CodePosition(line: editor.cursorLine, column: editor.cursorColumn))
+        let line = editor.cursorLine
+        var start = prefix.start
+        // The server knows best what the item replaces: `#inc`, `$name` or a path are not identifiers.
+        if let from = item.start, from.line == line {
+            start = min(LSPText.column(ofUTF16Offset: from.character, in: editor.lines[line]), editor.cursorColumn)
+        }
+        let above = Array(editor.lines[..<line])
+        editor.select(from: CodePosition(line: line, column: start), to: CodePosition(line: line, column: editor.cursorColumn))
         editor.insertString(item.insertText)
         input.becomeFirstResponder(editor)
+        applyCompletionEdits(item.additionalEdits.filter { $0.range.endLine < line }, in: editor)
+        pendingImport = languageServices.completionEdits(id: id, of: item).map { ($0, id, above) }
+    }
+
+    /// Adds the import that a completed name needs; the caret stays with its text.
+    private func applyCompletionEdits(_ edits: [LSPTextEdit], in editor: CodeEditorWidget) {
+        guard let result = LSPTextEdit.apply(edits, to: editor.lines, keeping: (editor.cursorLine, editor.cursorColumn)) else { return }
+        editor.replaceText(result.text)
+        let caret = CodePosition(line: result.line, column: result.column)
+        editor.select(from: caret, to: caret)
     }
 
     private func dismissCompletion() {

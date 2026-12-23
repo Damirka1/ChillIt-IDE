@@ -13,6 +13,8 @@ final class LanguageServices {
         case semantic(String, SemanticHighlighting?)
         case diagnostics(URL, [LSPDiagnostic])
         case completion(request: Int, [LSPCompletionItem])
+        /// The import and other edits that go along with a chosen completion.
+        case completionEdits(request: Int, [LSPTextEdit])
         case definition(request: Int, DefinitionTarget)
         case references(request: Int, [LSPLocation])
         /// nil when the server cannot format the document.
@@ -45,6 +47,7 @@ final class LanguageServices {
         case semantic(String, UUID, SemanticHighlighting?)
         case diagnostics(URL, [LSPDiagnostic])
         case completion(Int, [LSPCompletionItem])
+        case completionEdits(Int, [LSPTextEdit])
         case definition(Int, DefinitionTarget)
         case references(Int, [LSPLocation])
         case formatting(Int, [LSPTextEdit]?)
@@ -224,7 +227,7 @@ final class LanguageServices {
         for (index, server) in servers.enumerated() {
             server.completion(document.url, line: line, character: character) { [inbox, wake] items in
                 let merged = collected.withLock { state -> [LSPCompletionItem]? in
-                    state.items[index] = items
+                    state.items[index] = items.map { var item = $0; item.server = index; return item }
                     state.remaining -= 1
                     return state.remaining == 0 ? state.items.flatMap { $0 } : nil
                 }
@@ -234,6 +237,20 @@ final class LanguageServices {
             }
         }
         return request
+    }
+
+    /// Nil when the chosen item is complete as it is.
+    func completionEdits(id: String, of item: LSPCompletionItem) -> Int? {
+        guard let document = documents[id] else { return nil }
+        let servers = [document.client] + document.companions
+        guard servers.indices.contains(item.server) else { return nil }
+        nextRequest += 1
+        let request = nextRequest
+        let asked = servers[item.server].additionalEdits(of: item) { [inbox, wake] edits in
+            inbox.events.withLock { $0.append(.completionEdits(request, edits)) }
+            wake()
+        }
+        return asked ? request : nil
     }
 
     func attachMetadata(_ uri: String, from id: String) {
@@ -456,6 +473,7 @@ final class LanguageServices {
             case .usageCount(let request, let locations): .usageCount(request, locations)
             case .diagnostics(let url, let items): .diagnostics(url, items)
             case .completion(let request, let items): .completion(request: request, items)
+            case .completionEdits(let request, let edits): .completionEdits(request: request, edits)
             case .definition(let request, let target): .definition(request: request, target)
             case .references(let request, let locations): .references(request: request, locations)
             case .formatting(let request, let edits): .formatting(request: request, edits)

@@ -129,16 +129,30 @@ public struct LSPCompletionItem: Sendable, Equatable {
     /// LSP CompletionItemKind (2 method, 3 function, 6 variable, 7 class, 14 keyword…).
     public let kind: Int
     public let sortText: String
+    /// Where the text being replaced starts, when the server says so.
+    public let start: (line: Int, character: Int)?
+    /// Edits that go along with the item, such as the import of the name.
+    public let additionalEdits: [LSPTextEdit]
+    /// The item as received, to ask the server for the rest of it.
+    let raw: JSONValue
+    /// Which of a file's servers offered it, set by the owner.
+    public var server = 0
+
+    public static func == (a: LSPCompletionItem, b: LSPCompletionItem) -> Bool { a.raw == b.raw && a.server == b.server }
 
     static func parse(_ value: JSONValue) -> LSPCompletionItem? {
         guard let label = value["label"]?.stringValue else { return nil }
         let edit = value["textEdit"]?["newText"]?.stringValue
+        let range = LSPRange.parse(value["textEdit"]?["range"] ?? value["textEdit"]?["insert"])
         var insert = edit ?? value["insertText"]?.stringValue ?? label
         // Snippets: drop placeholders like ${1:name} and $0 rather than inserting them literally.
         if value["insertTextFormat"]?.intValue == 2 { insert = LSPCompletionItem.stripSnippet(insert) }
         return LSPCompletionItem(label: label.trimmingCharacters(in: .whitespaces), detail: value["detail"]?.stringValue,
                                  insertText: insert, kind: value["kind"]?.intValue ?? 1,
-                                 sortText: value["sortText"]?.stringValue ?? label)
+                                 sortText: value["sortText"]?.stringValue ?? label,
+                                 start: range.map { ($0.startLine, $0.startCharacter) },
+                                 additionalEdits: value["additionalTextEdits"]?.arrayValue?.compactMap(LSPTextEdit.parse) ?? [],
+                                 raw: value)
     }
 
     static func stripSnippet(_ text: String) -> String {
@@ -435,6 +449,21 @@ public struct LSPTextEdit: Sendable, Equatable {
         return LSPTextEdit(range: range, newText: text)
     }
 
+    /// Applies edits that end before the caret, such as an import above it, and moves the caret along.
+    /// Nil when one of them lies after the caret or there is nothing to do.
+    public static func apply(_ edits: [LSPTextEdit], to lines: [String], keeping caret: (line: Int, column: Int))
+        -> (text: String, line: Int, column: Int)? {
+        guard !edits.isEmpty, lines.indices.contains(caret.line) else { return nil }
+        let line = lines[caret.line]
+        let column = min(caret.column, line.count)
+        let character = LSPText.utf16Offset(ofColumn: column, in: line)
+        guard edits.allSatisfy({ ($0.range.endLine, $0.range.endCharacter) <= (caret.line, character) }) else { return nil }
+        let head = apply(edits, to: (lines[..<caret.line] + [String(line.prefix(column))]).joined(separator: "\n"))
+        let tail = ([String(line.dropFirst(column))] + lines[(caret.line + 1)...]).joined(separator: "\n")
+        let headLines = head.split(separator: "\n", omittingEmptySubsequences: false)
+        return (head + tail, headLines.count - 1, headLines.last?.count ?? 0)
+    }
+
     /// Applies edits to `text` (LF line endings). Positions past a line's end clamp to it,
     /// like LSP requires. Edits are applied from the end so earlier ones keep their positions.
     public static func apply(_ edits: [LSPTextEdit], to text: String) -> String {
@@ -590,6 +619,7 @@ public final class LanguageServerClient: @unchecked Sendable {
         var usageProviders = false
         var inlayHintProvider = false
         var selectionRangeProvider = false
+        var completionResolver = false
         var legend: (types: [String], modifiers: [String])?
         var queued: [Data] = []
         var versions: [String: Int] = [:]
@@ -641,7 +671,8 @@ public final class LanguageServerClient: @unchecked Sendable {
                 "textDocument": [
                     "synchronization": ["didSave": true, "dynamicRegistration": false],
                     "publishDiagnostics": ["relatedInformation": false],
-                    "completion": ["completionItem": ["snippetSupport": false]],
+                    "completion": ["completionItem": ["snippetSupport": false,
+                                                      "resolveSupport": ["properties": ["additionalTextEdits"]]]],
                     "definition": ["linkSupport": true],
                     "references": [:],
                     "semanticTokens": [
@@ -688,6 +719,7 @@ public final class LanguageServerClient: @unchecked Sendable {
             let supportsUsages = enabled(caps?["documentSymbolProvider"]) && enabled(caps?["referencesProvider"])
             let supportsInlayHints = enabled(caps?["inlayHintProvider"])
             let supportsSelectionRange = enabled(caps?["selectionRangeProvider"])
+            let resolvesCompletions = caps?["completionProvider"]?["resolveProvider"]?.boolValue == true
             if let full = provider?["full"], full.boolValue == true || full["delta"] != nil || full == [:],
                let legend = provider?["legend"], let types = legend["tokenTypes"]?.arrayValue {
                 let modifiers = legend["tokenModifiers"]?.arrayValue ?? []
@@ -697,6 +729,7 @@ public final class LanguageServerClient: @unchecked Sendable {
                 state.usageProviders = supportsUsages
                 state.inlayHintProvider = supportsInlayHints
                 state.selectionRangeProvider = supportsSelectionRange
+                state.completionResolver = resolvesCompletions
             }
             self.sendNotification("initialized", [:], beforeInitialized: true)
             // On the send queue, after "initialized" and before anything sent later.
@@ -786,6 +819,16 @@ public final class LanguageServerClient: @unchecked Sendable {
             let items = result?["items"]?.arrayValue ?? result?.arrayValue ?? []
             completion(items.compactMap(LSPCompletionItem.parse).sorted { $0.sortText < $1.sortText })
         }
+    }
+
+    /// Edits that go along with an item. Servers leave them out of the list because finding them takes time.
+    /// Returns false when the server has nothing to add.
+    public func additionalEdits(of item: LSPCompletionItem, completion: @escaping @Sendable ([LSPTextEdit]) -> Void) -> Bool {
+        guard item.additionalEdits.isEmpty, state.withLock({ $0.completionResolver }) else { return false }
+        sendRequest("completionItem/resolve", item.raw) { result in
+            completion(result?["additionalTextEdits"]?.arrayValue?.compactMap(LSPTextEdit.parse) ?? [])
+        }
+        return true
     }
 
     public func definition(_ url: URL, line: Int, character: Int,

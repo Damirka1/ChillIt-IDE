@@ -116,6 +116,29 @@ struct LanguageServerTests {
         #expect(LSPCompletionItem.stripSnippet("plain") == "plain")
     }
 
+    @Test func completionsBringTheirImports() throws {
+        let item = try #require(LSPCompletionItem.parse([
+            "label": "readFile",
+            "textEdit": ["newText": "readFile", "range": ["start": ["line": 2, "character": 4], "end": ["line": 2, "character": 6]]],
+            "additionalTextEdits": [["newText": "import { readFile } from 'fs';\n",
+                                     "range": ["start": ["line": 0, "character": 0], "end": ["line": 0, "character": 0]]]]
+        ]))
+        #expect(item.start?.line == 2 && item.start?.character == 4)
+        let lines = ["// 😀", "", "    readFile(x)", "end"]
+        let result = try #require(LSPTextEdit.apply(item.additionalEdits, to: lines, keeping: (2, 12)))
+        #expect(result.text == "import { readFile } from 'fs';\n// 😀\n\n    readFile(x)\nend")
+        #expect(result.line == 3 && result.column == 12)
+
+        // An edit of the same line moves the caret, one after the caret is refused.
+        func edit(_ line: Int, _ from: Int, _ to: Int, _ text: String) -> LSPTextEdit {
+            LSPTextEdit(range: LSPRange(startLine: line, startCharacter: from, endLine: line, endCharacter: to), newText: text)
+        }
+        let same = try #require(LSPTextEdit.apply([edit(0, 0, 0, "await ")], to: ["😀.go"], keeping: (0, 4)))
+        #expect(same.text == "await 😀.go" && same.line == 0 && same.column == 10)
+        #expect(LSPTextEdit.apply([edit(3, 0, 0, "x")], to: lines, keeping: (2, 12)) == nil)
+        #expect(LSPTextEdit.apply([], to: lines, keeping: (2, 12)) == nil)
+    }
+
     /// Whoever waits for an answer of a server that crashed hears about it.
     @Test func requestsFailWhenTheServerEnds() throws {
         #if os(Windows)
@@ -138,6 +161,40 @@ struct LanguageServerTests {
             #expect(answered.wait(timeout: .now() + 20) == .success)
         }
         #expect(events.withLock { $0 } == ["Crashing stopped (exit code 3).", "Crashing is not running.", "Crashing is not running."])
+    }
+
+    /// A completed name of another file comes with its `#include`.
+    @Test(.enabled(if: ProcessRunner.locate("clangd") != nil))
+    func clangdAddsTheIncludeOfACompletion() throws {
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lsp-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let header = folder.appendingPathComponent("brew.h"), file = folder.appendingPathComponent("main.c")
+        let declaration = "#pragma once\nint brew_coffee(void);\n", lines = ["int main(void) {", "    return brew_c", "}", ""]
+        try FileIOGate.write(Data(declaration.utf8), to: header)
+        try FileIOGate.write(Data(lines.joined(separator: "\n").utf8), to: file)
+        let client = LanguageServerClient(name: "clangd", command: ["clangd"], root: folder)
+        try client.start()
+        defer { client.stop() }
+        client.open(header, languageID: "c", text: declaration)
+        client.open(file, languageID: "c", text: lines.joined(separator: "\n"))
+        // The header has to be parsed before other files hear about its names.
+        let found = Mutex<LSPCompletionItem?>(nil)
+        for _ in 0..<60 where found.withLock({ $0 == nil }) {
+            let answered = DispatchSemaphore(value: 0)
+            client.completion(file, line: 1, character: 17) { items in
+                found.withLock { $0 = items.first { $0.insertText.hasPrefix("brew_coffee") && !$0.additionalEdits.isEmpty } }
+                answered.signal()
+            }
+            #expect(answered.wait(timeout: .now() + 30) == .success)
+            if found.withLock({ $0 == nil }) { Thread.sleep(forTimeInterval: 0.5) }
+        }
+        let item = try #require(found.withLock { $0 })
+        #expect(item.start?.line == 1 && item.start?.character == 11)
+        let result = try #require(LSPTextEdit.apply(item.additionalEdits, to: lines, keeping: (1, 17)))
+        #expect(result.text.hasPrefix("#include \"brew.h\"\n"))
+        #expect(result.text.split(separator: "\n", omittingEmptySubsequences: false)[result.line] == "    return brew_c")
+        #expect(result.column == 17)
     }
 
     /// End to end against a real server: diagnostics, completion and definition.
