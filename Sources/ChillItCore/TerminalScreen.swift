@@ -89,28 +89,41 @@ public final class TerminalScreen {
     public func resize(columns newColumns: Int, rows newRows: Int) {
         let newColumns = max(2, newColumns), newRows = max(1, newRows)
         guard newColumns != columns || newRows != rows else { return }
-        for i in lines.indices {
-            if lines[i].count < newColumns {
-                lines[i] += Array(repeating: .blank, count: newColumns - lines[i].count)
-            } else {
-                lines[i].removeLast(lines[i].count - newColumns)
-            }
-        }
-        if newRows < rows {
-            // Keep the cursor visible: move the top lines into the scrollback.
-            let overflow = max(0, cursorRow - (newRows - 1))
-            for _ in 0..<overflow { pushScrollback(lines.removeFirst()) }
-            lines.removeLast(lines.count - newRows)
-            cursorRow -= overflow
-        } else {
-            lines += Array(repeating: Array(repeating: .blank, count: newColumns), count: newRows - rows)
-        }
         columns = newColumns
         rows = newRows
         scrollTop = 0
         scrollBottom = rows - 1
-        cursorRow = min(cursorRow, rows - 1)
-        cursorColumn = min(cursorColumn, columns - 1)
+        fitLines()
+    }
+
+    /// Gives the lines and the cursor the current size of the screen.
+    private func fitLines() {
+        for i in lines.indices {
+            if lines[i].count < columns {
+                lines[i] += Array(repeating: .blank, count: columns - lines[i].count)
+            } else {
+                lines[i].removeLast(lines[i].count - columns)
+            }
+        }
+        if lines.count > rows {
+            // Keep the cursor visible: move the top lines into the scrollback.
+            let overflow = max(0, cursorRow - (rows - 1))
+            for _ in 0..<overflow {
+                let line = lines.removeFirst()
+                if savedMainScreen == nil { pushScrollback(line) }
+            }
+            lines.removeLast(lines.count - rows)
+            cursorRow -= overflow
+        } else {
+            lines += Array(repeating: Array(repeating: .blank, count: columns), count: rows - lines.count)
+        }
+        moveCursor(row: cursorRow, column: cursorColumn)
+    }
+
+    /// Puts the cursor on the screen, as near to the given cell as its size allows.
+    private func moveCursor(row: Int, column: Int) {
+        cursorRow = min(max(0, row), rows - 1)
+        cursorColumn = min(max(0, column), columns - 1)
         pendingWrap = false
     }
 
@@ -164,7 +177,7 @@ public final class TerminalScreen {
         case "]": state = .osc; oscText = ""
         case "(", ")", "*", "+": state = .charset
         case "7": savedCursor = (cursorRow, cursorColumn)
-        case "8": cursorRow = savedCursor.row; cursorColumn = savedCursor.column; pendingWrap = false
+        case "8": moveCursor(row: savedCursor.row, column: savedCursor.column)
         case "D": lineFeed()
         case "E": cursorColumn = 0; lineFeed()
         case "M": reverseLineFeed()
@@ -184,7 +197,8 @@ public final class TerminalScreen {
             .split(separator: ";", omittingEmptySubsequences: false).map { Int($0) }
         func arg(_ index: Int, _ fallback: Int = 1) -> Int {
             guard index < numbers.count, let value = numbers[index], value > 0 else { return fallback }
-            return value
+            // Larger than any screen; more would only repeat scrolling or overflow the sums below.
+            return min(value, 32_767)
         }
         // Moving or erasing cancels a pending wrap; colors and modes do not (xterm),
         // and ConPTY often changes color exactly when the cursor sits past the last column.
@@ -218,15 +232,15 @@ public final class TerminalScreen {
         case "S": for _ in 0..<arg(0) { scrollUp() }
         case "T": for _ in 0..<arg(0) { scrollDown() }
         case "r":
-            let top = arg(0) - 1, bottom = arg(1, rows) - 1
-            if top < bottom, bottom < rows {
+            let top = arg(0) - 1, bottom = min(arg(1, rows), rows) - 1
+            if top < bottom {
                 scrollTop = top
                 scrollBottom = bottom
                 cursorRow = 0
                 cursorColumn = 0
             }
         case "s": savedCursor = (cursorRow, cursorColumn)
-        case "u": cursorRow = savedCursor.row; cursorColumn = savedCursor.column
+        case "u": moveCursor(row: savedCursor.row, column: savedCursor.column)
         case "m": selectGraphicRendition(numbers.map { $0 ?? 0 })
         case "h", "l":
             guard isPrivate else { break }
@@ -416,8 +430,10 @@ public final class TerminalScreen {
         guard let saved = savedMainScreen else { return }
         savedMainScreen = nil
         lines = saved.lines
-        cursorRow = min(saved.row, rows - 1)
-        cursorColumn = min(saved.column, columns - 1)
+        cursorRow = saved.row
+        cursorColumn = saved.column
+        // The window may have changed its size since.
+        fitLines()
     }
 
     private func reset() {

@@ -98,4 +98,39 @@ struct TerminalScreenTests {
         #expect(screen.scrollback.map(TerminalScreen.text(of:)) == ["1", "2"])
         #expect(screen.lines[0].count == 6)
     }
+
+    /// Leaving vim or less after the window was resized used to restore lines of the old size.
+    @Test(arguments: [(4, 2), (30, 8), (4, 8), (30, 2)])
+    func leavesTheAlternateScreenAtItsNewSize(columns: Int, rows: Int) {
+        let screen = TerminalScreen(columns: 10, rows: 4)
+        screen.feed("one\r\ntwo\r\nthree\r\nfour")
+        screen.feed("\u{1B}[?1049h" + "editor")
+        screen.resize(columns: columns, rows: rows)
+        #expect(screen.scrollback.isEmpty)
+        screen.feed("\u{1B}[?1049l")
+        #expect(screen.lines.count == rows && screen.lines.allSatisfy { $0.count == columns })
+        #expect(screen.text(ofLine: screen.cursorRow) == "four")
+        #expect(screen.scrollback.map(TerminalScreen.text(of:)) == (rows == 2 ? ["one", "two"] : []))
+        screen.feed("!\r\n\u{1B}[99;99Hx")
+        #expect(screen.lines.count == rows && screen.lines.allSatisfy { $0.count == columns })
+    }
+
+    @Test(arguments: [("\u{1B}7", "\u{1B}8"), ("\u{1B}[s", "\u{1B}[u")])
+    func restoresTheCursorInsideASmallerScreen(save: String, restore: String) {
+        let screen = TerminalScreen(columns: 20, rows: 10)
+        screen.feed("\u{1B}[10;20H" + save)
+        screen.resize(columns: 8, rows: 3)
+        screen.feed(restore + "x")
+        #expect(screen.cursorRow == 2 && screen.cursorColumn == 7)
+        #expect(screen.lines[2][7].character == "x")
+    }
+
+    @Test
+    func hugeArgumentsStayOnTheScreen() {
+        let screen = TerminalScreen(columns: 8, rows: 3)
+        for command in "ABCDEFGHLMPSTXd@" { screen.feed("\u{1B}[9223372036854775807;9223372036854775807\(command)") }
+        screen.feed("\u{1B}[2;99r\u{1B}[3;1H\nend")
+        #expect(screen.lines.count == 3 && screen.lines.allSatisfy { $0.count == 8 })
+        #expect(screen.text(ofLine: 2) == "end")
+    }
 }
