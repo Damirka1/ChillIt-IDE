@@ -50,6 +50,11 @@ public struct GitHunkChange: Sendable, Equatable, Identifiable {
 
 /// Pure hunk computation, single-hunk rollback, and single-hunk `git apply --cached` patch generation.
 public enum GitInlineDiff {
+    /// Hunks for an editor's lines. The editor shows a final line break as an empty last line; joined, that is the text itself.
+    public static func computeHunks(baseText: String, editorLines: [String]) -> [GitHunkChange] {
+        computeHunks(baseText: baseText, currentText: editorLines.joined(separator: "\n"))
+    }
+
     /// Computes zero-context hunks between `baseText` (HEAD/index) and `currentText` (editor buffer).
     public static func computeHunks(baseText: String, currentText: String) -> [GitHunkChange] {
         let unified = ParsedDiff.generateUnified(old: baseText, new: currentText, contextLines: 0)

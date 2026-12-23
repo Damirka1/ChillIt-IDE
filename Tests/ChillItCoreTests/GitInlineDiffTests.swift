@@ -19,6 +19,12 @@ struct GitInlineDiffTests {
         #expect(hunks[2].newLines == ["g_add"])
     }
 
+    @Test func finalLineBreakIsNoChange() {
+        #expect(GitInlineDiff.computeHunks(baseText: "a\nb\n", editorLines: ["a", "b", ""]).isEmpty)
+        #expect(GitInlineDiff.computeHunks(baseText: "a\nb", editorLines: ["a", "b"]).isEmpty)
+        #expect(GitInlineDiff.computeHunks(baseText: "a\nb\n", editorLines: ["a", "b", "", ""]).map(\.newLineRange) == [2..<3])
+    }
+
     @Test func rollsBackIndividualHunksInBuffer() {
         let base = ["one", "two", "three", "four"].joined(separator: "\n") + "\n"
         let currentLines = ["one", "TWO", "three", "four", "five"]

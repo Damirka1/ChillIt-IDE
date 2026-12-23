@@ -248,8 +248,7 @@ final class GitEditorController {
         diffJob = job
         queue.asyncAfter(deadline: .now() + delay) {
             guard !job.cancelled.load(ordering: .relaxed) else { return }
-            let current = lines.joined(separator: "\n") + "\n"
-            let computed = GitInlineDiff.computeHunks(baseText: base, currentText: current)
+            let computed = GitInlineDiff.computeHunks(baseText: base, editorLines: lines)
             guard !job.cancelled.load(ordering: .relaxed) else { return }
             job.result.withLock { $0 = computed }
             wake()
