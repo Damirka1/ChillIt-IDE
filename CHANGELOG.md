@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### Added
+
+- **Replace in files**: Find in Files has whole words, regular expressions and a replacement with a preview; the bar in the editor has the same options. Files such as `.github/workflows/ci.yml` are searched too.
+- Files in Windows-1251, Windows-1252, CP866 and UTF-16 and files with mixed line endings open and are saved as they were.
+- The project tree, Git status and open files follow changes made by other programs at once (Windows and macOS).
+- A completed name brings its import when the language server offers one.
+- Breakpoints stay with their line of code while you edit and are kept between launches.
+- Closing the window or a tab with unsaved changes asks what to do with them.
+- Open files with the same name show their folder in the tab.
+- Several lines pasted into a shell that supports it are inserted without running one by one.
+
+### Changed
+
+- Undo takes back words instead of single letters, and reloading a file from disk keeps the undo history.
+- Chinese, Japanese and Korean characters and emoji are drawn on Windows and Linux and take two cells in the terminal.
+- The window no longer redraws while nothing happens.
+
+### Fixed
+
+- Rolling back or staging a file such as `[id].tsx` no longer touches files its name matches as a pattern.
+- A merge can be committed after its conflicts are resolved, and Git works before the first commit.
+- The terminal no longer crashes when it is resized under a full-screen program.
+- Stop in the AI Assistant ends the running program with everything it started, and the agent cannot reach `.git` under another spelling or through a folder link.
+- A language server that crashed starts again by itself.
+- A file deleted on disk can be saved again.
+- Run does not start when saving a file failed.
+- Signing in to OpenProject again works while a program started during the last sign-in is running.
+- The last picture of an Android device's screen no longer waits for the next change.
+- On Linux a closed pipe no longer ends the IDE, and files are shown in the file manager.
+
 ## 0.8.2 — 2026-12-20
 
 ### Fixed

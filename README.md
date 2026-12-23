@@ -89,7 +89,7 @@ The pictures show made-up projects and tasks.
 - Native Markdown with **Editor / Split / Preview**, live updates, synchronized scrolling, formatting, highlighted code, tables, links, and relative images.
 - PDF tabs with scrollable pages, zoom, and the current page number.
 - Each project remembers its open tabs, pins, run configuration, and layout.
-- Tabs, Find/Replace (`Ctrl+F` / `Ctrl+H`), Go to File (`Ctrl+O`), and Find in Files (`Ctrl+Shift+F`).
+- Tabs, Find/Replace (`Ctrl+F` / `Ctrl+H`), Go to File (`Ctrl+O`), and Find and Replace in Files (`Ctrl+Shift+F`) with whole words, regular expressions and a preview of the changes.
 - Horizontal scrollbar (`Shift+Wheel` / trackpad), compact minimap that never overlaps the end of long lines, and code block folding.
 - Customizable **Keymap** (JetBrains and VS Code presets), multiple terminal tabs with search and clickable links, and global **Proxy** settings (HTTP / SOCKS5) shared across driver downloads, AI Assistant, OpenProject and child tools.
 - Recent Files (`Ctrl+E`), Go to Line (`Ctrl+L`, `line` or `line:column`), and up to 10 Recent Projects in the app menu, Welcome screen, macOS Dock menu, and Windows Taskbar/Start Jump List.
