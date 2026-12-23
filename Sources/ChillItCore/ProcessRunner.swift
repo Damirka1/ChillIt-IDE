@@ -48,9 +48,10 @@ public enum ProcessRunner {
 
     /// Runs `tool` (a PATH name or a full path) with `arguments` in `directory`.
     /// Blocks the calling thread; call it from a background queue.
-    /// `environment` is added to the usual one.
+    /// `environment` is added to the usual one. `onStart` gets the process to end it from another thread.
     public static func run(_ tool: String, _ arguments: [String], in directory: URL? = nil,
-                           input: Data? = nil, environment: [String: String] = [:]) throws -> Output {
+                           input: Data? = nil, environment: [String: String] = [:],
+                           onStart: ((Process) -> Void)? = nil) throws -> Output {
         let executable: URL
         if tool.contains("/") || tool.contains("\\") {
             executable = URL(fileURLWithPath: tool)
@@ -65,6 +66,7 @@ public enum ProcessRunner {
         if let directory { process.currentDirectoryURL = directory }
         if !environment.isEmpty { process.environment = Toolchain.environment().merging(environment) { $1 } }
         let pipes = try FileIOGate.launch(process, input: input != nil, captureError: true)
+        onStart?(process)
         let outPipe = pipes.output
         let errPipe = pipes.error!
         let inPipe = pipes.input

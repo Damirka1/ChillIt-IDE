@@ -100,7 +100,8 @@ public enum AgentPrompts {
         "list_files", "search_text", "find_symbols", "read_file", "replace_text", "create_file",
         "run_process", "read_process", "update_plan", "ask_user", "git_diff",
         "append_file", "delete_file", "move_file", "create_directory", "write_file",
-        "read_artifact", "show_file", "generate_image", "web_search", "web_fetch"
+        "read_artifact", "show_file", "generate_image", "web_search", "web_fetch",
+        "find_usages", "get_problems", "run_tests"
     ]
 
     /// Project file changes that wait for the task's plan; a created folder or a generated image does not.
@@ -151,12 +152,23 @@ public enum AgentPrompts {
             "then give your final answer and say plainly what was not done."
     }
 
+    static func problemsNotice(_ errors: String) -> String {
+        "[ChillIt] The language server finds errors in files you changed:\n" + errors +
+            "\nFix the ones your changes caused, then give your final answer. An error that was there before, or that only says a module or package is " +
+            "missing because the project has not been built, needs no fix: say so in the answer."
+    }
+
+    static let untestedNotice = "[ChillIt] You changed code and ran nothing to check it. Call run_tests now, with a filter when only some tests matter. " +
+        "If a test fails because of your change, fix the code, not the test. If running them makes no sense here, give your final answer and say why."
+
     /// What this run can actually do, from its enabled tools: a small model said "I can't draw pictures" while
     /// generate_image was in its toolbox.
     static func capabilityLine(_ tools: Set<String>) -> String {
         var abilities: [String] = []
         if tools.contains("generate_image") { abilities.append("generate and edit images (generate_image)") }
         if tools.contains("web_search") { abilities.append("search the web and read pages (web_search, web_fetch)") }
+        if tools.contains("run_tests") { abilities.append("run the project's tests (run_tests)") }
+        if tools.contains("find_usages") { abilities.append("ask the language server about names and errors (find_usages, get_problems)") }
         if tools.contains("run_process") { abilities.append("run programs on the user's computer (run_process)") }
         if !tools.isDisjoint(with: ["create_file", "replace_text", "edit_file"]) { abilities.append("create and edit project files") }
         if tools.contains("show_file") { abilities.append("show files to the user (show_file)") }

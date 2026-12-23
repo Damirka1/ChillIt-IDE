@@ -136,6 +136,7 @@ final class WorkspaceWindow {
     /// A conflicted file on its way into a tab; its first conflict is shown then.
     private var pendingConflict: String?
     private var languageServices: LanguageServices!
+    private lazy var agentQuestions = AgentQuestionQueue(wake: { [weak context] in context?.wakeFromBackground() })
     private let usageLenses = UsageLenses()
     private let inlayHints = InlayHintsController()
     private let aiCompletion = AIInlineCompletionController()
@@ -1367,6 +1368,7 @@ final class WorkspaceWindow {
         }
         languageServices = LanguageServices(wake: { [weak context] in context?.wakeFromBackground() })
         languageServices.isEnabled = { [settings] in settings.languageServerEnabled($0) }
+        languageServices.hasUnsavedText = { [weak self] id in self?.documents[id]?.isDirty == true }
         for terminal in [terminalPane.terminal, runPane.terminal] { apply(settings, to: terminal) }
         languageServices.onLog = { [weak self] in self?.bottomPanel.recordLog($0) }
         usageLenses.onSelect = { [weak self] name, locations, anchor in
@@ -1479,6 +1481,7 @@ final class WorkspaceWindow {
             debugAfterSaving = nil
             beginDebugging(pending)
         }
+        agentQuestions.serve(languageServices)
         for event in languageServices.drain(activeID: displayedID) {
             root.requestAnimationTick()
             handle(event)
@@ -3790,6 +3793,7 @@ final class WorkspaceWindow {
         }
         pane.workspaceRootProvider = { [weak self] in self?.folder }
         pane.imageStore = context.renderer.imageStore
+        pane.makeCodeService = { [agentQuestions] in AgentCodeBridge(agentQuestions) }
         pane.onRenameChat = { [weak self] chat in self?.promptChatName(chat) }
         pane.onShowChat = { [weak self] in self?.markSessionDirty() }
         pane.onChatNeedsAttention = { [weak self] chat, asks in self?.announce(chat, asks: asks) }

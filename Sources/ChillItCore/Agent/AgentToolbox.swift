@@ -46,6 +46,15 @@ public final class AgentToolbox: @unchecked Sendable {
         get { lock.withLock { projectAgent } }
         set { lock.withLock { projectAgent = newValue } }
     }
+    /// The IDE's language servers; without them the agent only reads text. Set it before a run, not during one.
+    public var code: (any AgentCodeService)? {
+        get { lock.locked { codeService } }
+        set { lock.locked { codeService = newValue; cachedSpecs = nil } }
+    }
+    private var codeService: (any AgentCodeService)?
+    /// Files the current run changed that are still there.
+    var changedPaths: Set<String> { lock.locked { changedFiles } }
+    private var changedFiles: Set<String> = []
     private var cachedSpecs: [AgentToolSpec]?
     /// Answers ask_user; nil answers that no one can be asked.
     public var askUser: (@Sendable (String, [String]) async -> String)?
@@ -74,12 +83,14 @@ public final class AgentToolbox: @unchecked Sendable {
         lock.locked {
             imagesThisRun = 0
             plan = []
+            changedFiles = []
         }
         processes.begin()
     }
 
     public func finishRun() {
         processes.stopAll()
+        code?.finishRun()
     }
 
     // MARK: - Specs
@@ -151,6 +162,9 @@ public final class AgentToolbox: @unchecked Sendable {
                  [("steps", S.array(planItem, maxItems: 20))], "steps"),
             spec("ask_user", "Ask the user a necessary question, optionally with choices.", .userInteraction, [("question", S.string()), ("options", S.array(S.string()))], "question")
         ]
+        if codeService != nil {
+            list += codeSpecs { AgentToolSpec(name: $0, description: $1, parameters: S.object($3, required: $4), effect: $2) }
+        }
         if let images = imageService {
             var properties: [(String, JSONValue)] = [("prompt", S.boundedString(4000)), ("path", S.string()), ("size", S.boundedString(16))]
             if images.supportsEditing { properties.append(("reference_image", S.string())) }
@@ -219,7 +233,11 @@ public final class AgentToolbox: @unchecked Sendable {
     }
 
     private func changed(_ change: AgentFileChange, snapshotID: String?) -> AgentToolResult {
-        .success(AgentWorkspace.modelJSON(change, snapshotID: snapshotID), change: change)
+        lock.locked {
+            if let old = change.movedFrom { changedFiles.remove(old) }
+            if change.after == nil { changedFiles.remove(change.path) } else { changedFiles.insert(change.path) }
+        }
+        return .success(AgentWorkspace.modelJSON(change, snapshotID: snapshotID), change: change)
     }
 
     private func run(_ name: String, _ args: AgentArguments) async throws -> AgentToolResult {
@@ -327,6 +345,8 @@ public final class AgentToolbox: @unchecked Sendable {
             }
             let answer = await askUser(try args.string("question"), args.array("options").compactMap(\.stringValue))
             return .success(["answer": .string(answer)])
+        case "go_to_definition", "find_usages", "get_problems", "run_tests":
+            return try await runCodeTool(name, args)
         case "generate_image":
             return try await generateImage(args)
         default:

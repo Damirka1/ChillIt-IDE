@@ -79,6 +79,8 @@ public enum Toolchain {
 
     static func environment(base: [String: String], sdks: SDKSettings, shellPath: String? = nil) -> [String: String] {
         var env = base
+        // Set when the IDE itself was started with `swift run`: swiftly takes a `swift` that inherits it for a loop.
+        env["SWIFTLY_PROXY_IN_PROGRESS"] = nil
         if let shellPath, !shellPath.isEmpty {
             let key = env.keys.first { $0.caseInsensitiveCompare("PATH") == .orderedSame } ?? "PATH"
             env[key] = mergePath(primary: shellPath, fallback: env[key] ?? "")

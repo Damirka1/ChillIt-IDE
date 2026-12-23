@@ -77,6 +77,8 @@ final class LanguageServices {
         var semanticDirty = true
         var semanticRequest: UUID?
         var semanticAfter = Date.distantPast
+        /// When the server last got the text.
+        var sentAt = Date()
     }
 
     /// Called once per language whose server is not installed.
@@ -94,6 +96,7 @@ final class LanguageServices {
         let root: URL
         let showsDiagnostics: Bool
         let solution: String?
+        var startedAt = Date()
         var restarts: [Date] = []
     }
     private var launches: [String: Launch] = [:]
@@ -108,6 +111,24 @@ final class LanguageServices {
     private var nextRequest = 0
     private static let changeDelay: TimeInterval = 0.25
 
+    /// True for a document whose text is newer than its file.
+    var hasUnsavedText: (String) -> Bool = { _ in false }
+    /// Files opened only because an agent asks about them, by document id, with the runs that need them.
+    private var agentFiles: [String: Set<UUID>] = [:]
+    /// What the servers last said about each file.
+    private var published: [String: (items: [LSPDiagnostic], at: Date)] = [:]
+    private struct ProblemWait {
+        let id: String
+        let key: String
+        let end: Date
+        let done: @Sendable ([LSPDiagnostic]?) -> Void
+    }
+    private var problemWaits: [ProblemWait] = []
+    /// A server may publish a file's syntax errors first and the others right after them.
+    private static let settleTime: TimeInterval = 1
+    /// A server that started less than this ago may not know the whole project yet.
+    private static let indexingTime: TimeInterval = 60
+
     init(wake: @escaping @Sendable () -> Void) {
         self.wake = wake
     }
@@ -115,10 +136,14 @@ final class LanguageServices {
     /// When `drain` has debounced work to send next.
     var deadline: Date? {
         let now = Date()
-        return documents.values.flatMap { document in
+        let edits = documents.values.flatMap { document in
             [document.changedAt?.addingTimeInterval(Self.changeDelay),
              document.semanticDirty && document.semanticAfter > now ? document.semanticAfter : nil]
-        }.compactMap { $0 }.min()
+        }
+        let waits = problemWaits.map { wait in
+            min(wait.end, published[wait.key].map { $0.at.addingTimeInterval(Self.settleTime) }.flatMap { $0 > now ? $0 : nil } ?? wait.end)
+        }
+        return (edits.compactMap { $0 } + waits).min()
     }
 
     /// Starts tracking a document; returns false when no server handles it.
@@ -133,6 +158,8 @@ final class LanguageServices {
             return false
         }
         guard let client = client(for: entry, root: context?.root ?? root, solution: context?.solution) else { return false }
+        // A server takes a file once: the editor's text replaces the one opened for an agent.
+        if let lent = agentFile(for: url), lent != id { close(id: lent) }
         var companions: [LanguageServerClient] = []
         for extra in LanguageServerCatalog.companions(for: language, fileName: url.lastPathComponent, root: root) {
             guard let companion = self.client(for: extra, root: root, showsDiagnostics: false) else { continue }
@@ -160,6 +187,7 @@ final class LanguageServices {
 
     func close(id: String) {
         metadataOwners[id] = nil
+        agentFiles[id] = nil
         guard let document = documents.removeValue(forKey: id) else { return }
         for client in [document.client] + document.companions { client.close(document.url) }
     }
@@ -210,6 +238,8 @@ final class LanguageServices {
         clients.removeAll()
         launches.removeAll()
         documents.removeAll()
+        agentFiles.removeAll()
+        published.removeAll()
         // A server missing before may be available now (for example after choosing an SDK).
         reportedMissing.removeAll()
     }
@@ -449,7 +479,13 @@ final class LanguageServices {
                 }
             }
         }
+        defer { answerProblemWaits() }
         return events.compactMap { event -> Event? in
+            if case .diagnostics(let url, let items) = event {
+                published[Self.key(url)] = (items, now)
+                // A file nobody opened is the agent's business, not one for the Problems panel.
+                if agentFile(for: url) != nil, !items.isEmpty { return nil }
+            }
             if case .exited(let client) = event {
                 restart(client)
                 return nil
@@ -499,7 +535,85 @@ final class LanguageServices {
         documents[id]?.changedAt = nil
         documents[id]?.text = text
         documents[id]?.textSource = nil
+        // The agent's edit is sent before the editor reloads the file.
+        guard text != document.text else { return }
+        documents[id]?.sentAt = Date()
         for client in [document.client] + document.companions { client.change(document.url, text: text) }
+    }
+
+    // MARK: - Questions of agents
+
+    private static func key(_ url: URL) -> String { WorkspacePaths.display(url).lowercased() }
+    private func agentFile(for url: URL) -> String? {
+        let id = "agent:" + Self.key(url)
+        return documents[id] == nil ? nil : id
+    }
+
+    /// The document for a file on disk: the editor's when it is open there, otherwise one opened for the agent.
+    private func lend(_ url: URL, text: String, root: URL, to owner: UUID) -> String? {
+        let key = Self.key(url)
+        if let open = documents.first(where: { !$0.key.hasPrefix("agent:") && Self.key($0.value.url) == key })?.key {
+            if hasUnsavedText(open) { flush(open) } else { send(text, to: open) }
+            return open
+        }
+        let id = "agent:" + key
+        if documents[id] != nil { send(text, to: id) } else { guard open(id: id, url: url, text: text, root: root) else { return nil } }
+        agentFiles[id, default: []].insert(owner)
+        return id
+    }
+
+    private func send(_ text: String, to id: String) {
+        documents[id]?.changedAt = nil
+        documents[id]?.textSource = nil
+        guard let document = documents[id], document.text != text else { return }
+        documents[id]?.text = text
+        documents[id]?.sentAt = Date()
+        documents[id]?.semanticDirty = true
+        for client in [document.client] + document.companions {
+            client.change(document.url, text: text)
+            // Some servers run their slow checks for saved files only.
+            client.save(document.url)
+        }
+    }
+
+    func agentDefinition(_ place: AgentPlace, owner: UUID, _ done: @escaping @Sendable (DefinitionTarget?) -> Void) {
+        guard let id = lend(place.file, text: place.text, root: place.root, to: owner), let document = documents[id] else { return done(nil) }
+        document.client.definitionTarget(document.url, line: place.line, character: place.utf16) { done($0) }
+    }
+
+    func agentUsages(_ place: AgentPlace, owner: UUID, _ done: @escaping @Sendable (([LSPLocation], Bool)?) -> Void) {
+        guard let id = lend(place.file, text: place.text, root: place.root, to: owner), let document = documents[id] else { return done(nil) }
+        let started = clients.first { $0.value === document.client }.flatMap { launches[$0.key]?.startedAt } ?? .distantPast
+        let isFresh = Date().timeIntervalSince(started) < Self.indexingTime
+        document.client.references(document.url, line: place.line, character: place.utf16) { done(($0, isFresh)) }
+    }
+
+    func agentProblems(in url: URL, text: String, root: URL, owner: UUID, within seconds: Double,
+                       _ done: @escaping @Sendable ([LSPDiagnostic]?) -> Void) {
+        guard let id = lend(url, text: text, root: root, to: owner) else { return done(nil) }
+        problemWaits.append(ProblemWait(id: id, key: Self.key(url), end: Date().addingTimeInterval(seconds), done: done))
+        answerProblemWaits()
+    }
+
+    private func answerProblemWaits() {
+        guard !problemWaits.isEmpty else { return }
+        let now = Date()
+        problemWaits.removeAll { wait in
+            guard let document = documents[wait.id] else {
+                wait.done(nil)
+                return true
+            }
+            let answer = published[wait.key].flatMap { $0.at >= document.sentAt ? $0 : nil }
+            guard now >= wait.end || answer.map({ now.timeIntervalSince($0.at) >= Self.settleTime }) == true else { return false }
+            wait.done(answer?.items)
+            return true
+        }
+    }
+
+    func closeAgentFiles(of owner: UUID) {
+        for (id, owners) in agentFiles where owners.contains(owner) {
+            if owners.count == 1 { close(id: id) } else { agentFiles[id]?.remove(owner) }
+        }
     }
 
     private func client(for entry: LanguageServerCatalog.Entry, root: URL,

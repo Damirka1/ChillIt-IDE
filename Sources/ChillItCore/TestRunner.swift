@@ -137,14 +137,16 @@ public enum TestRunner {
         return (testProjects.isEmpty ? projects : testProjects).map(\.relativePath)
     }
 
-    public static func perform(_ action: TestAction, on target: TestTarget) throws -> TestRunReport {
+    /// `onStart` gets every program the run starts, to end it from another thread.
+    public static func perform(_ action: TestAction, on target: TestTarget,
+                               onStart: ((Process) -> Void)? = nil) throws -> TestRunReport {
         if case .rerun(let tests) = action, !tests.contains(where: { $0.status == .failed && $0.selector != nil }) {
             return TestRunReport(tests: [], output: "", error: L("There are no failed tests with a rerun selector."))
         }
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("chillit-tests-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
-        var session = TestRunSession(target: target, scratch: scratch)
+        var session = TestRunSession(target: target, scratch: scratch, onStart: onStart)
         return try session.perform(action)
     }
 
@@ -161,11 +163,13 @@ public enum TestRunner {
 private struct TestRunSession {
     let target: TestTarget
     let scratch: URL
+    let onStart: ((Process) -> Void)?
     private var transcript = ""
 
-    init(target: TestTarget, scratch: URL) {
+    init(target: TestTarget, scratch: URL, onStart: ((Process) -> Void)?) {
         self.target = target
         self.scratch = scratch
+        self.onStart = onStart
     }
 
     mutating func perform(_ action: TestAction) throws -> TestRunReport {
@@ -186,7 +190,7 @@ private struct TestRunSession {
         transcript += transcript.isEmpty ? "" : "\n"
         transcript += "> " + ([URL(fileURLWithPath: tool).lastPathComponent] + arguments)
             .map { $0.count > 300 ? "<script>" : $0 }.joined(separator: " ") + "\n"
-        let output = try ProcessRunner.run(tool, arguments, in: directory ?? target.directory)
+        let output = try ProcessRunner.run(tool, arguments, in: directory ?? target.directory, onStart: onStart)
         transcript += output.stdoutText
         if !output.stderr.isEmpty { transcript += "\n" + output.stderrText }
         return output

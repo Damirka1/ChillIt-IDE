@@ -77,6 +77,9 @@ public final class AgentRunner: @unchecked Sendable {
     static let repeatedResultStop = 5
     static let maxTruncationRecoveries = 2
     static let maxPlanReminders = 2
+    static let maxProblemReminders = 2
+    /// Calls that check a change by running something.
+    static let checks: Set<String> = ["run_tests", "run_process"]
     static let volatileKeys: Set<String> = ["snapshot_id", "process_id", "id", "cursor", "nextCursor", "artifact_id"]
 
     public init(toolbox: AgentToolbox, configuration: AgentConfiguration, client: AIClient = .shared) {
@@ -145,6 +148,7 @@ public final class AgentRunner: @unchecked Sendable {
         if let systemMessage { return systemMessage }
         var text = profile.systemPrompt
         if configuration.requirePlan && offered.contains(where: { $0.name == "update_plan" }) { text += "\n" + AgentPrompts.planFirstRule }
+        if offered.contains(where: { $0.name == "find_usages" }) { text += "\n" + AgentToolbox.codeRule }
         text += "\n" + AgentPrompts.todayLine() + "\n" + AgentPrompts.hostEnvironment
         if let map = toolbox.project.projectMap() { text += "\n\nProject map:\n" + map }
         let message = AgentMessage(role: .system, content: text)
@@ -176,6 +180,10 @@ public final class AgentRunner: @unchecked Sendable {
         var truncations = 0
         var planReminders = 0
         var planMade = false
+        var problemReminders = 0
+        var reportedErrors: String?
+        var isUnchecked = false
+        var remindedOfTests = false
         var round = 0
         var answer = ""
 
@@ -256,6 +264,22 @@ public final class AgentRunner: @unchecked Sendable {
                     transcript.append(AgentMessage(role: .user, content: AgentPrompts.openPlanNotice(open)))
                     continue
                 }
+                // The change is checked before the user hears that it is done.
+                if !toolsOff, offeredNames.contains("get_problems"), !toolbox.changedPaths.isEmpty {
+                    if problemReminders < Self.maxProblemReminders, let errors = await toolbox.errorsInChangedFiles(), errors != reportedErrors {
+                        problemReminders += 1
+                        reportedErrors = errors
+                        transcript.append(AgentMessage(role: .user, content: AgentPrompts.problemsNotice(errors)))
+                        onEvent(.notice("The changed files have errors; asking the model to look at them."))
+                        continue
+                    }
+                    if isUnchecked, !remindedOfTests, enabled.contains("run_tests"), toolbox.changedTestedCode() {
+                        remindedOfTests = true
+                        transcript.append(AgentMessage(role: .user, content: AgentPrompts.untestedNotice))
+                        onEvent(.notice("The change was not tested; asking the model to run the tests."))
+                        continue
+                    }
+                }
                 return finish(.answered)
             }
 
@@ -275,7 +299,12 @@ public final class AgentRunner: @unchecked Sendable {
                     planMade = true
                     onEvent(.plan(toolbox.plan))
                 }
-                if let change = result.change { changes.append(change) }
+                if let change = result.change {
+                    changes.append(change)
+                    isUnchecked = true
+                } else if result.ok, Self.checks.contains(call.name) {
+                    isUnchecked = false
+                }
                 if result.ok, call.name == "show_file" || call.name == "generate_image",
                    let path = result.data["file"]?["path"]?.stringValue ?? result.data["path"]?.stringValue {
                     onEvent(.show(path: path))

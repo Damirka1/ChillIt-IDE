@@ -582,6 +582,7 @@ final class AIPane: Widget {
         guard let runner = chat.makeRunner(configuration: AgentConfiguration(profile: profile, thinking: aiSettings.chatThinking),
                                            limits: AgentReadLimits.forContextWindow(profile.contextWindow)) else { return }
         let discoverImages = runner.toolbox.images == nil
+        if runner.toolbox.code == nil { runner.toolbox.code = makeCodeService() }
         runner.toolbox.openProject = openProjectAgent
         let questions = chat.questions
         runner.toolbox.askUser = { _, _ in await questions.wait() }
@@ -702,6 +703,8 @@ final class AIPane: Widget {
 
     // MARK: - Chats
 
+    /// The language servers for a new agent; nil leaves it with text search.
+    var makeCodeService: () -> (any AgentCodeService)? = { nil }
     /// The user asked for a chat's new name.
     var onRenameChat: (ChatSummary) -> Void = { _ in }
     /// A chat that is not on the screen finished or asks something.

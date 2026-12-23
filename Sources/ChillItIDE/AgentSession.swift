@@ -102,6 +102,10 @@ struct AgentStepRow: Equatable {
             target = "\((args["steps"]?.arrayValue ?? []).count) steps"
         case "generate_image":
             target = args["path"]?.stringValue ?? ""
+        case "go_to_definition", "find_usages":
+            target = [args["symbol"]?.stringValue, args["path"]?.stringValue].compactMap { $0 }.joined(separator: " · ")
+        case "run_tests":
+            target = [args["target"]?.stringValue, args["filter"]?.stringValue].compactMap { $0 }.joined(separator: " · ")
         default:
             target = args["path"]?.stringValue ?? args["query"]?.stringValue.map { "«\($0)»" } ?? args["url"]?.stringValue
                 ?? args["question"]?.stringValue ?? args["process_id"]?.stringValue ?? ""
