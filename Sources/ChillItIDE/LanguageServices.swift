@@ -13,6 +13,8 @@ final class LanguageServices {
         case semantic(String, SemanticHighlighting?)
         case diagnostics(URL, [LSPDiagnostic])
         case completion(request: Int, [LSPCompletionItem])
+        /// What a new name of a file changes in others.
+        case fileRename(request: Int, LSPWorkspaceEdit)
         /// The import and other edits that go along with a chosen completion.
         case completionEdits(request: Int, [LSPTextEdit])
         case definition(request: Int, DefinitionTarget)
@@ -51,6 +53,7 @@ final class LanguageServices {
         case definition(Int, DefinitionTarget)
         case references(Int, [LSPLocation])
         case formatting(Int, [LSPTextEdit]?)
+        case fileRename(Int, LSPWorkspaceEdit)
         case rename(Int, Result<LSPWorkspaceEdit, LSPRequestError>)
         case hover(Int, String?)
         case signatureHelp(Int, LSPSignatureHelp?)
@@ -318,9 +321,36 @@ final class LanguageServices {
         }
     }
 
-    func formatting(id: String, tabSize: Int) -> Int? {
+    /// Asks the servers what a new name of this file changes in others. Nil when none of them cares.
+    func willRename(_ old: URL, to new: URL, isFolder: Bool) -> Int? {
+        let asked = clients.values.filter { $0.wantsRenames(of: old, isFolder: isFolder) }
+        guard !asked.isEmpty else { return nil }
+        for id in documents.keys { flush(id) }
+        nextRequest += 1
+        let request = nextRequest, inbox = inbox, wake = wake
+        let left = Mutex((count: asked.count, edit: LSPWorkspaceEdit()))
+        for client in asked {
+            client.willRename(old, to: new) { edit in
+                let whole = left.withLock { left -> LSPWorkspaceEdit? in
+                    left.count -= 1
+                    if let edit { left.edit.changes.merge(edit.changes) { first, _ in first } }
+                    return left.count == 0 ? left.edit : nil
+                }
+                guard let whole else { return }
+                inbox.events.withLock { $0.append(.fileRename(request, whole)) }
+                wake()
+            }
+        }
+        return request
+    }
+
+    func didRename(_ old: URL, to new: URL, isFolder: Bool) {
+        for client in clients.values { client.didRename(old, to: new, isFolder: isFolder) }
+    }
+
+    func formatting(id: String, tabSize: Int, insertSpaces: Bool) -> Int? {
         request(id) { document, request, inbox, wake in
-            document.client.formatting(document.url, tabSize: tabSize, insertSpaces: true) { edits in
+            document.client.formatting(document.url, tabSize: tabSize, insertSpaces: insertSpaces) { edits in
                 inbox.events.withLock { $0.append(.formatting(request, edits)) }
                 wake()
             }
@@ -514,6 +544,7 @@ final class LanguageServices {
             case .references(let request, let locations): .references(request: request, locations)
             case .formatting(let request, let edits): .formatting(request: request, edits)
             case .rename(let request, let result): .rename(request: request, result)
+            case .fileRename(let request, let edit): .fileRename(request: request, edit)
             case .hover(let request, let text): .hover(request: request, text)
             case .signatureHelp(let request, let help): .signatureHelp(request: request, help)
             case .workspaceSymbols(let request, let symbols): .workspaceSymbols(request: request, symbols)

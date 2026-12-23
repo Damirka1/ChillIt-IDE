@@ -60,6 +60,10 @@ final class WorkspaceWindow {
     /// The lines of open files with bookmarks, to follow edits.
     private var bookmarkLines: [String: [String]] = [:]
     private var snippetSession: SnippetSession?
+    /// What the `.editorconfig` files say about each open file.
+    private var fileStyles: [String: EditorConfig] = [:]
+    /// A file waits for the servers before it gets its new name.
+    private var fileRename: (request: Int, old: URL, name: String, deadline: Date)?
     private lazy var userTemplates = Self.readTemplates()
     private let aiStripeButton: ToolStripeButton
     private let chatsStripeButton: ToolStripeButton
@@ -828,6 +832,8 @@ final class WorkspaceWindow {
             self.metadataPanes[id] = nil
             self.markdownPanes[id] = nil
             self.documents.removeValue(forKey: id)
+            self.fileStyles[id] = nil
+            self.bookmarkLines[id] = nil
             self.languageServices.close(id: id)
             self.analyzedDocuments.remove(id)
             self.dismissCompletion()
@@ -1622,6 +1628,10 @@ final class WorkspaceWindow {
         )
         followFocusInSplit()
         updateBookmarks()
+        if let pending = fileRename, pending.deadline <= Date() {
+            fileRename = nil
+            finishRename(pending.old, to: pending.name, edit: nil)
+        }
         gitEditor.update(
             editor: source?.editor,
             url: source?.saved.url,
@@ -1732,6 +1742,7 @@ final class WorkspaceWindow {
             case .filesChanged(let changedFolder, let change):
                 guard changedFolder == folder else { continue }
                 checkOpenDocuments()
+                readFileStyles()
                 if change.affectsList { refreshTree() } else { refreshGit() }
             case .swiftProducts(let productFolder, let products):
                 guard productFolder == folder else { continue }
@@ -1944,6 +1955,7 @@ final class WorkspaceWindow {
                     refreshGit()
                     languageServices.save(id: id)
                     documents[id]?.saved = document
+                    if document.url.lastPathComponent == EditorConfig.fileName { readFileStyles() }
                     if document.url.lastPathComponent == CodeTemplate.file { userTemplates = Self.readTemplates() }
                     if bottomVisible && bottomHost.tool == .todo { findTodos() }
                     // Edits made while the file was being written keep it dirty.
@@ -3187,7 +3199,7 @@ final class WorkspaceWindow {
                 guard let self, self.displayedID == id else { return }
                 self.updatePosition(line: line, column: column)
             }
-            apply(settings, to: editor, fileName: "Metadata.cs")
+            apply(settings, to: editor, id: nil, fileName: "Metadata.cs")
             metadataPanes[id] = (editor, source.assembly, source.symbol)
             tabs.openTab(EditorTabItem(id: id, title: "\(source.symbol) [metadata]"))
         }
@@ -3245,7 +3257,10 @@ final class WorkspaceWindow {
             editor.backgroundCornerRadius = 0
             editor.gutterWidth = 64
             editor.lineNumberRightPadding = 20
-            apply(settings, to: editor, fileName: document.url.lastPathComponent)
+            fileStyles[id] = EditorConfig.of(document.url)
+            apply(settings, to: editor, id: id, fileName: fileName)
+            // What the file is like counts when nothing says otherwise.
+            if fileStyles[id]?.usesTabs == nil { editor.insertsTabs = EditorConfig.isIndentedWithTabs(editor.lines) }
             editor.lineNumberColor = palette.lineNumber
             editor.indentGuideColor = palette.indentGuide
             editor.rightMarginColor = palette.rightMargin
@@ -3518,7 +3533,8 @@ final class WorkspaceWindow {
             crumbs = [fileName]
         }
         status.setBreadcrumbs(crumbs, fileBadge: (badge.badge, badge.color))
-        let indent = L("\(settings.tabWidth) spaces")
+        let id = document.url.path(percentEncoded: false)
+        let indent = documents[id]?.editor.insertsTabs == true ? L("Tabs") : L("\(settings(for: id).tabWidth) spaces")
         status.setDocumentMeta(
             lineEnding: document.lineEndingName,
             encoding: document.encodingName,
@@ -3578,13 +3594,13 @@ final class WorkspaceWindow {
         }
         if let document = documents[id], document.isDirty, !saving.contains(id) {
             // An undoable edit, so the clean-up shows in the editor and the saved text matches it.
-            document.editor.replaceText(settings.preparedForSave(document.text))
+            document.editor.replaceText(settings(for: id).preparedForSave(document.text))
         }
         pendingAutoSave[id] = nil
         guard let document = documents[id], document.isDirty, saving.insert(id).inserted else { return }
         let text = document.text
         savingRevision[id] = document.editor.textRevision
-        io.save(document.saved, id: id, text: text, recreating: !automatic)
+        io.save(document.saved, id: id, text: text, recreating: !automatic, lineEnding: fileStyles[id]?.lineEnding)
         recordLocalHistory(url: document.saved.url, text: text, label: L("Saved"))
         status.setMessage(L("Saving \(document.saved.url.lastPathComponent)…"))
     }
@@ -3626,7 +3642,23 @@ final class WorkspaceWindow {
 
     // MARK: - Settings
 
-    private func apply(_ settings: EditorSettings, to editor: CodeEditorWidget, fileName: String) {
+    private func settings(for id: String?) -> EditorSettings { settings.following(id.flatMap { fileStyles[$0] } ?? EditorConfig()) }
+
+    /// An `.editorconfig` was changed: every open file may have another style.
+    private func readFileStyles() {
+        for (id, document) in documents {
+            let style = EditorConfig.of(document.saved.url)
+            guard style != fileStyles[id] else { continue }
+            fileStyles[id] = style
+            apply(settings, to: document.editor, id: id, fileName: document.saved.url.lastPathComponent)
+            if id == displayedID { showStatus(for: document.saved) }
+        }
+    }
+
+    private func apply(_ settings: EditorSettings, to editor: CodeEditorWidget, id: String?, fileName: String) {
+        let style = id.flatMap { fileStyles[$0] } ?? EditorConfig()
+        let settings = settings.following(style)
+        if let usesTabs = style.usesTabs { editor.insertsTabs = usesTabs }
         let rules = LineEditing.typingRules(fileName: fileName)
         editor.autoClosingPairs = settings.autoCloseBrackets ? rules.pairs : [:]
         editor.indentAfter = settings.smartIndent ? rules.indentAfter : []
@@ -3736,7 +3768,7 @@ final class WorkspaceWindow {
                 return
             }
         }
-        for pane in metadataPanes.values { apply(new, to: pane.editor, fileName: "Metadata.cs") }
+        for pane in metadataPanes.values { apply(new, to: pane.editor, id: nil, fileName: "Metadata.cs") }
         if old.ai != new.ai {
             storeAIKeys(old.ai, new.ai)
             rightPanel.aiPane.syncSettings(new.ai)
@@ -3748,7 +3780,7 @@ final class WorkspaceWindow {
             NetworkProxy.apply(new.proxy)
         }
         Preferences.set(new.encoded(), forKey: Self.settingsKey)
-        for document in documents.values { apply(new, to: document.editor, fileName: document.saved.url.lastPathComponent) }
+        for (id, document) in documents { apply(new, to: document.editor, id: id, fileName: document.saved.url.lastPathComponent) }
         for terminal in allTerminals + [runPane.terminal] { apply(new, to: terminal) }
         if old.tabOverflow != new.tabOverflow {
             tabs.overflow = new.tabOverflow == .wrap ? .wrap : .scroll
@@ -5865,25 +5897,41 @@ final class WorkspaceWindow {
                 guard let self else { return }
                 let trimmed = newName.trimmingCharacters(in: .whitespaces)
                 guard !trimmed.isEmpty, trimmed != name else { return }
-                let parent = self.listedParent(of: url) ?? url.deletingLastPathComponent()
-                let wasDisplayed = affected.contains { $0 == self.displayedID }
-                do {
-                    if !isFolder { self.recordLocalHistoryFile(url: url, label: L("Before rename")) }
-                    let renamed = try WorkspaceFileOperations.rename(url, to: trimmed)
-                    for id in affected { self.tabs.closeTab(id: id) }
-                    if isFolder {
-                        self.folderEntries = self.folderEntries.filter { !$0.key.path.hasPrefix(url.path) }
-                    }
-                    self.reloadListing(parent)
-                    if let folder = self.folder { self.reindex(folder) }
-                    let placed = self.folderEntries[parent]?.first { $0.url.lastPathComponent == trimmed }?.url ?? renamed
-                    self.browser.selectedID = AnyHashable(placed)
-                    if !isFolder, !affected.isEmpty || wasDisplayed { self.open(placed) }
-                    if let folder = self.folder { self.io.gitRefresh(folder) }
-                } catch {
-                    self.reportFileError(L("Could not rename \(name)"), error)
-                }
+                let new = url.deletingLastPathComponent().appendingPathComponent(trimmed)
+                if self.fileRename == nil, let request = self.languageServices.willRename(url, to: new, isFolder: isFolder) {
+                    // The name does not wait long for a busy server.
+                    let deadline = Date().addingTimeInterval(4)
+                    self.fileRename = (request, url, trimmed, deadline)
+                    Widget.requestAnimationTick(at: deadline)
+                    self.status.setMessage(L("Looking for imports of \(name)…"))
+                } else { self.finishRename(url, to: trimmed, edit: nil) }
             })
+    }
+
+    private func finishRename(_ url: URL, to name: String, edit: LSPWorkspaceEdit?) {
+        let isFolder = isFolderURL(url), affected = openDocuments(under: url)
+        let parent = listedParent(of: url) ?? url.deletingLastPathComponent()
+        do {
+            if !isFolder { recordLocalHistoryFile(url: url, label: L("Before rename")) }
+            let renamed = try WorkspaceFileOperations.rename(url, to: name)
+            for id in affected { tabs.closeTab(id: id) }
+            if isFolder { folderEntries = folderEntries.filter { !$0.key.path.hasPrefix(url.path) } }
+            reloadListing(parent)
+            if let folder { reindex(folder) }
+            let placed = folderEntries[parent]?.first { $0.url.lastPathComponent == name }?.url ?? renamed
+            browser.selectedID = AnyHashable(placed)
+            if !isFolder, !affected.isEmpty { open(placed) }
+            if let folder { io.gitRefresh(folder) }
+            languageServices.didRename(url, to: renamed, isFolder: isFolder)
+            status.setMessage("")
+            if let edit = edit?.moved(url, to: renamed), !edit.changes.isEmpty {
+                apply(edit, title: L("Update imports of \(name)")) { [weak self] applied in
+                    self?.status.setMessage(L("Imports updated in \(applied.changes.count) file\(applied.changes.count == 1 ? "" : "s")"))
+                }
+            }
+        } catch {
+            reportFileError(L("Could not rename \(url.lastPathComponent)"), error)
+        }
     }
 
     #if os(Windows)
@@ -6892,6 +6940,10 @@ final class WorkspaceWindow {
         case .formatting(let request, let edits):
             guard request == formattingRequest?.request else { return }
             applyFormatting(edits)
+        case .fileRename(let request, let edit):
+            guard let pending = fileRename, pending.request == request else { return }
+            fileRename = nil
+            finishRename(pending.old, to: pending.name, edit: edit)
         case .rename(let request, let result):
             guard let pending = renameRequest, pending.request == request else { return }
             renameRequest = nil
@@ -7175,7 +7227,7 @@ final class WorkspaceWindow {
         if let source = item.snippet {
             let leading = String(editor.lines[line].prefix { $0 == " " || $0 == "\t" })
             let from = editor.characterIndex(for: CodePosition(line: line, column: start))
-            snippetSession = SnippetSession.insert(.indented(source, by: leading, unit: String(repeating: " ", count: settings.tabWidth)),
+            snippetSession = SnippetSession.insert(.indented(source, by: leading, unit: editor.insertsTabs ? "\t" : String(repeating: " ", count: settings(for: id).tabWidth)),
                                                    in: from..<editor.caretIndex, of: editor)
         } else {
             editor.select(from: CodePosition(line: line, column: start), to: CodePosition(line: line, column: editor.cursorColumn))
@@ -7324,7 +7376,8 @@ final class WorkspaceWindow {
 
     private func reformatFile() {
         guard let id = displayedID, let document = documents[id] else { return }
-        guard let request = languageServices.formatting(id: id, tabSize: settings.tabWidth) else {
+        guard let request = languageServices.formatting(id: id, tabSize: settings(for: id).tabWidth,
+                                                                insertSpaces: documents[id]?.editor.insertsTabs != true) else {
             status.setMessage(L("No language server for this file"))
             return
         }

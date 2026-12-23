@@ -11,6 +11,8 @@
 - **Split editor** (`Cmd+\` / `Ctrl+\`): two files next to each other or one under the other, also from the menu of a tab. A click chooses the half the commands go to; the split comes back after a restart.
 - **Code templates**: `fori`, `iter`, `trycatch`, `main`, `test` and others with Tab, which then goes from one place to fill in to the next. Your own ones are in a file (Edit Code Templates in Search Everywhere). Completions of the language servers have places to fill in too.
 - **Bookmarks and TODO**: `F11` marks a line; the TODO window lists the bookmarks and the `TODO` and `FIXME` comments of the project.
+- **`.editorconfig`**: indentation, line endings, trailing spaces, the final newline and the line length of each file. A file indented with tabs keeps getting tabs.
+- A new name of a file in the project tree updates the imports of it when the language server supports that.
 - **The agent uses the language servers**: it goes to definitions, finds usages and reads the errors of a file, and runs the project's tests (Swift, pytest, .NET, Gradle, CTest). Before it says it is done it checks the files it changed for errors and, when it may start programs, runs the tests.
 - **Git conflicts**: a bar above a conflicted file goes through the conflicts and takes your version, theirs or both; the Commit window continues, skips or aborts a merge, rebase, cherry-pick or revert. Pull with Merge or Rebase says when it stopped at conflicts.
 - **Replace in files**: Find in Files has whole words, regular expressions and a replacement with a preview; the bar in the editor has the same options. Files such as `.github/workflows/ci.yml` are searched too.

@@ -489,6 +489,19 @@ public struct LSPWorkspaceEdit: Sendable, Equatable {
     public var resourceOperations: [ResourceOperation]
     public var unsupportedOperations: Int
 
+    /// The same edit after a file or folder moved: servers name the files as they were before.
+    public func moved(_ old: URL, to new: URL) -> LSPWorkspaceEdit {
+        let from = WorkspacePaths.display(old), to = WorkspacePaths.display(new)
+        var copy = self
+        copy.changes = Dictionary(changes.map { url, edits in
+            let path = WorkspacePaths.display(url)
+            if path == from { return (new, edits) }
+            guard path.hasPrefix(from), let next = path.dropFirst(from.count).first, "/\\".contains(next) else { return (url, edits) }
+            return (URL(fileURLWithPath: to + path.dropFirst(from.count)), edits)
+        }) { $0 + $1 }
+        return copy
+    }
+
     public init(
         changes: [URL: [LSPTextEdit]] = [:],
         resourceOperations: [ResourceOperation] = [],
@@ -598,6 +611,8 @@ public final class LanguageServerClient: @unchecked Sendable {
         var inlayHintProvider = false
         var selectionRangeProvider = false
         var completionResolver = false
+        var willRename: [FileFilter] = []
+        var didRename: [FileFilter] = []
         var legend: (types: [String], modifiers: [String])?
         var queued: [Data] = []
         var versions: [String: Int] = [:]
@@ -681,6 +696,7 @@ public final class LanguageServerClient: @unchecked Sendable {
                     "selectionRange": ["dynamicRegistration": false]
                 ],
                 "workspace": ["configuration": true, "workspaceFolders": true, "applyEdit": true,
+                              "fileOperations": ["willRename": true, "didRename": true],
                               "semanticTokens": ["refreshSupport": true],
                               "inlayHint": ["refreshSupport": true],
                               "workspaceEdit": ["documentChanges": true, "resourceOperations": ["create", "rename", "delete"]]]
@@ -697,6 +713,10 @@ public final class LanguageServerClient: @unchecked Sendable {
             let supportsUsages = enabled(caps?["documentSymbolProvider"]) && enabled(caps?["referencesProvider"])
             let supportsInlayHints = enabled(caps?["inlayHintProvider"])
             let supportsSelectionRange = enabled(caps?["selectionRangeProvider"])
+            func filters(_ name: String) -> [FileFilter] {
+                caps?["workspace"]?["fileOperations"]?[name]?["filters"]?.arrayValue?.compactMap(FileFilter.init) ?? []
+            }
+            let willRename = filters("willRename"), didRename = filters("didRename")
             let resolvesCompletions = caps?["completionProvider"]?["resolveProvider"]?.boolValue == true
             if let full = provider?["full"], full.boolValue == true || full["delta"] != nil || full == [:],
                let legend = provider?["legend"], let types = legend["tokenTypes"]?.arrayValue {
@@ -708,6 +728,8 @@ public final class LanguageServerClient: @unchecked Sendable {
                 state.inlayHintProvider = supportsInlayHints
                 state.selectionRangeProvider = supportsSelectionRange
                 state.completionResolver = resolvesCompletions
+                state.willRename = willRename
+                state.didRename = didRename
             }
             self.sendNotification("initialized", [:], beforeInitialized: true)
             // On the send queue, after "initialized" and before anything sent later.
@@ -886,6 +908,43 @@ public final class LanguageServerClient: @unchecked Sendable {
     }
 
     /// Renames the symbol at the position; the error text comes from the server.
+    /// Files a server wants to hear about.
+    struct FileFilter: Sendable {
+        let glob: NSRegularExpression?
+        let kind: String?
+
+        init?(_ value: JSONValue) {
+            guard let pattern = value["pattern"]?["glob"]?.stringValue else { return nil }
+            glob = EditorConfig.regex(pattern)
+            kind = value["pattern"]?["matches"]?.stringValue
+        }
+
+        func matches(_ url: URL, isFolder: Bool) -> Bool {
+            guard kind == nil || kind == (isFolder ? "folder" : "file") else { return false }
+            let path = WorkspacePaths.display(url).replacingOccurrences(of: "\\", with: "/")
+            // Paths are absolute here; a pattern may be meant from the project's folder.
+            return glob?.firstMatch(in: String(path.drop { $0 == "/" }), range: NSRange(location: 0, length: path.drop { $0 == "/" }.utf16.count)) != nil
+        }
+    }
+
+    public func wantsRenames(of url: URL, isFolder: Bool) -> Bool {
+        state.withLock { $0.willRename }.contains { $0.matches(url, isFolder: isFolder) }
+    }
+
+    /// What changes in other files when this one gets a new name: the imports of it.
+    public func willRename(_ old: URL, to new: URL, completion: @escaping @Sendable (LSPWorkspaceEdit?) -> Void) {
+        sendRequest("workspace/willRenameFiles", Self.renaming(old, new)) { completion(LSPWorkspaceEdit.parse($0)) }
+    }
+
+    public func didRename(_ old: URL, to new: URL, isFolder: Bool) {
+        guard state.withLock({ $0.didRename }).contains(where: { $0.matches(old, isFolder: isFolder) }) else { return }
+        sendNotification("workspace/didRenameFiles", Self.renaming(old, new))
+    }
+
+    private static func renaming(_ old: URL, _ new: URL) -> JSONValue {
+        ["files": .array([["oldUri": .string(LSPText.uri(for: old)), "newUri": .string(LSPText.uri(for: new))]])]
+    }
+
     public func rename(_ url: URL, line: Int, character: Int, newName: String,
                        completion: @escaping @Sendable (Result<LSPWorkspaceEdit, LSPRequestError>) -> Void) {
         let params = position(url, line, character, adding: ["newName": .string(newName)])

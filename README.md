@@ -226,7 +226,7 @@ The following script builds `dist/ChillIt.app` for Apple Silicon with the bundle
 Scripts/package-macos.sh --dmg
 ```
 
-ChillIt renders with Metal on macOS. It needs an AlloyUI `dev` checkout that includes [commit 8271c3c](https://github.com/Damirka1/AlloyUI/commit/8271c3c9109f28e0c38bf914fb410538e6b1afae), which keeps MoltenVK out of macOS builds.
+ChillIt renders with Metal on macOS. It needs an AlloyUI `dev` checkout that includes [commit b5ed2bc](https://github.com/Damirka1/AlloyUI/commit/b5ed2bc10d7fcecb2004bfde314df31c77775a21), which keeps MoltenVK out of macOS builds.
 
 ### Windows package
 

@@ -74,7 +74,8 @@ public struct WorkspaceDocument: Sendable {
 
     /// Writes the text the way the file was stored. A file that was deleted meanwhile comes back
     /// only with `recreating`: the user asked for it, auto-save must not.
-    public func save(_ editedText: String, recreating: Bool = false) throws -> WorkspaceDocument {
+    public func save(_ editedText: String, recreating: Bool = false, lineEnding wanted: String? = nil) throws -> WorkspaceDocument {
+        let lineEnding = wanted ?? lineEnding
         if FileManager.default.fileExists(atPath: url.path) {
             guard try FileIOGate.read(url) == original else {
                 throw WorkspaceFileError.changedOnDisk
