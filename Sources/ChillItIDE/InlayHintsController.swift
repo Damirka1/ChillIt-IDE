@@ -142,7 +142,7 @@ final class InlayHintsController {
             return
         }
 
-        guard Date() >= debounceUntil else { return }
+        guard Date() >= debounceUntil else { return Widget.requestAnimationTick(at: debounceUntil) }
         if let pending, pending.documentID == id, pending.revision == editor.textRevision,
            pending.range.lowerBound <= top && pending.range.upperBound >= min(editor.lines.count - 1, top + visibleRows) {
             return

@@ -312,13 +312,15 @@ final class GitEditorController {
         if line != lastCursorLine {
             lastCursorLine = line
             blameDelayUntil = Date().addingTimeInterval(0.45)
+            Widget.requestAnimationTick(at: blameDelayUntil)
             if lastBlameAppliedLine != nil {
                 editor.trailingAnnotations = [:]
                 lastBlameAppliedLine = nil
             }
             return
         }
-        guard Date() >= blameDelayUntil, lastBlameAppliedLine != line else { return }
+        guard lastBlameAppliedLine != line else { return }
+        guard Date() >= blameDelayUntil else { return Widget.requestAnimationTick(at: blameDelayUntil) }
         lastBlameAppliedLine = line
 
         guard !changedLines.contains(line),

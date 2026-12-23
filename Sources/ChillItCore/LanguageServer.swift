@@ -700,8 +700,8 @@ public final class LanguageServerClient: @unchecked Sendable {
                     return state.queued
                 }
                 for message in queued { self.write(message) }
+                if self.supportsSemanticTokens || supportsUsages || supportsInlayHints { self.onSemanticRefresh?() }
             }
-            if self.supportsSemanticTokens || supportsUsages || supportsInlayHints { self.onSemanticRefresh?() }
         }
     }
 

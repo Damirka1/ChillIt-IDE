@@ -148,6 +148,9 @@ final class AIInlineEditOverlay: Widget {
         guard isGenerating else { return }
         let now = Date()
         guard let snap = streamBuffer.drainIfReady(forceIntervalReached: now.timeIntervalSince(lastFlush) >= 0.033) else {
+            // New text may have come too early for another frame.
+            let due = lastFlush.addingTimeInterval(0.034)
+            if due > now { Widget.requestAnimationTick(at: due) }
             return
         }
 

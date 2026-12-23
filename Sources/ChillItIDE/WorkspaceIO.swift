@@ -85,15 +85,23 @@ final class WorkspaceIO: Sendable {
     private let indexGeneration = Atomic<Int>(0)
     private let searchGeneration = Atomic<Int>(0)
 
+    /// Runs after every completion, on any thread: the window sleeps until something wakes it.
+    let onDelivery = Mutex<(@Sendable () -> Void)?>(nil)
+
+    private func deliver(_ completion: Completion) {
+        completions.withLock { $0.append(completion) }
+        onDelivery.withLock { $0 }?()
+    }
+
     func readSwiftProducts(_ folder: URL) {
         guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("Package.swift").path) else { return }
         searchQueue.async {
             let products = RunConfigurations.swiftExecutables(in: folder)
-            self.completions.withLock { $0.append(.swiftProducts(folder: folder, products)) }
+            self.deliver(.swiftProducts(folder: folder, products))
         }
     }
 
-    func index(_ root: URL, excluding excluded: Set<String>, wake: @escaping @Sendable () -> Void) {
+    func index(_ root: URL, excluding excluded: Set<String>) {
         let generation = indexGeneration.add(1, ordering: .relaxed).newValue
         searchQueue.async {
             let index = WorkspaceFileIndex.build(root: root, excluding: excluded) {
@@ -103,30 +111,27 @@ final class WorkspaceIO: Sendable {
             let targets = TestRunner.detect(in: index)
             let tree = ProjectTreeIndex(index)
             guard self.indexGeneration.load(ordering: .relaxed) == generation else { return }
-            self.completions.withLock { $0.append(.indexed(index, testTargets: targets, tree: tree)) }
-            wake()
+            self.deliver(.indexed(index, testTargets: targets, tree: tree))
         }
     }
 
-    func runTests(_ action: TestAction, on target: TestTarget, id: UUID, wake: @escaping @Sendable () -> Void) {
+    func runTests(_ action: TestAction, on target: TestTarget, id: UUID) {
         testQueue.async {
             let result = Result { try TestRunner.perform(action, on: target) }
-            self.completions.withLock { $0.append(.tests(id, result)) }
-            wake()
+            self.deliver(.tests(id, result))
         }
     }
 
-    func prepareRun(_ config: RunConfiguration, id: UUID, wake: @escaping @Sendable () -> Void) {
+    func prepareRun(_ config: RunConfiguration, id: UUID) {
         runPreparation.async {
             let result = Result { try DebugPreparation.prepare(config).program }
-            self.completions.withLock { $0.append(.runExecutable(id, result)) }
-            wake()
+            self.deliver(.runExecutable(id, result))
         }
     }
 
     /// Samples the IDE and, when something runs, the launched program's process tree once a second.
     /// Pass nil for `ide` to stop.
-    func monitor(ide: UInt32?, app: UInt32?, id: UUID, wake: @escaping @Sendable () -> Void) {
+    func monitor(ide: UInt32?, app: UInt32?, id: UUID) {
         metricsTimer.withLock { timer in
             timer?.cancel()
             timer = nil
@@ -139,15 +144,14 @@ final class WorkspaceIO: Sendable {
                 let (ideSample, appSample) = samplers.withLock { value in
                     (value.ide.sample(), value.app?.sample())
                 }
-                self.completions.withLock { $0.append(.metrics(id, ideSample, appSample)) }
-                wake()
+                self.deliver(.metrics(id, ideSample, appSample))
             }
             timer = source
             source.resume()
         }
     }
 
-    func nuget(_ action: NuGetAction, in project: URL, id: UUID, wake: @escaping @Sendable () -> Void) {
+    func nuget(_ action: NuGetAction, in project: URL, id: UUID) {
         packagesQueue.async {
             let client = NuGetClient(project: project)
             let result = Result { () throws -> NuGetResult in
@@ -161,12 +165,11 @@ final class WorkspaceIO: Sendable {
                 }
                 return .installed(try client.installed(), message: output)
             }
-            self.completions.withLock { $0.append(.nuget(id, result)) }
-            wake()
+            self.deliver(.nuget(id, result))
         }
     }
 
-    func readXcodeProjects(_ index: WorkspaceFileIndex, wake: @escaping @Sendable () -> Void) {
+    func readXcodeProjects(_ index: WorkspaceFileIndex) {
         #if os(macOS)
         let projects = XcodeProject.locations(in: index)
         guard !projects.isEmpty else { return }
@@ -177,33 +180,29 @@ final class WorkspaceIO: Sendable {
                 do { configs += try XcodeProject.read(project).runConfigurations }
                 catch { errors.append(error.localizedDescription) }
             }
-            self.completions.withLock { $0.append(.xcodeProjects(index.root, configs: configs, errors: errors)) }
-            wake()
+            self.deliver(.xcodeProjects(index.root, configs: configs, errors: errors))
         }
         #endif
     }
 
-    func readNestedProjects(_ index: WorkspaceFileIndex, wake: @escaping @Sendable () -> Void) {
+    func readNestedProjects(_ index: WorkspaceFileIndex) {
         searchQueue.async {
             let projects = NestedProject.find(in: index)
-            self.completions.withLock { $0.append(.nestedProjects(index.root, projects)) }
-            wake()
+            self.deliver(.nestedProjects(index.root, projects))
         }
     }
 
-    func readAndroidProjects(_ index: WorkspaceFileIndex, wake: @escaping @Sendable () -> Void) {
+    func readAndroidProjects(_ index: WorkspaceFileIndex) {
         androidQueue.async {
             let configs = AndroidModule.runConfigurations(for: AndroidModule.find(in: index), in: index.root)
-            self.completions.withLock { $0.append(.androidProjects(index.root, configs: configs)) }
-            wake()
+            self.deliver(.androidProjects(index.root, configs: configs))
         }
     }
 
-    func readAndroidDevices(project: URL?, wake: @escaping @Sendable () -> Void) {
+    func readAndroidDevices(project: URL?) {
         androidQueue.async {
             let devices = AndroidSDK.locate(project: project).map(AndroidDevice.list)
-            self.completions.withLock { $0.append(.androidDevices(devices)) }
-            wake()
+            self.deliver(.androidDevices(devices))
         }
     }
 
@@ -216,10 +215,7 @@ final class WorkspaceIO: Sendable {
             guard !isStale() else { return }
             let result = WorkspaceTextSearch.search(query, in: index, caseSensitive: caseSensitive, isCancelled: isStale)
             guard !isStale() else { return }
-            self.completions.withLock {
-                $0.append(.textSearched(generation: generation, query: query, hits: result.hits,
-                                        isTruncated: result.isTruncated))
-            }
+            self.deliver(.textSearched(generation: generation, query: query, hits: result.hits, isTruncated: result.isTruncated))
         }
         return generation
     }
@@ -229,7 +225,7 @@ final class WorkspaceIO: Sendable {
             let result = Result {
                 try WorkspaceFiles.open(url, includeHidden: true, largeFileThresholdBytes: largeFileThresholdBytes)
             }
-            self.completions.withLock { $0.append(.opened(request, result)) }
+            self.deliver(.opened(request, result))
         }
     }
 
@@ -238,7 +234,7 @@ final class WorkspaceIO: Sendable {
             let result = Result {
                 try WorkspaceFiles.open(url, largeFileThresholdBytes: largeFileThresholdBytes)
             }
-            self.completions.withLock { $0.append(.restored(url, result)) }
+            self.deliver(.restored(url, result))
         }
     }
 
@@ -246,7 +242,7 @@ final class WorkspaceIO: Sendable {
         guard !documents.isEmpty else { return }
         queue.async {
             let changes = documents.map { (id: $0.id, change: $0.document.diskChange()) }
-            self.completions.withLock { $0.append(.diskChecked(changes)) }
+            self.deliver(.diskChecked(changes))
         }
     }
 
@@ -258,19 +254,18 @@ final class WorkspaceIO: Sendable {
                 guard let client = GitClient.repository(containing: folder) else { return nil }
                 return try client.snapshot()
             }
-            self.completions.withLock { $0.append(.gitState(folder: folder, result)) }
+            self.deliver(.gitState(folder: folder, result))
         }
     }
 
     func gitDiff(_ root: URL, path: String) {
         queue.async {
             let result = Result { try GitClient(root: root).diff(path) }
-            self.completions.withLock { $0.append(.gitDiff(path: path, result)) }
+            self.deliver(.gitDiff(path: path, result))
         }
     }
 
-    func gitHistory(_ folder: URL, id: UUID, branch: String?, search: String, path: String? = nil, offset: Int,
-                    wake: @escaping @Sendable () -> Void) {
+    func gitHistory(_ folder: URL, id: UUID, branch: String?, search: String, path: String? = nil, offset: Int) {
         latestHistory.withLock { $0 = id }
         historyQueue.async {
             guard self.latestHistory.withLock({ $0 == id }) else { return }
@@ -283,57 +278,52 @@ final class WorkspaceIO: Sendable {
                 return GitHistory(root: client.root, branches: branches, branch: selected, offset: pageOffset, page: page)
             }
             guard self.latestHistory.withLock({ $0 == id }) else { return }
-            self.completions.withLock { $0.append(.gitHistory(id, result)) }
-            wake()
+            self.deliver(.gitHistory(id, result))
         }
     }
 
-    func gitCommitFiles(_ root: URL, id: UUID, commit: GitCommit, wake: @escaping @Sendable () -> Void) {
-        readCommit(in: root, id: id, wake: wake) { client in
+    func gitCommitFiles(_ root: URL, id: UUID, commit: GitCommit) {
+        readCommit(in: root, id: id) { client in
             .gitCommitFiles(id, Result { try client.commitFiles(commit) })
         }
     }
 
-    func gitCommitDiff(_ root: URL, id: UUID, commit: GitCommit, file: GitCommitFile?,
-                       wake: @escaping @Sendable () -> Void) {
-        readCommit(in: root, id: id, wake: wake) { client in
+    func gitCommitDiff(_ root: URL, id: UUID, commit: GitCommit, file: GitCommitFile?) {
+        readCommit(in: root, id: id) { client in
             .gitCommitDiff(id, Result { try client.commitDiff(commit, file: file) })
         }
     }
 
-    private func readCommit(in root: URL, id: UUID, wake: @escaping @Sendable () -> Void,
+    private func readCommit(in root: URL, id: UUID,
                             _ read: @escaping @Sendable (GitClient) -> Completion) {
         latestCommit.withLock { $0 = id }
         commitQueue.async {
             guard self.latestCommit.withLock({ $0 == id }) else { return }
             let result = read(GitClient(root: root))
             guard self.latestCommit.withLock({ $0 == id }) else { return }
-            self.completions.withLock { $0.append(result) }
-            wake()
+            self.deliver(result)
         }
     }
 
     func git(_ root: URL, action: String, _ body: @escaping @Sendable (GitClient) throws -> Void) {
         queue.async {
             let result = Result { try body(GitClient(root: root)) }
-            self.completions.withLock { $0.append(.gitDone(action: action, result)) }
+            self.deliver(.gitDone(action: action, result))
         }
     }
 
-    func gitRemote(_ root: URL, action: String, wake: @escaping @Sendable () -> Void,
+    func gitRemote(_ root: URL, action: String,
                    _ body: @escaping @Sendable (GitClient) throws -> Void) {
         gitRemoteQueue.async {
             let result = Result { try body(GitClient(root: root)) }
-            self.completions.withLock { $0.append(.gitDone(action: action, result)) }
-            wake()
+            self.deliver(.gitDone(action: action, result))
         }
     }
 
-    func gitPull(_ root: URL, strategy: GitPullStrategy, wake: @escaping @Sendable () -> Void) {
+    func gitPull(_ root: URL, strategy: GitPullStrategy) {
         gitRemoteQueue.async {
             let result = Result { try GitClient(root: root).pull(strategy: strategy) }
-            self.completions.withLock { $0.append(.gitPull(root: root, result)) }
-            wake()
+            self.deliver(.gitPull(root: root, result))
         }
     }
 
@@ -345,14 +335,14 @@ final class WorkspaceIO: Sendable {
                 }
                 return entries
             }
-            self.completions.withLock { $0.append(.listed(url, result, asRoot: asRoot)) }
+            self.deliver(.listed(url, result, asRoot: asRoot))
         }
     }
 
     func save(_ document: WorkspaceDocument, id: String, text: String) {
         queue.async {
             let result = Result { try document.save(text) }
-            self.completions.withLock { $0.append(.saved(id, result)) }
+            self.deliver(.saved(id, result))
         }
     }
 

@@ -39,7 +39,9 @@ final class UsageLenses {
         after = Date().addingTimeInterval(0.35)
     }
 
-    var waiting: Bool { Date() < after }
+    private var waiting: Bool { Date() < after }
+    /// When the rows may be asked for again after an edit.
+    var deadline: Date? { waiting ? after : nil }
 
     func receive(_ request: Int, symbols items: [LSPSymbol]) -> Bool {
         guard outline == request else { return false }

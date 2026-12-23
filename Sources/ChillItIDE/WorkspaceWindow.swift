@@ -611,16 +611,16 @@ final class WorkspaceWindow {
         testsPane.onOpenSource = { [weak self] target, location in self?.openTestSource(location, in: target) }
         packagesPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         packagesPane.onAction = { [weak self] project, action in self?.runNuGet(action, project: project) }
-        let wakeGit: @Sendable () -> Void = { [weak context] in context?.wakeFromBackground() }
+        io.onDelivery.withLock { $0 = { [weak context] in context?.wakeFromBackground() } }
         gitLogPane.onHistory = { [weak self] id, branch, search, path, offset in
             guard let self, let folder = self.folder else { return }
-            self.io.gitHistory(folder, id: id, branch: branch, search: search, path: path, offset: offset, wake: wakeGit)
+            self.io.gitHistory(folder, id: id, branch: branch, search: search, path: path, offset: offset)
         }
         gitLogPane.onFiles = { [weak self] root, id, commit in
-            self?.io.gitCommitFiles(root, id: id, commit: commit, wake: wakeGit)
+            self?.io.gitCommitFiles(root, id: id, commit: commit)
         }
         gitLogPane.onDiff = { [weak self] root, id, commit, file in
-            self?.io.gitCommitDiff(root, id: id, commit: commit, file: file, wake: wakeGit)
+            self?.io.gitCommitDiff(root, id: id, commit: commit, file: file)
         }
         runToolbarGroup.onSelectConfig = { [weak self] in self?.toggleRunMenu() }
         runToolbarGroup.onSelectDevice = { [weak self] in self?.toggleDeviceMenu() }
@@ -1438,7 +1438,10 @@ final class WorkspaceWindow {
             debugAfterSaving = nil
             beginDebugging(pending)
         }
-        for event in languageServices.drain(activeID: displayedID) { handle(event) }
+        for event in languageServices.drain(activeID: displayedID) {
+            root.requestAnimationTick()
+            handle(event)
+        }
         let source = displayedID.flatMap { documents[$0] }
         let activeEditor = source?.editor ?? displayedID.flatMap { metadataPanes[$0]?.editor }
         editorHighlights.update(editor: activeEditor,
@@ -1489,7 +1492,7 @@ final class WorkspaceWindow {
         debugValueInspector.tick()
         runToolbarGroup.showsRerun = runPane.isRunning && !debugController.isActive
         quickDocumentation.tick(displayedID: displayedID)
-        if debugValueInspector.needsTick || quickDocumentation.needsTick { root.requestAnimationTick() }
+        for deadline in [debugValueInspector.deadline, quickDocumentation.deadline] { Widget.requestAnimationTick(at: deadline) }
         testGutter.update(
             editor: source?.editor,
             fileName: source?.saved.url.lastPathComponent,
@@ -1516,7 +1519,10 @@ final class WorkspaceWindow {
                 input.becomeFirstResponder(editor)
             }
         }
-        for completion in io.drain() {
+        let completions = io.drain()
+        // What they change is picked up by the checks above, on the next frame.
+        if !completions.isEmpty { root.requestAnimationTick() }
+        for completion in completions {
             switch completion {
             case .opened(let request, let result):
                 guard request == nextOpenRequest else { continue }
@@ -1608,9 +1614,9 @@ final class WorkspaceWindow {
                 testsPane.setTargets(targets)
                 let projects = index.entries.filter { $0.name.hasSuffix(".csproj") }.map(\.url)
                 packagesPane.setProjects(projects, relativeTo: index.root, visible: bottomVisible && bottomHost.tool == .packages)
-                io.readXcodeProjects(index, wake: { [weak context] in context?.wakeFromBackground() })
-                io.readNestedProjects(index, wake: { [weak context] in context?.wakeFromBackground() })
-                io.readAndroidProjects(index, wake: { [weak context] in context?.wakeFromBackground() })
+                io.readXcodeProjects(index)
+                io.readNestedProjects(index)
+                io.readAndroidProjects(index)
                 refreshRunConfigurations()
                 if let overlay = searchOverlay { runQuickSearch(overlay.mode, overlay.field.text) }
             case .tests(let id, let result):
@@ -1760,10 +1766,8 @@ final class WorkspaceWindow {
         if let since = sessionDirtySince, Date().timeIntervalSince(since) >= Self.sessionSaveDelay {
             saveSession()
         }
-        if opening || !saving.isEmpty || !pendingAutoSave.isEmpty
-            || languageServices.hasPendingChanges || usageLenses.waiting {
-            root.requestAnimationTick()
-        }
+        Widget.requestAnimationTick(at: languageServices.deadline)
+        if settings.showUsageCounts { Widget.requestAnimationTick(at: usageLenses.deadline) }
     }
 
     // MARK: - Opening
@@ -2983,7 +2987,6 @@ final class WorkspaceWindow {
                 self.debugValueInspector.handleCodeHover(info: info, lines: editor.lines, language: language)
                 let target = info.flatMap { self.documentationTarget(id: id, editor: editor, line: $0.line, column: $0.column, language: language) }
                 self.quickDocumentation.hover(target, at: info?.rootPoint)
-                if self.quickDocumentation.needsTick { self.root.requestAnimationTick() }
             }
             editor.onEdit = { [weak self, weak editor] in
                 guard let self, let editor else { return }
@@ -3249,6 +3252,9 @@ final class WorkspaceWindow {
             guard !saving.contains(id) else { continue }
             save(id)
         }
+        // A save that is running wakes the window when it ends.
+        let next = pendingAutoSave.filter { !saving.contains($0.key) }.values.min()
+        Widget.requestAnimationTick(at: next?.addingTimeInterval(settings.autoSaveDelay))
     }
 
     // MARK: - Find
@@ -3296,7 +3302,7 @@ final class WorkspaceWindow {
     }
 
     private func reindex(_ url: URL) {
-        io.index(url, excluding: Set(settings.excludedFolders), wake: { [weak context] in context?.wakeFromBackground() })
+        io.index(url, excluding: Set(settings.excludedFolders))
     }
 
     /// Opens or closes language servers after the per-language switches change; with
@@ -3329,10 +3335,11 @@ final class WorkspaceWindow {
     /// Once typing pauses, compares the displayed document with its saved text, so undoing all
     /// edits makes it clean again. One full comparison per pause, never per keystroke.
     private func checkCleanAfterTyping() {
-        guard let id = displayedID, let document = documents[id], document.isDirty,
-              Date().timeIntervalSince(lastEditAt) > 0.4 else { return }
+        guard let id = displayedID, let document = documents[id], document.isDirty else { return }
         let revision = document.editor.textRevision
         guard cleanCheckedRevision[id] != revision else { return }
+        let due = lastEditAt.addingTimeInterval(0.4)
+        guard Date() >= due else { return Widget.requestAnimationTick(at: due) }
         cleanCheckedRevision[id] = revision
         if document.text.utf8.elementsEqual(document.saved.text.utf8) {
             documents[id]?.cleanRevision = revision
@@ -4158,8 +4165,7 @@ final class WorkspaceWindow {
         monitorRequest = UUID()
         let ide = UInt32(bitPattern: ProcessInfo.processInfo.processIdentifier)
         if let target { rightPanel.monitor(ide: ide, app: target.app.map { ($0, target.label) }) }
-        io.monitor(ide: target == nil ? nil : ide, app: target?.app, id: monitorRequest,
-                   wake: { [weak context] in context?.wakeFromBackground() })
+        io.monitor(ide: target == nil ? nil : ide, app: target?.app, id: monitorRequest)
     }
 
     /// Shows a bottom tool; clicking the active one hides the panel.
@@ -4376,7 +4382,7 @@ final class WorkspaceWindow {
 
     private func gitFetch(root: URL) {
         status.setMessage(L("Fetching…"))
-        io.gitRemote(root, action: L("Fetched from remote"), wake: { [weak context] in context?.wakeFromBackground() }) {
+        io.gitRemote(root, action: L("Fetched from remote")) {
             try $0.fetch()
         }
     }
@@ -4388,12 +4394,12 @@ final class WorkspaceWindow {
         case .rebase: L("Pulling (rebase)…")
         }
         status.setMessage(label)
-        io.gitPull(root, strategy: strategy, wake: { [weak context] in context?.wakeFromBackground() })
+        io.gitPull(root, strategy: strategy)
     }
 
     private func gitPush(root: URL) {
         status.setMessage(L("Pushing…"))
-        io.gitRemote(root, action: L("Pushed to remote"), wake: { [weak context] in context?.wakeFromBackground() }) {
+        io.gitRemote(root, action: L("Pushed to remote")) {
             try $0.push()
         }
     }
@@ -4416,7 +4422,7 @@ final class WorkspaceWindow {
             status.setMessage(L("Committing and pushing…"))
             let action = L("Committed & pushed \(count) file\(count == 1 ? "" : "s")")
             commitAction = action
-            io.gitRemote(snapshot.root, action: action, wake: { [weak context] in context?.wakeFromBackground() }) {
+            io.gitRemote(snapshot.root, action: action) {
                 try $0.commitAndPush(message: message, paths: paths)
             }
         } else {
@@ -5153,7 +5159,7 @@ final class WorkspaceWindow {
     }
 
     func shutdown() {
-        io.monitor(ide: nil, app: nil, id: UUID(), wake: {})
+        io.monitor(ide: nil, app: nil, id: UUID())
         if sessionDirtySince != nil { saveSession() }
         openProject.saveFocus()
         aiKeys.flush()
@@ -5497,7 +5503,7 @@ final class WorkspaceWindow {
             runPane.terminal.appendOutput(L("Building \(config.directory.lastPathComponent)…\n"))
             let id = UUID()
             preparingRun = (id, config)
-            io.prepareRun(config, id: id, wake: { [weak context] in context?.wakeFromBackground() })
+            io.prepareRun(config, id: id)
         } else {
             runPane.terminal.run(config.terminalCommandLine, in: config.directory, clearing: settings.clearRunConsole)
         }
@@ -5675,7 +5681,7 @@ final class WorkspaceWindow {
     }
 
     private func readAndroidDevices() {
-        io.readAndroidDevices(project: androidProject, wake: { [weak context] in context?.wakeFromBackground() })
+        io.readAndroidDevices(project: androidProject)
     }
 
     private var selectedAndroidDevice: AndroidDevice? {
@@ -5835,7 +5841,7 @@ final class WorkspaceWindow {
             return
         }
         let id = packagesPane.begin(action)
-        io.nuget(action, in: project, id: id, wake: { [weak context] in context?.wakeFromBackground() })
+        io.nuget(action, in: project, id: id)
     }
 
     // MARK: - Tests
@@ -5860,7 +5866,7 @@ final class WorkspaceWindow {
             return
         }
         let id = testsPane.begin(action, target: target)
-        io.runTests(action, on: target, id: id, wake: { [weak context] in context?.wakeFromBackground() })
+        io.runTests(action, on: target, id: id)
     }
 
     private func openTestSource(_ location: TestSourceLocation, in target: TestTarget) {

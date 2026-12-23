@@ -143,6 +143,7 @@ final class LargeFilePane: Widget {
             }
             active = true
         }
+        if tailToggle.isOn, store.isFullyIndexed { Widget.requestAnimationTick(at: lastTailPoll.addingTimeInterval(0.5)) }
         return active
     }
 

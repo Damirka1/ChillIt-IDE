@@ -179,10 +179,10 @@ final class AIInlineCompletionController {
         // Check if we should fire a completion request.
         guard suggestion == nil,
               inFlightTask == nil,
-              editor.selectedRange == nil,
-              Date() >= debounceUntil else {
+              editor.selectedRange == nil else {
             return
         }
+        guard Date() >= debounceUntil else { return Widget.requestAnimationTick(at: debounceUntil) }
 
         let isForced = forceTrigger
         forceTrigger = false

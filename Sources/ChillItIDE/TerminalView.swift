@@ -70,8 +70,7 @@ final class TerminalView: Widget, KeyInputReceiver {
     private var findMatches: [TerminalMatch] = []
     private var findIndex = 0
     /// The caret blinks while the terminal has focus, like the editor's.
-    private var caretVisible = true
-    private var caretBlinkTimer: Float = 0
+    private var caretBlink = CaretBlink()
 
     var isRunning: Bool { terminal != nil && !hasExited }
     var processID: UInt32? { isRunning ? terminal?.processID : nil }
@@ -231,7 +230,7 @@ final class TerminalView: Widget, KeyInputReceiver {
             let line = isScreenRow ? self.screen.lines[index - scrollbackCount] : self.screen.scrollback[index]
             var caret: Int?
             if isScreenRow, index - scrollbackCount == self.screen.cursorRow, self.screen.cursorVisible, !self.hasExited,
-               !self.isFocused || self.caretVisible {
+               !self.isFocused || self.caretBlink.isVisible {
                 caret = self.screen.cursorColumn
             }
             let absolute = self.screen.absoluteLine(index)
@@ -256,22 +255,11 @@ final class TerminalView: Widget, KeyInputReceiver {
     override func updateAnimation(dt: Float) {
         super.updateAnimation(dt: dt)
         autoscrollSelection(dt: dt)
-        if isFocused, !hasExited, terminal != nil {
-            requestAnimationTick()
-            caretBlinkTimer += dt
-            if caretBlinkTimer >= 0.55 {
-                caretBlinkTimer = 0
-                caretVisible.toggle()
-                reload()
-            }
-        }
+        if isFocused, !hasExited, terminal != nil, caretBlink.tick() { reload() }
     }
 
     /// Shows the caret again and restarts its blink: after typing and new output.
-    private func resetBlink() {
-        caretBlinkTimer = 0
-        caretVisible = true
-    }
+    private func resetBlink() { caretBlink.restart() }
 
     override func environmentDidChange() {
         super.environmentDidChange()

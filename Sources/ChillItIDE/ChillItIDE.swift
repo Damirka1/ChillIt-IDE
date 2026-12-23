@@ -78,7 +78,7 @@ struct ChillItIDE {
                 iconPath: ChillIcons.shared.windowsIconPath,
                 fontSource: fontSource,
                 clearColor: palette.clearColor,
-                redrawPolicy: capturePath == nil && benchmark == nil && qaDir == nil ? .onDemand : .automatic,
+                redrawPolicy: capturePath == nil && benchmark == nil && (qaDir == nil || interactivePreview) ? .onDemand : .automatic,
                 splash: capturePath == nil && benchmark == nil && qaDir == nil ? Self.splash : nil,
                 titleBarHeight: 40
             ),
@@ -110,7 +110,8 @@ struct ChillItIDE {
                     ctx.requestQuit()
                 }
                 // QA hook: with CHILLIT_QA_DIR set, a `request` file there asks for a screenshot of
-                // the next frame, written to the path the file names. Unset in normal use.
+                // the next frame, written to the path the file names. Unset in normal use. Together
+                // with `-previewInteractive YES` the window still draws on demand.
                 if let qaDir {
                     // An `agent` file there sends its text to the AI agent.
                     let agentRequest = qaDir + "/agent"

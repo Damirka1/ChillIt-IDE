@@ -61,7 +61,8 @@ final class QuickDocumentationController {
     private static let patience: TimeInterval = 2
 
     var isVisible: Bool { popup != nil }
-    var needsTick: Bool { pending != nil || dismissAt != nil || lookup != nil }
+    /// When `tick` has something to do next.
+    var deadline: Date? { [pending?.fireAt, dismissAt, lookup?.deadline].compactMap { $0 }.min() }
 
     init(renderer: TextRenderer, hostRoot: Widget, services: LanguageServices, wake: @escaping @Sendable () -> Void) {
         self.renderer = renderer

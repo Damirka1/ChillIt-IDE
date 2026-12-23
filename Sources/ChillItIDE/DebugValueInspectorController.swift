@@ -29,7 +29,8 @@ final class DebugValueInspectorController {
 
     var hasActivePopup: Bool { activePopup != nil }
     /// Hover and dismissal timers need frames while the pointer rests.
-    var needsTick: Bool { pendingHover != nil || dismissAt != nil }
+    /// When `tick` has something to do next.
+    var deadline: Date? { [pendingHover?.fireAt, dismissAt].compactMap { $0 }.min() }
 
     init(renderer: TextRenderer, hostRoot: Widget, debugController: DebugController) {
         self.renderer = renderer

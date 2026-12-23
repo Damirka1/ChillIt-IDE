@@ -96,9 +96,13 @@ final class LanguageServices {
         self.wake = wake
     }
 
-    var hasPendingChanges: Bool {
+    /// When `drain` has debounced work to send next.
+    var deadline: Date? {
         let now = Date()
-        return documents.values.contains { $0.changedAt != nil || $0.semanticAfter > now }
+        return documents.values.flatMap { document in
+            [document.changedAt?.addingTimeInterval(Self.changeDelay),
+             document.semanticDirty && document.semanticAfter > now ? document.semanticAfter : nil]
+        }.compactMap { $0 }.min()
     }
 
     /// Starts tracking a document; returns false when no server handles it.
