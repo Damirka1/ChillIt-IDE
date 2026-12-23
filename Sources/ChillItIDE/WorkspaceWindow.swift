@@ -1627,6 +1627,10 @@ final class WorkspaceWindow {
                 }
             case .diskChecked(let changes):
                 handleDiskChanges(changes)
+            case .filesChanged(let changedFolder, let change):
+                guard changedFolder == folder else { continue }
+                checkOpenDocuments()
+                if change.affectsList { refreshTree() } else { refreshGit() }
             case .swiftProducts(let productFolder, let products):
                 guard productFolder == folder else { continue }
                 swiftProducts = products
@@ -3387,6 +3391,7 @@ final class WorkspaceWindow {
 
     private func reindex(_ url: URL) {
         io.index(url, excluding: Set(settings.excludedFolders))
+        io.watch(url, ignoring: Set(settings.excludedFolders))
     }
 
     /// Opens or closes language servers after the per-language switches change; with

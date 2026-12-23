@@ -37,6 +37,7 @@ final class WorkspaceIO: Sendable {
         /// A git pull finished (may report `.diverged` when `--ff-only` cannot fast-forward).
         case gitPull(root: URL, Result<GitPullOutcome, any Error>)
         /// Find-in-files results for the query of request `generation`.
+        case filesChanged(folder: URL, FolderWatcher.Change)
         case textSearched(generation: Int, hits: [TextSearchHit], isTruncated: Bool)
         /// The edits of a replacement in files with their preview.
         case replacementPlanned(generation: Int, edit: LSPWorkspaceEdit, plan: [RefactoringFileChange], isTruncated: Bool)
@@ -66,6 +67,8 @@ final class WorkspaceIO: Sendable {
         case search([NuGetPackage])
     }
 
+    /// Used on the main thread only.
+    nonisolated(unsafe) private var watched: (folder: URL, ignored: Set<String>, watcher: FolderWatcher?)?
     private let queue = DispatchQueue(label: "ChillItIDE.workspace")
     /// Indexing and searching run apart from file reads and saves so they never delay them.
     private let searchQueue = DispatchQueue(label: "ChillItIDE.search")
@@ -101,6 +104,14 @@ final class WorkspaceIO: Sendable {
             let products = RunConfigurations.swiftExecutables(in: folder)
             self.deliver(.swiftProducts(folder: folder, products))
         }
+    }
+
+    /// Watches the project folder, the only one at a time, and reports changes as `.filesChanged`.
+    func watch(_ root: URL, ignoring ignored: Set<String>) {
+        guard watched?.folder != root || watched?.ignored != ignored else { return }
+        watched = (root, ignored, FolderWatcher(root, ignoring: ignored) { [weak self] change in
+            self?.deliver(.filesChanged(folder: root, change))
+        })
     }
 
     func index(_ root: URL, excluding excluded: Set<String>) {
