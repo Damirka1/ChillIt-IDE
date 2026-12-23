@@ -80,7 +80,7 @@ public enum LSPText {
     }
 
     public static func uri(for url: URL) -> String {
-        let path = WorkspacePaths.display(url)
+        let path = WorkspacePaths.physical(url)
         // Preserve the drive separator. csharp-ls derives virtual document
         // keys from the workspace URI, including its exact drive spelling.
         var allowed = CharacterSet.urlPathAllowed

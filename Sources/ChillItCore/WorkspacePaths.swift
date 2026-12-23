@@ -7,8 +7,25 @@ public enum WorkspacePaths {
         display(path: url.path(percentEncoded: false))
     }
 
+    /// The path without the links of macOS, for programs that compare it with paths they resolved themselves:
+    /// clangd adds no `#include` for a file it was given as `/tmp/…`.
+    static func physical(_ url: URL) -> String {
+        let path = display(url)
+        #if os(macOS)
+        if ["/tmp", "/var", "/etc"].contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return "/private" + path }
+        #endif
+        return path
+    }
+
     static func display(path: String) -> String {
         var path = path
+        #if os(macOS)
+        // `/tmp`, `/var` and `/etc` are links into `/private`. Folder listings, Git and language servers give
+        // the real path, Foundation resolves links to the short one: the short one counts everywhere.
+        if path.hasPrefix("/private/"), ["/private/tmp", "/private/var", "/private/etc"].contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
+            path.removeFirst("/private".count)
+        }
+        #endif
         let chars = Array(path)
         if chars.count >= 3, chars[0] == "/", chars[1].isLetter, chars[2] == ":" {
             path.removeFirst()

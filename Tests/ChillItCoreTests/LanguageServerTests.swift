@@ -166,7 +166,7 @@ struct LanguageServerTests {
     /// A completed name of another file comes with its `#include`.
     @Test(.enabled(if: ProcessRunner.locate("clangd") != nil))
     func clangdAddsTheIncludeOfACompletion() throws {
-        let folder = URL.physicalTemporaryFolder.appendingPathComponent("lsp-" + UUID().uuidString)
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lsp-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let header = folder.appendingPathComponent("brew.h"), file = folder.appendingPathComponent("main.c")

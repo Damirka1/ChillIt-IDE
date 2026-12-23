@@ -36,4 +36,23 @@ struct WorkspacePathsTests {
         try FileIOGate.write(Data("ref: refs/heads/dev\n".utf8), to: root.appendingPathComponent(".git/HEAD"))
         #expect(WorkspaceGit.branch(containing: nested) == "dev")
     }
+
+    #if os(macOS)
+    /// Git and folder listings say `/private/var`, Foundation `/var`: one file must have one key.
+    @Test func systemFoldersOfMacOSHaveOneSpelling() {
+        func display(_ path: String) -> String { WorkspacePaths.display(URL(fileURLWithPath: path)) }
+        #expect(display("/private/var/folders/a/b.txt") == "/var/folders/a/b.txt")
+        #expect(display("/private/tmp") == "/tmp")
+        #expect(display("/private/tmpfiles/a") == "/private/tmpfiles/a")
+        #expect(display("/private/other/a") == "/private/other/a")
+        #expect(display("/Users/a/private/var/b") == "/Users/a/private/var/b")
+        #expect(WorkspacePaths.relative(URL(fileURLWithPath: "/private/tmp/p/a.txt"), to: URL(fileURLWithPath: "/tmp/p")) == "a.txt")
+        // Language servers get the real path under either spelling, and their answers come back as the one key.
+        for path in ["/tmp/a.c", "/private/tmp/a.c"] {
+            let uri = LSPText.uri(for: URL(fileURLWithPath: path))
+            #expect(uri == "file:///private/tmp/a.c")
+            #expect(LSPText.url(forURI: uri).map(WorkspacePaths.display) == "/tmp/a.c")
+        }
+    }
+    #endif
 }

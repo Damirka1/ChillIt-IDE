@@ -4,7 +4,7 @@ import Testing
 
 struct WorkspaceSearchTests {
     private func makeProject() throws -> URL {
-        let root = URL.physicalTemporaryFolder.appendingPathComponent(UUID().uuidString)
+        let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
         let fm = FileManager.default
         for folder in ["Sources/App", "Sources/Core", ".build/debug", "node_modules/pkg"] {
             try fm.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
