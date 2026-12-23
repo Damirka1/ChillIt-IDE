@@ -32,6 +32,11 @@
 - Signing in to OpenProject again works while a program started during the last sign-in is running.
 - The last picture of an Android device's screen no longer waits for the next change.
 - On Linux a closed pipe no longer ends the IDE, and files are shown in the file manager.
+- Applying a rename or another previewed change leaves a file alone when it changed on disk while the preview was open, and says so.
+- The status bar no longer stays at "Saving…", "Pushing…" or "Opening…" after the action failed, and does not switch to a file saved in the background.
+- A rename is reported when it is applied, not when its preview opens.
+- The preview of a change and Local History name the two versions they compare instead of HEAD and Working Tree.
+- Projects in `/tmp` and `/var` on macOS show Git status, diagnostics and open files correctly, and C and C++ completions there bring their `#include`.
 
 ## 0.8.2 — 2026-12-20
 

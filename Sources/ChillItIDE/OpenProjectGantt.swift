@@ -365,7 +365,7 @@ final class OPGanttChart: Widget {
     // MARK: Layout
 
     override func layoutSubviews() {
-        let w = bounds.width, h = bounds.height
+        let w = bounds.width
         leftW = min(max(180, leftW), max(180, w * 0.6))
         toolbar.frame = CGRect(x: 0, y: 0, width: w, height: toolbarH)
         corner.frame = CGRect(x: 0, y: toolbarH, width: leftW, height: headerH)

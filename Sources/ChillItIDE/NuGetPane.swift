@@ -158,7 +158,7 @@ final class NuGetPane: Widget {
             showInstalled(refresh: installed == nil)
         } else {
             replacePackages(searchResults)
-            status.string = searchResults.isEmpty ? "" : L("\(searchResults.count) results")
+            status.string = searchResults.isEmpty ? "" : L("\(searchResults.count) result\(searchResults.count == 1 ? "" : "s")")
             if searchResults.isEmpty { emptyList.string = L("Type a package name and press Enter") }
         }
     }
@@ -203,7 +203,7 @@ final class NuGetPane: Widget {
             searchResults = results
             lastOutput = ""
             if tab == .browse {
-                status.string = results.isEmpty ? L("No packages found") : L("\(results.count) results")
+                status.string = results.isEmpty ? L("No packages found") : L("\(results.count) result\(results.count == 1 ? "" : "s")")
                 emptyList.string = L("No packages found")
                 replacePackages(results)
             }

@@ -63,10 +63,24 @@ final class DiffViewerWidget: Widget {
         case unified = 1
     }
 
+    /// What the two sides are.
+    enum Comparison {
+        case workingTree, preview, history
+
+        var titles: (before: String, after: String) {
+            switch self {
+            case .workingTree: (L("HEAD (Before)"), L("Working Tree (After)"))
+            case .preview: (L("Now"), L("After the change"))
+            case .history: (L("This version"), L("Current file"))
+            }
+        }
+    }
+
     var onOpenFile: (Int?) -> Void = { _ in }
     var onRefresh: () -> Void = {}
 
     let path: String
+    private let comparison: Comparison
     private let fileName: String
     private let folderPath: String
     private let language: SourceLanguage
@@ -119,8 +133,9 @@ final class DiffViewerWidget: Widget {
     private let emptyTitle: TextWidget
     private let emptySubtitle: Label
 
-    init(renderer: TextRenderer, path: String, rawDiff: String) {
+    init(renderer: TextRenderer, path: String, rawDiff: String, comparison: Comparison = .workingTree) {
         self.renderer = renderer
+        self.comparison = comparison
         self.monoRenderer = FontRegistry.shared.renderer(for: .mono) ?? renderer
         self.boldRenderer = FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer
         self.path = path
@@ -145,8 +160,8 @@ final class DiffViewerWidget: Widget {
         self.openFileButton = DiffToolbarButton(renderer: renderer, title: L("Open File")) {}
         self.refreshButton = IconButton(.refresh, side: 24, iconSize: 14, accessibility: L("Refresh Diff")) {}
 
-        self.leftHeaderLabel = Label(renderer, L("HEAD (Before)"), size: 11, role: .secondary)
-        self.rightHeaderLabel = Label(renderer, L("Working Tree (After)"), size: 11, role: .secondary)
+        self.leftHeaderLabel = Label(renderer, comparison.titles.before, size: 11, role: .secondary)
+        self.rightHeaderLabel = Label(renderer, comparison.titles.after, size: 11, role: .secondary)
 
         self.list = DiffVirtualList(itemCount: 0, rowHeight: 22, rowSpacing: 0) { _ in Widget() }
         self.list.showsVerticalIndicator = false
@@ -249,8 +264,8 @@ final class DiffViewerWidget: Widget {
         addedPill.configure(text: parsed.addedCount > 0 ? "+\(parsed.addedCount)" : "", kind: .added)
         removedPill.configure(text: parsed.removedCount > 0 ? "-\(parsed.removedCount)" : "", kind: .removed)
 
-        leftHeaderLabel.string = parsed.isNewFile ? L("No previous version") : L("HEAD (Before)")
-        rightHeaderLabel.string = parsed.isDeletedFile ? L("Deleted") : L("Working Tree (After)")
+        leftHeaderLabel.string = parsed.isNewFile ? L("No previous version") : comparison.titles.before
+        rightHeaderLabel.string = parsed.isDeletedFile ? L("Deleted") : comparison.titles.after
 
         let hasHunks = !parsed.hunks.isEmpty
         prevChangeButton.isEnabled = hasHunks
@@ -480,14 +495,19 @@ final class DiffViewerWidget: Widget {
         // Right-aligned toolbar controls
         var rightX = bounds.width - 10
 
-        refreshButton.frame = CGRect(x: rightX - 24, y: 9, width: 24, height: 24)
+        // In a dialog there is nothing to refresh, and the file would open behind it.
+        if comparison == .workingTree {
+            refreshButton.frame = CGRect(x: rightX - 24, y: 9, width: 24, height: 24)
+            rightX -= 30
+            let openSize = openFileButton.sizeThatFits(CGSize(width: 120, height: 26))
+            openFileButton.frame = CGRect(x: rightX - openSize.width, y: 8, width: openSize.width, height: 26)
+            rightX -= openSize.width + 8
+        } else {
+            refreshButton.frame = .zero
+            openFileButton.frame = .zero
+        }
         refreshButton.layout()
-        rightX -= 30
-
-        let openSize = openFileButton.sizeThatFits(CGSize(width: 120, height: 26))
-        openFileButton.frame = CGRect(x: rightX - openSize.width, y: 8, width: openSize.width, height: 26)
         openFileButton.layout()
-        rightX -= openSize.width + 8
 
         let modeSize = modeControl.sizeThatFits(CGSize(width: 160, height: 26))
         modeControl.frame = CGRect(x: rightX - modeSize.width, y: 8, width: modeSize.width, height: 26)

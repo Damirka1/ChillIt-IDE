@@ -70,6 +70,9 @@ import Testing
         project.expect(project.all(QuickSearchOverlay.self).isEmpty)
         project.harness.shot("replace-preview")
         project.expect(project.texts(in: preview).contains("4 of 4 selected"))
+        // Nothing here is Git's, and the buttons of a diff tab have nothing to do in a dialog.
+        project.expect(project.texts(in: preview).contains("After the change"))
+        project.expect(!project.isShown("Open File", in: preview) && !project.isShown("Refresh Diff", in: preview))
 
         // Cancel and Escape leave everything as it was.
         try project.click("Cancel", in: preview)
@@ -106,7 +109,7 @@ import Testing
         var overlay = try search(project, "Color", "Tint")
         finds(project, "7 matches", in: overlay)
         try project.click("Match case", in: overlay)
-        finds(project, "1 matches", in: overlay)
+        finds(project, "1 match", in: overlay)
         try project.click("Match case", in: overlay)
         try project.click("Whole words", in: overlay)
         finds(project, "6 matches", in: overlay)

@@ -98,7 +98,7 @@ final class RefactoringPreviewOverlay: Widget {
         let item = changes[index]
         if !item.unifiedDiff.isEmpty {
             infoLabel.string = ""
-            let viewer = DiffViewerWidget(renderer: renderer, path: item.url.lastPathComponent, rawDiff: item.unifiedDiff)
+            let viewer = DiffViewerWidget(renderer: renderer, path: item.url.lastPathComponent, rawDiff: item.unifiedDiff, comparison: .preview)
             addChild(viewer)
             diffView = viewer
         } else {

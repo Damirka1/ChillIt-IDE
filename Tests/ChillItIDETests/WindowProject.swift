@@ -18,9 +18,8 @@ import Testing
     init?(_ prepare: (URL) throws -> Void) throws {
         guard let harness = try WindowHarness(size: Self.size) else { return nil }
         self.harness = harness
-        // Not the temporary folder: macOS spells it in two ways, `/var` and `/private/var`.
-        folder = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            .appendingPathComponent("ChillItIDETests-" + UUID().uuidString)
+        // macOS spells this folder in two ways, `/var` and `/private/var`; the window must not care.
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("ChillItIDETests-" + UUID().uuidString)
         // The history of saved files is the user's own.
         harness.window.settings.localHistoryEnabled = false
         harness.window.settings.autoSave = .off

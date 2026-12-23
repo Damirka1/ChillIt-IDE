@@ -114,7 +114,7 @@ final class LocalHistoryOverlay: Widget {
 
         let currentText = currentTextProvider(entry) ?? ""
         let rawDiff = store.unifiedDiff(entry: entry, against: currentText)
-        let viewer = DiffViewerWidget(renderer: renderer, path: entry.fileName, rawDiff: rawDiff)
+        let viewer = DiffViewerWidget(renderer: renderer, path: entry.fileName, rawDiff: rawDiff, comparison: .history)
         addChild(viewer)
         diffView = viewer
         reloadList()

@@ -111,6 +111,9 @@ import Testing
         #expect(quits.count == 1)
         project.expect(project.read("a.txt"), "edit a.txt\n")
         project.expect(project.read("b.txt"), "edit b.txt\n")
+        // The status bar goes on about the file on the screen, not about the last one written.
+        let bar = try #require(project.all(ChillStatusBar.self).first)
+        project.expect(project.texts(in: bar).contains("c.txt") && !project.texts(in: bar).contains("b.txt"))
         // Nothing is left to ask about.
         context.closeWindow()
         #expect(quits.count == 2)
@@ -158,6 +161,7 @@ import Testing
         project.expect(project.read("a.txt"), "theirs\n")
         project.expect(editor.text, "mine a.txt\n")
         project.expect(project.openTabs.contains("a.txt"))
+        project.expect(!project.texts().contains("Saving a.txt…"))
         project.harness.shot("close-failed")
         // The failed attempt is over: a later save must not close the window by itself.
         try project.write("a.txt", "a.txt\n")

@@ -1580,6 +1580,7 @@ final class WorkspaceWindow {
                     bottomPanel.recordLog(L("Opened \(document.url.lastPathComponent)"))
                     showDocument(document)
                 case .failure(let error):
+                    status.setMessage("")
                     bottomPanel.recordProblem(error.localizedDescription)
                     notifications.post(
                         kind: .error,
@@ -1754,6 +1755,7 @@ final class WorkspaceWindow {
                     }
                     if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
                 case .failure(let error):
+                    status.setMessage("")
                     bottomPanel.recordProblem(L("\(action) failed: \(error.localizedDescription)"))
                     notifications.post(kind: .error, title: L("\(action) failed"), message: error.localizedDescription,
                                        actions: [.init(title: L("Dismiss")) {}])
@@ -1773,6 +1775,7 @@ final class WorkspaceWindow {
                     status.setMessage(L("Pull stopped at conflicts"))
                     announceConflicts(title: L("Pull stopped at conflicts"))
                 case .success(.diverged(let details)):
+                    status.setMessage("")
                     bottomPanel.recordProblem(L("Pull diverged: \(details)"))
                     notifications.post(
                         kind: .warning,
@@ -1785,6 +1788,7 @@ final class WorkspaceWindow {
                         ]
                     )
                 case .failure(let error):
+                    status.setMessage("")
                     bottomPanel.recordProblem(L("Pull failed: \(error.localizedDescription)"))
                     notifications.post(kind: .error, title: L("Pull failed"), message: error.localizedDescription,
                                        actions: [.init(title: L("Dismiss")) {}])
@@ -1824,8 +1828,10 @@ final class WorkspaceWindow {
                     }
                     updateTab(id)
                     bottomPanel.recordLog(L("Saved \(document.url.lastPathComponent)"))
-                    showStatus(for: document)
+                    // A file saved in the background says nothing about the one on the screen.
+                    if id == displayedID { showStatus(for: document) } else { status.setMessage("") }
                 case .failure(let error):
+                    status.setMessage("")
                     // Running the old version of the file would only mislead.
                     debugAfterSaving = nil
                     runAfterSaving = nil
@@ -2162,7 +2168,7 @@ final class WorkspaceWindow {
                 return .init(title: spans, detail: folderPath, badge: (badge.badge, badge.icon, badge.color))
             }, status: results.isEmpty
                 ? (trimmed.isEmpty ? "" : L("No matching files · Enter opens it as a path"))
-                : index.isTruncated ? L("First \(index.entries.count) files") : L("\(index.entries.count) files"))
+                : index.isTruncated ? L("First \(index.entries.count) files") : L("\(index.entries.count) file\(index.entries.count == 1 ? "" : "s")"))
         case .usages:
             showUsages(filter: trimmed)
         case .recent:
@@ -2220,7 +2226,7 @@ final class WorkspaceWindow {
             let name = hit.url.lastPathComponent
             let badge = ChillPalette.fileBadge(for: name)
             return .init(title: spans, detail: "\(hit.relativePath):\(hit.line + 1)", badge: (badge.badge, badge.icon, badge.color))
-        }, status: hits.isEmpty ? L("No results") : L("\(hits.count)\(isTruncated ? "+" : "") matches"))
+        }, status: hits.isEmpty ? L("No results") : L("\(hits.count)\(isTruncated ? "+" : "") match\(hits.count == 1 ? "" : "es")"))
     }
 
     private func activateQuickSearch(_ mode: QuickSearchOverlay.Mode, _ index: Int?) {
@@ -6709,16 +6715,19 @@ final class WorkspaceWindow {
                                actions: [.init(title: L("Dismiss")) {}])
             status.setMessage(L("Rename failed"))
         case .success(let edit):
-            apply(edit, title: L("Rename"))
-            let files = edit.changes.count
-            status.setMessage(L("Renamed \(oldName) to \(newName) in \(files) file\(files == 1 ? "" : "s")"))
-            bottomPanel.recordLog(L("Renamed \(oldName) to \(newName): \(edit.editCount) edits in \(files) files"))
+            status.setMessage("")
+            apply(edit, title: L("Rename")) { [weak self] applied in
+                let files = applied.changes.count
+                self?.status.setMessage(L("Renamed \(oldName) to \(newName) in \(files) file\(files == 1 ? "" : "s")"))
+                self?.bottomPanel.recordLog(L("Renamed \(oldName) to \(newName): \(applied.editCount) edits in \(files) files"))
+            }
         }
     }
 
     /// Applies a workspace edit: open files change in their editors (undoable, unsaved);
     /// other files are rewritten on disk, keeping their encoding and line endings.
-    private func apply(_ edit: LSPWorkspaceEdit, title: String) {
+    /// `onApplied` gets what the user left checked in the preview; it is not called on Cancel.
+    private func apply(_ edit: LSPWorkspaceEdit, title: String, onApplied: @escaping (LSPWorkspaceEdit) -> Void = { _ in }) {
         let currentURL = displayedID.flatMap { documents[$0]?.saved.url }
         let skip = RefactoringPlan.shouldSkipPreview(
             edit: edit,
@@ -6728,21 +6737,22 @@ final class WorkspaceWindow {
         )
         if skip {
             commitWorkspaceEdit(edit, title: title)
+            onApplied(edit)
             return
         }
-        presentEditPreview(edit, title: title)
+        presentEditPreview(edit, title: title, onApplied: onApplied)
     }
 
     /// Shows the diff of `edit` and applies it on confirmation.
-    private func presentEditPreview(_ edit: LSPWorkspaceEdit, title: String) {
+    private func presentEditPreview(_ edit: LSPWorkspaceEdit, title: String, onApplied: @escaping (LSPWorkspaceEdit) -> Void = { _ in }) {
         var openTexts: [String: String] = [:]
         for doc in documents.values {
             openTexts[WorkspacePaths.display(doc.saved.url).lowercased()] = doc.text
         }
-        showEditPreview(RefactoringPlan.build(edit: edit, openTexts: openTexts), title: title)
+        showEditPreview(RefactoringPlan.build(edit: edit, openTexts: openTexts), title: title, onApplied: onApplied)
     }
 
-    private func showEditPreview(_ plan: [RefactoringFileChange], title: String) {
+    private func showEditPreview(_ plan: [RefactoringFileChange], title: String, onApplied: @escaping (LSPWorkspaceEdit) -> Void = { _ in }) {
         guard !plan.isEmpty else { return }
 
         dismissRefactoringPreview()
@@ -6752,6 +6762,7 @@ final class WorkspaceWindow {
             self?.dismissRefactoringPreview()
             let previewed = plan.filter { $0.kind == .textEdit }.map { ($0.url, $0.oldText) }
             self?.commitWorkspaceEdit(filtered, title: title, previewed: Dictionary(previewed) { first, _ in first })
+            onApplied(filtered)
         }
         refactoringPreviewOverlay = overlay
         root.addChild(overlay)
@@ -6904,7 +6915,7 @@ final class WorkspaceWindow {
             let dirty = documents.values.first { $0.saved.url == url }?.isDirty == true
             return .init(title: [TextSpan(url.lastPathComponent + (dirty ? " •" : ""))], detail: path,
                          badge: (badge.badge, badge.icon, badge.color))
-        }, status: shownRecent.isEmpty ? L("No open files") : L("\(shownRecent.count) recent files"))
+        }, status: shownRecent.isEmpty ? L("No open files") : L("\(shownRecent.count) recent file\(shownRecent.count == 1 ? "" : "s")"))
     }
 
     // MARK: - Parameter info and workspace symbols

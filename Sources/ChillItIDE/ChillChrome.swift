@@ -845,7 +845,15 @@ final class ChillStatusBar: Widget {
         languageSeg.hoverHint = L("Language")
     }
 
+    /// What the bar shows when there is no message.
+    private var breadcrumbs: (parts: [String], fileBadge: (badge: String?, color: SIMD4<Float>?)?) = ([], nil)
+
     func setBreadcrumbs(_ parts: [String], fileBadge: (badge: String?, color: SIMD4<Float>?)? = nil) {
+        breadcrumbs = (parts, fileBadge)
+        show(parts, fileBadge: fileBadge)
+    }
+
+    private func show(_ parts: [String], fileBadge: (badge: String?, color: SIMD4<Float>?)?) {
         breadcrumbRow.removeAllChildren()
         for (idx, part) in parts.enumerated() {
             if idx > 0 {
@@ -860,8 +868,9 @@ final class ChillStatusBar: Widget {
         setNeedsLayout()
     }
 
+    /// Shown in place of the breadcrumbs until they change; an empty text brings them back.
     func setMessage(_ text: String) {
-        setBreadcrumbs(text.isEmpty ? [] : [text])
+        if text.isEmpty { show(breadcrumbs.parts, fileBadge: breadcrumbs.fileBadge) } else { show([text], fileBadge: nil) }
     }
 
     func setPosition(line: Int, column: Int) {
