@@ -1768,7 +1768,9 @@ final class WorkspaceWindow {
                     bottomPanel.recordLog(L("Saved \(document.url.lastPathComponent)"))
                     showStatus(for: document)
                 case .failure(let error):
+                    // Running the old version of the file would only mislead.
                     debugAfterSaving = nil
+                    runAfterSaving = nil
                     bottomPanel.recordProblem(L("Save failed: \(error.localizedDescription)"))
                     notifications.post(
                         kind: .error,
@@ -4898,8 +4900,8 @@ final class WorkspaceWindow {
             status.setMessage(L("This project has no build configuration"))
             return
         }
-        if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id) } }
-        start(build)
+        if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id, automatic: true) } }
+        if saving.isEmpty { start(build) } else { runAfterSaving = build }
     }
 
     /// The open file and the caret's line, for debugger commands.
