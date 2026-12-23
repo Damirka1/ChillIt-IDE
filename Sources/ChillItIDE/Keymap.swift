@@ -82,6 +82,7 @@ enum KeymapPreset: String, CaseIterable {
             "stepInto": KeyChord(.f11),
             "stepOut": KeyChord(.f11, modifiers: .shift),
             "toggleBreakpoint": KeyChord(.f9),
+            "toggleBookmark": KeyChord(.character("k"), modifiers: [.primary, .alt]),
             "runToCursor": nil,
             "evaluate": nil,
             "commit": nil,

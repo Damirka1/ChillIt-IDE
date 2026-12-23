@@ -101,6 +101,7 @@ The pictures show made-up projects and tasks.
 - Language servers restart with the new SDKs when Settings closes; the menu also has **Restart Language Servers**.
 - Minimap with sections and Git/diagnostic marks, sticky scroll of enclosing scopes, indent guides, and `Ctrl`+wheel to change the font size.
 - Multiple cursors (`Alt`+click, `Alt+J` next occurrence, `Ctrl+Shift+L` all occurrences, `Ctrl+Alt+Up/Down`) and structural selection (`Ctrl+W` / `Ctrl+Shift+W`).
+- Split editor (`Cmd+\` / `Ctrl+\`), code templates with Tab, bookmarks (`F11`) and a window with the TODO and FIXME comments of the project.
 - Git in the editor: change bars in the gutter with Rollback and Stage Hunk, inline blame of the current line, Annotate, and the author of the last change next to the usage count.
 - Local History: snapshots on save, rename, delete, rollback and refactoring, with a diff and restore, also for deleted files.
 - Files above 20 MB open in a paged viewer with Tail and a line filter, for logs of any size.
@@ -225,7 +226,7 @@ The following script builds `dist/ChillIt.app` for Apple Silicon with the bundle
 Scripts/package-macos.sh --dmg
 ```
 
-ChillIt renders with Metal on macOS. It needs an AlloyUI `dev` checkout that includes [commit ef6391f](https://github.com/Damirka1/AlloyUI/commit/ef6391f), which keeps MoltenVK out of macOS builds.
+ChillIt renders with Metal on macOS. It needs an AlloyUI `dev` checkout that includes [commit 8271c3c](https://github.com/Damirka1/AlloyUI/commit/8271c3c9109f28e0c38bf914fb410538e6b1afae), which keeps MoltenVK out of macOS builds.
 
 ### Windows package
 

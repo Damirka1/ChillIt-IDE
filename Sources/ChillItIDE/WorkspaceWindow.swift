@@ -29,7 +29,10 @@ final class WorkspaceWindow {
     private let renderer: TextRenderer
     private let input: WidgetInputHandler
     private let io = WorkspaceIO()
-    private let editorArea = ZStackWidget()
+    let editorArea: EditorSplit
+    private weak var lastFocused: Widget?
+    /// The other half of a restored session, until its file is open.
+    private var restoreSplit: (path: String, isVertical: Bool, isFirst: Bool, fraction: CGFloat)?
     private let topBar: TopBar
     private let menuButton: HamburgerMenuButton
     private let projectWidget: ProjectWidget
@@ -50,6 +53,14 @@ final class WorkspaceWindow {
     private let androidStripeButton: ToolStripeButton
     private let logcatStripeButton: ToolStripeButton
     let logcatPane: LogcatPane
+    let todoPane: TodoPane
+    private let todoStripeButton: ToolStripeButton
+    private var todoGeneration = 0
+    private var bookmarksByPath: [String: (url: URL, marks: [Int: String])] = [:]
+    /// The lines of open files with bookmarks, to follow edits.
+    private var bookmarkLines: [String: [String]] = [:]
+    private var snippetSession: SnippetSession?
+    private lazy var userTemplates = Self.readTemplates()
     private let aiStripeButton: ToolStripeButton
     private let chatsStripeButton: ToolStripeButton
     private let databaseStripeButton: ToolStripeButton
@@ -358,6 +369,8 @@ final class WorkspaceWindow {
         monitoringStripeButton = ToolStripeButton(.refresh, glyph: "history", accessibility: L("Monitoring"), isActive: false) {}
         logcatStripeButton = ToolStripeButton(.file, glyph: "tool-logcat", accessibility: "Logcat", isActive: false) {}
         logcatPane = LogcatPane(renderer: renderer)
+        todoPane = TodoPane(renderer: renderer)
+        todoStripeButton = ToolStripeButton(.check, glyph: "tool-todo", accessibility: L("TODO and Bookmarks"), isActive: false) {}
         androidStripeButton = ToolStripeButton(.play, glyph: "tool-device", accessibility: "Android", isActive: false) {}
         aiStripeButton = ToolStripeButton(.code, glyph: "bulb", accessibility: L("AI Assistant"), isActive: false) {}
         chatsStripeButton = ToolStripeButton(.sidebar, glyph: "tool-chats", accessibility: L("Chats (\(KeyHint.toolWindow("3")))"), isActive: false) {}
@@ -438,6 +451,7 @@ final class WorkspaceWindow {
         let sidebarIsland = Island(host, cornerRadius: 10)
         findBar = FindReplaceBar(renderer: renderer)
         conflictBar = ConflictBar(renderer: renderer)
+        editorArea = EditorSplit(renderer: renderer)
         editorPane = EditorPane(renderer: renderer, tabs: tabs, findBar: findBar, conflictBar: conflictBar, content: editorArea)
         let editorIsland = Island(editorPane, cornerRadius: 10)
         split = SplitViewWidget(axis: .horizontal, fraction: sidebarFraction, first: sidebarIsland, second: editorIsland)
@@ -463,7 +477,8 @@ final class WorkspaceWindow {
             .git: gitLogPane,
             .tests: testsPane,
             .packages: packagesPane,
-            .logcat: logcatPane
+            .logcat: logcatPane,
+            .todo: todoPane
         ])
         let bottomIsland = Island(bottom, cornerRadius: 10)
         verticalSplit = SplitViewWidget(axis: .vertical, fraction: 1.0, first: rightSplit, second: bottomIsland)
@@ -476,7 +491,7 @@ final class WorkspaceWindow {
         self.leftStripe = ToolStripe(
             top: [projectStripeButton, commitStripeButton, chatsStripeButton],
             bottom: [logcatStripeButton, runStripeButton, debugStripeButton, testsStripeButton, packagesStripeButton, gitLogStripeButton,
-                     terminalStripeButton, problemsStripeButton]
+                     terminalStripeButton, todoStripeButton, problemsStripeButton]
         )
         self.rightStripe = ToolStripe(
             top: [aiStripeButton, databaseStripeButton, openProjectButton, notificationsStripeButton, structureStripeButton, monitoringStripeButton, androidStripeButton]
@@ -526,6 +541,16 @@ final class WorkspaceWindow {
         }
         commitPane.onInitRepository = { [weak self] in self?.initializeGitRepository() }
         bottomHost = bottom
+        todoStripeButton.onPress = { [weak self] in self?.showBottomTool(.todo) }
+        todoPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        todoPane.onRefresh = { [weak self] in self?.findTodos() }
+        todoPane.onOpen = { [weak self] in self?.reveal($0.url, line: $0.line, column: $0.column, length: 0) }
+        todoPane.onMenu = { [weak self] mark, point in
+            guard mark.isBookmark else { return }
+            self?.presentDropdown(anchor: point, width: 220, items: [
+                .action(icon: .trash, title: L("Remove Bookmark")) { [weak self] in self?.toggleBookmark(mark.url, line: mark.line, text: "") }
+            ])
+        }
         problemsStripeButton.onPress = { [weak self] in self?.showBottomTool(.problems) }
         terminalStripeButton.onPress = { [weak self] in self?.showBottomTool(.terminal) }
         runStripeButton.onPress = { [weak self] in self?.showBottomTool(.run) }
@@ -761,6 +786,12 @@ final class WorkspaceWindow {
             self.root.requestAnimationTick()
         }
         tabs.onSelect = { [weak self] in self?.display($0) }
+        editorArea.onSelect = { [weak self] in self?.goTo($0) }
+        editorArea.onClose = { [weak self] id in
+            guard let self else { return }
+            if id == self.displayedID, let other = self.editorArea.otherID { self.goTo(other) }
+            self.unsplitEditor()
+        }
         tabs.onCloseRequest = { [weak self] in self?.closeTabs([$0]) }
         tabs.overflow = settings.tabOverflow == .wrap ? .wrap : .scroll
         tabs.onContextMenu = { [weak self] id, point in self?.presentTabMenu(for: id, at: point) }
@@ -770,6 +801,8 @@ final class WorkspaceWindow {
         }
         tabs.onClose = { [weak self] id in
             guard let self else { return }
+            let isKept = self.database.consoles[id]?.protected == true
+            if self.editorArea.otherID == id, !isKept { self.editorArea.unsplit() }
             if let console = self.database.consoles[id] {
                 if console.protected {
                     let title = self.databaseTabTitles[id] ?? console.profile.name
@@ -781,7 +814,7 @@ final class WorkspaceWindow {
                 self.database.remove(id)
                 self.databaseTabTitles[id] = nil
                 self.markSessionDirty()
-                if self.displayedID == id || self.tabs.tabs.isEmpty { self.display(self.tabs.selectedID) }
+                if self.displayedID == id || self.tabs.tabs.isEmpty { self.goTo(self.editorArea.otherID ?? self.tabs.selectedID) }
                 return
             }
             if let editor = self.documents[id]?.editor {
@@ -802,7 +835,7 @@ final class WorkspaceWindow {
             self.diffViews[id] = nil
             self.markSessionDirty()
             self.refreshTabTitles()
-            if self.displayedID == id || self.tabs.tabs.isEmpty { self.display(self.tabs.selectedID) }
+            if self.displayedID == id || self.tabs.tabs.isEmpty { self.goTo(self.editorArea.otherID ?? self.tabs.selectedID) }
         }
 
         let shortcuts = ShortcutManager()
@@ -1077,6 +1110,14 @@ final class WorkspaceWindow {
         for (id, title, digit, handler) in toolWindows {
             shortcuts.register(id: id, title: title, shortcut: KeyChord(.character(digit), modifiers: toolModifier), handler: handler)
         }
+        shortcuts.register(id: "splitRight", title: L("Split Editor"), shortcut: KeyChord(.character("\\"), modifiers: .primary)) {
+            [weak self] in
+            guard let self else { return }
+            if self.editorArea.isSplit { self.unsplitEditor() } else { self.splitEditor(.horizontal) }
+        }
+        shortcuts.register(id: "otherHalf", title: L("Go to the Other Half"), shortcut: KeyChord(.character("\\"), modifiers: [.primary, .alt])) {
+            [weak self] in self?.goTo(self?.editorArea.otherID)
+        }
         shortcuts.register(id: "commit", title: L("Commit"), shortcut: KeyChord(.character("k"), modifiers: .primary)) {
             [weak self] in
             guard let self else { return }
@@ -1096,6 +1137,15 @@ final class WorkspaceWindow {
             guard let self, let here = self.caretSourceLine else { return }
             self.toggleBreakpoint(url: here.url, line: here.line, askCondition: false)
         }
+        shortcuts.register(id: "toggleBookmark", title: L("Toggle Bookmark"), shortcut: KeyChord(.f11)) { [weak self] in
+            guard let self, let id = self.displayedID, let document = self.documents[id] else { return }
+            let line = document.editor.cursorLine
+            self.toggleBookmark(document.saved.url, line: line, text: document.editor.lines[line])
+        }
+        shortcuts.register(id: "showBookmarks", title: L("TODO and Bookmarks"), shortcut: KeyChord(.f11, modifiers: [.primary])) {
+            [weak self] in self?.showBottomTool(.todo)
+        }
+        shortcuts.register(id: "editTemplates", title: L("Edit Code Templates"), shortcut: nil) { [weak self] in self?.editTemplates() }
         shortcuts.register(id: "editBreakpoint", title: L("Edit Breakpoint"), shortcut: KeyChord(.f8, modifiers: [.primary, .shift])) {
             [weak self] in
             guard let self, let here = self.caretSourceLine else { return }
@@ -1275,6 +1325,7 @@ final class WorkspaceWindow {
                self.aiCompletion.handleKey(event, in: focusedEditor) {
                 return true
             }
+            if event.phase == .down, let self, self.handleSnippetKey(event) { return true }
             if event.phase == .down, let self, self.handleTreeKey(event) {
                 return true
             }
@@ -1569,6 +1620,8 @@ final class WorkspaceWindow {
             renderer: renderer,
             wake: { [weak context] in context?.wakeFromBackground() }
         )
+        followFocusInSplit()
+        updateBookmarks()
         gitEditor.update(
             editor: source?.editor,
             url: source?.saved.url,
@@ -1665,6 +1718,14 @@ final class WorkspaceWindow {
                     if let id = documents.first(where: { Self.sessionPath($0.value.saved.url) == active })?.key ?? pdfPanes.first(where: { Self.sessionPath($0.value.url) == active })?.key ?? largeFilePanes.first(where: { Self.sessionPath($0.value.url) == active })?.key {
                         tabs.selectTab(id: id)
                     }
+                    if let split = restoreSplit, let other = tabs.tabs.first(where: { tab in
+                        (documents[tab.id]?.saved.url ?? pdfPanes[tab.id]?.url).map(Self.sessionPath) == split.path
+                    })?.id, other != displayedID, let view = tabView(other) {
+                        editorArea.split(split.isVertical ? .vertical : .horizontal, otherID: other, title: tabTitle(other), view,
+                                         otherFirst: split.isFirst, fraction: split.fraction)
+                        applyMarkers(to: other)
+                    }
+                    restoreSplit = nil
                 }
             case .diskChecked(let changes):
                 handleDiskChanges(changes)
@@ -1679,6 +1740,7 @@ final class WorkspaceWindow {
             case .indexed(let index, let targets, let tree):
                 guard index.root == folder else { continue }
                 fileIndex = index
+                if bottomVisible && bottomHost.tool == .todo { findTodos() }
                 treeIndex = tree
                 updateTreePicker()
                 if treeView.usesIndex {
@@ -1696,7 +1758,7 @@ final class WorkspaceWindow {
             case .tests(let id, let result):
                 testsPane.finish(id, result)
                 testGutter.updateResults(testsPane.allResults)
-                if let active = displayedID { applyMarkers(to: active) }
+                for shown in [displayedID, editorArea.otherID].compactMap(\.self) { applyMarkers(to: shown) }
             case .metrics(let id, let ide, let app):
                 guard id == monitorRequest else { continue }
                 rightPanel.updateMetrics(ide: ide, app: app)
@@ -1740,6 +1802,10 @@ final class WorkspaceWindow {
                     runPane.isRunning = false
                     runToolbarGroup.isRunning = false
                 }
+            case .todosFound(let generation, let hits, let isTruncated):
+                guard generation == todoGeneration else { continue }
+                todoPane.show(todos: hits.map { .init(url: $0.url, path: $0.relativePath, line: $0.line, column: $0.column, text: $0.preview) },
+                              isTruncated: isTruncated)
             case .textSearched(let generation, let hits, let isTruncated):
                 guard generation == textSearchGeneration else { continue }
                 showTextResults(hits, isTruncated: isTruncated)
@@ -1878,6 +1944,8 @@ final class WorkspaceWindow {
                     refreshGit()
                     languageServices.save(id: id)
                     documents[id]?.saved = document
+                    if document.url.lastPathComponent == CodeTemplate.file { userTemplates = Self.readTemplates() }
+                    if bottomVisible && bottomHost.tool == .todo { findTodos() }
                     // Edits made while the file was being written keep it dirty.
                     if let savedRevision, documents[id]?.editor.textRevision == savedRevision {
                         documents[id]?.cleanRevision = savedRevision
@@ -2670,6 +2738,8 @@ final class WorkspaceWindow {
             // Leave the old project as it was, to come back to it later.
             saveProjectState(for: previous)
             breakpointsByPath.removeAll()
+            bookmarksByPath.removeAll()
+            todoPane.show(todos: [], isTruncated: false)
             closeCleanDocuments()
             for id in documents.keys { showBreakpoints(in: id) }
         }
@@ -2832,11 +2902,12 @@ final class WorkspaceWindow {
         case .tests: "tests"
         case .packages: "packages"
         case .logcat: "logcat"
+        case .todo: "todo"
         }
     }
 
     private static func bottomTool(named name: String) -> BottomHost.Tool? {
-        let all: [BottomHost.Tool] = [.problems, .terminal, .run, .debug, .git, .tests, .packages, .logcat]
+        let all: [BottomHost.Tool] = [.problems, .terminal, .run, .debug, .git, .tests, .packages, .logcat, .todo]
         return all.first { bottomToolName($0) == name }
     }
 
@@ -2870,6 +2941,9 @@ final class WorkspaceWindow {
             androidDevice: androidDeviceID,
             breakpoints: Dictionary(breakpointsByPath.values.map { entry in
                 (WorkspacePaths.display(entry.url), entry.lines.values.sorted { $0.line < $1.line })
+            }) { first, _ in first },
+            bookmarks: Dictionary(bookmarksByPath.values.map { entry in
+                (WorkspacePaths.display(entry.url), entry.marks.sorted { $0.key < $1.key }.map { ProjectState.Bookmark(line: $0.key, text: $0.value) })
             }) { first, _ in first },
             chat: rightPanel.aiPane.chat.isBlank || ChatLibrary.key(rightPanel.aiPane.chat.root) != ChatLibrary.key(project)
                 ? nil : rightPanel.aiPane.chat.id)
@@ -2925,8 +2999,15 @@ final class WorkspaceWindow {
             .separator,
             .action(icon: .check, title: tab.isPinned ? L("Unpin Tab") : L("Pin Tab")) { [weak self] in
                 self?.setPinned(!tab.isPinned, id)
-            }
+            },
+            .separator,
+            .action(icon: .splitVertical, title: L("Split Right"), enabled: all.count > 1) { [weak self] in self?.splitEditor(.horizontal, with: id) },
+            .action(icon: .splitHorizontal, title: L("Split Down"), enabled: all.count > 1) { [weak self] in self?.splitEditor(.vertical, with: id) }
         ]
+        if editorArea.isSplit {
+            items.append(.action(icon: .refresh, title: L("Turn the Split")) { [weak self] in self?.editorArea.turn(); self?.markSessionDirty() })
+            items.append(.action(icon: .close, title: L("Unsplit")) { [weak self] in self?.unsplitEditor() })
+        }
         if let url {
             items += [
                 .separator,
@@ -2969,6 +3050,10 @@ final class WorkspaceWindow {
             let url = URL(fileURLWithPath: path)
             breakpointsByPath[Self.debugSourceKey(url)] = (url, Dictionary(items.map { ($0.line, $0) }) { first, _ in first })
         }
+        for (path, items) in state.bookmarks {
+            let url = URL(fileURLWithPath: path)
+            bookmarksByPath[Self.debugSourceKey(url)] = (url, Dictionary(items.map { ($0.line, $0.text) }) { first, _ in first })
+        }
         for id in documents.keys { showBreakpoints(in: id) }
         if let run = state.runConfiguration {
             awaitedRunName = run
@@ -2986,6 +3071,7 @@ final class WorkspaceWindow {
         guard reopeningFiles, !state.openFiles.isEmpty else { return }
         restoreRemaining = state.openFiles.count
         restoreActive = state.activeFile?.lowercased()
+        restoreSplit = nil
         for file in state.openFiles {
             pendingCursor[file.path.lowercased()] = CodePosition(line: file.line, column: file.column)
             if file.pinned { pendingPinned.insert(Self.sessionPath(URL(fileURLWithPath: file.path))) }
@@ -3270,7 +3356,14 @@ final class WorkspaceWindow {
         } else if id != nil, let here = currentLocation {
             navigation.record(here)
         }
+        let previousID = displayedID
         displayedID = id
+        if let id, id == editorArea.otherID {
+            // Its tab was closed: the split has nothing on that side any more.
+            let isOver = previousID.map { previous in !tabs.tabs.contains { $0.id == previous } } ?? true
+            _ = editorArea.activate(id)
+            if isOver { editorArea.unsplit() }
+        } else if id == nil { editorArea.unsplit() }
         if let id {
             recentDocumentIDs.removeAll { $0 == id }
             recentDocumentIDs.insert(id, at: 0)
@@ -3283,11 +3376,10 @@ final class WorkspaceWindow {
         }
         editorPane.documentToolbar = id.flatMap { markdownPanes[$0]?.modeControl }
         editorPane.setNeedsLayout()
-        editorArea.removeAllChildren()
+        editorArea.setActive(id: id, title: tabTitle(id), id.flatMap(tabView) ?? welcome.frame(maxWidth: .infinity, maxHeight: .infinity))
         editorPane.contentFillsBottom = id == Self.openProjectTabID
         openProjectButton.isActive = (id == Self.openProjectTabID)
         if id == Self.openProjectTabID {
-            editorArea.addChild(openProject.frame(maxWidth: .infinity, maxHeight: .infinity))
             openProject.refreshView()
             findBar.attach(nil)
             findBar.dismiss()
@@ -3296,7 +3388,6 @@ final class WorkspaceWindow {
             status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "OpenProject")
             status.setMessage("")
         } else if let id, let console = database.consoles[id] {
-            editorArea.addChild(console.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(console.editor)
             editorPane.showInspectionCheck = false
             dismissCompletion()
@@ -3308,7 +3399,6 @@ final class WorkspaceWindow {
             status.setMessage("")
             updatePosition(line: console.editor.cursorLine, column: console.editor.cursorColumn)
         } else if let id, let pane = metadataPanes[id] {
-            editorArea.addChild(pane.editor.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.dismiss()
             findBar.attach(pane.editor)
             editorPane.showInspectionCheck = false
@@ -3320,7 +3410,6 @@ final class WorkspaceWindow {
             status.setMessage(L("Decompiled from \(pane.assembly)"))
             updatePosition(line: pane.editor.cursorLine, column: pane.editor.cursorColumn)
         } else if let id, let large = largeFilePanes[id] {
-            editorArea.addChild(large.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(nil)
             findBar.dismiss()
             editorPane.showInspectionCheck = false
@@ -3329,7 +3418,6 @@ final class WorkspaceWindow {
             status.setDocumentMeta(lineEnding: "", encoding: "UTF-8", indent: "", language: L("Large File · Read-Only"))
             status.setMessage("")
         } else if let id, let pdf = pdfPanes[id] {
-            editorArea.addChild(pdf.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(nil)
             findBar.dismiss()
             editorPane.showInspectionCheck = false
@@ -3338,13 +3426,11 @@ final class WorkspaceWindow {
             status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "PDF")
             status.setMessage("")
         } else if let id, let diff = diffViews[id] {
-            editorArea.addChild(diff.viewer.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(nil)
             editorPane.showInspectionCheck = false
             status.setBreadcrumbs([L("Diff"), diff.path])
             status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: L("Diff"))
         } else if let id, let document = documents[id] {
-            editorArea.addChild((markdownPanes[id] ?? document.editor as Widget).frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(document.editor)
             editorPane.showInspectionCheck = analyzedDocuments.contains(id)
             applyMarkers(to: id)
@@ -3356,7 +3442,6 @@ final class WorkspaceWindow {
             showStatus(for: document.saved)
         } else {
             welcome.setRecent(recentWorkspaces)
-            editorArea.addChild(welcome.frame(maxWidth: .infinity, maxHeight: .infinity))
             findBar.attach(nil)
             findBar.dismiss()
             editorPane.showInspectionCheck = false
@@ -3367,6 +3452,57 @@ final class WorkspaceWindow {
         }
         updateConflictBar()
         updateTitle()
+    }
+
+    /// Shows the tab and marks it in the bar.
+    private func goTo(_ id: String?) {
+        if let id, tabs.selectedID != id { tabs.selectTab(id: id) }
+        display(id)
+    }
+
+    private func tabTitle(_ id: String?) -> String { id.flatMap { id in tabs.tabs.first { $0.id == id }?.title } ?? "" }
+
+    /// What the tab shows.
+    private func tabView(_ id: String) -> Widget? {
+        let view: Widget? = id == Self.openProjectTabID ? openProject : database.consoles[id] ?? metadataPanes[id]?.editor
+            ?? largeFilePanes[id] ?? pdfPanes[id] ?? diffViews[id]?.viewer ?? markdownPanes[id] ?? documents[id]?.editor
+        return view?.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Split
+
+    /// Shows this tab next to the other file: to its right, or under it.
+    func splitEditor(_ axis: WidgetAxis, with id: String? = nil) {
+        guard let id = id ?? displayedID else { return }
+        let isOpen = { (id: String) in self.tabs.tabs.contains { $0.id == id } }
+        let partner = id == displayedID
+            ? editorArea.otherID ?? recentDocumentIDs.first { $0 != id && isOpen($0) } ?? tabs.tabs.first { $0.id != id }?.id
+            : displayedID
+        guard let partner, let view = tabView(partner) else {
+            status.setMessage(L("Open another file to split the editor"))
+            return
+        }
+        editorArea.unsplit()
+        goTo(id)
+        // The view may have been in the half that just closed.
+        editorArea.split(axis, otherID: partner, title: tabTitle(partner), view, otherFirst: true)
+        applyMarkers(to: partner)
+        if let editor = shownEditor { input.becomeFirstResponder(editor) }
+        markSessionDirty()
+    }
+
+    private func unsplitEditor() {
+        editorArea.unsplit()
+        if let editor = shownEditor { input.becomeFirstResponder(editor) }
+        markSessionDirty()
+    }
+
+    /// Typing or clicking in the other half makes it the active one.
+    private func followFocusInSplit() {
+        let focused = input.focusedWidget
+        guard focused !== lastFocused else { return }
+        lastFocused = focused
+        if let focused, let other = editorArea.otherID, editorArea.id(holding: focused) == other { goTo(other) }
     }
 
     private func showStatus(for document: WorkspaceDocument) {
@@ -3671,6 +3807,7 @@ final class WorkspaceWindow {
             case .terminal: !settings.showTerminalPanelButton
             case .problems: !settings.showProblemsPanelButton
             case .logcat: closesAndroid
+            case .todo: false
             }
             if currentHidden { setBottomPanel(visible: false) }
         }
@@ -4301,6 +4438,7 @@ final class WorkspaceWindow {
     }
 
     private func updateBottomStripe() {
+        todoStripeButton.isActive = bottomVisible && bottomHost.tool == .todo
         problemsStripeButton.isActive = bottomVisible && bottomHost.tool == .problems
         terminalStripeButton.isActive = bottomVisible && bottomHost.tool == .terminal
         runStripeButton.isActive = bottomVisible && bottomHost.tool == .run
@@ -4633,7 +4771,7 @@ final class WorkspaceWindow {
         "nextProblem", "previousProblem", "reformat", "quickDoc", "quickDocF1", "goToLine", "goToLineG", "parameterInfo", "fileStructure",
         "contextActions", "find", "replace", "findNext", "findPrevious", "nextGitChange", "prevGitChange", "toggleBreakpoint",
         "editBreakpoint", "runToCursor", "rollbackFile", "closeTab", "closeAllTabs", "nextTab", "previousTab", "back", "forward",
-        "aiInlineEdit", "aiComplete", "hideAllPanels", "selectInTree"
+        "aiInlineEdit", "aiComplete", "hideAllPanels", "selectInTree", "splitRight", "otherHalf", "toggleBookmark"
     ]
 
     /// True when the command has its own meaning in the chat mode, or none.
@@ -4750,6 +4888,7 @@ final class WorkspaceWindow {
         bottomHost.tool = tool
         setBottomPanel(visible: true)
         updateBottomStripe()
+        if tool == .todo { findTodos() }
         if tool == .terminal {
             terminalPane.terminal.startIfNeeded(in: folder)
             input.becomeFirstResponder(terminalPane.terminal)
@@ -6860,9 +6999,12 @@ final class WorkspaceWindow {
     private func requestCompletion() {
         guard let id = displayedID, let editor = documents[id]?.editor else { return }
         let line = editor.cursorLine
+        // The templates do not wait for the server.
+        completionItems = []
+        let hasTemplates = refilterCompletion()
         completionRequest = languageServices.completion(id: id, line: line, column: editor.cursorColumn,
                                                         lineText: editor.lines[line])
-        if completionRequest == nil { status.setMessage(L("No language server for this file")) }
+        if completionRequest == nil, !hasTemplates { status.setMessage(L("No language server for this file")) }
         root.requestAnimationTick()
     }
 
@@ -6896,17 +7038,20 @@ final class WorkspaceWindow {
         return (String(line[start..<end]), start)
     }
 
-    private func refilterCompletion() {
-        guard let prefix = completionPrefix(), !completionItems.isEmpty else { return }
+    @discardableResult private func refilterCompletion() -> Bool {
+        guard let prefix = completionPrefix() else { return false }
+        let templates = self.templates(startingWith: prefix)
+        guard !completionItems.isEmpty || !templates.isEmpty else { return false }
         let needle = prefix.text.lowercased()
         let starts = completionItems.filter { needle.isEmpty || $0.label.lowercased().hasPrefix(needle) }
         let fuzzy = needle.isEmpty ? [] : completionItems.filter {
             !$0.label.lowercased().hasPrefix(needle) && FuzzyMatcher.match(needle, in: $0.label) != nil
         }
-        let filtered = starts + fuzzy
+        let exact = templates.filter { $0.label == prefix.text }
+        let filtered = exact + starts + templates.filter { $0.label != prefix.text } + fuzzy
         guard !filtered.isEmpty else {
             dismissCompletion()
-            return
+            return false
         }
         if completionPopup == nil, let id = displayedID, let editor = documents[id]?.editor {
             let index = editor.characterIndex(for: CodePosition(line: editor.cursorLine, column: prefix.start))
@@ -6919,6 +7064,102 @@ final class WorkspaceWindow {
             root.setNeedsLayout()
         }
         completionPopup?.setItems(Array(filtered.prefix(200)))
+        return true
+    }
+
+    // MARK: - Code templates
+
+    private static var templatesURL: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("ChillItIDE", isDirectory: true).appendingPathComponent(CodeTemplate.file)
+    }
+
+    private static func readTemplates() -> [CodeTemplate] {
+        guard !Preferences.isReadOnly, let url = templatesURL, let data = try? FileIOGate.read(url) else { return [] }
+        return (try? JSONDecoder().decode([CodeTemplate].self, from: data)) ?? []
+    }
+
+    private func editTemplates() {
+        guard !Preferences.isReadOnly, let url = Self.templatesURL else { return }
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileIOGate.write(Data(CodeTemplate.example.utf8), to: url)
+        }
+        open(url)
+    }
+
+    /// Templates for a word that starts here; a name after a dot is a member, never a template.
+    private func templates(startingWith prefix: (text: String, start: Int)) -> [LSPCompletionItem] {
+        guard !prefix.text.isEmpty, let id = displayedID, let document = documents[id] else { return [] }
+        let line = Array(document.editor.lines[document.editor.cursorLine])
+        if prefix.start > 0, [".", "$", "@", "#"].contains(line[prefix.start - 1]) { return [] }
+        return CodeTemplate.all(for: SourceLanguage(fileName: document.saved.url.lastPathComponent), user: userTemplates)
+            .filter { $0.abbreviation.hasPrefix(prefix.text) }.compactMap(\.completionItem)
+    }
+
+    /// Tab in a template goes to its next place; after an abbreviation it brings the template.
+    private func handleSnippetKey(_ event: KeyEvent) -> Bool {
+        guard let editor = shownEditor, editor.isEditable, input.focusedWidget === editor else { return false }
+        if let session = snippetSession {
+            if session.editor !== editor || event.key == .escape { snippetSession = nil }
+            else if event.key == .tab, event.modifiers.subtracting(.shift).isEmpty {
+                let goesOn = session.move(event.modifiers.contains(.shift) ? -1 : 1)
+                if !goesOn || session.isLast { snippetSession = nil }
+                if goesOn { return true }
+            }
+        }
+        guard event.key == .tab, event.modifiers.isEmpty, editor.selectionRange == nil, completionPopup == nil, let prefix = completionPrefix(),
+              let item = templates(startingWith: prefix).first(where: { $0.label == prefix.text }) else { return false }
+        insertCompletion(item)
+        return true
+    }
+
+    // MARK: - Bookmarks and TODO
+
+    private func toggleBookmark(_ url: URL, line: Int, text: String) {
+        let key = Self.debugSourceKey(url)
+        var entry = bookmarksByPath[key] ?? (url, [:])
+        if entry.marks.removeValue(forKey: line) == nil { entry.marks[line] = text.trimmingCharacters(in: .whitespaces) }
+        bookmarksByPath[key] = entry.marks.isEmpty ? nil : entry
+        for (id, document) in documents where Self.debugSourceKey(document.saved.url) == key { bookmarkLines[id] = document.editor.lines }
+        markSessionDirty()
+        root.requestAnimationTick()
+    }
+
+    /// Bookmarks stay with their lines; the icons share the gutter with those of the tests.
+    private func updateBookmarks() {
+        for id in [displayedID, editorArea.otherID].compactMap(\.self) {
+            guard let document = documents[id] else { continue }
+            let editor = document.editor, key = Self.debugSourceKey(document.saved.url)
+            if var entry = bookmarksByPath[key] {
+                let lines = editor.lines
+                if let before = bookmarkLines[id], before.count != lines.count {
+                    var marks: [Int: String] = [:]
+                    for (from, to) in SourceBreakpoint.moved(Array(entry.marks.keys), from: before, to: lines) { marks[to] = entry.marks[from] }
+                    entry.marks = marks
+                    bookmarksByPath[key] = marks.isEmpty ? nil : entry
+                    markSessionDirty()
+                }
+                bookmarkLines[id] = lines
+            }
+            let marks = bookmarksByPath[key]?.marks ?? [:]
+            let shown = Set(editor.gutterIcons.filter { $0.value.tag == "bookmark" }.keys)
+            let wanted = Set(marks.keys.filter { editor.gutterIcons[$0].map { $0.tag == "bookmark" } ?? true })
+            guard shown != wanted else { continue }
+            var icons = editor.gutterIcons.filter { $0.value.tag != "bookmark" }
+            for line in wanted { icons[line] = EditorGutterIcon(symbol: .bookmark, color: ChillPalette.of(appearance).accent, tag: "bookmark") }
+            editor.gutterIcons = icons
+        }
+        guard bottomVisible, bottomHost.tool == .todo else { return }
+        todoPane.show(bookmarks: bookmarksByPath.values.flatMap { entry in
+            entry.marks.map { TodoPane.Mark(url: entry.url, path: entry.url.lastPathComponent, line: $0.key, column: 0, text: $0.value, isBookmark: true) }
+        }.sorted { ($0.path, $0.line) < ($1.path, $1.line) })
+    }
+
+    private func findTodos() {
+        guard let index = fileIndex else { return }
+        todoGeneration = io.findTodos(in: index, openTexts: unsavedTexts)
+        root.requestAnimationTick()
     }
 
     private func insertCompletion(_ item: LSPCompletionItem) {
@@ -6931,8 +7172,15 @@ final class WorkspaceWindow {
             start = min(LSPText.column(ofUTF16Offset: from.character, in: editor.lines[line]), editor.cursorColumn)
         }
         let above = Array(editor.lines[..<line])
-        editor.select(from: CodePosition(line: line, column: start), to: CodePosition(line: line, column: editor.cursorColumn))
-        editor.insertString(item.insertText)
+        if let source = item.snippet {
+            let leading = String(editor.lines[line].prefix { $0 == " " || $0 == "\t" })
+            let from = editor.characterIndex(for: CodePosition(line: line, column: start))
+            snippetSession = SnippetSession.insert(.indented(source, by: leading, unit: String(repeating: " ", count: settings.tabWidth)),
+                                                   in: from..<editor.caretIndex, of: editor)
+        } else {
+            editor.select(from: CodePosition(line: line, column: start), to: CodePosition(line: line, column: editor.cursorColumn))
+            editor.insertString(item.insertText)
+        }
         input.becomeFirstResponder(editor)
         applyCompletionEdits(item.additionalEdits.filter { $0.range.endLine < line }, in: editor)
         pendingImport = languageServices.completionEdits(id: id, of: item).map { ($0, id, above) }
@@ -7619,7 +7867,11 @@ final class WorkspaceWindow {
             sidebarFraction: Double(sidebarVisible ? split.fraction : sidebarFraction),
             bottomPanelVisible: bottomVisible,
             bottomPanelFraction: Double(bottomVisible ? verticalSplit.fraction : bottomFraction),
-            chatMode: isChatMode)
+            chatMode: isChatMode,
+            splitFile: editorArea.otherID.flatMap { documents[$0]?.saved.url ?? pdfPanes[$0]?.url }.map(WorkspacePaths.display),
+            splitIsVertical: editorArea.axis == .vertical,
+            splitIsFirst: editorArea.isActiveSecond,
+            splitFraction: Double(editorArea.fraction))
         Preferences.set(session.encoded(), forKey: Self.sessionKey)
     }
 
@@ -7642,6 +7894,7 @@ final class WorkspaceWindow {
         // Reads finish in order on the IO queue, so the folder arrives before the files.
         restoreRemaining = saved.openFiles.count
         restoreActive = saved.activeFile?.lowercased()
+        restoreSplit = saved.splitFile.map { ($0.lowercased(), saved.splitIsVertical, saved.splitIsFirst, CGFloat(saved.splitFraction)) }
         for file in saved.openFiles {
             pendingCursor[file.path.lowercased()] = CodePosition(line: file.line, column: file.column)
             if file.pinned { pendingPinned.insert(Self.sessionPath(URL(fileURLWithPath: file.path))) }
@@ -8097,10 +8350,12 @@ private final class EditorPane: Widget {
         for w in [inspectionCheck, errorIcon, warningIcon, errorCount, warningCount] as [Widget] { w.frame = .zero }
         guard showInspectionCheck && bounds.width > 40 else { return }
         // Right-aligned before the scrollbar: "⛔ 2  ⚠ 1", or a check when clean.
-        var x = bounds.width - 26
+        let half = (content as? EditorSplit)?.activeContent ?? CGRect(origin: .zero, size: content.frame.size)
+        let y = top + half.minY
+        var x = half.maxX - 26
         if problemCounts.errors == 0 && problemCounts.warnings == 0 {
             inspectionCheck.color = palette.success
-            inspectionCheck.frame = CGRect(x: x, y: top + 6, width: 16, height: 16)
+            inspectionCheck.frame = CGRect(x: x, y: y + 6, width: 16, height: 16)
             inspectionCheck.layout()
             return
         }
@@ -8108,11 +8363,11 @@ private final class EditorPane: Widget {
                                             (problemCounts.errors, errorIcon, errorCount, palette.danger)] where count > 0 {
             let size = label.layoutSize(CGSize(width: 60, height: 18))
             x -= size.width
-            label.frame = CGRect(x: x, y: top + 5, width: size.width, height: 18)
+            label.frame = CGRect(x: x, y: y + 5, width: size.width, height: 18)
             label.layout()
             x -= 17
             icon.color = color
-            icon.frame = CGRect(x: x, y: top + 7, width: 14, height: 14)
+            icon.frame = CGRect(x: x, y: y + 7, width: 14, height: 14)
             icon.layout()
             x -= 10
         }

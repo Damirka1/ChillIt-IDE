@@ -126,6 +126,8 @@ public struct LSPCompletionItem: Sendable, Equatable {
     public let detail: String?
     /// Text to insert (insertText or textEdit.newText, else the label).
     public let insertText: String
+    /// The same text with places to fill in, when the server sent it so.
+    public let snippet: String?
     /// LSP CompletionItemKind (2 method, 3 function, 6 variable, 7 class, 14 keyword…).
     public let kind: Int
     public let sortText: String
@@ -146,38 +148,14 @@ public struct LSPCompletionItem: Sendable, Equatable {
         let range = LSPRange.parse(value["textEdit"]?["range"] ?? value["textEdit"]?["insert"])
         var insert = edit ?? value["insertText"]?.stringValue ?? label
         // Snippets: drop placeholders like ${1:name} and $0 rather than inserting them literally.
-        if value["insertTextFormat"]?.intValue == 2 { insert = LSPCompletionItem.stripSnippet(insert) }
+        let snippet = value["insertTextFormat"]?.intValue == 2 ? insert : nil
+        if let snippet { insert = CodeSnippet(snippet).text }
         return LSPCompletionItem(label: label.trimmingCharacters(in: .whitespaces), detail: value["detail"]?.stringValue,
-                                 insertText: insert, kind: value["kind"]?.intValue ?? 1,
+                                 insertText: insert, snippet: snippet, kind: value["kind"]?.intValue ?? 1,
                                  sortText: value["sortText"]?.stringValue ?? label,
                                  start: range.map { ($0.startLine, $0.startCharacter) },
                                  additionalEdits: value["additionalTextEdits"]?.arrayValue?.compactMap(LSPTextEdit.parse) ?? [],
                                  raw: value)
-    }
-
-    static func stripSnippet(_ text: String) -> String {
-        var result = ""
-        var i = text.startIndex
-        while i < text.endIndex {
-            if text[i] == "$" {
-                let next = text.index(after: i)
-                if next < text.endIndex, text[next] == "{" {
-                    // ${n:default} -> default
-                    if let close = text[next...].firstIndex(of: "}") {
-                        let inner = text[text.index(after: next)..<close]
-                        if let colon = inner.firstIndex(of: ":") { result += inner[inner.index(after: colon)...] }
-                        i = text.index(after: close)
-                        continue
-                    }
-                } else if next < text.endIndex, text[next].isNumber {
-                    i = text.index(after: next)
-                    continue
-                }
-            }
-            result.append(text[i])
-            i = text.index(after: i)
-        }
-        return result
     }
 }
 
@@ -671,7 +649,7 @@ public final class LanguageServerClient: @unchecked Sendable {
                 "textDocument": [
                     "synchronization": ["didSave": true, "dynamicRegistration": false],
                     "publishDiagnostics": ["relatedInformation": false],
-                    "completion": ["completionItem": ["snippetSupport": false,
+                    "completion": ["completionItem": ["snippetSupport": true,
                                                       "resolveSupport": ["properties": ["additionalTextEdits"]]]],
                     "definition": ["linkSupport": true],
                     "references": [:],

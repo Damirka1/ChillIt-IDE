@@ -45,10 +45,16 @@ public struct WorkspaceSession: Codable, Equatable, Sendable {
     public var bottomPanelFraction: Double
     /// The chat was in the middle of the window instead of the editor.
     public var chatMode: Bool
+    /// The file in the other half of a split editor.
+    public var splitFile: String?
+    public var splitIsVertical: Bool
+    public var splitIsFirst: Bool
+    public var splitFraction: Double
 
     public init(folder: String? = nil, openFiles: [OpenFile] = [], activeFile: String? = nil,
                 sidebarVisible: Bool = true, sidebarFraction: Double = 0.24,
-                bottomPanelVisible: Bool = false, bottomPanelFraction: Double = 0.72, chatMode: Bool = false) {
+                bottomPanelVisible: Bool = false, bottomPanelFraction: Double = 0.72, chatMode: Bool = false,
+                splitFile: String? = nil, splitIsVertical: Bool = false, splitIsFirst: Bool = true, splitFraction: Double = 0.5) {
         self.folder = folder
         self.openFiles = openFiles
         self.activeFile = activeFile
@@ -57,6 +63,10 @@ public struct WorkspaceSession: Codable, Equatable, Sendable {
         self.bottomPanelVisible = bottomPanelVisible
         self.bottomPanelFraction = bottomPanelFraction
         self.chatMode = chatMode
+        self.splitFile = splitFile
+        self.splitIsVertical = splitIsVertical
+        self.splitIsFirst = splitIsFirst
+        self.splitFraction = splitFraction
         normalize()
     }
 
@@ -70,7 +80,11 @@ public struct WorkspaceSession: Codable, Equatable, Sendable {
                   sidebarFraction: try c.decodeIfPresent(Double.self, forKey: .sidebarFraction) ?? 0.24,
                   bottomPanelVisible: try c.decodeIfPresent(Bool.self, forKey: .bottomPanelVisible) ?? false,
                   bottomPanelFraction: try c.decodeIfPresent(Double.self, forKey: .bottomPanelFraction) ?? 0.72,
-                  chatMode: try c.decodeIfPresent(Bool.self, forKey: .chatMode) ?? false)
+                  chatMode: try c.decodeIfPresent(Bool.self, forKey: .chatMode) ?? false,
+                  splitFile: try c.decodeIfPresent(String.self, forKey: .splitFile),
+                  splitIsVertical: try c.decodeIfPresent(Bool.self, forKey: .splitIsVertical) ?? false,
+                  splitIsFirst: try c.decodeIfPresent(Bool.self, forKey: .splitIsFirst) ?? true,
+                  splitFraction: try c.decodeIfPresent(Double.self, forKey: .splitFraction) ?? 0.5)
     }
 
     public static let maxOpenFiles = 30

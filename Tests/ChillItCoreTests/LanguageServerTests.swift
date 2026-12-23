@@ -112,8 +112,7 @@ struct LanguageServerTests {
 
     @Test
     func stripsSnippetPlaceholders() {
-        #expect(LSPCompletionItem.stripSnippet("print(${1:items})$0") == "print(items)")
-        #expect(LSPCompletionItem.stripSnippet("plain") == "plain")
+        #expect(CodeSnippet("print(${1:items})$0").text == "print(items)")
     }
 
     @Test func completionsBringTheirImports() throws {

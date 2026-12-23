@@ -36,6 +36,12 @@ public struct SourceBreakpoint: Sendable, Equatable, Hashable, Codable {
 
     /// The breakpoints by line after an edit: each stays with its line of code. The ones on
     /// deleted lines go away; a line joined with others keeps its own.
+    /// The same for plain line numbers.
+    public static func moved(_ lines: [Int], from old: [String], to new: [String]) -> [(from: Int, to: Int)] {
+        let marks = Dictionary(lines.map { ($0, SourceBreakpoint(line: $0, condition: "\($0)")) }) { first, _ in first }
+        return moved(marks, from: old, to: new).compactMap { to, mark in mark.condition.flatMap(Int.init).map { ($0, to) } }
+    }
+
     public static func moved(_ breakpoints: [Int: SourceBreakpoint], from old: [String], to new: [String]) -> [Int: SourceBreakpoint] {
         guard old.count != new.count else { return breakpoints }
         let shorter = min(old.count, new.count)

@@ -39,6 +39,7 @@ final class WorkspaceIO: Sendable {
         /// A rebase or the like went on; it holds where it stopped again, nil when it is finished.
         case gitContinued(Result<GitOperation?, any Error>, action: String?)
         case gitLastMessage(String)
+        case todosFound(generation: Int, hits: [TextSearchHit], isTruncated: Bool)
         case gitStashes([GitStash])
         case gitStashApplied(Result<Bool, any Error>)
         case gitRebase(first: GitCommit, isPushed: Bool, Result<[GitRebaseStep], any Error>)
@@ -95,6 +96,7 @@ final class WorkspaceIO: Sendable {
     private let completions = Mutex<[Completion]>([])
     private let indexGeneration = Atomic<Int>(0)
     private let searchGeneration = Atomic<Int>(0)
+    private let todoGeneration = Atomic<Int>(0)
 
     /// Runs after every completion, on any thread: the window sleeps until something wakes it.
     let onDelivery = Mutex<(@Sendable () -> Void)?>(nil)
@@ -223,6 +225,18 @@ final class WorkspaceIO: Sendable {
             let devices = AndroidSDK.locate(project: project).map(AndroidDevice.list)
             self.deliver(.androidDevices(devices))
         }
+    }
+
+    /// Finds TODO and FIXME comments; a newer call cancels this one. Returns its generation.
+    func findTodos(in index: WorkspaceFileIndex, openTexts: [String: String]) -> Int {
+        let generation = todoGeneration.add(1, ordering: .relaxed).newValue
+        searchQueue.async {
+            let isStale = { self.todoGeneration.load(ordering: .relaxed) != generation }
+            guard !isStale(), let matcher = try? TextMatcher(#"\b(TODO|FIXME)\b"#, TextSearchOptions(caseSensitive: true, isRegex: true)) else { return }
+            let result = WorkspaceTextSearch.search(matcher, in: index, openTexts: openTexts, isCancelled: isStale)
+            if !isStale() { self.deliver(.todosFound(generation: generation, hits: result.hits, isTruncated: result.isTruncated)) }
+        }
+        return generation
     }
 
     /// Starts a text search; a newer call cancels this one. Returns its generation.

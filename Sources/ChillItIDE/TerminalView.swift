@@ -845,7 +845,7 @@ private final class TerminalTabChip: Widget {
 
 /// The bottom island: switches between Problems, Terminal, Build/Run, Debug, and Git Log.
 final class BottomHost: Widget {
-    enum Tool: Hashable { case problems, terminal, run, debug, git, tests, packages, logcat }
+    enum Tool: Hashable { case problems, terminal, run, debug, git, tests, packages, logcat, todo }
 
     var tool: Tool = .problems { didSet { if tool != oldValue { setNeedsLayout() } } }
     private let panes: [Tool: Widget]
