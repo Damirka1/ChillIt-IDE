@@ -1094,6 +1094,7 @@ Reset filters=Сбросить фильтры
 Reset this scope=Сбросить этот язык
 Reset=Сбросить
 Response details=Подробности ответа
+Resolve the conflicts first: {}=Сначала разрешите конфликты: {}
 Restart ChillIt=Перезапустить
 Restart Language Servers=Перезапустить языковые серверы
 Restart shell=Перезапустить оболочку

@@ -86,6 +86,54 @@ struct GitClientTests {
         #expect(try git.status() == [GitFileStatus(path: ".gitignore", kind: .untracked, isStaged: false)])
     }
 
+    /// Next.js names files `[id].tsx`; as a pattern that is also `i.tsx`.
+    @Test(.enabled(if: ProcessRunner.locate("git") != nil))
+    func takesPathsLiterally() throws {
+        let git = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: git.root) }
+        for name in ["[id].tsx", "i.tsx"] { try FileIOGate.write(Data("one\n".utf8), to: git.root.appendingPathComponent(name)) }
+        try git.commit(message: "feat: add", paths: ["[id].tsx", "i.tsx"])
+        for name in ["[id].tsx", "i.tsx"] { try FileIOGate.write(Data("two\n".utf8), to: git.root.appendingPathComponent(name)) }
+        try git.stage(["[id].tsx"])
+        #expect(try git.status().filter(\.isStaged).map(\.path) == ["[id].tsx"])
+        try git.rollback(["[id].tsx"])
+        #expect(try git.status().map(\.path) == ["i.tsx"])
+    }
+
+    @Test(.enabled(if: ProcessRunner.locate("git") != nil))
+    func namesTheBranchBeforeTheFirstCommit() throws {
+        let git = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: git.root) }
+        #expect(try git.currentBranch() == "main")
+        try git.git(["commit", "--allow-empty", "-m", "first"])
+        try git.git(["checkout", "-q", "--detach"])
+        #expect(try git.currentBranch() == git.headCommitHash()?.prefix(git.currentBranch().count).description)
+    }
+
+    @Test(.enabled(if: ProcessRunner.locate("git") != nil))
+    func commitsAMergeOnceItsConflictsAreResolved() throws {
+        let git = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: git.root) }
+        func write(_ name: String, _ text: String) throws { try FileIOGate.write(Data(text.utf8), to: git.root.appendingPathComponent(name)) }
+        try write("a.txt", "base\n")
+        try git.commit(message: "base", paths: ["a.txt"])
+        try git.createBranch("side")
+        try write("a.txt", "side\n")
+        try write("b.txt", "side\n")
+        try git.commit(message: "side", paths: ["a.txt", "b.txt"])
+        try git.checkout("main")
+        try write("a.txt", "main\n")
+        try git.commit(message: "main", paths: ["a.txt"])
+        #expect(throws: GitError.self) { try git.git(["merge", "side"]) }
+
+        #expect(throws: GitError.self) { try git.commit(message: "merge", paths: ["a.txt"]) }
+        #expect(try git.status().contains { $0.kind == .conflicted })
+        try write("a.txt", "both\n")
+        try git.commit(message: "merge", paths: ["a.txt"])
+        #expect(try git.status().isEmpty)
+        #expect(try git.history().commits.first?.parents.count == 2)
+    }
+
     @Test(.enabled(if: ProcessRunner.locate("git") != nil))
     func readsAndFiltersPagedHistory() throws {
         let git = try makeRepository()

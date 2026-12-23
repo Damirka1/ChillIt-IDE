@@ -108,23 +108,29 @@ public struct GitClient: Sendable {
     }
 
     @discardableResult
-    func git(_ arguments: [String]) throws -> String {
-        var output = try ProcessRunner.run("git", ["-c", "core.quotepath=off"] + arguments, in: root)
+    func git(_ arguments: [String]) throws -> String { try output(of: arguments).stdoutText }
+
+    /// Paths are names, never patterns: rolling back `[id].tsx` must not touch `i.tsx`.
+    private static let baseArguments = ["-c", "core.quotepath=off", "--literal-pathspecs"]
+
+    private func output(of arguments: [String]) throws -> ProcessRunner.Output {
+        var output = try ProcessRunner.run("git", Self.baseArguments + arguments, in: root)
         // Git before 2.38 (Ubuntu 22.04 has 2.34) does not know --clear-decorations; without it
         // log.excludeDecoration may hide some refs, which is all it changes.
         if !output.succeeded, arguments.contains("--clear-decorations"),
            output.stderrText.contains("--clear-decorations") {
-            output = try ProcessRunner.run("git", ["-c", "core.quotepath=off"] + arguments.filter { $0 != "--clear-decorations" }, in: root)
+            output = try ProcessRunner.run("git", Self.baseArguments + arguments.filter { $0 != "--clear-decorations" }, in: root)
         }
         guard output.succeeded else {
             let message = output.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
             throw GitError(message: message.isEmpty ? L("git \(arguments.first ?? "") failed") : message)
         }
-        return output.stdoutText
+        return output
     }
 
     public func status() throws -> [GitFileStatus] {
-        Self.parseStatus(try git(["status", "--porcelain=v1", "-z", "--untracked-files=all"]))
+        // Looking must not take the index lock from a git command the user runs meanwhile.
+        Self.parseStatus(try git(["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"]))
     }
 
     /// Parses `git status --porcelain=v1 -z`.
@@ -154,11 +160,12 @@ public struct GitClient: Sendable {
     }
 
     public func currentBranch() throws -> String {
-        let name = try git(["rev-parse", "--abbrev-ref", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
-        if name == "HEAD" {
-            return try git(["rev-parse", "--short", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Works before the first commit too, when HEAD names a branch that does not exist yet.
+        if let name = try? git(["symbolic-ref", "--quiet", "--short", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines),
+           !name.isEmpty {
+            return name
         }
-        return name
+        return try git(["rev-parse", "--short", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public func localBranches() throws -> [String] {
@@ -244,7 +251,7 @@ public struct GitClient: Sendable {
     /// The commit's unified patch, optionally scoped to one changed file.
     public func commitDiff(_ commit: GitCommit, file: GitCommitFile? = nil) throws -> String {
         let paths = file.map { [$0.oldPath, $0.path].compactMap { $0 } } ?? []
-        return try git(["--literal-pathspecs"] + Self.commitDiffArguments + ["--patch",
+        return try git(Self.commitDiffArguments + ["--patch",
                        "--no-color", "--no-ext-diff", "--no-textconv", commit.hash, "--"] + paths)
     }
 
@@ -277,8 +284,32 @@ public struct GitClient: Sendable {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw GitError(message: L("Enter a commit message.")) }
         guard !paths.isEmpty else { throw GitError(message: L("Select files to commit.")) }
+        let marked = try conflictedPaths().filter { paths.contains($0) && hasConflictMarkers($0) }
+        guard marked.isEmpty else {
+            throw GitError(message: L("Resolve the conflicts first: \(marked.joined(separator: ", "))"))
+        }
         try git(["add", "-A", "--"] + paths)
-        try git(["commit", "-m", trimmed, "--only", "--"] + paths)
+        if isCombiningCommits {
+            // Git takes no part of a merge or cherry-pick: the commit holds everything it brought in.
+            try git(["commit", "-m", trimmed])
+        } else {
+            try git(["commit", "-m", trimmed, "--only", "--"] + paths)
+        }
+    }
+
+    /// A merge or cherry-pick waits for its commit.
+    private var isCombiningCommits: Bool {
+        ["MERGE_HEAD", "CHERRY_PICK_HEAD"].contains { (try? git(["rev-parse", "--verify", "--quiet", $0])) != nil }
+    }
+
+    private func conflictedPaths() throws -> [String] {
+        try git(["diff", "--name-only", "--diff-filter=U", "-z"]).split(separator: "\0").map(String.init)
+    }
+
+    private func hasConflictMarkers(_ path: String) -> Bool {
+        guard let data = try? FileIOGate.read(root.appendingPathComponent(path)) else { return false }
+        let lines = data.split(separator: 0x0A)
+        return lines.contains { $0.starts(with: "<<<<<<< ".utf8) } && lines.contains { $0.starts(with: ">>>>>>> ".utf8) }
     }
 
     private var hasHead: Bool { (try? git(["rev-parse", "--verify", "--quiet", "HEAD"])) != nil }
@@ -363,12 +394,9 @@ public struct GitClient: Sendable {
                 try git(["pull", "--ff-only"])
                 return .updated
             } catch let error as GitError {
-                let lower = error.message.lowercased()
-                if lower.contains("not possible to fast-forward")
-                    || lower.contains("divergent branches")
-                    || lower.contains("cannot fast-forward") {
-                    return .diverged(error.message)
-                }
+                // Git's text depends on its language; the counts do not.
+                let position = aheadBehind()
+                if position.ahead > 0, position.behind > 0 { return .diverged(error.message) }
                 throw error
             }
         case .merge:
@@ -413,7 +441,8 @@ public struct GitClient: Sendable {
     /// Reads the file content at a git revision (e.g. `"HEAD"` or `""` for the index).
     public func fileContent(at revision: String = "HEAD", path: String) throws -> String {
         let normalized = path.replacingOccurrences(of: "\\", with: "/")
-        return try git(["show", "\(revision):\(normalized)"])
+        let output = try output(of: ["show", "\(revision):\(normalized)"])
+        return WorkspaceDocument.text(of: output.stdout) ?? output.stdoutText
     }
 
     /// Stages a unified diff patch into the Git index via `git apply --cached`.
