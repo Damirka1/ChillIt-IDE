@@ -49,7 +49,7 @@ extension TerminalScreen {
             let from = index == start.line ? min(start.column, cells.count) : 0
             let to = index == end.line ? min(max(from, end.column), cells.count) : cells.count
             let wraps = index < last && cells.last?.wraps == true && to == cells.count
-            var chars = cells[from..<to].map(\.character)
+            var chars = cells[Self.wholeCharacters(from..<to, in: cells)].filter { $0.width != .filler }.map(\.character)
             if !wraps { while chars.last == " " { chars.removeLast() } }
             result.append(String(chars))
             if index < last, !wraps { result.append("\n") }
@@ -72,14 +72,15 @@ extension TerminalScreen {
         let cells = line(at: position.line)
         guard !cells.isEmpty else { return 0..<0 }
         let index = min(max(0, position.column), cells.count - 1)
-        func kind(_ c: Character) -> Int {
-            c.isWhitespace ? 0 : Self.wordDelimiters.contains(c) ? 1 : 2
+        func kind(_ column: Int) -> Int {
+            let c = cells[column].width == .filler && column > 0 ? cells[column - 1].character : cells[column].character
+            return c.isWhitespace ? 0 : Self.wordDelimiters.contains(c) ? 1 : 2
         }
-        let wanted = kind(cells[index].character)
+        let wanted = kind(index)
         if wanted == 1 { return index..<index + 1 }
         var low = index, high = index + 1
-        while low > 0, kind(cells[low - 1].character) == wanted { low -= 1 }
-        while high < cells.count, kind(cells[high].character) == wanted { high += 1 }
+        while low > 0, kind(low - 1) == wanted { low -= 1 }
+        while high < cells.count, kind(high) == wanted { high += 1 }
         return low..<high
     }
 
@@ -123,9 +124,20 @@ extension TerminalScreen {
             return TerminalLink(target: .url(hyperlinks[Int(id) - 1]), start: place(low), end: place(high, isEnd: true))
         }
 
-        let text = String(cells.map(\.character))
-        guard let found = TerminalLinkDetector.links(in: text).first(where: { $0.range.contains(offset) }) else { return nil }
-        return TerminalLink(target: found.target, start: place(found.range.lowerBound), end: place(found.range.upperBound, isEnd: true))
+        // The detector counts characters, which differ from cells where wide ones stand.
+        // Emoji become a sign that cannot join its neighbour into one character.
+        let columns = cells.indices.filter { cells[$0].width != .filler }
+        let text = String(columns.map { column -> Character in
+            let character = cells[column].character
+            return character.unicodeScalars.contains(where: \.properties.isEmojiPresentation) ? "\u{FFFD}" : character
+        })
+        for found in TerminalLinkDetector.links(in: text) where columns.indices.contains(found.range.upperBound - 1) {
+            let start = columns[found.range.lowerBound], last = columns[found.range.upperBound - 1]
+            let end = last + (cells[last].width == .wide ? 2 : 1)
+            guard (start..<end).contains(offset) else { continue }
+            return TerminalLink(target: found.target, start: place(start), end: place(end, isEnd: true))
+        }
+        return nil
     }
 
     /// Turns an index into a line number that does not change as old lines are trimmed.
@@ -233,14 +245,15 @@ extension TerminalScreen {
         guard !needle.isEmpty else { return [] }
         var result: [TerminalMatch] = []
         for index in 0..<lineCount {
-            let text = Array(TerminalScreen.text(of: line(at: index)).lowercased())
-            guard text.count >= needle.count else { continue }
+            let (characters, columns) = TerminalScreen.characters(of: line(at: index))
+            guard characters.count >= needle.count else { continue }
+            let text = characters.map { $0.isUppercase ? $0.lowercased().first ?? $0 : $0 }
             var column = 0
             while column + needle.count <= text.count {
                 if Array(text[column..<column + needle.count]) == needle {
                     let line = absoluteLine(index)
-                    result.append(TerminalMatch(start: TerminalPosition(line: line, column: column),
-                                                end: TerminalPosition(line: line, column: column + needle.count)))
+                    result.append(TerminalMatch(start: TerminalPosition(line: line, column: columns[column]),
+                                                end: TerminalPosition(line: line, column: columns[column + needle.count])))
                     if result.count >= limit { return result }
                     column += needle.count
                 } else {

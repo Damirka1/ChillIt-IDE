@@ -98,4 +98,21 @@ struct TerminalTextTests {
         #expect(screen.absoluteLine(0) == 1)
         #expect(screen.lineIndex(0) == -1)
     }
+
+    @Test
+    func columnsCountCellsAfterWideCharacters() throws {
+        let screen = TerminalScreen(columns: 60, rows: 1)
+        screen.feed("日本🇯🇵👩‍👧 src/main.swift:12 Ошибка")
+        let start = try #require(screen.lines[0].firstIndex { $0.character == "s" })
+        let link = try #require(screen.link(at: TerminalPosition(line: 0, column: start)))
+        #expect(link.target == .file(path: "src/main.swift", line: 11, column: nil))
+        #expect(link.start.column == start && link.end.column == start + 17)
+        #expect(screen.link(at: TerminalPosition(line: 0, column: start - 1)) == nil)
+        let match = try #require(screen.matches(of: "ошибка").first)
+        #expect(match.start.column == start + 18 && match.end.column == start + 24)
+        #expect(screen.text(from: match.start, to: match.end) == "Ошибка")
+        // Half of a wide character selects all of it, a word includes both halves.
+        #expect(screen.text(from: TerminalPosition(line: 0, column: 1), to: TerminalPosition(line: 0, column: 3)) == "日本")
+        #expect(screen.wordRange(at: TerminalPosition(line: 0, column: 1)).lowerBound == 0)
+    }
 }

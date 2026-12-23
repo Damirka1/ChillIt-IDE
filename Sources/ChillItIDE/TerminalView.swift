@@ -236,7 +236,8 @@ final class TerminalView: Widget, KeyInputReceiver {
             let absolute = self.screen.absoluteLine(index)
             return TerminalRowWidget(renderer: self.renderer, cells: line, fontSize: self.fontSize,
                                      cellWidth: self.cellWidth, caretColumn: caret, isFocused: self.isFocused,
-                                     selection: selection.flatMap { Self.columns(of: $0, onLine: absolute) },
+                                     selection: selection.flatMap { Self.columns(of: $0, onLine: absolute) }
+                                         .map { TerminalScreen.wholeCharacters($0, in: line) },
                                      link: link.flatMap { Self.columns(of: ($0.start, $0.end), onLine: absolute) })
         }
         setNeedsLayout()
@@ -626,17 +627,20 @@ private final class TerminalRowWidget: Widget {
             let runStart = i
             let inLink = link.map { $0.contains(runStart) } ?? false
             var text = ""
-            while i < cells.count, cells[i].character != " ", cells[i].style == style,
-                  (link.map { $0.contains(i) } ?? false) == inLink {
+            // A wide character is placed alone: its font may advance by something else than two cells.
+            let isWide = cells[i].width == .wide
+            repeat {
                 text.append(cells[i].character)
                 i += 1
-            }
+            } while !isWide && i < cells.count && cells[i].character != " " && cells[i].width != .wide
+                && cells[i].style == style && (link.map { $0.contains(i) } ?? false) == inLink
             let label = TextWidget(textRenderer: renderer)
             label.fontSize = fontSize
             label.string = text
             label.color = inLink ? palette.link : colors(style).0
             let size = label.layoutSize(CGSize(width: CGFloat.greatestFiniteMagnitude, height: bounds.height))
-            label.frame = CGRect(x: CGFloat(runStart) * cellWidth, y: ((bounds.height - size.height) / 2).rounded(),
+            let inset = isWide ? max(0, (2 * cellWidth - size.width) / 2) : 0
+            label.frame = CGRect(x: CGFloat(runStart) * cellWidth + inset, y: ((bounds.height - size.height) / 2).rounded(),
                                  width: size.width + 1, height: size.height)
             addChild(label)
             label.layout()
@@ -1023,26 +1027,32 @@ extension TerminalView {
             current = head.end > anchor.start ? head.end : head.start
         }
         var index = min(max(0, screen.lineIndex(current.line)), screen.lineCount - 1)
-        func length(_ index: Int) -> Int { TerminalScreen.text(of: screen.line(at: index)).count }
+        func columns(_ index: Int) -> [Int] { TerminalScreen.characters(of: screen.line(at: index)).columns }
+        func length(_ index: Int) -> Int { columns(index).last ?? 0 }
         var column = min(current.column, length(index))
         switch step {
         case .character(let delta):
-            column += delta
-            if column < 0 {
-                if index > 0 { index -= 1; column = length(index) } else { column = 0 }
-            } else if column > length(index) {
-                if index < screen.lineCount - 1 { index += 1; column = 0 } else { column = length(index) }
+            let stops = columns(index)
+            if let next = delta > 0 ? stops.first(where: { $0 > column }) : stops.last(where: { $0 < column }) {
+                column = next
+            } else if delta < 0, index > 0 {
+                index -= 1
+                column = length(index)
+            } else if delta > 0, index < screen.lineCount - 1 {
+                index += 1
+                column = 0
             }
         case .word(let forward):
-            let text = TerminalScreen.text(of: screen.line(at: index))
-            if forward, column >= text.count, index < screen.lineCount - 1 {
+            let (text, stops) = TerminalScreen.characters(of: screen.line(at: index))
+            if forward, column >= length(index), index < screen.lineCount - 1 {
                 index += 1
                 column = 0
             } else if !forward, column == 0, index > 0 {
                 index -= 1
                 column = length(index)
             } else {
-                column = CodeEditorWidget.wordBoundary(in: text, from: column, forward: forward)
+                let from = stops.firstIndex { $0 >= column } ?? text.count
+                column = stops[min(CodeEditorWidget.wordBoundary(in: String(text), from: from, forward: forward), text.count)]
             }
         case .line(let delta):
             index = min(max(0, index + delta), screen.lineCount - 1)

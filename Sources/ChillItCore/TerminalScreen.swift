@@ -24,10 +24,20 @@ public struct TerminalCell: Sendable, Equatable {
     public var style: TerminalStyle
     /// Set on the last cell of a line the text wrapped from, so the next line continues it.
     public var wraps = false
+    public var width = Width.single
 
-    public init(character: Character, style: TerminalStyle) {
+    public enum Width: UInt8, Sendable {
+        case single
+        /// The first of the two cells a CJK character or an emoji takes.
+        case wide
+        /// No character of its own: the second cell of a wide one, or a last column too narrow for it.
+        case filler
+    }
+
+    public init(character: Character, style: TerminalStyle, width: Width = .single) {
         self.character = character
         self.style = style
+        self.width = width
     }
 
     public static let blank = TerminalCell(character: " ", style: TerminalStyle())
@@ -81,9 +91,32 @@ public final class TerminalScreen {
     }
 
     public static func text(of line: [TerminalCell]) -> String {
-        var chars = line.map(\.character)
-        while chars.last == " " { chars.removeLast() }
-        return String(chars)
+        String(characters(of: line).text)
+    }
+
+    /// The characters of a line without trailing blanks, and the column where each begins,
+    /// followed by the column where the last one ends.
+    public static func characters(of line: [TerminalCell]) -> (text: [Character], columns: [Int]) {
+        var end = line.count
+        while end > 0, line[end - 1].character == " ", end < 2 || line[end - 2].width != .wide { end -= 1 }
+        var text: [Character] = [], columns: [Int] = []
+        text.reserveCapacity(end)
+        columns.reserveCapacity(end + 1)
+        for column in 0..<end where line[column].width != .filler {
+            text.append(line[column].character)
+            columns.append(column)
+        }
+        return (text, columns + [end])
+    }
+
+    /// Widens a range of columns so that it does not cut a wide character in half.
+    public static func wholeCharacters(_ range: Range<Int>, in line: [TerminalCell]) -> Range<Int> {
+        func cuts(_ column: Int) -> Bool {
+            column > 0 && column < line.count && line[column].width == .filler && line[column - 1].width == .wide
+        }
+        guard !range.isEmpty else { return range }
+        return (cuts(range.lowerBound) ? range.lowerBound - 1 : range.lowerBound)
+            ..< (cuts(range.upperBound) ? range.upperBound + 1 : range.upperBound)
     }
 
     public func resize(columns newColumns: Int, rows newRows: Int) {
@@ -103,6 +136,7 @@ public final class TerminalScreen {
                 lines[i] += Array(repeating: .blank, count: columns - lines[i].count)
             } else {
                 lines[i].removeLast(lines[i].count - columns)
+                if lines[i][columns - 1].width == .wide { lines[i][columns - 1] = .blank }
             }
         }
         if lines.count > rows {
@@ -166,7 +200,7 @@ public final class TerminalScreen {
             cursorColumn = min(columns - 1, (cursorColumn / 8 + 1) * 8)
         case 0x07, 0x00, 0x7F: break
         case 0x00..<0x20: break
-        default: put(Character(scalar))
+        default: put(scalar)
         }
     }
 
@@ -218,15 +252,18 @@ public final class TerminalScreen {
         case "J": eraseDisplay(arg(0, 0))
         case "K": eraseLine(arg(0, 0))
         case "X":
-            for c in cursorColumn..<min(columns, cursorColumn + arg(0)) { lines[cursorRow][c] = blankCell() }
+            eraseCells(cursorColumn..<min(columns, cursorColumn + arg(0)))
         case "P":
             let n = min(arg(0), columns - cursorColumn)
+            splitWideCharacters(at: cursorColumn..<cursorColumn + n)
             lines[cursorRow].removeSubrange(cursorColumn..<cursorColumn + n)
             lines[cursorRow] += Array(repeating: blankCell(), count: n)
         case "@":
             let n = min(arg(0), columns - cursorColumn)
+            splitWideCharacters(at: cursorColumn..<cursorColumn)
             lines[cursorRow].insert(contentsOf: Array(repeating: blankCell(), count: n), at: cursorColumn)
             lines[cursorRow].removeLast(n)
+            if lines[cursorRow][columns - 1].width == .wide { lines[cursorRow][columns - 1] = blankCell() }
         case "L": insertLines(arg(0))
         case "M": deleteLines(arg(0))
         case "S": for _ in 0..<arg(0) { scrollUp() }
@@ -325,20 +362,84 @@ public final class TerminalScreen {
         return TerminalCell(character: " ", style: blankStyle)
     }
 
-    private func put(_ character: Character) {
+    private func put(_ scalar: Unicode.Scalar) {
+        let width = Self.columns(of: scalar)
+        guard width > 0 else { return joinToPrevious(scalar) }
+        if !pendingWrap, width == 2, cursorColumn == columns - 1 {
+            // No room for both halves: the character goes to the next line.
+            eraseCells(cursorColumn..<columns)
+            lines[cursorRow][cursorColumn].width = .filler
+            pendingWrap = true
+        }
         if pendingWrap {
             lines[cursorRow][columns - 1].wraps = true
             cursorColumn = 0
             lineFeed()
             pendingWrap = false
         }
-        lines[cursorRow][cursorColumn] = TerminalCell(character: character, style: style)
-        if cursorColumn == columns - 1 {
+        splitWideCharacters(at: cursorColumn..<cursorColumn + width)
+        lines[cursorRow][cursorColumn] = TerminalCell(character: Character(scalar), style: style, width: width == 2 ? .wide : .single)
+        if width == 2 {
+            lines[cursorRow][cursorColumn + 1] = TerminalCell(character: " ", style: style, width: .filler)
+        }
+        if cursorColumn + width >= columns {
+            cursorColumn = columns - 1
             pendingWrap = true
         } else {
-            cursorColumn += 1
+            cursorColumn += width
         }
     }
+
+    /// Adds an accent, a variation selector or a joiner to the character before the cursor.
+    private func joinToPrevious(_ scalar: Unicode.Scalar) {
+        var column = pendingWrap ? columns - 1 : cursorColumn - 1
+        if column > 0, lines[cursorRow][column].width == .filler { column -= 1 }
+        guard column >= 0 else { return }
+        var scalars = lines[cursorRow][column].character.unicodeScalars
+        scalars.append(scalar)
+        let joined = String(scalars)
+        // A real character has a few marks; the limit is against garbage.
+        if joined.count == 1, scalars.count <= 16 { lines[cursorRow][column].character = Character(joined) }
+    }
+
+    /// Blanks the halves of wide characters that stay outside when these cells of the cursor's line change.
+    private func splitWideCharacters(at range: Range<Int>) {
+        for column in [range.lowerBound, range.upperBound] where column > 0 && column < columns {
+            guard lines[cursorRow][column].width == .filler, lines[cursorRow][column - 1].width == .wide else { continue }
+            for half in [column - 1, column] {
+                lines[cursorRow][half].character = " "
+                lines[cursorRow][half].width = .single
+            }
+        }
+    }
+
+    private func eraseCells(_ range: Range<Int>) {
+        splitWideCharacters(at: range)
+        for column in range { lines[cursorRow][column] = blankCell() }
+    }
+
+    /// How many cells a character takes, as `wcwidth` and the Windows console count them.
+    static func columns(of scalar: Unicode.Scalar) -> Int {
+        let value = scalar.value
+        guard value >= 0x300 else { return 1 }
+        // Vowels and finals that join the Hangul consonant before them.
+        if (0x1160...0x11FF).contains(value) { return 0 }
+        switch scalar.properties.generalCategory {
+        case .nonspacingMark, .enclosingMark, .format: return 0
+        default: break
+        }
+        guard value >= 0x1100 else { return 1 }
+        // The letters flags are made of: one cell each, two for a flag.
+        if (0x1F1E6...0x1F1FF).contains(value) { return 1 }
+        return wideRanges.contains { $0.contains(value) } || scalar.properties.isEmojiPresentation ? 2 : 1
+    }
+
+    /// East Asian Wide and Fullwidth characters; emoji are told by their own property.
+    private static let wideRanges: [ClosedRange<UInt32>] = [
+        0x1100...0x115F, 0x2329...0x232A, 0x2E80...0x303E, 0x3041...0xA4C6, 0xA960...0xA97C, 0xAC00...0xD7A3,
+        0xF900...0xFAFF, 0xFE10...0xFE19, 0xFE30...0xFE6B, 0xFF01...0xFF60, 0xFFE0...0xFFE6,
+        0x16FE0...0x18D08, 0x1AFF0...0x1B2FB, 0x1F200...0x1F265, 0x20000...0x3FFFD
+    ]
 
     private func scrollTopFor(_ row: Int) -> Int { row >= scrollTop && row <= scrollBottom ? scrollTop : 0 }
     private func scrollBottomFor(_ row: Int) -> Int { row >= scrollTop && row <= scrollBottom ? scrollBottom : rows - 1 }
@@ -399,7 +500,7 @@ public final class TerminalScreen {
         case 2: range = 0..<columns
         default: range = cursorColumn..<columns
         }
-        for c in range { lines[cursorRow][c] = blankCell() }
+        eraseCells(range)
     }
 
     private func eraseDisplay(_ mode: Int) {

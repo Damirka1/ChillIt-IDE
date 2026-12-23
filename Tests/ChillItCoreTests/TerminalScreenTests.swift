@@ -1,4 +1,4 @@
-import ChillItCore
+@testable import ChillItCore
 import Foundation
 import Testing
 
@@ -132,5 +132,47 @@ struct TerminalScreenTests {
         screen.feed("\u{1B}[2;99r\u{1B}[3;1H\nend")
         #expect(screen.lines.count == 3 && screen.lines.allSatisfy { $0.count == 8 })
         #expect(screen.text(ofLine: 2) == "end")
+    }
+
+    @Test
+    func wideCharactersTakeTwoCells() {
+        let screen = TerminalScreen(columns: 10, rows: 2)
+        screen.feed("日本 ok😀")
+        #expect(screen.cursorColumn == 9)
+        #expect(screen.text(ofLine: 0) == "日本 ok😀")
+        #expect(screen.lines[0].map(\.width) == [.wide, .filler, .wide, .filler, .single, .single, .single, .wide, .filler, .single])
+        // One column is left: the next wide character goes to the next line whole.
+        screen.feed("語")
+        #expect(screen.text(ofLine: 1) == "語" && screen.cursorRow == 1 && screen.cursorColumn == 2)
+        #expect(screen.allText == "日本 ok😀語")
+    }
+
+    @Test
+    func overwritingHalfOfAWideCharacterRemovesIt() {
+        let screen = TerminalScreen(columns: 8, rows: 1)
+        func result(_ commands: String) -> String {
+            screen.feed("\u{1B}[2J\u{1B}[H日本語" + commands)
+            return screen.text(ofLine: 0)
+        }
+        #expect(result("\u{1B}[2Gx") == " x本語")
+        #expect(result("\u{1B}[3Gx") == "日x 語")
+        #expect(result("\u{1B}[4G\u{1B}[K") == "日")
+        #expect(result("\u{1B}[2G\u{1B}[P") == " 本語")
+        #expect(result("\u{1B}[1G\u{1B}[3@") == "   日本")
+        #expect(result("\u{1B}[2G語") == " 語 語")
+        screen.feed("\u{1B}[2J\u{1B}[H日本語")
+        screen.resize(columns: 5, rows: 1)
+        #expect(screen.text(ofLine: 0) == "日本" && screen.lines[0].allSatisfy { $0.width != .wide || $0.character != " " })
+    }
+
+    @Test
+    func marksJoinTheCharacterBeforeThem() {
+        let screen = TerminalScreen(columns: 4, rows: 1)
+        screen.feed("e\u{301}日\u{FE0F}n\u{303}")
+        #expect(screen.lines[0].map(\.character) == ["e\u{301}", "日\u{FE0F}", " ", "n\u{303}"])
+        screen.feed("\r\u{301}")
+        #expect(screen.lines[0][0].character == "e\u{301}")
+        #expect(["й", "ё", "→", "│", "™"].map { TerminalScreen.columns(of: Unicode.Scalar($0)!) } == [1, 1, 1, 1, 1])
+        #expect(["한", "！", "⚡", "🚀", "𠀀"].map { TerminalScreen.columns(of: Unicode.Scalar($0)!) } == [2, 2, 2, 2, 2])
     }
 }
