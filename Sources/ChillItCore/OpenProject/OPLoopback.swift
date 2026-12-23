@@ -51,7 +51,7 @@ final class OPLoopback: @unchecked Sendable {
         var list: UnsafeMutablePointer<addrinfo>?
         guard getaddrinfo("127.0.0.1", String(Self.port), &hints, &list) == 0, let info = list else { return nil }
         defer { freeaddrinfo(info) }
-        let handle = socket(info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol)
+        let handle = PrivateSocket.make { socket(info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol) }
         guard handle != Self.invalid else { return nil }
         #if !os(Windows)
         // Windows would let another process share the port with this option.
@@ -89,7 +89,7 @@ final class OPLoopback: @unchecked Sendable {
         while Date() < end {
             if lock.withLock({ stopped }) { throw CancellationError() }
             guard Self.readable(listener, milliseconds: 200) else { continue }
-            let peer = accept(listener, nil, nil)
+            let peer = PrivateSocket.make { accept(listener, nil, nil) }
             guard peer != Self.invalid else { continue }
             defer { Self.close(peer) }
             guard let line = Self.requestLine(peer) else { continue }

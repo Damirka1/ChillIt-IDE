@@ -190,6 +190,25 @@ struct OpenProjectTests {
         await #expect(throws: CancellationError.self) { try await waiting.value }
     }
 
+    /// A language server started during a sign-in would otherwise hold the port for as long as it runs.
+    @Test func programsDoNotInheritTheSignInPort() async throws {
+        let child = Process()
+        #if os(Windows)
+        child.executableURL = try #require(ProcessRunner.locate("ping"))
+        child.arguments = ["-n", "30", "127.0.0.1"]
+        #else
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["30"]
+        #endif
+        var loopback: OPLoopback? = try await OPLoopback.open()
+        #expect(loopback != nil)
+        _ = try FileIOGate.launch(child, input: false, captureError: false)
+        defer { child.terminate() }
+        loopback = nil
+        _ = try await OPLoopback.open()
+        #expect(child.isRunning)
+    }
+
     @Test func signInSurvivesARestart() async throws {
         func client(_ path: String, _ store: SecretStore) throws -> OpenProjectClient {
             let config = URLSessionConfiguration.ephemeral

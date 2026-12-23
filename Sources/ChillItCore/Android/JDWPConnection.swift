@@ -183,13 +183,13 @@ final class JDWPConnection: Sendable {
         #if os(Windows)
         var data = WSADATA()
         guard WSAStartup(0x0202, &data) == 0 else { return nil }
-        let handle = socket(AF_INET, SOCK_STREAM, 0)
+        let handle = PrivateSocket.make { socket(AF_INET, SOCK_STREAM, 0) }
         guard handle != ~0 else { return nil }
         #elseif canImport(Glibc)
-        let handle = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        let handle = PrivateSocket.make { socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0) }
         guard handle >= 0 else { return nil }
         #else
-        let handle = socket(AF_INET, SOCK_STREAM, 0)
+        let handle = PrivateSocket.make { socket(AF_INET, SOCK_STREAM, 0) }
         guard handle >= 0 else { return nil }
         #endif
         var address = sockaddr_in()
