@@ -38,9 +38,11 @@ struct AgentMCPTests {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mcp-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        let script = folder.appendingPathComponent("server.py")
+        try FileIOGate.write(Data(Self.server.utf8), to: script)
         let hub = MCPHub()
         defer { hub.close() }
-        hub.configure([MCPServerConfig(name: "my math", command: "python3", arguments: ["-c", Self.server], environment: [:]),
+        hub.configure([MCPServerConfig(name: "my math", command: "python3", arguments: [WorkspacePaths.display(script)], environment: [:]),
                        MCPServerConfig(name: "none", command: "chillit-no-such-program", arguments: [], environment: [:]),
                        MCPServerConfig(name: "quits", command: "python3", arguments: ["-c", "import sys; sys.exit('bad key')"], environment: [:])])
         let problems = await hub.start()

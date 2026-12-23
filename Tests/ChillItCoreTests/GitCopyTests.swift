@@ -10,7 +10,7 @@ struct GitCopyTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let git = GitClient(root: root)
         _ = try git.git(["init", "-q"])
-        for (key, value) in [("user.name", "T"), ("user.email", "t@t"), ("commit.gpgsign", "false")] { _ = try git.git(["config", key, value]) }
+        for (key, value) in [("user.name", "T"), ("user.email", "t@t"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] { _ = try git.git(["config", key, value]) }
         try write("one\ntwo\nthree\n", "a.txt", root)
         _ = try git.git(["add", "-A"])
         _ = try git.git(["commit", "-qm", "first"])

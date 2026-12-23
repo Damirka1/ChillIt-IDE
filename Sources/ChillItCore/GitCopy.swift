@@ -24,8 +24,8 @@ extension GitClient {
 
     /// Starts from the last commit: what is not committed yet stays in the project.
     public func makeCopy(for id: UUID, in folder: URL) throws -> GitCopy {
-        guard let top = try? git(["rev-parse", "--show-toplevel"]).trimmingCharacters(in: .newlines),
-              WorkspacePaths.display(URL(fileURLWithPath: top).resolvingSymlinksInPath()) == WorkspacePaths.display(root.resolvingSymlinksInPath()) else {
+        // The path from the top of the repository to here: none at the top itself.
+        guard let prefix = try? git(["rev-parse", "--show-prefix"]), prefix.trimmingCharacters(in: .newlines).isEmpty else {
             throw GitCopyError(L("A copy needs a project whose folder is a Git repository."))
         }
         guard let base = try? git(["rev-parse", "--verify", "HEAD"]).trimmingCharacters(in: .newlines) else {

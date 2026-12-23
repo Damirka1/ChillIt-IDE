@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.0 — 2026-12-23
+
 ### Added
 
 - **Chats are kept**: every project has its own chats with the AI Assistant, and they are still there after a restart, with the draft, the changed files and what the agent remembers. The history menu opens, renames and deletes them.
