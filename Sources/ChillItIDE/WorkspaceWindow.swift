@@ -6750,7 +6750,8 @@ final class WorkspaceWindow {
         overlay.onCancel = { [weak self] in self?.dismissRefactoringPreview() }
         overlay.onApply = { [weak self] filtered in
             self?.dismissRefactoringPreview()
-            self?.commitWorkspaceEdit(filtered, title: title)
+            let previewed = plan.filter { $0.kind == .textEdit }.map { ($0.url, $0.oldText) }
+            self?.commitWorkspaceEdit(filtered, title: title, previewed: Dictionary(previewed) { first, _ in first })
         }
         refactoringPreviewOverlay = overlay
         root.addChild(overlay)
@@ -6758,19 +6759,27 @@ final class WorkspaceWindow {
         input.resignFirstResponder()
     }
 
-    private func commitWorkspaceEdit(_ edit: LSPWorkspaceEdit, title: String) {
+    /// `previewed` has the texts the edits were made for: a file that changed since then is left alone,
+    /// because the positions of its edits no longer fit.
+    private func commitWorkspaceEdit(_ edit: LSPWorkspaceEdit, title: String, previewed: [URL: String] = [:]) {
         var failures: [String] = []
+        func hasChanged(_ url: URL, _ text: String) -> Bool {
+            guard let old = previewed[url], old != text else { return false }
+            failures.append(L("\(url.lastPathComponent) changed on disk"))
+            return true
+        }
         let label = L("Before \(title.lowercased())")
         for (url, edits) in edit.changes {
             let key = WorkspacePaths.display(url).lowercased()
             if let document = documents.values.first(where: { WorkspacePaths.display($0.saved.url).lowercased() == key }) {
+                if hasChanged(url, document.text) { continue }
                 recordLocalHistory(url: document.saved.url, text: document.text, label: label)
                 document.editor.replaceText(LSPTextEdit.apply(edits, to: document.text))
                 continue
             }
             do {
+                guard case .document(let document) = try WorkspaceFiles.open(url, includeHidden: true), !hasChanged(url, document.text) else { continue }
                 recordLocalHistoryFile(url: url, label: label)
-                guard case .document(let document) = try WorkspaceFiles.open(url, includeHidden: true) else { continue }
                 _ = try document.save(LSPTextEdit.apply(edits, to: document.text))
             } catch {
                 failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
