@@ -395,7 +395,8 @@ final class TerminalView: Widget, KeyInputReceiver {
         if handleScrollKey(event) { return true }
         if handleSelectionKey(event) { return true }
         if let sequence = Self.sequence(for: event, clipboard: { [weak self] in
-            self?.resolvedInputHandler?.platform.clipboardString
+            guard let self else { return nil }
+            return self.resolvedInputHandler?.platform.clipboardString.map(self.screen.pasted)
         }) {
             send(sequence)
             return true
@@ -404,19 +405,18 @@ final class TerminalView: Widget, KeyInputReceiver {
     }
 
     /// Bytes a key sends to the shell (xterm conventions), or nil when the key is not for the terminal.
+    /// `clipboard` gives the text to paste as the program wants it.
     static func sequence(for event: KeyEvent, clipboard: () -> String?) -> String? {
         #if os(macOS)
         if event.modifiers.contains(.command), case .character(let c) = event.physicalKey, c.lowercased() == "v",
            let text = clipboard() {
-            return text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
+            return text
         }
         #endif
         let ctrl = event.modifiers.contains(.control)
         // The physical key, so Ctrl+C still interrupts on a Russian layout.
         if ctrl, case .character(let c) = event.physicalKey {
-            if c == "v", let text = clipboard() {
-                return text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
-            }
+            if c == "v", let text = clipboard() { return text }
             // Ctrl+A…Ctrl+Z, Ctrl+[ \ ] ^ _ map to 0x01…0x1F.
             if let ascii = c.lowercased().unicodeScalars.first?.value, (0x61...0x7A).contains(ascii) {
                 return String(UnicodeScalar(UInt8(ascii - 0x60)))
@@ -986,7 +986,7 @@ extension TerminalView {
 
     private func paste() {
         guard let text = resolvedInputHandler?.platform.clipboardString, !text.isEmpty else { return }
-        send(text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r"))
+        send(screen.pasted(text))
     }
 
     /// Selects with the keyboard, as in an editor, starting at the caret: Shift+arrows by a

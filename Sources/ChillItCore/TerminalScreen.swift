@@ -55,6 +55,8 @@ public final class TerminalScreen {
     public private(set) var cursorRow = 0
     public private(set) var cursorColumn = 0
     public private(set) var cursorVisible = true
+    /// The program wants to know pasted text from typed one (DECSET 2004).
+    public private(set) var bracketedPaste = false
     public private(set) var title = ""
     public var maxScrollback = 5_000
     /// Targets of OSC 8 hyperlinks; cells refer to them by `TerminalStyle.hyperlink`.
@@ -285,6 +287,7 @@ public final class TerminalScreen {
             for mode in numbers.compactMap({ $0 }) {
                 switch mode {
                 case 25: cursorVisible = on
+                case 2004: bracketedPaste = on
                 case 1049, 1047, 47: on ? enterAlternateScreen() : leaveAlternateScreen()
                 default: break
                 }
@@ -537,7 +540,15 @@ public final class TerminalScreen {
         fitLines()
     }
 
+    /// What to send for pasted text. With the marks a shell inserts several lines without running
+    /// them one by one, and the text cannot end the paste by itself.
+    public func pasted(_ text: String) -> String {
+        let body = text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
+        return bracketedPaste ? "\u{1B}[200~" + body.replacingOccurrences(of: "\u{1B}", with: "") + "\u{1B}[201~" : body
+    }
+
     private func reset() {
+        bracketedPaste = false
         style = TerminalStyle()
         lines = Array(repeating: Array(repeating: .blank, count: columns), count: rows)
         cursorRow = 0

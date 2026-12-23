@@ -175,4 +175,15 @@ struct TerminalScreenTests {
         #expect(["й", "ё", "→", "│", "™"].map { TerminalScreen.columns(of: Unicode.Scalar($0)!) } == [1, 1, 1, 1, 1])
         #expect(["한", "！", "⚡", "🚀", "𠀀"].map { TerminalScreen.columns(of: Unicode.Scalar($0)!) } == [2, 2, 2, 2, 2])
     }
+
+    @Test func marksPastedTextWhenAsked() {
+        let screen = TerminalScreen(columns: 10, rows: 3)
+        #expect(screen.pasted("a\r\nb\n") == "a\rb\r")
+        screen.feed("\u{1B}[?2004h")
+        #expect(screen.pasted("a\nb") == "\u{1B}[200~a\rb\u{1B}[201~")
+        // Text cannot end the paste and go on as typed commands.
+        #expect(screen.pasted("a\u{1B}[201~rm") == "\u{1B}[200~a[201~rm\u{1B}[201~")
+        screen.feed("\u{1B}[?2004l")
+        #expect(screen.pasted("a") == "a")
+    }
 }
