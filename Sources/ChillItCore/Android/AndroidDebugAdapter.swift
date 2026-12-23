@@ -43,6 +43,7 @@ final class AndroidDebugAdapter: @unchecked Sendable {
     private var files: [String: File] = [:]
     private var packages: Set<String> = []
     private var stepRequest: Int?
+    private var exceptionRequest: Int?
     private var stepDepth = 1
     private var stepRetries = 0
     /// Where the step over began.
@@ -72,15 +73,7 @@ final class AndroidDebugAdapter: @unchecked Sendable {
                 let machine = try JDWPMachine(connection)
                 try connection.command(1, 8)
                 // Stops where the app is about to crash.
-                try connection.command(15, 1) {
-                    $0.u8(4)
-                    $0.u8(2)
-                    $0.u32(1)
-                    $0.u8(8)
-                    machine.write(type: 0, to: &$0)
-                    $0.u8(0)
-                    $0.u8(1)
-                }
+                try stopAtExceptions(caught: false, uncaught: true, machine)
                 self.machine = machine
                 let waiting = early
                 early = []
@@ -89,6 +82,22 @@ final class AndroidDebugAdapter: @unchecked Sendable {
             return
         }
         throw DebugPreparation.Failure(L("Could not connect to the app's debugger port. Close other debuggers, such as Android Studio, and try again."))
+    }
+
+    private func stopAtExceptions(caught: Bool, uncaught: Bool, _ machine: JDWPMachine) throws {
+        if let request = exceptionRequest { clear(request, kind: 4, machine) }
+        exceptionRequest = nil
+        guard caught || uncaught else { return }
+        var reply = try machine.connection.command(15, 1) {
+            $0.u8(4)
+            $0.u8(2)
+            $0.u32(1)
+            $0.u8(8)
+            machine.write(type: 0, to: &$0)
+            $0.u8(caught ? 1 : 0)
+            $0.u8(uncaught ? 1 : 0)
+        }
+        exceptionRequest = reply.i32()
     }
 
     func close() { connectionBox.withLock { $0 }?.close() }
@@ -125,8 +134,13 @@ final class AndroidDebugAdapter: @unchecked Sendable {
         switch command {
         case "initialize":
             return ["supportsConfigurationDoneRequest": true, "supportsConditionalBreakpoints": true, "supportsHitConditionalBreakpoints": true,
+                    "exceptionBreakpointFilters": [["filter": "caught", "label": "Caught"], ["filter": "uncaught", "label": "Uncaught", "default": true]],
                     "supportsLogPoints": true, "supportsSetVariable": true, "supportsEvaluateForHovers": true]
         case "attach", "launch": return nil
+        case "setExceptionBreakpoints":
+            let filters = arguments["filters"]?.arrayValue?.compactMap(\.stringValue) ?? []
+            try stopAtExceptions(caught: filters.contains("caught"), uncaught: filters.contains("uncaught"), machine)
+            return nil
         case "setBreakpoints": return try setBreakpoints(arguments, machine)
         case "configurationDone":
             try machine.connection.command(1, 9)
@@ -270,7 +284,7 @@ final class AndroidDebugAdapter: @unchecked Sendable {
     private enum Happening {
         case breakpoint(Int, UInt64)
         case step(UInt64)
-        case exception(UInt64, JDWPValue)
+        case exception(UInt64, JDWPValue, isCaught: Bool)
         case prepared(UInt64, tag: UInt8, id: UInt64, signature: String)
         case ended
     }
@@ -328,8 +342,8 @@ final class AndroidDebugAdapter: @unchecked Sendable {
             case 4:
                 let thread = machine.object(&reader)
                 _ = machine.location(&reader)
-                happenings.append(.exception(thread, machine.value(&reader)))
-                _ = machine.location(&reader)
+                let value = machine.value(&reader)
+                happenings.append(.exception(thread, value, isCaught: machine.location(&reader).type != 0))
             case 8:
                 let thread = machine.object(&reader), tag = reader.u8(), id = machine.type(&reader)
                 happenings.append(.prepared(thread, tag: tag, id: id, signature: reader.string()))
@@ -347,7 +361,11 @@ final class AndroidDebugAdapter: @unchecked Sendable {
             case .prepared(let thread, let tag, let id, let signature):
                 bind(machine.register(tag: tag, id: id, signature: signature), machine)
                 waiting = thread
-            case .exception(let thread, let exception): stops = (thread, "exception", describe(exception, thread, machine))
+            case .exception(let thread, let exception, let isCaught):
+                // The system throws and catches all the time; only the app's own code is of interest then.
+                if !isCaught || isOwnCode(thread, machine) {
+                    stops = (thread, "exception", (isCaught ? "Caught " : "Uncaught ") + describe(exception, thread, machine))
+                }
             case .breakpoint(let request, let thread):
                 if stops == nil, shouldStop(request, thread, machine) { stops = (thread, "breakpoint", nil) }
             case .step(let thread):
@@ -443,7 +461,7 @@ final class AndroidDebugAdapter: @unchecked Sendable {
         var body: [String: JSONValue] = ["reason": .string(reason), "threadId": .number(Double(number(thread))), "allThreadsStopped": true]
         if let text { body["description"] = .string(text) }
         event("stopped", .object(body))
-        if reason == "exception", let text { event("output", ["category": "stderr", "output": .string("Uncaught \(text)\n")]) }
+        if reason == "exception", let text { event("output", ["category": "stderr", "output": .string(text + "\n")]) }
     }
 
     private func go(_ machine: JDWPMachine) throws {

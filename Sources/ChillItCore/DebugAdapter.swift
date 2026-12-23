@@ -122,6 +122,25 @@ public struct DebugVariable: Sendable, Equatable {
 }
 
 /// Capabilities reported by the debug adapter in response to `initialize`.
+/// Where the debugger stops by itself when the program throws.
+public enum DebugExceptions: String, Sendable, CaseIterable {
+    case never, uncaught, all
+
+    /// The filters of an adapter that mean this; every adapter has its own names.
+    func filters(among names: [String]) -> [String] {
+        func isUncaught(_ name: String) -> Bool { name.lowercased().contains("uncaught") || name.lowercased().contains("unhandled") }
+        switch self {
+        case .never: return []
+        case .uncaught: return names.filter(isUncaught)
+        case .all:
+            // "raised" and "all" have the uncaught ones in them; an adapter of a language may only know the moment of throwing.
+            return names.filter { name in
+                isUncaught(name) || ["all", "raised", "caught", "thrown"].contains(name) || name.hasSuffix("_throw")
+            }
+        }
+    }
+}
+
 public struct DebugCapabilities: Sendable, Equatable {
     public var supportsSetVariable: Bool
     public var supportsSetExpression: Bool
@@ -358,6 +377,9 @@ public final class DebugSession: @unchecked Sendable {
         var decoder = LSPFrameDecoder()
         var breakpoints: [String: (url: URL, items: [SourceBreakpoint])] = [:]
         var capabilities = DebugCapabilities()
+        var exceptions = DebugExceptions.uncaught
+        var exceptionFilters: [String] = []
+        var explainsExceptions = false
         var ended = false
     }
 
@@ -521,7 +543,12 @@ public final class DebugSession: @unchecked Sendable {
                     supportsSetExpression: body["supportsSetExpression"]?.boolValue == true,
                     supportsEvaluateForHovers: body["supportsEvaluateForHovers"]?.boolValue == true
                 )
-                self.state.withLock { $0.capabilities = caps }
+                let filters = body["exceptionBreakpointFilters"]?.arrayValue?.compactMap { $0["filter"]?.stringValue } ?? []
+                self.state.withLock {
+                    $0.capabilities = caps
+                    $0.exceptionFilters = filters
+                    $0.explainsExceptions = body["supportsExceptionInfoRequest"]?.boolValue == true
+                }
             }
             self.request(launchCommand, arguments) { [weak self] ok, body in
                 if !ok {
@@ -529,6 +556,30 @@ public final class DebugSession: @unchecked Sendable {
                     self?.stop()
                 }
             }
+        }
+    }
+
+    /// Where to stop when the program throws (sent at once when the session is running).
+    public func stopAtExceptions(_ exceptions: DebugExceptions, send: Bool = true) {
+        state.withLock { $0.exceptions = exceptions }
+        for child in children.withLock({ $0 }) { child.stopAtExceptions(exceptions, send: send) }
+        if send { sendExceptions() }
+    }
+
+    private func sendExceptions() {
+        let (exceptions, names) = state.withLock { ($0.exceptions, $0.exceptionFilters) }
+        guard !names.isEmpty else { return }
+        request("setExceptionBreakpoints", ["filters": .array(exceptions.filters(among: names).map { .string($0) })])
+    }
+
+    /// Writes to the console what was thrown.
+    private func explainException(thread: Int) {
+        guard state.withLock({ $0.explainsExceptions }) else { return }
+        request("exceptionInfo", ["threadId": .number(Double(thread))]) { [weak self] ok, body in
+            guard ok, let body else { return }
+            let parts = [body["exceptionId"]?.stringValue, body["description"]?.stringValue ?? body["details"]?["message"]?.stringValue]
+            let text = parts.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: ": ")
+            if !text.isEmpty { self?.onEvent?(.output(category: "stderr", text: text + "\n")) }
         }
     }
 
@@ -817,12 +868,14 @@ public final class DebugSession: @unchecked Sendable {
                 // Send every known breakpoint, then let the program run.
                 let all = state.withLock { Array($0.breakpoints.values) }
                 for entry in all { sendBreakpoints(entry.url, entry.items) }
+                sendExceptions()
                 request("configurationDone")
                 onEvent?(.initialized)
             case "stopped":
                 onEvent?(.stopped(threadID: body?["threadId"]?.intValue ?? 1,
                                   reason: body?["reason"]?.stringValue ?? "pause",
                                   description: body?["description"]?.stringValue ?? body?["text"]?.stringValue))
+                if body?["reason"]?.stringValue == "exception" { explainException(thread: body?["threadId"]?.intValue ?? 1) }
             case "continued":
                 onEvent?(.continued)
             case "output":
@@ -860,6 +913,7 @@ public final class DebugSession: @unchecked Sendable {
                 for entry in state.withLock({ Array($0.breakpoints.values) }) {
                     child.setBreakpoints(entry.url, entry.items, send: false)
                 }
+                child.stopAtExceptions(state.withLock { $0.exceptions }, send: false)
                 do {
                     try child.start()
                     write(JSONValue.object(["type": "response", "seq": 0, "request_seq": seq,

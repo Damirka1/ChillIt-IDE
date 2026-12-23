@@ -716,6 +716,14 @@ final class WorkspaceWindow {
         debugPane.onStepOver = { [weak self] in self?.debugController.stepOver(); self?.handle(.continued) }
         debugPane.onStepInto = { [weak self] in self?.debugController.stepInto(); self?.handle(.continued) }
         debugPane.onStepOut = { [weak self] in self?.debugController.stepOut(); self?.handle(.continued) }
+        debugPane.onExceptions = { [weak self] point in
+            guard let self else { return }
+            let now = debugController.exceptions
+            let titles = [(DebugExceptions.never, L("Never Stop at Exceptions")), (.uncaught, L("Stop at Uncaught Exceptions")), (.all, L("Stop at Every Exception"))]
+            presentDropdown(anchor: point, width: 280, items: titles.map { mode, title in
+                .action(icon: mode == now ? .check : nil, title: title) { [weak self] in self?.debugController.exceptions = mode }
+            })
+        }
         debugPane.onStop = { [weak self] in self?.stopDebugging() }
         debugPane.onSelectFrame = { [weak self] frame in self?.showFrame(frame) }
         debugPane.onExpandVariable = { [weak self] reference in self?.debugController.loadChildren(of: reference) }

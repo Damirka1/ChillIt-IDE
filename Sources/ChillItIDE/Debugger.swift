@@ -55,6 +55,14 @@ final class DebugController {
     }
 
     /// Starts debugging; `prepare` runs first off the main thread (e.g. a build) and returns the launch.
+    static let exceptionsKey = "debugExceptions"
+    var exceptions = DebugExceptions(rawValue: UserDefaults.standard.string(forKey: exceptionsKey) ?? "") ?? .uncaught {
+        didSet {
+            Preferences.set(exceptions.rawValue, forKey: Self.exceptionsKey)
+            session?.stopAtExceptions(exceptions)
+        }
+    }
+
     func start(breakpoints: [(URL, [SourceBreakpoint])],
                prepare: @escaping @Sendable () throws -> DebugLaunch) {
         stop()
@@ -62,7 +70,7 @@ final class DebugController {
         let id = sessionBox.state.withLock { $0.id }
         let inbox = self.inbox
         let wake = self.wake
-        let sessionBox = self.sessionBox
+        let sessionBox = self.sessionBox, exceptions = self.exceptions
         DispatchQueue.global().async {
             do {
                 let launch = try prepare()
@@ -85,6 +93,7 @@ final class DebugController {
                         wake()
                     }
                 }
+                session.stopAtExceptions(exceptions, send: false)
                 for (url, items) in breakpoints { session.setBreakpoints(url, items, send: false) }
                 let current = sessionBox.state.withLock { state -> Bool in
                     guard state.id == id else { return false }
@@ -259,6 +268,9 @@ final class DebugPane: Widget {
     var onStepInto: () -> Void = {}
     var onStepOut: () -> Void = {}
     var onStop: () -> Void = {}
+    /// Where the debugger stops at exceptions: the menu opens at this point.
+    var onExceptions: (CGPoint) -> Void = { _ in }
+    private let exceptionsButton: IconButton
     var onCollapse: () -> Void = {}
     var onSelectFrame: (DebugStackFrame) -> Void = { _ in }
     var onExpandVariable: (Int) -> Void = { _ in }
@@ -315,6 +327,7 @@ final class DebugPane: Widget {
             IconButton(.stop, glyph: "stop", side: 24, iconSize: 14, accessibility: L("Stop")) {}
         ]
         collapseButton = IconButton(.minus, side: 24, iconSize: 14, accessibility: L("Hide Debug")) {}
+        exceptionsButton = IconButton(.warning, glyph: "breakpoint-exception", side: 24, iconSize: 14, accessibility: L("Stop at Exceptions")) {}
         super.init()
         clipsToBounds = true
         for w in [titleLabel, framesTitle, variablesTitle, watchesTitle, consoleTitle] as [Widget] { w.isHitTestVisible = false }
@@ -324,6 +337,12 @@ final class DebugPane: Widget {
         }
         for d in dividers { addChild(d) }
         for b in buttons { addChild(b) }
+        addChild(exceptionsButton)
+        exceptionsButton.onPress = { [weak self] in
+            guard let self else { return }
+            let frame = exceptionsButton.absoluteFrame
+            onExceptions(CGPoint(x: frame.minX, y: frame.maxY + 4))
+        }
         buttons[0].onPress = { [weak self] in self?.onResume() }
         buttons[1].onPress = { [weak self] in self?.onStepOver() }
         buttons[2].onPress = { [weak self] in self?.onStepInto() }
@@ -482,6 +501,8 @@ final class DebugPane: Widget {
             button.layout()
             x += 28
         }
+        exceptionsButton.frame = CGRect(x: x + 8, y: 6, width: 24, height: 24)
+        exceptionsButton.layout()
         collapseButton.frame = CGRect(x: bounds.width - 32, y: 6, width: 24, height: 24)
         collapseButton.layout()
 
