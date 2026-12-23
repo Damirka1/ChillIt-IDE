@@ -80,8 +80,12 @@ public final class PseudoTerminal: @unchecked Sendable {
     /// Starts `commandLine` in `directory` with a `columns`×`rows` console.
     public func start(commandLine: String, directory: URL?, columns: Int, rows: Int) throws {
         var inputRead: HANDLE?, inputWriteEnd: HANDLE?, outputReadEnd: HANDLE?, outputWrite: HANDLE?
-        guard CreatePipe(&inputRead, &inputWriteEnd, nil, 0), CreatePipe(&outputReadEnd, &outputWrite, nil, 0) else {
-            throw Failure.system("CreatePipe", GetLastError())
+        guard CreatePipe(&inputRead, &inputWriteEnd, nil, 0) else { throw Failure.system("CreatePipe", GetLastError()) }
+        guard CreatePipe(&outputReadEnd, &outputWrite, nil, 0) else {
+            let code = GetLastError()
+            CloseHandle(inputRead)
+            CloseHandle(inputWriteEnd)
+            throw Failure.system("CreatePipe", code)
         }
         var hpc: HPCON?
         let size = COORD(X: SHORT(clamping: columns), Y: SHORT(clamping: rows))
@@ -103,16 +107,22 @@ public final class PseudoTerminal: @unchecked Sendable {
         defer { attributeBuffer.deallocate() }
         let attributes: LPPROC_THREAD_ATTRIBUTE_LIST = OpaquePointer(attributeBuffer)
         guard InitializeProcThreadAttributeList(attributes, 1, 0, &attributeSize) else {
+            let code = GetLastError()
             ClosePseudoConsole(hpc)
-            throw Failure.system("InitializeProcThreadAttributeList", GetLastError())
+            CloseHandle(inputWriteEnd)
+            CloseHandle(outputReadEnd)
+            throw Failure.system("InitializeProcThreadAttributeList", code)
         }
         defer { DeleteProcThreadAttributeList(attributes) }
         // PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE: a function-like macro Swift does not import.
         let pseudoConsoleAttribute: DWORD_PTR = 0x0002_0016
         guard UpdateProcThreadAttribute(attributes, 0, pseudoConsoleAttribute, hpc,
                                         SIZE_T(MemoryLayout<HPCON>.size), nil, nil) else {
+            let code = GetLastError()
             ClosePseudoConsole(hpc)
-            throw Failure.system("UpdateProcThreadAttribute", GetLastError())
+            CloseHandle(inputWriteEnd)
+            CloseHandle(outputReadEnd)
+            throw Failure.system("UpdateProcThreadAttribute", code)
         }
 
         var startup = STARTUPINFOEXW()
