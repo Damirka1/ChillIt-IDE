@@ -75,6 +75,8 @@ public struct ChatSummary: Codable, Sendable, Equatable, Identifiable {
     public var isPinned = false
     /// The user named the chat; otherwise the first question does.
     public var isRenamed = false
+    /// The agent works in this copy of the project instead of the project itself.
+    public var copy: GitCopy?
 
     public init(id: UUID = UUID(), project: String?, title: String, created: Date = Date()) {
         self.id = id
@@ -94,6 +96,7 @@ public struct ChatSummary: Codable, Sendable, Equatable, Identifiable {
         isUnread = try c.decodeIfPresent(Bool.self, forKey: .isUnread) ?? false
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         isRenamed = try c.decodeIfPresent(Bool.self, forKey: .isRenamed) ?? false
+        copy = try c.decodeIfPresent(GitCopy.self, forKey: .copy)
     }
 }
 

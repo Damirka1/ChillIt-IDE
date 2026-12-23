@@ -13,6 +13,8 @@ final class ChatLibrary {
     }
     /// The list or a chat's state changed.
     var onChange: () -> Void = {}
+    /// A deleted chat had its own copy of the project; its agent may still be ending.
+    var onDropCopy: (GitCopy, Task<Void, Never>?) -> Void = { _, _ in }
 
     private var stored: [UUID: ChatSummary] = [:]
     private var sessions: [UUID: ChatSession] = [:]
@@ -113,7 +115,9 @@ final class ChatLibrary {
     }
 
     func delete(_ id: UUID) {
+        let running = sessions[id]?.lastAgentTask, copy = sessions[id]?.summary.copy ?? stored[id]?.copy
         sessions[id]?.stop()
+        if let copy { onDropCopy(copy, running) }
         sessions[id] = nil
         stored[id] = nil
         deleted.insert(id)
@@ -202,8 +206,8 @@ final class ChatLibrary {
     /// Why this chat cannot start now; nil when it can. Two agents that write in one folder would overwrite each other.
     func refusal(for session: ChatSession, writes: Bool) -> String? {
         let others = running.filter { $0 !== session }
-        if writes, let other = others.first(where: { $0.writesFiles && Self.key($0.root) == Self.key(session.root) }) {
-            return L("“\(String(other.summary.title.prefix(40)))” is changing this project. Wait for it or stop it.")
+        if writes, let other = others.first(where: { $0.writesFiles && Self.key($0.workRoot) == Self.key(session.workRoot) }) {
+            return L("“\(String(other.summary.title.prefix(40)))” is changing this project. Wait for it, stop it or give this chat its own copy of the project.")
         }
         if others.count >= Self.runLimit { return L("\(others.count) chats are working already. Wait for one of them or stop it.") }
         return nil

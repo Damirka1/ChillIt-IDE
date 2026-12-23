@@ -117,7 +117,7 @@ public struct GitClient: Sendable {
     /// Paths are names, never patterns: rolling back `[id].tsx` must not touch `i.tsx`.
     private static let baseArguments = ["-c", "core.quotepath=off", "--literal-pathspecs"]
 
-    private func output(of arguments: [String], environment: [String: String] = [:]) throws -> ProcessRunner.Output {
+    func output(of arguments: [String], environment: [String: String] = [:]) throws -> ProcessRunner.Output {
         var output = try ProcessRunner.run("git", Self.baseArguments + arguments, in: root, environment: environment)
         // Git before 2.38 (Ubuntu 22.04 has 2.34) does not know --clear-decorations; without it
         // log.excludeDecoration may hide some refs, which is all it changes.

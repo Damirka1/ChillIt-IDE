@@ -345,6 +345,7 @@ final class AIPane: Widget {
             self.updateAgentPills()
             self.onAgentSettingsChange(self.agentMode, self.agentPermissions)
         }
+        transcript.onTake = { [weak self] in self.map { $0.onTakeCopy($0.chat) } }
         transcript.onUndo = { [weak self] index in self?.undoAgentChanges(at: index) }
         transcript.onOpenImage = { [weak self] url in self?.onOpenAgentFile(url) }
         transcript.onCopyMessage = { [weak self] index in self?.copyMessage(at: index) }
@@ -582,7 +583,7 @@ final class AIPane: Widget {
     }
 
     private func updateAgentPills() {
-        modePill.title = agentMode ? L("Agent") : L("Ask")
+        modePill.title = !agentMode ? L("Ask") : chat.summary.copy == nil && !chat.isCopyBusy ? L("Agent") : L("Agent in a copy")
         modePill.isActiveTint = agentMode
         planPill.title = agentPermissions.mode == .plan ? L("Plan only") : L("Can edit files")
         planPill.isActiveTint = agentPermissions.mode == .changes
@@ -605,7 +606,8 @@ final class AIPane: Widget {
     }
 
     private func sendAgentPrompt(_ text: String, files: [AIFileCandidate], task: AIAttachedTask?) {
-        guard let root = chat.root else { return refuse(L("Open a project folder to use the agent."), text, files: files) }
+        guard let root = chat.workRoot else { return refuse(L("Open a project folder to use the agent."), text, files: files) }
+        guard !chat.isCopyBusy else { return refuse(L("The copy of the project is not ready yet."), text, files: files) }
         guard FileManager.default.fileExists(atPath: root.path) else {
             return refuse(L("The project folder was not found: \(WorkspacePaths.display(root))"), text, files: files)
         }
@@ -614,7 +616,8 @@ final class AIPane: Widget {
         guard let runner = chat.makeRunner(configuration: AgentConfiguration(profile: profile, thinking: aiSettings.chatThinking),
                                            limits: AgentReadLimits.forContextWindow(profile.contextWindow)) else { return }
         let discoverImages = runner.toolbox.images == nil
-        if runner.toolbox.code == nil { runner.toolbox.code = makeCodeService() }
+        // The language servers and the test runner know the open project, not its copies.
+        if runner.toolbox.code == nil, chat.summary.copy == nil { runner.toolbox.code = makeCodeService() }
         runner.toolbox.openProject = openProjectAgent
         let questions = chat.questions
         runner.toolbox.askUser = { _, _ in await questions.wait() }
@@ -663,19 +666,19 @@ final class AIPane: Widget {
         guard entries.indices.contains(index), !entries[index].undone, !entries[index].changes.isEmpty else { return }
         if isStreaming && index == entries.lastIndex(where: { $0.isAgent }) { return }
         let changes = entries[index].changes
-        if let root = chat.root { onAgentWillUndo(changes, root) }
+        if let root = chat.workRoot { onAgentWillUndo(changes, root) }
         let failed = chat.undo(changes)
         entries[index].undone = true
         entries[index].steps.append(AgentStepRow(
             id: "undo", text: failed.isEmpty ? L("Changes undone") : L("Undone except: ") + failed.joined(separator: ", ") + L(" (changed since)"), state: .note))
-        if let root = chat.root { onAgentFilesChanged(changes, root, false) }
+        if let root = chat.workRoot { onAgentFilesChanged(changes, root, false) }
         chat.needsSave = true
         rebuildTranscript(scrollToBottom: false)
     }
 
     /// Takes back what the shown chat did to one file.
     func undo(_ file: ChatFileChange) {
-        guard !isStreaming, let root = chat.root else { return }
+        guard !isStreaming, let root = chat.workRoot else { return }
         let ids = Set(file.ids)
         let changes = entries.flatMap(\.changes).filter { ids.contains($0.id) }
         guard !changes.isEmpty, let last = entries.lastIndex(where: { $0.changes.contains { ids.contains($0.id) } }) else { return }
@@ -759,6 +762,20 @@ final class AIPane: Widget {
     var onRenameChat: (ChatSummary) -> Void = { _ in }
     /// A chat that is not on the screen finished or asks something.
     var onChatNeedsAttention: (ChatSession, _ asks: Bool) -> Void = { _, _ in }
+    var onMakeCopy: (ChatSession) -> Void = { _ in }
+    var onTakeCopy: (ChatSession) -> Void = { _ in }
+    var onOpenCopy: (ChatSession) -> Void = { _ in }
+
+    /// The copy of a chat came, went or got a note.
+    func copyChanged(_ session: ChatSession, status: String) {
+        session.needsSave = true
+        guard session === chat else { return }
+        connectionStatusText = status
+        statusBanner.string = status
+        updateAgentPills()
+        setNeedsLayout()
+    }
+
     /// The shown chat is another one now.
     var onShowChat: () -> Void = {}
 
@@ -1140,7 +1157,7 @@ final class AIPane: Widget {
     private func advance(_ session: ChatSession) {
         let isShown = session === chat
         let effects = session.drain()
-        if !effects.changed.isEmpty, let root = session.root { onAgentFilesChanged(effects.changed, root, true) }
+        if !effects.changed.isEmpty, let root = session.workRoot { onAgentFilesChanged(effects.changed, root, true) }
         if isShown { for url in effects.opened { onOpenAgentFile(url) } }
         if session.isWaiting != session.askedAttention {
             session.askedAttention = session.isWaiting
@@ -1190,12 +1207,26 @@ final class AIPane: Widget {
 
     private func showModeMenu() {
         let (anchor, top) = menuAnchor(modePill)
-        onShowMenu(anchor, top, 300, [
+        let copy = chat.summary.copy, isFree = !chat.isStreaming && !chat.isCopyBusy
+        var extra: [DropdownMenuOverlay.Item] = []
+        if copy != nil {
+            extra = [.separator,
+                     .action(icon: .arrowDown, title: L("Take the changes into the project"), enabled: isFree) { [weak self] in self.map { $0.onTakeCopy($0.chat) } },
+                     .action(icon: .folder, title: L("Open the copy as a project")) { [weak self] in self.map { $0.onOpenCopy($0.chat) } }]
+        } else if chat.root != nil, !databaseOnly {
+            // What the agent has read and changed so far is in the project.
+            extra = [.separator, .action(icon: nil, title: L("Agent in its own copy (git worktree)"), enabled: isFree && chat.entries.isEmpty) { [weak self] in
+                guard let self else { return }
+                setAgentMode(true)
+                onMakeCopy(chat)
+            }]
+        }
+        onShowMenu(anchor, top, 340, [
             .action(icon: agentMode ? nil : .check, title: L("Ask — answers about your code")) { [weak self] in self?.setAgentMode(false) },
             .action(icon: agentMode ? .check : nil, title: L("Agent — reads, edits and runs in the project")) { [weak self] in
                 self?.setAgentMode(true)
             }
-        ])
+        ] + extra)
     }
 
     private func showModelMenu() {
@@ -1260,6 +1291,7 @@ final class AIPane: Widget {
                     changes: Self.changeSummary(entry.changes),
                     images: entry.images,
                     canUndo: !entry.changes.isEmpty && !entry.undone && !live,
+                    canTake: chat.summary.copy != nil && !entry.changes.isEmpty && !entry.undone && !isStreaming && index == entries.count - 1,
                     question: entry.question,
                     status: live ? (entry.round > 0 ? L("Step \(entry.round) · \(max(0, chat.lastWaitSecond)) s") : L("Starting…")) : nil
                 )
@@ -1765,6 +1797,8 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
         var changes: [String]
         var images: [URL]
         var canUndo: Bool
+        /// The changes are in the chat's own copy of the project.
+        var canTake = false
         var question: String?
         var status: String?
     }
@@ -1773,6 +1807,7 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
     var onInsert: (String) -> Void = { _ in }
     var onReplace: (String) -> Void = { _ in }
     var onUndo: (Int) -> Void = { _ in }
+    var onTake: () -> Void = {}
     var onOpenImage: (URL) -> Void = { _ in }
     var onCopyMessage: (Int) -> Void = { _ in }
     var onEdit: (Int) -> Void = { _ in }
@@ -2057,6 +2092,7 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
             card.onInsert = { [weak self] in self?.onInsert($0) }
             card.onReplace = { [weak self] in self?.onReplace($0) }
             let position = cards.count
+            card.onTake = { [weak self] in self?.onTake() }
             card.onUndo = { [weak self] in self?.onUndo(position) }
             card.onCopyMessage = { [weak self] in self?.onCopyMessage(position) }
             card.onEdit = { [weak self] in self?.onEdit(position) }
@@ -2121,6 +2157,7 @@ private final class AIMessageCard: Widget {
     var onInsert: (String) -> Void = { _ in }
     var onReplace: (String) -> Void = { _ in }
     var onUndo: () -> Void = {}
+    var onTake: () -> Void = {}
     var onCopyMessage: () -> Void = {}
     var onEdit: () -> Void = {}
     var onAgain: (Widget) -> Void = { _ in }
@@ -2144,6 +2181,7 @@ private final class AIMessageCard: Widget {
     private let questionLabel: Label
     private let changesLabel: Label
     private let undoPill: AIActionPill
+    private let takePill: AIActionPill
     private var imageWidgets: [(url: URL, widget: AIImagePreview)] = []
     private var agent: AITranscriptContent.AgentModel?
 
@@ -2162,6 +2200,7 @@ private final class AIMessageCard: Widget {
         questionLabel.wrapsContent = true
         changesLabel = Label(renderer, "", size: 11, role: .secondary)
         changesLabel.wrapsContent = true
+        takePill = AIActionPill(renderer: renderer, title: L("Take the changes into the project"), prominent: false)
         undoPill = AIActionPill(renderer: renderer, title: L("Undo changes"), prominent: false)
         super.init()
         for w in [bg, metricsLabel, reasoningLabel, planLabel, stepsLabel, questionLabel, changesLabel] as [Widget] {
@@ -2188,6 +2227,9 @@ private final class AIMessageCard: Widget {
         }
         addChild(undoPill)
         undoPill.onPress = { [weak self] in self?.onUndo() }
+        addChild(takePill)
+        takePill.onPress = { [weak self] in self?.onTake() }
+        takePill.isActiveTint = true
     }
 
     private let details = IconButton(.info, side: 24, iconSize: 14, accessibility: L("Response details")) {}
@@ -2256,6 +2298,7 @@ private final class AIMessageCard: Widget {
         let before = [label(planLabel), !hasDetails ? label(stepsLabel) : nil].compactMap { $0 }
         var after = [label(questionLabel), label(changesLabel)].compactMap { $0 }
         for item in imageWidgets { after.append((item.widget, min(260, width / max(0.2, item.widget.ratio)))) }
+        if agent.canTake { after.append((takePill, 22)) }
         if agent.canUndo { after.append((undoPill, 22)) }
         return (before, after)
     }
@@ -2391,11 +2434,11 @@ private final class AIMessageCard: Widget {
             y += 22
         }
         let sections = agentSections(width: innerW)
-        for w in [planLabel, stepsLabel, questionLabel, changesLabel, undoPill] as [Widget] { w.frame = .zero }
+        for w in [planLabel, stepsLabel, questionLabel, changesLabel, undoPill, takePill] as [Widget] { w.frame = .zero }
         for item in imageWidgets { item.widget.frame = .zero }
         func place(_ w: Widget, _ h: CGFloat) {
             var width = innerW
-            if w === undoPill { width = undoPill.sizeThatFits(CGSize(width: innerW, height: 22)).width }
+            if let pill = w as? AIActionPill { width = pill.sizeThatFits(CGSize(width: innerW, height: 22)).width }
             w.frame = CGRect(x: pad, y: y, width: width, height: h)
             w.layout()
             y += h + 6

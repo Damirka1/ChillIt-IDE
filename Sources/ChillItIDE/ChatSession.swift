@@ -105,6 +105,10 @@ final class ChatSession {
     /// The project the chat belongs to. Set once; a chat without messages may still move to another project.
     var root: URL?
     var summary: ChatSummary
+    /// The agent's own copy of the project is being made or its changes are being taken.
+    var isCopyBusy = false
+    /// Where the agent works: the project or the chat's own copy of it.
+    var workRoot: URL? { summary.copy?.url ?? root }
     var entries: [AIMessageEntry] = []
     var draft = ""
     var files: [AIFileCandidate] = []
@@ -154,7 +158,7 @@ final class ChatSession {
     }
 
     /// Nothing worth keeping yet.
-    var isBlank: Bool { entries.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty }
+    var isBlank: Bool { summary.copy == nil && !isCopyBusy && entries.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty }
 
     /// The agent asked something and cannot go on without an answer.
     var isWaiting: Bool { isStreaming && questions.isWaiting }
@@ -346,7 +350,7 @@ final class ChatSession {
 
     /// The runner that works in the chat's project, with what was said before.
     func makeRunner(configuration: AgentConfiguration, limits: AgentReadLimits) -> AgentRunner? {
-        guard let root else { return nil }
+        guard let root = workRoot else { return nil }
         if let runner {
             runner.configuration = configuration
             return runner
@@ -365,7 +369,7 @@ final class ChatSession {
     /// Restores the files of these changes; returns the paths that changed since then.
     func undo(_ changes: [AgentFileChange]) -> [String] {
         if let runner { return runner.undo(changes) }
-        guard let root else { return changes.map(\.path) }
+        guard let root = workRoot else { return changes.map(\.path) }
         return AgentRunner(toolbox: AgentToolbox(root: root), configuration: AgentConfiguration(profile: AISettings().activeChatProfile)).undo(changes)
     }
 

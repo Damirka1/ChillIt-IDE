@@ -86,6 +86,48 @@ import Testing
         }
     }
 
+    /// Two agents change one project at once: the second in its own copy.
+    @Test(.timeLimit(.minutes(5))) func agentsWorkInTheirOwnCopies() throws {
+        try withStore { store in
+            guard let project = try WindowProject({ folder in
+                try Data("hello\n".utf8).write(to: folder.appendingPathComponent("a.txt"))
+                for command in [["init", "-q"], ["config", "user.name", "T"], ["config", "user.email", "t@t"], ["config", "commit.gpgsign", "false"],
+                                ["add", "-A"], ["commit", "-qm", "first"]] {
+                    _ = try ProcessRunner.run("git", command, in: folder)
+                }
+            }) else { return }
+            defer { project.close() }
+            let server = try FakeAI(delay: 1.2, respond: Self.agent)
+            let window = project.window, pane = window.rightPanel.aiPane
+            pane.library.store = store
+            Self.use(server, agent: true, in: project)
+            window.showRightTool(.ai)
+            pane.sendPrompt("Please make first.txt now")
+            let first = pane.chat
+            pane.newChat()
+            project.steps()
+            try project.click("Agent", in: pane)
+            project.harness.shot("copy-menu")
+            try project.click("Agent in its own copy (git worktree)")
+            let second = pane.chat
+            project.expect(project.run(until: { second.summary.copy != nil }))
+            pane.sendPrompt("Please make second.txt now")
+            project.expect(first.isStreaming && second.isStreaming)
+            project.expect(project.run(until: { !first.isStreaming && !second.isStreaming }))
+            project.expect(project.read("first.txt"), "made by the agent\n")
+            project.expect(project.read("second.txt") == nil)
+            project.steps()
+            project.harness.shot("copy-done")
+
+            try project.click("Take the changes into the project")
+            project.expect(project.run(until: { project.read("second.txt") != nil }))
+            let copy = second.summary.copy?.path ?? ""
+            #expect(FileManager.default.fileExists(atPath: copy))
+            pane.deleteChat(second.id)
+            project.expect(project.run(until: { !FileManager.default.fileExists(atPath: copy) }))
+        }
+    }
+
     @Test(.timeLimit(.minutes(5))) func anotherChatWorksInTheBackground() throws {
         try withStore { store in
             guard let project = try WindowProject({ try Data("hello\n".utf8).write(to: $0.appendingPathComponent("a.txt")) }) else { return }

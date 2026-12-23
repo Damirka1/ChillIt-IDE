@@ -1931,6 +1931,42 @@ final class WorkspaceWindow {
                 checkOpenDocuments()
             case .gitLastMessage(let message):
                 if commitPane.isAmending { commitPane.setAmending(true, message: message) }
+            case .copyMade(let id, let result):
+                let pane = rightPanel.aiPane
+                guard let chat = pane.library.session(id) else {
+                    if case .success(let copy) = result { io.dropCopy(copy, after: nil) }
+                    continue
+                }
+                chat.isCopyBusy = false
+                switch result {
+                case .success(let copy):
+                    chat.summary.copy = copy
+                    pane.copyChanged(chat, status: L("The agent works in a copy made from the last commit, on the branch \(copy.branch)."))
+                case .failure(let error): pane.copyChanged(chat, status: error.localizedDescription)
+                }
+            case .copyTaken(let id, let copy, let result):
+                let pane = rightPanel.aiPane
+                if let chat = pane.library.session(id) {
+                    chat.isCopyBusy = false
+                    chat.summary.copy = copy
+                    let status = switch result {
+                    case .success(let files): files.isEmpty ? L("The copy has nothing new.") : L("Files changed in the project: \(files.count)")
+                    case .failure(let error): error.localizedDescription
+                    }
+                    pane.copyChanged(chat, status: status)
+                }
+                checkOpenDocuments()
+                refreshGit()
+            case .copyDropped(let copy, let result):
+                switch result {
+                case .success(true):
+                    notifications.post(kind: .info, title: L("The chat’s changes are kept"),
+                                       message: L("They were not taken into the project and stay on the branch \(copy.branch)."), actions: [])
+                case .success(false): break
+                case .failure(let error):
+                    notifications.post(kind: .warning, title: L("Could not remove the copy of the project"), message: error.localizedDescription, actions: [])
+                }
+                refreshGit()
             case .gitStashes(let stashes):
                 if let (paths, point) = stashMenu { stashMenu = nil; presentStashes(stashes, paths: paths, at: point) }
             case .gitStashApplied(let result):
@@ -4072,6 +4108,22 @@ final class WorkspaceWindow {
         pane.workspaceRootProvider = { [weak self] in self?.folder }
         pane.imageStore = context.renderer.imageStore
         pane.makeCodeService = { [agentQuestions] in AgentCodeBridge(agentQuestions) }
+        pane.onMakeCopy = { [weak self] chat in
+            guard let self, let root = chat.root, !chat.isCopyBusy, chat.summary.copy == nil else { return }
+            chat.isCopyBusy = true
+            pane.copyChanged(chat, status: L("Making a copy of the project…"))
+            io.makeCopy(of: root, for: chat.id, in: GitCopy.folder(of: chat.id, in: copiesFolder))
+        }
+        pane.onTakeCopy = { [weak self] chat in
+            guard let self, let copy = chat.summary.copy, !chat.isStreaming, !chat.isCopyBusy, let root = chat.root else { return }
+            if ChatLibrary.key(root) == ChatLibrary.key(folder), !saveBeforeGit(documents.values.filter(\.isDirty).compactMap { WorkspacePaths.relative($0.saved.url, to: root) }, root: root) { return }
+            chat.isCopyBusy = true
+            io.takeCopy(copy, of: chat.id)
+        }
+        pane.onOpenCopy = { [weak self] chat in
+            if let copy = chat.summary.copy { self?.open(copy.url) }
+        }
+        pane.library.onDropCopy = { [weak self] in self?.io.dropCopy($0, after: $1) }
         pane.onRenameChat = { [weak self] chat in self?.promptChatName(chat) }
         pane.onShowChat = { [weak self] in
             guard let self else { return }
@@ -4154,6 +4206,12 @@ final class WorkspaceWindow {
                                self.rightPanel.aiPane.openChat(chat.id)
                                self.revealAI()
                            }])
+    }
+
+    /// Copies of projects for agents, next to the chats.
+    private var copiesFolder: URL {
+        rightPanel.aiPane.library.store?.root.deletingLastPathComponent()
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("chillit-copies", isDirectory: true)
     }
 
     private func promptChatName(_ chat: ChatSummary) {
@@ -4722,7 +4780,7 @@ final class WorkspaceWindow {
             self.input.becomeFirstResponder(self.rightPanel.aiPane.promptField)
         }
         view.changes.onOpenFile = { [weak self] path, line in
-            guard let self, let root = self.rightPanel.aiPane.chat.root else { return }
+            guard let self, let root = self.rightPanel.aiPane.chat.workRoot else { return }
             self.followProject(of: self.rightPanel.aiPane.chat)
             let url = root.appendingPathComponent(path)
             if let line { self.reveal(url, line: max(0, line - 1), column: 0, length: 0) } else { self.open(url) }
