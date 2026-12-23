@@ -405,7 +405,7 @@ final class GitHunkPopup: Widget {
         self.titleLabel = Label(renderer, kindTitle, size: 12, role: .primary)
         self.rollbackBtn = PrimaryButton(renderer, title: L("Rollback"), style: .secondary) {}
         self.stageBtn = PrimaryButton(renderer, title: L("Stage Hunk")) {}
-        self.prevBtn = IconButton(.arrowUp, side: 24, iconSize: 12, accessibility: L("Previous Change")) {}
+        self.prevBtn = IconButton(.arrowUp, glyph: "arrow-up", side: 24, iconSize: 12, accessibility: L("Previous Change")) {}
         self.nextBtn = IconButton(.arrowDown, side: 24, iconSize: 12, accessibility: L("Next Change")) {}
         self.closeBtn = IconButton(.close, side: 24, iconSize: 12, accessibility: L("Close")) {}
 
