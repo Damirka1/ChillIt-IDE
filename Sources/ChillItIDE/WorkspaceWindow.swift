@@ -763,6 +763,7 @@ final class WorkspaceWindow {
             self.announcedDiskChange[id] = nil
             self.diffViews[id] = nil
             self.markSessionDirty()
+            self.refreshTabTitles()
             if self.displayedID == id || self.tabs.tabs.isEmpty { self.display(self.tabs.selectedID) }
         }
 
@@ -3099,6 +3100,7 @@ final class WorkspaceWindow {
             if recentDocumentIDs.count > 50 { recentDocumentIDs.removeLast() }
         }
         markSessionDirty()
+        refreshTabTitles()
         if let id, let document = documents[id] {
             io.checkDisk([(id: id, document: document.saved)])
         }
@@ -3222,6 +3224,17 @@ final class WorkspaceWindow {
         if let folder, folder.lastPathComponent != "ChillIt IDE" { parts.append(folder.lastPathComponent) }
         parts.append("ChillIt IDE")
         context.setTitle(parts.joined(separator: " — "))
+    }
+
+    /// Tabs of files with the same name also show the folder.
+    private func refreshTabTitles() {
+        var items = tabs.tabs
+        let files = items.indices.compactMap { index -> (index: Int, url: URL)? in
+            let id = items[index].id
+            return (documents[id]?.saved.url ?? pdfPanes[id]?.url ?? largeFilePanes[id]?.url).map { (index, $0) }
+        }
+        for (file, title) in zip(files, TabTitles.titles(for: files.map(\.url), in: folder)) { items[file.index].title = title }
+        if items != tabs.tabs { tabs.setTabs(items, selectedID: tabs.selectedID) }
     }
 
     private func updateTab(_ id: String) {
