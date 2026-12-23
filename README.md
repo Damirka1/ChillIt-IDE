@@ -132,6 +132,7 @@ The pictures show made-up projects and tasks.
 - Server addresses and API keys are set in Settings → AI. Keys are kept in the macOS Keychain or Windows Credential Manager, not in the settings file. For a self-hosted server the model is picked by its context length. The same page has profiles, the context size sent with chat, and a thinking switch.
 
 **Run and debug**
+- The debugger stops at uncaught or at all exceptions. The Test Runner measures coverage of Swift, Python, .NET and Gradle tests and shows it in the editor.
 - Run configurations are detected for Swift packages, Python and Node.js scripts, .NET, CMake, Gradle, Xcode projects, and scripts in workspace `package.json` files, also when the project is in a folder below the opened one. The **Run/Debug Configurations** dialog lets you choose the npm script and package manager or use lock-file detection. Custom configurations are stored in `.chillit/run-configurations.json`.
 - Android apps (Gradle with the Android Gradle Plugin) build, install, and start on a phone or an emulator chosen in the toolbar. The app's log goes to the Run panel. **Debug** works the same way for Java, Kotlin, and Compose, without extra tools. Requires the Android SDK; without a JDK in Settings or `JAVA_HOME`, the one in Android Studio is used.
 - The **Android** panel shows and controls the screen of an emulator or a phone with USB debugging on; the screen can be moved to its own window. The **Files** tab copies files to and from the device, also by drag and drop (out of the IDE only on macOS). Both go through adb, and nothing is installed on the device. Typing from the computer is limited to English letters, digits, and signs.
@@ -226,7 +227,7 @@ The following script builds `dist/ChillIt.app` for Apple Silicon with the bundle
 Scripts/package-macos.sh --dmg
 ```
 
-ChillIt renders with Metal on macOS. It needs an AlloyUI `dev` checkout that includes [commit b5ed2bc](https://github.com/Damirka1/AlloyUI/commit/b5ed2bc10d7fcecb2004bfde314df31c77775a21), which keeps MoltenVK out of macOS builds.
+ChillIt renders with Metal on macOS. It needs an AlloyUI `dev` checkout that includes [commit 9c80125](https://github.com/Damirka1/AlloyUI/commit/9c8012527670d0ed465de6d922c05771c6b5d036), which keeps MoltenVK out of macOS builds.
 
 ### Windows package
 

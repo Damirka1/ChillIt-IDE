@@ -12,6 +12,7 @@ final class TestRunnerPane: Widget {
         var output = ""
         var error: String?
         var collected = false
+        var coverage: TestCoverage?
     }
 
     private struct SuiteID: Hashable {
@@ -28,6 +29,12 @@ final class TestRunnerPane: Widget {
     private let details: CodeEditorWidget
     private let discover: PrimaryButton
     private let runAll: PrimaryButton
+    private let cover: PrimaryButton
+    /// Coverage came or went: the editor shows it.
+    var onCoverage: () -> Void = {}
+    var onOpenFile: (URL) -> Void = { _ in }
+    var coverage: TestCoverage? { state.coverage }
+    private struct CoverageID: Hashable { let path: String }
     private let rerunFailed: PrimaryButton
     private let runOutput: PrimaryButton
     private let openSource: PrimaryButton
@@ -56,6 +63,7 @@ final class TestRunnerPane: Widget {
         detailsPlaceholder = Label(renderer, L("Select a test to see its result and output"), size: 12, role: .muted)
         discover = PrimaryButton(renderer, title: L("Discover"), style: .secondary) {}
         runAll = PrimaryButton(renderer, title: L("Run All")) {}
+        cover = PrimaryButton(renderer, title: L("With Coverage"), style: .secondary) {}
         rerunFailed = PrimaryButton(renderer, title: L("Rerun Failed"), style: .secondary) {}
         runOutput = PrimaryButton(renderer, title: L("Run Output"), style: .secondary) {}
         openSource = PrimaryButton(renderer, title: L("Go to Source"), style: .secondary) {}
@@ -72,13 +80,20 @@ final class TestRunnerPane: Widget {
         details.lineHeight = 18
         details.backgroundCornerRadius = 0
         details.highlighter = { line, theme in [TextSpan(line, color: ChillPalette.of(theme).text)] }
-        for item in [title, summary, singleTarget, status, tree, details, discover, runAll, rerunFailed, runOutput, openSource,
+        for item in [title, summary, singleTarget, status, tree, details, discover, runAll, cover, rerunFailed, runOutput, openSource,
                      collapse, headerDivider, detailsDivider, detailsPlaceholder] as [Widget] {
             addChild(item)
         }
         collapse.onPress = { [weak self] in self?.onCollapse() }
         discover.onPress = { [weak self] in self?.request(.discover) }
         runAll.onPress = { [weak self] in self?.request(.runAll) }
+        cover.onPress = { [weak self] in
+            guard let self, let target else { return }
+            guard state.coverage != nil else { return request(.runAllWithCoverage) }
+            states[target]?.coverage = nil
+            updateView()
+            onCoverage()
+        }
         rerunFailed.onPress = { [weak self] in
             guard let self else { return }
             self.request(.rerun(self.state.tests))
@@ -90,7 +105,9 @@ final class TestRunnerPane: Widget {
         }
         tree.onActivate = { [weak self] id in
             guard let self else { return }
-            if let suite = id.base as? SuiteID {
+            if let file = id.base as? CoverageID {
+                if file.path.isEmpty { self.tree.toggleExpanded(id) } else { self.onOpenFile(URL(fileURLWithPath: file.path)) }
+            } else if let suite = id.base as? SuiteID {
                 self.tree.toggleExpanded(AnyHashable(suite))
             } else if let test = id.base as? TestCaseResult.ID {
                 self.selectTest(self.state.tests.first { $0.id == test })
@@ -169,7 +186,8 @@ final class TestRunnerPane: Widget {
                     let prior = Dictionary(uniqueKeysWithValues: state.tests.map { ($0.id, $0) })
                     state.tests = report.tests.map { prior[$0.id] ?? $0 }
                 }
-            case .runAll:
+            case .runAll, .runAllWithCoverage:
+                state.coverage = report.coverage
                 state.collected = true
                 if report.error == nil || !report.tests.isEmpty { state.tests = report.tests }
             case .rerun, .runFilter:
@@ -189,6 +207,9 @@ final class TestRunnerPane: Widget {
         picker?.isEnabled = pending == nil && targets.count > 1
         discover.isEnabled = active
         runAll.isEnabled = active
+        // CTest runs programs that are already built, without the counters.
+        cover.isEnabled = active && target?.kind != .ctest
+        cover.title = state.coverage == nil ? L("With Coverage") : L("Hide Coverage")
         rerunFailed.isEnabled = active && state.tests.contains { $0.status == .failed && $0.selector != nil }
         runOutput.isEnabled = !state.output.isEmpty || state.error != nil
         openSource.isEnabled = false
@@ -198,7 +219,7 @@ final class TestRunnerPane: Widget {
         if let pending {
             switch pending.action {
             case .discover: status.string = L("Discovering tests…")
-            case .runAll, .rerun, .runFilter: status.string = L("Running tests…")
+            case .runAll, .runAllWithCoverage, .rerun, .runFilter: status.string = L("Running tests…")
             }
         } else if let error = state.error {
             status.string = error
@@ -249,6 +270,18 @@ final class TestRunnerPane: Widget {
             }
             return TreeViewWidget.Node(id: suite, title: name, children: tests)
         }
+        guard let coverage = state.coverage, let target else { return }
+        var files: [(path: String, name: String, share: Double)] = []
+        for (path, lines) in coverage.files {
+            let name = WorkspacePaths.relative(URL(fileURLWithPath: path), to: target.directory) ?? path
+            files.append((path, name, TestCoverage.share(lines)))
+        }
+        files.sort { $0.share == $1.share ? $0.name < $1.name : $0.share < $1.share }
+        let nodes = files.map { file -> TreeViewWidget.Node in
+            let color = file.share >= 0.8 ? palette.success : file.share >= 0.5 ? palette.warning : palette.danger
+            return TreeViewWidget.Node(id: CoverageID(path: file.path), title: Self.percent(file.share) + "  " + file.name, icon: .file, iconColor: color)
+        }
+        tree.nodes.insert(TreeViewWidget.Node(id: CoverageID(path: ""), title: L("Coverage \(Self.percent(coverage.share))"), children: nodes), at: 0)
     }
 
     private func selectTest(_ test: TestCaseResult?) {
@@ -274,6 +307,8 @@ final class TestRunnerPane: Widget {
         details.select(from: start, to: start)
     }
 
+    private static func percent(_ share: Double) -> String { "\(Int((share * 100).rounded(.down)))%" }
+
     private static func duration(_ seconds: TimeInterval) -> String {
         if seconds < 1 { return "\(Int((max(0, seconds) * 1000).rounded())) ms" }
         return String(format: "%.2f s", seconds)
@@ -298,7 +333,7 @@ final class TestRunnerPane: Widget {
         singleTarget.frame = CGRect(x: 94, y: 0, width: pickerWidth, height: 35)
         summary.frame = CGRect(x: 102 + pickerWidth, y: 0, width: max(0, width - 142 - pickerWidth), height: 35)
         collapse.frame = CGRect(x: width - 32, y: 6, width: 24, height: 24)
-        let buttons = [discover, runAll, rerunFailed, runOutput, openSource]
+        let buttons = [discover, runAll, cover, rerunFailed, runOutput, openSource]
         let gap: CGFloat = 5
         let available = max(0, width - 20 - gap * CGFloat(buttons.count - 1))
         let buttonWidth = min(112, floor(available / CGFloat(buttons.count)))

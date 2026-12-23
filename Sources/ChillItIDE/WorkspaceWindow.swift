@@ -124,7 +124,7 @@ final class WorkspaceWindow {
     /// Where the debugger stopped: lowercased display path and line.
     private var executionLocation: (key: String, line: Int)?
     private let gitLogPane: GitLogPane
-    private let testsPane: TestRunnerPane
+    let testsPane: TestRunnerPane
     private let packagesPane: NuGetPane
     let rightPanel: RightToolPanel
     /// The launched program shown in Monitoring next to the IDE (nil: nothing runs).
@@ -678,6 +678,8 @@ final class WorkspaceWindow {
         runPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         debugPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         gitLogPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        testsPane.onCoverage = { [weak self] in self?.showCoverage() }
+        testsPane.onOpenFile = { [weak self] in self?.reveal($0, line: 0, column: 0, length: 0) }
         testsPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         testsPane.onAction = { [weak self] target, action in self?.runTests(action, on: target) }
         testGutter.onRunTest = { [weak self] symbol in self?.runGutterTest(symbol) }
@@ -1795,6 +1797,7 @@ final class WorkspaceWindow {
             case .tests(let id, let result):
                 testsPane.finish(id, result)
                 testGutter.updateResults(testsPane.allResults)
+                showCoverage()
                 for shown in [displayedID, editorArea.otherID].compactMap(\.self) { applyMarkers(to: shown) }
             case .metrics(let id, let ide, let app):
                 guard id == monitorRequest else { continue }
@@ -3315,6 +3318,7 @@ final class WorkspaceWindow {
                 self.lastEditAt = Date()
                 if let pane = self.markdownPanes[id] { pane.update(editor.text) }
                 self.moveBreakpoints(in: id)
+                if !editor.lineNumberColors.isEmpty { editor.lineNumberColors = [:] }
                 self.updateTab(id)
                 self.languageServices.change(id: id) { [weak editor] in editor?.text ?? "" }
                 if self.displayedID == id {
@@ -3352,6 +3356,7 @@ final class WorkspaceWindow {
                 if let self, self.displayedID == id, self.conflictBar.isOpen { self.conflictBar.updateLabel() }
             }
             documents[id] = OpenDocument(saved: document, editor: editor, cleanRevision: editor.textRevision)
+            if testsPane.coverage != nil, let opened = documents[id] { showCoverage(in: opened) }
             if document.url.pathExtension.lowercased() == "md" {
                 let pane = MarkdownPane(renderer: renderer, editor: editor, url: document.url, images: context.renderer.imageStore) { [weak self] url in
                     self?.input.platform.openURL(url)
@@ -7056,6 +7061,17 @@ final class WorkspaceWindow {
             return EditorMarker(line: item.line, startColumn: start, endColumn: max(end, start + 1),
                                 severity: severity, message: item.message)
         }
+    }
+
+    /// Colors the line numbers by what the tests ran. An edited file loses the colors: its lines have moved.
+    private func showCoverage() {
+        for document in documents.values { showCoverage(in: document) }
+    }
+
+    private func showCoverage(in document: OpenDocument) {
+        let lines = document.isDirty ? nil : testsPane.coverage?.files[WorkspacePaths.display(document.saved.url)]
+        let palette = ChillPalette.of(root.theme)
+        document.editor.lineNumberColors = (lines ?? [:]).reduce(into: [:]) { $0[$1.key - 1] = $1.value > 0 ? palette.success : palette.danger }
     }
 
     private func applyMarkers(to id: String) {

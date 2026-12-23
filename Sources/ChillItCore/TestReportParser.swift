@@ -265,7 +265,7 @@ enum TestReportParser {
     }
 }
 
-private final class TestReportXML: NSObject, XMLParserDelegate {
+final class TestReportXML: NSObject, XMLParserDelegate {
     final class Element {
         let name: String
         let attributes: [String: String]

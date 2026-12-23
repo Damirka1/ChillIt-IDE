@@ -13,6 +13,9 @@
 - **Bookmarks and TODO**: `F11` marks a line; the TODO window lists the bookmarks and the `TODO` and `FIXME` comments of the project.
 - **`.editorconfig`**: indentation, line endings, trailing spaces, the final newline and the line length of each file. A file indented with tabs keeps getting tabs.
 - A new name of a file in the project tree updates the imports of it when the language server supports that.
+- **Exception breakpoints**: the debugger stops at uncaught exceptions, at every exception or at none (the button in the Debug window), and writes what was thrown to the console.
+- **Call and type hierarchies** (`Ctrl+Alt+H`, `Ctrl+Shift+H`): who calls a function and what it calls, the types above and under a type, as a tree that opens level by level.
+- **Test coverage**: With Coverage in the Test Runner colors the line numbers by what the tests ran and lists the files with their shares (Swift, pytest with `coverage`, .NET with `coverlet.collector`, Gradle with JaCoCo).
 - **The agent uses the language servers**: it goes to definitions, finds usages and reads the errors of a file, and runs the project's tests (Swift, pytest, .NET, Gradle, CTest). Before it says it is done it checks the files it changed for errors and, when it may start programs, runs the tests.
 - **Git conflicts**: a bar above a conflicted file goes through the conflicts and takes your version, theirs or both; the Commit window continues, skips or aborts a merge, rebase, cherry-pick or revert. Pull with Merge or Rebase says when it stopped at conflicts.
 - **Replace in files**: Find in Files has whole words, regular expressions and a replacement with a preview; the bar in the editor has the same options. Files such as `.github/workflows/ci.yml` are searched too.

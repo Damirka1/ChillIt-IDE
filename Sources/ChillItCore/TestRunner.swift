@@ -62,11 +62,17 @@ public struct TestCaseResult: Equatable, Sendable, Identifiable {
 public enum TestAction: Sendable {
     case discover
     case runAll
+    case runAllWithCoverage
     case rerun([TestCaseResult])
     case runFilter(String)
 
     var isDiscovery: Bool {
         if case .discover = self { return true }
+        return false
+    }
+
+    var measuresCoverage: Bool {
+        if case .runAllWithCoverage = self { return true }
         return false
     }
 }
@@ -76,6 +82,7 @@ public struct TestRunReport: Sendable {
     public let output: String
     /// Tool or report errors. Assertion failures are represented by the individual test results.
     public let error: String?
+    public var coverage: TestCoverage?
 
     /// Keeps prior results for tests excluded by a selective rerun.
     public func mergingRerun(into previous: [TestCaseResult]) -> [TestCaseResult] {
@@ -147,7 +154,9 @@ public enum TestRunner {
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
         var session = TestRunSession(target: target, scratch: scratch, onStart: onStart)
-        return try session.perform(action)
+        var report = try session.perform(action)
+        report.coverage = session.coverage?.own(in: target.directory)
+        return report
     }
 
     static func sorted(_ tests: [TestCaseResult]) -> [TestCaseResult] {
@@ -165,6 +174,7 @@ private struct TestRunSession {
     let scratch: URL
     let onStart: ((Process) -> Void)?
     private var transcript = ""
+    private(set) var coverage: TestCoverage?
 
     init(target: TestTarget, scratch: URL, onStart: ((Process) -> Void)?) {
         self.target = target
@@ -231,7 +241,17 @@ private struct TestRunSession {
         } else if let filter = exactRegex(selectors(action).compactMap(\.selector)) {
             args += ["--filter", filter]
         }
+        if action.measuresCoverage { args.append("--enable-code-coverage") }
+        let started = Date(timeIntervalSinceNow: -1)
         let result = try run("swift", args)
+        if action.measuresCoverage {
+            let path = try ProcessRunner.run("swift", ["test", "--show-codecov-path"], in: target.directory, onStart: onStart).stdoutText
+                .split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
+            // A run that did not build leaves the report of the one before.
+            let place = URL(fileURLWithPath: path)
+            let changed = (try? place.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if let changed, changed >= started, let data = try? FileIOGate.read(place) { coverage = .llvm(data) }
+        }
         let console = result.stdoutText + "\n" + result.stderrText
         let tests = try reports(in: scratch, extension: "xml").flatMap { url in
             try TestReportParser.junit(url, kind: .swift, console: console)
@@ -243,7 +263,8 @@ private struct TestRunSession {
     mutating func pytest(_ action: TestAction) throws -> TestRunReport {
         let junit = scratch.appendingPathComponent("pytest.xml")
         let collected = scratch.appendingPathComponent("pytest-collected.json")
-        var args = ["-c", Self.pytestBridge, WorkspacePaths.display(collected)]
+        let covered = scratch.appendingPathComponent("coverage.json")
+        var args = ["-c", Self.pytestBridge, WorkspacePaths.display(collected), action.measuresCoverage ? WorkspacePaths.display(covered) : ""]
         if action.isDiscovery {
             args += ["--collect-only", "-q"]
         } else {
@@ -256,6 +277,13 @@ private struct TestRunSession {
             }
         }
         let result = try run(python(), args)
+        if action.measuresCoverage {
+            guard let data = try? FileIOGate.read(covered) else {
+                let tests = try TestReportParser.junit(junit, kind: .pytest, collection: TestReportParser.pytestCollection(collected))
+                return report(tests, output: result, error: L("Coverage needs the Python package “coverage”: pip install coverage"))
+            }
+            coverage = .python(data, in: target.directory)
+        }
         let discovery = try TestReportParser.pytestCollection(collected)
         let tests = action.isDiscovery
             ? discovery
@@ -291,7 +319,22 @@ private struct TestRunSession {
                     for item in session.items
                 ], output)
 
-    raise SystemExit(pytest.main(sys.argv[2:], plugins=[ChillItReport()]))
+    measured = None
+    if sys.argv[2]:
+        try:
+            import coverage
+            measured = coverage.Coverage(data_file=None, source=["."])
+            measured.start()
+        except ImportError:
+            pass
+    status = pytest.main(sys.argv[3:], plugins=[ChillItReport()])
+    if measured:
+        measured.stop()
+        try:
+            measured.json_report(outfile=sys.argv[2])
+        except coverage.CoverageException as error:
+            print(error)
+    raise SystemExit(status)
     """
 
     mutating func dotnet(_ action: TestAction) throws -> TestRunReport {
@@ -306,7 +349,16 @@ private struct TestRunSession {
         } else if let filter = Self.vstestFilter(selectors(action).compactMap(\.selector)) {
             args += ["--filter", filter]
         }
+        if action.measuresCoverage { args += ["--collect", "XPlat Code Coverage"] }
         let result = try run("dotnet", args)
+        if action.measuresCoverage {
+            let found = try reports(in: scratch, extension: "xml").filter { $0.lastPathComponent == "coverage.cobertura.xml" }
+            guard !found.isEmpty else {
+                return report(try reports(in: scratch, extension: "trx").flatMap { try TestReportParser.trx($0) }, output: result,
+                              error: L("Coverage needs the NuGet package “coverlet.collector” in the test project."))
+            }
+            coverage = try found.reduce(into: TestCoverage()) { try $0.merge(.cobertura($1, in: target.directory)) }
+        }
         let files = try reports(in: scratch, extension: "trx")
         let tests = try files.flatMap { try TestReportParser.trx($0) }
         let missing = files.isEmpty && result.succeeded
@@ -327,6 +379,7 @@ private struct TestRunSession {
         let initScript = scratch.appendingPathComponent("chillit.gradle")
         let results = scratch.appendingPathComponent("junit", isDirectory: true)
         let selection = scratch.appendingPathComponent("selection.json")
+        let covered = scratch.appendingPathComponent("coverage", isDirectory: true)
         let byTask = Dictionary(grouping: selectors(action), by: \.id.scope)
             .mapValues { Array(Set($0.compactMap(\.selector))).sorted() }
         try FileIOGate.write(JSONEncoder().encode(byTask), to: selection)
@@ -336,10 +389,15 @@ private struct TestRunSession {
         let tool = command[0]
         let prefix = Array(command.dropFirst())
         var args = prefix + ["-I", WorkspacePaths.display(initScript), "--console=plain", "--no-configuration-cache", "--no-build-cache",
-                             "-Dchillit.results=\(WorkspacePaths.display(results))", "-Dchillit.selection=\(WorkspacePaths.display(selection))", "test"]
+                             "-Dchillit.results=\(WorkspacePaths.display(results))", "-Dchillit.selection=\(WorkspacePaths.display(selection))",
+                             "-Dchillit.coverage=\(action.measuresCoverage ? WorkspacePaths.display(covered) : "")", "test"]
         if action.isDiscovery { args.append("--test-dry-run") }
         else if case .runFilter(let pattern) = action, !pattern.isEmpty { args += ["--tests", "*\(pattern)*"] }
         let result = try run(tool, args)
+        if action.measuresCoverage {
+            let sources = WorkspaceFileIndex.build(root: target.directory).entries.map(\.url)
+            coverage = try reports(in: covered, extension: "xml").reduce(into: TestCoverage()) { try $0.merge(.jacoco($1, files: sources)) }
+        }
         var tests: [TestCaseResult] = []
         for folder in (try? FileManager.default.contentsOfDirectory(at: results, includingPropertiesForKeys: nil)) ?? [] {
             let scope = folder.lastPathComponent.removingPercentEncoding ?? folder.lastPathComponent
@@ -357,7 +415,25 @@ private struct TestRunSession {
     def resultRoot = new File(System.getProperty('chillit.results'))
     def selection = new JsonSlurper().parse(new File(System.getProperty('chillit.selection')))
 
+    def coverageRoot = System.getProperty('chillit.coverage')
+    if (coverageRoot) {
+        allprojects { project ->
+            project.plugins.withId('java') { project.pluginManager.apply('jacoco') }
+        }
+    }
+
     gradle.projectsEvaluated {
+        if (coverageRoot) {
+            gradle.rootProject.allprojects { project ->
+                def report = project.tasks.findByName('jacocoTestReport')
+                def tests = project.tasks.findByName('test')
+                if (report && tests) {
+                    report.reports.xml.required.set(true)
+                    report.reports.xml.outputLocation.set(new File(coverageRoot, URLEncoder.encode(project.path, 'UTF-8') + '.xml'))
+                    tests.finalizedBy(report)
+                }
+            }
+        }
         gradle.rootProject.allprojects { project ->
             project.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { task ->
                 def folder = URLEncoder.encode(task.path, 'UTF-8').replace('+', '%20')
