@@ -143,6 +143,7 @@ int chillit_h264_decode(chillit_h264 *d, const uint8_t *bytes, size_t count) {
     return ready;
 }
 
+int chillit_h264_poll(chillit_h264 *decoder) { (void)decoder; return 0; }
 int chillit_h264_width(const chillit_h264 *d) { return d ? d->width : 0; }
 int chillit_h264_height(const chillit_h264 *d) { return d ? d->height : 0; }
 void chillit_h264_copy(const chillit_h264 *d, uint8_t *bgra) {
@@ -157,6 +158,7 @@ int chillit_h264_decode(chillit_h264 *decoder, const uint8_t *bytes, size_t coun
     (void)decoder; (void)bytes; (void)count;
     return -1;
 }
+int chillit_h264_poll(chillit_h264 *decoder) { (void)decoder; return 0; }
 int chillit_h264_width(const chillit_h264 *decoder) { (void)decoder; return 0; }
 int chillit_h264_height(const chillit_h264 *decoder) { (void)decoder; return 0; }
 void chillit_h264_copy(const chillit_h264 *decoder, uint8_t *bgra) { (void)decoder; (void)bgra; }
@@ -364,6 +366,7 @@ int chillit_h264_decode(chillit_h264 *d, const uint8_t *bytes, size_t count) {
     return more < 0 ? -1 : (more || ready) ? 1 : 0;
 }
 
+int chillit_h264_poll(chillit_h264 *d) { return d ? drain(d) : -1; }
 int chillit_h264_width(const chillit_h264 *d) { return d ? d->width : 0; }
 int chillit_h264_height(const chillit_h264 *d) { return d ? d->height : 0; }
 void chillit_h264_copy(const chillit_h264 *d, uint8_t *bgra) {

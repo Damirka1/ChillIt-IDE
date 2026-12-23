@@ -18,6 +18,8 @@ void chillit_h264_destroy(chillit_h264 *decoder);
 
 /// Feeds whole NAL units with start codes. Returns 1 when a new picture is ready, 0 when not, -1 on failure.
 int chillit_h264_decode(chillit_h264 *decoder, const uint8_t *bytes, size_t count);
+/// Asks again for the picture of data already fed, for decoders that work on their own threads.
+int chillit_h264_poll(chillit_h264 *decoder);
 int chillit_h264_width(const chillit_h264 *decoder);
 int chillit_h264_height(const chillit_h264 *decoder);
 /// Writes the last picture as BGRA, width * 4 bytes per row.

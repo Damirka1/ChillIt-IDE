@@ -163,6 +163,12 @@ final class H264Decoder {
         self.decoder = decoder
     }
 
+    #if os(Windows)
+    private var hasSlices = false
+    /// Pictures that did not come in time; after a few of them waiting only costs.
+    private var misses = 0
+    #endif
+
     deinit { chillit_h264_destroy(decoder) }
 
     /// Takes one NAL unit; returns a picture when the unit completes one.
@@ -177,7 +183,21 @@ final class H264Decoder {
         var input: [UInt8] = []
         if kind == 5 { for key: UInt8 in [7, 8] { if let set = parameters[key] { input += start + set } } }
         input += start + unit
-        let ready = chillit_h264_decode(decoder, input, input.count)
+        var ready = chillit_h264_decode(decoder, input, input.count)
+        #if os(Windows)
+        // Windows decodes on threads of its own. Without waiting, the picture would come with the next
+        // one, and the last before the screen goes still would not be seen at all. The first bit after
+        // the header is 0 for a further slice of a picture; then most units complete none.
+        if unit.count > 1, unit[1] & 0x80 == 0 { hasSlices = true }
+        if ready == 0, !hasSlices, misses < 3 {
+            let end = ContinuousClock.now + .milliseconds(100)
+            while ready == 0, ContinuousClock.now < end {
+                Thread.sleep(forTimeInterval: 0.001)
+                ready = chillit_h264_poll(decoder)
+            }
+            misses = ready == 0 ? misses + 1 : 0
+        }
+        #endif
         guard ready >= 0 else { throw Failure() }
         guard ready == 1 else { return nil }
         let width = Int(chillit_h264_width(decoder)), height = Int(chillit_h264_height(decoder))
