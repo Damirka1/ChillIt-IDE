@@ -3029,6 +3029,7 @@ final class WorkspaceWindow {
                 self.updateTab(id)
                 self.languageServices.change(id: id) { [weak editor] in editor?.text ?? "" }
                 if self.displayedID == id { self.usageLenses.reset() }
+                guard !self.isReloading else { return }
                 self.completionAfterEdit(in: id)
                 self.signatureHelpAfterEdit(in: id)
                 if self.settings.autoSave == .afterDelay {
@@ -6990,14 +6991,16 @@ final class WorkspaceWindow {
         }
     }
 
-    /// Replaces the editor text with the disk version, keeping the caret where it was.
+    /// Replaces the editor text with the disk version, keeping the caret where it was. Undo brings the old text back.
     private func reload(_ id: String, from updated: WorkspaceDocument) {
         guard let document = documents[id] else { return }
         let caret = CodePosition(line: document.editor.cursorLine, column: document.editor.cursorColumn)
-        document.editor.text = updated.text
         documents[id]?.saved = updated
+        isReloading = true
+        document.editor.replaceText(updated.text)
+        isReloading = false
+        pendingAutoSave[id] = nil
         documents[id]?.cleanRevision = document.editor.textRevision
-        markdownPanes[id]?.update(updated.text)
         announcedDiskChange[id] = nil
         let line = min(caret.line, document.editor.lines.count - 1)
         let column = min(caret.column, document.editor.lines[line].count)
