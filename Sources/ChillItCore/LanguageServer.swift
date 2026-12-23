@@ -610,6 +610,8 @@ public final class LanguageServerClient: @unchecked Sendable {
         var usageProviders = false
         var inlayHintProvider = false
         var selectionRangeProvider = false
+        var callHierarchy = false
+        var typeHierarchy = false
         var completionResolver = false
         var willRename: [FileFilter] = []
         var didRename: [FileFilter] = []
@@ -668,6 +670,8 @@ public final class LanguageServerClient: @unchecked Sendable {
                                                       "resolveSupport": ["properties": ["additionalTextEdits"]]]],
                     "definition": ["linkSupport": true],
                     "references": [:],
+                    "callHierarchy": ["dynamicRegistration": false],
+                    "typeHierarchy": ["dynamicRegistration": false],
                     "semanticTokens": [
                         "requests": ["full": true],
                         "tokenTypes": .array(SemanticHighlighting.roles.keys.sorted().map(JSONValue.string)),
@@ -712,6 +716,7 @@ public final class LanguageServerClient: @unchecked Sendable {
             }
             let supportsUsages = enabled(caps?["documentSymbolProvider"]) && enabled(caps?["referencesProvider"])
             let supportsInlayHints = enabled(caps?["inlayHintProvider"])
+            let calls = enabled(caps?["callHierarchyProvider"]), types = enabled(caps?["typeHierarchyProvider"])
             let supportsSelectionRange = enabled(caps?["selectionRangeProvider"])
             func filters(_ name: String) -> [FileFilter] {
                 caps?["workspace"]?["fileOperations"]?[name]?["filters"]?.arrayValue?.compactMap(FileFilter.init) ?? []
@@ -727,6 +732,8 @@ public final class LanguageServerClient: @unchecked Sendable {
                 state.usageProviders = supportsUsages
                 state.inlayHintProvider = supportsInlayHints
                 state.selectionRangeProvider = supportsSelectionRange
+                state.callHierarchy = calls
+                state.typeHierarchy = types
                 state.completionResolver = resolvesCompletions
                 state.willRename = willRename
                 state.didRename = didRename
@@ -800,7 +807,7 @@ public final class LanguageServerClient: @unchecked Sendable {
 
     // MARK: Requests
 
-    private func position(_ url: URL, _ line: Int, _ character: Int, adding extra: [String: JSONValue] = [:]) -> JSONValue {
+    func position(_ url: URL, _ line: Int, _ character: Int, adding extra: [String: JSONValue] = [:]) -> JSONValue {
         position(uri: LSPText.uri(for: url), line, character, adding: extra)
     }
 
@@ -985,6 +992,9 @@ public final class LanguageServerClient: @unchecked Sendable {
 
     public var supportsSemanticTokens: Bool { state.withLock { $0.legend != nil && $0.initialized } }
     public var supportsInlayHints: Bool { state.withLock { $0.inlayHintProvider && $0.initialized } }
+    public func supports(_ hierarchy: LSPHierarchy) -> Bool {
+        state.withLock { ($0.initialized) && (hierarchy.isCalls ? $0.callHierarchy : $0.typeHierarchy) }
+    }
     public var supportsSelectionRange: Bool { state.withLock { $0.selectionRangeProvider && $0.initialized } }
 
     public static func parseSelectionRanges(_ value: JSONValue?) -> [LSPRange] {
@@ -1064,7 +1074,7 @@ public final class LanguageServerClient: @unchecked Sendable {
 
     // MARK: Transport
 
-    private func sendRequest(_ method: String, _ params: JSONValue?, beforeInitialized: Bool = false,
+    func sendRequest(_ method: String, _ params: JSONValue?, beforeInitialized: Bool = false,
                              reply: @escaping @Sendable (JSONValue?) -> Void) {
         sendRequestWithError(method, params, beforeInitialized: beforeInitialized) { result, _ in reply(result) }
     }

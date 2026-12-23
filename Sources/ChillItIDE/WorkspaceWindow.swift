@@ -54,6 +54,9 @@ final class WorkspaceWindow {
     private let logcatStripeButton: ToolStripeButton
     let logcatPane: LogcatPane
     let todoPane: TodoPane
+    let hierarchyPane: HierarchyPane
+    /// Which node of the hierarchy each request is for; nil for the root.
+    private var hierarchyRequests: [Int: Int?] = [:]
     private let todoStripeButton: ToolStripeButton
     private var todoGeneration = 0
     private var bookmarksByPath: [String: (url: URL, marks: [Int: String])] = [:]
@@ -374,6 +377,7 @@ final class WorkspaceWindow {
         logcatStripeButton = ToolStripeButton(.file, glyph: "tool-logcat", accessibility: "Logcat", isActive: false) {}
         logcatPane = LogcatPane(renderer: renderer)
         todoPane = TodoPane(renderer: renderer)
+        hierarchyPane = HierarchyPane(renderer: renderer)
         todoStripeButton = ToolStripeButton(.check, glyph: "tool-todo", accessibility: L("TODO and Bookmarks"), isActive: false) {}
         androidStripeButton = ToolStripeButton(.play, glyph: "tool-device", accessibility: "Android", isActive: false) {}
         aiStripeButton = ToolStripeButton(.code, glyph: "bulb", accessibility: L("AI Assistant"), isActive: false) {}
@@ -482,7 +486,8 @@ final class WorkspaceWindow {
             .tests: testsPane,
             .packages: packagesPane,
             .logcat: logcatPane,
-            .todo: todoPane
+            .todo: todoPane,
+            .hierarchy: hierarchyPane
         ])
         let bottomIsland = Island(bottom, cornerRadius: 10)
         verticalSplit = SplitViewWidget(axis: .vertical, fraction: 1.0, first: rightSplit, second: bottomIsland)
@@ -546,6 +551,13 @@ final class WorkspaceWindow {
         commitPane.onInitRepository = { [weak self] in self?.initializeGitRepository() }
         bottomHost = bottom
         todoStripeButton.onPress = { [weak self] in self?.showBottomTool(.todo) }
+        hierarchyPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
+        hierarchyPane.onOpen = { [weak self] in self?.reveal($0.url, line: $0.line, column: $0.character, length: 0) }
+        hierarchyPane.onChange = { [weak self] in self?.showHierarchy($0, again: true) }
+        hierarchyPane.onExpand = { [weak self] node, item in
+            guard let self, let request = languageServices.hierarchy(hierarchyPane.kind, of: item) else { return }
+            hierarchyRequests[request] = node
+        }
         todoPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         todoPane.onRefresh = { [weak self] in self?.findTodos() }
         todoPane.onOpen = { [weak self] in self?.reveal($0.url, line: $0.line, column: $0.column, length: 0) }
@@ -908,6 +920,12 @@ final class WorkspaceWindow {
         }
         shortcuts.register(id: "findUsages", title: L("Find Usages"), shortcut: KeyChord(.f7, modifiers: .alt)) {
             [weak self] in self?.findUsages()
+        }
+        shortcuts.register(id: "callHierarchy", title: L("Call Hierarchy"), shortcut: KeyChord(.character("h"), modifiers: [.control, .alt])) {
+            [weak self] in self?.showHierarchy(.callers)
+        }
+        shortcuts.register(id: "typeHierarchy", title: L("Type Hierarchy"), shortcut: KeyChord(.character("h"), modifiers: [.control, .shift])) {
+            [weak self] in self?.showHierarchy(.subtypes)
         }
         shortcuts.register(id: "findUsagesF12", title: L("Find Usages"), shortcut: KeyChord(.f12, modifiers: .shift)) {
             [weak self] in self?.findUsages()
@@ -2077,6 +2095,12 @@ final class WorkspaceWindow {
             .action(icon: .pencil, title: L("Rename Symbol…"), shortcut: ShortcutLabel.text("Shift+F6"), enabled: hasLanguageServer) {
                 [weak self] in self?.promptRenameSymbol()
             },
+            .action(icon: .search, title: L("Call Hierarchy"), shortcut: ShortcutLabel.text("Ctrl+Alt+H"), enabled: hasLanguageServer) {
+                [weak self] in self?.showHierarchy(.callers)
+            },
+            .action(icon: .search, title: L("Type Hierarchy"), shortcut: ShortcutLabel.text("Ctrl+Shift+H"), enabled: hasLanguageServer) {
+                [weak self] in self?.showHierarchy(.subtypes)
+            },
             .action(icon: .code, title: L("Reformat File"), shortcut: ShortcutLabel.text("Ctrl+Alt+L"), enabled: hasLanguageServer) {
                 [weak self] in self?.reformatFile()
             },
@@ -2923,6 +2947,7 @@ final class WorkspaceWindow {
         case .packages: "packages"
         case .logcat: "logcat"
         case .todo: "todo"
+        case .hierarchy: "hierarchy"
         }
     }
 
@@ -3847,7 +3872,7 @@ final class WorkspaceWindow {
             case .terminal: !settings.showTerminalPanelButton
             case .problems: !settings.showProblemsPanelButton
             case .logcat: closesAndroid
-            case .todo: false
+            case .todo, .hierarchy: false
             }
             if currentHidden { setBottomPanel(visible: false) }
         }
@@ -4811,7 +4836,8 @@ final class WorkspaceWindow {
         "nextProblem", "previousProblem", "reformat", "quickDoc", "quickDocF1", "goToLine", "goToLineG", "parameterInfo", "fileStructure",
         "contextActions", "find", "replace", "findNext", "findPrevious", "nextGitChange", "prevGitChange", "toggleBreakpoint",
         "editBreakpoint", "runToCursor", "rollbackFile", "closeTab", "closeAllTabs", "nextTab", "previousTab", "back", "forward",
-        "aiInlineEdit", "aiComplete", "hideAllPanels", "selectInTree", "splitRight", "otherHalf", "toggleBookmark"
+        "aiInlineEdit", "aiComplete", "hideAllPanels", "selectInTree", "splitRight", "otherHalf", "toggleBookmark",
+        "callHierarchy", "typeHierarchy"
     ]
 
     /// True when the command has its own meaning in the chat mode, or none.
@@ -6948,6 +6974,14 @@ final class WorkspaceWindow {
         case .formatting(let request, let edits):
             guard request == formattingRequest?.request else { return }
             applyFormatting(edits)
+        case .hierarchy(let request, let items):
+            guard let node = hierarchyRequests.removeValue(forKey: request) else { return }
+            if node == nil, items.isEmpty {
+                status.setMessage(L("Nothing has a hierarchy here"))
+            } else if node == nil {
+                hierarchyPane.start(items)
+                if !(bottomVisible && bottomHost.tool == .hierarchy) { showBottomTool(.hierarchy) }
+            } else if let node { hierarchyPane.add(items, under: node) }
         case .fileRename(let request, let edit):
             guard let pending = fileRename, pending.request == request else { return }
             fileRename = nil
@@ -7285,6 +7319,24 @@ final class WorkspaceWindow {
             return nil
         }
         return (id, editor, editor.cursorLine, symbol.column, symbol.name)
+    }
+
+    /// `again`: the same symbol in another direction.
+    private func showHierarchy(_ kind: LSPHierarchy, again: Bool = false) {
+        hierarchyRequests.removeAll()
+        if again, let roots = hierarchyPane.roots, hierarchyPane.kind.isCalls == kind.isCalls {
+            hierarchyPane.kind = kind
+            return hierarchyPane.start(roots)
+        }
+        guard let symbol = symbolAtCaret() else { return }
+        guard let request = languageServices.hierarchyRoots(kind, id: symbol.id, line: symbol.line, column: symbol.column,
+                                                            lineText: symbol.editor.lines[symbol.line]) else {
+            status.setMessage(kind.isCalls ? L("The language server has no call hierarchy") : L("The language server has no type hierarchy"))
+            return
+        }
+        hierarchyPane.kind = kind
+        hierarchyRequests[request] = .some(nil)
+        root.requestAnimationTick()
     }
 
     private func findUsages() {

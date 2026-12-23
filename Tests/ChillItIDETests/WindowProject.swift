@@ -76,7 +76,7 @@ import Testing
 
     @discardableResult func show(_ name: String) throws -> CodeEditorWidget {
         window.open(path: folder.appendingPathComponent(name).path)
-        let isShown = run(until: { window.displayedDocumentURL?.lastPathComponent == name })
+        let isShown = run(until: { window.displayedDocumentURL?.lastPathComponent == (name as NSString).lastPathComponent })
         #expect(isShown, "\(name) did not open")
         steps()
         return try editor()

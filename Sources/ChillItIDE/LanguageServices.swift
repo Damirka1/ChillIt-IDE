@@ -15,6 +15,7 @@ final class LanguageServices {
         case completion(request: Int, [LSPCompletionItem])
         /// What a new name of a file changes in others.
         case fileRename(request: Int, LSPWorkspaceEdit)
+        case hierarchy(request: Int, [LSPHierarchy.Item])
         /// The import and other edits that go along with a chosen completion.
         case completionEdits(request: Int, [LSPTextEdit])
         case definition(request: Int, DefinitionTarget)
@@ -54,6 +55,7 @@ final class LanguageServices {
         case references(Int, [LSPLocation])
         case formatting(Int, [LSPTextEdit]?)
         case fileRename(Int, LSPWorkspaceEdit)
+        case hierarchy(Int, [LSPHierarchy.Item])
         case rename(Int, Result<LSPWorkspaceEdit, LSPRequestError>)
         case hover(Int, String?)
         case signatureHelp(Int, LSPSignatureHelp?)
@@ -93,6 +95,7 @@ final class LanguageServices {
     private let wake: @Sendable () -> Void
     private let inbox = Inbox()
     private var clients: [String: LanguageServerClient] = [:]
+    private weak var hierarchyClient: LanguageServerClient?
     /// How each server was started and when it was started again after it ended by itself.
     private struct Launch {
         let entry: LanguageServerCatalog.Entry
@@ -321,6 +324,30 @@ final class LanguageServices {
         }
     }
 
+    /// The symbol a hierarchy starts from. Nil when the file's server does not know hierarchies.
+    func hierarchyRoots(_ hierarchy: LSPHierarchy, id: String, line: Int, column: Int, lineText: String) -> Int? {
+        guard let client = documents[id]?.client, client.supports(hierarchy) else { return nil }
+        hierarchyClient = client
+        return request(id) { document, request, inbox, wake in
+            client.hierarchyRoots(hierarchy, document.url, line: line, character: LSPText.utf16Offset(ofColumn: column, in: lineText)) { items in
+                inbox.events.withLock { $0.append(.hierarchy(request, items)) }
+                wake()
+            }
+        }
+    }
+
+    /// The next level under `item`, from the server that gave it.
+    func hierarchy(_ hierarchy: LSPHierarchy, of item: LSPHierarchy.Item) -> Int? {
+        guard let client = hierarchyClient else { return nil }
+        nextRequest += 1
+        let request = nextRequest, inbox = inbox, wake = wake
+        client.hierarchy(hierarchy, of: item) { items in
+            inbox.events.withLock { $0.append(.hierarchy(request, items)) }
+            wake()
+        }
+        return request
+    }
+
     /// Asks the servers what a new name of this file changes in others. Nil when none of them cares.
     func willRename(_ old: URL, to new: URL, isFolder: Bool) -> Int? {
         let asked = clients.values.filter { $0.wantsRenames(of: old, isFolder: isFolder) }
@@ -545,6 +572,7 @@ final class LanguageServices {
             case .formatting(let request, let edits): .formatting(request: request, edits)
             case .rename(let request, let result): .rename(request: request, result)
             case .fileRename(let request, let edit): .fileRename(request: request, edit)
+            case .hierarchy(let request, let items): .hierarchy(request: request, items)
             case .hover(let request, let text): .hover(request: request, text)
             case .signatureHelp(let request, let help): .signatureHelp(request: request, help)
             case .workspaceSymbols(let request, let symbols): .workspaceSymbols(request: request, symbols)
