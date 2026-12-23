@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Git conflicts**: a bar above a conflicted file goes through the conflicts and takes your version, theirs or both; the Commit window continues, skips or aborts a merge, rebase, cherry-pick or revert. Pull with Merge or Rebase says when it stopped at conflicts.
 - **Replace in files**: Find in Files has whole words, regular expressions and a replacement with a preview; the bar in the editor has the same options. Files such as `.github/workflows/ci.yml` are searched too.
 - Files in Windows-1251, Windows-1252, CP866 and UTF-16 and files with mixed line endings open and are saved as they were.
 - The project tree, Git status and open files follow changes made by other programs at once (Windows and macOS).

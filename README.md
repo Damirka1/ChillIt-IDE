@@ -139,7 +139,7 @@ The pictures show made-up projects and tasks.
 
 **Tool windows**
 - Integrated terminal for each project (POSIX PTY on macOS, ConPTY on Windows).
-- Git: commit panel (with Commit & Push), Initialize Git Repository (`master` by default) for non-Git folders, Fetch / Pull (fast-forward with merge/rebase fallback) / Push (auto `-u` on first push), ahead/behind counters on the branch widget, Git Log with a branch graph, branch and text filters, commit details, and a visual diff viewer.
+- Git: commit panel (with Commit & Push), Initialize Git Repository (`master` by default) for non-Git folders, Fetch / Pull (fast-forward with merge/rebase fallback) / Push, conflict resolution in the editor (mine, theirs or both) with Continue / Skip / Abort for merge, rebase, cherry-pick and revert (auto `-u` on first push), ahead/behind counters on the branch widget, Git Log with a branch graph, branch and text filters, commit details, and a visual diff viewer.
 - Test Runner for `swift test`, `pytest`, `dotnet test`, Gradle `test`, and `ctest`, with a tree of suites and tests, durations, failure output, jump to the failing line, and rerun of all or failed tests.
 - NuGet (shown automatically in C# / F# `.NET` projects, configurable in Settings → View): search, install, update, remove, and restore packages, including central package management through `Directory.Packages.props`.
 - Monitoring: live CPU, memory, and thread metrics of the running or debugged process.
