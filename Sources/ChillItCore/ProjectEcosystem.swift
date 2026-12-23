@@ -81,7 +81,8 @@ public struct ProjectEcosystem: OptionSet, Sendable, Equatable, Hashable {
                 return true
             }
             let parent = current.deletingLastPathComponent()
-            if parent.path == current.path { return false }
+            // Above the root a folder URL goes on as "/..", "/../..".
+            if parent.path.count >= current.path.count { return false }
             current = parent
         }
     }

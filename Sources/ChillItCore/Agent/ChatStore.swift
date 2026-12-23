@@ -217,12 +217,17 @@ public final class ChatStore: @unchecked Sendable {
             for message in contents.messages {
                 let text = message.content.lowercased()
                 guard words.allSatisfy(text.contains) else { continue }
-                let line = message.content.split(whereSeparator: \.isNewline).first { $0.lowercased().contains(first) }
-                found.append((id, String((line ?? "").trimmingCharacters(in: .whitespaces).prefix(160))))
+                found.append((id, Self.line(of: message.content, with: first)))
                 break
             }
         }
         return found
+    }
+
+    /// The line of `text` with this lowercase word, short enough for a list.
+    public static func line(of text: String, with word: String) -> String {
+        let line = text.split(whereSeparator: \.isNewline).first { $0.lowercased().contains(word) }
+        return String((line ?? "").trimmingCharacters(in: .whitespaces).prefix(160))
     }
 
     /// Chats hold source code: nobody else on this computer may read them.

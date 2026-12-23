@@ -123,6 +123,32 @@ final class AIPane: Widget {
     private let editButton: IconButton
     private let settingsButton: IconButton
     private let topDivider = Surface(.divider)
+    private let modeButton: IconButton
+    private let changesButton: IconButton
+    private let projectLabel: Label
+    /// In the middle of the window: the text keeps a readable width, and the list of chats is beside it.
+    var isWide = false {
+        didSet {
+            guard isWide != oldValue else { return }
+            transcript.maxWidth = isWide ? Self.wideWidth : .infinity
+            modeButton.setGlyph(isWide ? "window-restore" : "tool-chats")
+            modeButton.accessibilityLabel = isWide ? L("Back to the editor") : L("Open in the chat mode")
+            for button in [newChatButton, historyButton, editButton] { button.isHitTestVisible = !isWide }
+            layoutTranscript(scrollToBottom: followsEnd)
+            setNeedsLayout()
+        }
+    }
+    private static let wideWidth: CGFloat = 820
+    /// Changed files the button above the chat brings back; nil hides it.
+    var hiddenChanges: Int? {
+        didSet {
+            guard hiddenChanges != oldValue else { return }
+            changesButton.accessibilityLabel = L("Show changes")
+            setNeedsLayout()
+        }
+    }
+    var onToggleMode: () -> Void = {}
+    var onShowChanges: () -> Void = {}
 
     // File context
     private let contextPill: AIActionPill
@@ -228,6 +254,9 @@ final class AIPane: Widget {
         historyButton = IconButton(.refresh, glyph: "history", side: 24, iconSize: 14, accessibility: L("Chat history")) {}
         editButton = IconButton(.pencil, glyph: "edit", side: 24, iconSize: 13, accessibility: L("Inline Edit with AI (\(KeyHint.primary("i")))")) {}
         settingsButton = IconButton(.settings, glyph: "settings", side: 24, iconSize: 13, accessibility: L("AI Settings")) {}
+        modeButton = IconButton(.sidebar, glyph: "tool-chats", side: 24, iconSize: 16, accessibility: L("Open in the chat mode")) {}
+        changesButton = IconButton(.code, glyph: "diff", side: 24, iconSize: 14, accessibility: L("Show changes")) {}
+        projectLabel = Label(renderer, "", size: 13, role: .muted)
 
         previewPill = AIActionPill(renderer: renderer, title: L("Preview"), prominent: false)
         selectionPreview = Label(monoRenderer, "", size: 11, role: .secondary)
@@ -266,7 +295,8 @@ final class AIPane: Widget {
         scroll.onContentOffsetChange = { [weak self] in self?.userScrolled(to: $0.y) }
 
         for w in [
-            statusDot, chatTitle, statusBanner, newChatButton, historyButton, editButton, settingsButton, topDivider,
+            statusDot, projectLabel, chatTitle, statusBanner, newChatButton, historyButton, editButton, settingsButton,
+            modeButton, changesButton, topDivider,
             scroll,
             composerBorder, composerBg, composerField, sendSurface, sendButton,
             contextPill, previewPill, selectionPreview, addFilePill, modePill, modelPill, thinkingPill, planPill, processPill, webPill
@@ -346,6 +376,8 @@ final class AIPane: Widget {
         historyButton.onPress = { [weak self] in self?.showChatHistory() }
         editButton.onPress = { [weak self] in self?.onOpenInlineEdit() }
         settingsButton.onPress = { [weak self] in self?.onOpenSettings() }
+        modeButton.onPress = { [weak self] in self?.onToggleMode() }
+        changesButton.onPress = { [weak self] in self?.onShowChanges() }
         previewPill.onPress = { [weak self] in
             guard let self else { return }
             showingSelection.toggle()
@@ -641,6 +673,24 @@ final class AIPane: Widget {
         rebuildTranscript(scrollToBottom: false)
     }
 
+    /// Takes back what the shown chat did to one file.
+    func undo(_ file: ChatFileChange) {
+        guard !isStreaming, let root = chat.root else { return }
+        let ids = Set(file.ids)
+        let changes = entries.flatMap(\.changes).filter { ids.contains($0.id) }
+        guard !changes.isEmpty, let last = entries.lastIndex(where: { $0.changes.contains { ids.contains($0.id) } }) else { return }
+        onAgentWillUndo(changes, root)
+        let failed = chat.undo(changes)
+        if failed.isEmpty {
+            for index in entries.indices { entries[index].changes.removeAll { ids.contains($0.id) } }
+        }
+        entries[last].steps.append(AgentStepRow(
+            id: UUID().uuidString, text: failed.isEmpty ? L("Changes in \(file.path) undone") : L("\(file.path) was changed since, so it was not undone"), state: .note))
+        onAgentFilesChanged(changes, root, false)
+        chat.needsSave = true
+        rebuildTranscript(scrollToBottom: false)
+    }
+
     func syncSettings(_ settings: AISettings) {
         aiSettings = settings
         if !databaseOnly && agentMode != settings.agentMode {
@@ -736,8 +786,8 @@ final class AIPane: Widget {
     }
 
     /// An empty chat in the open project. The one on the screen goes on working.
-    func newChat(in root: URL? = nil, database: Bool = false) {
-        let root = root ?? workspaceRootProvider()
+    func newChat(in root: URL? = nil, withoutProject: Bool = false, database: Bool = false) {
+        let root = withoutProject ? nil : root ?? workspaceRootProvider()
         if chat.isBlank, !chat.isStreaming, chat.databaseOnly == database {
             chat.root = root
             chat.summary.project = root.map(WorkspacePaths.display)
@@ -1169,6 +1219,7 @@ final class AIPane: Widget {
         } else {
             sendButton.accessibilityLabel = L("Send prompt")
             sendButton.symbol = .arrowUp
+            sendButton.setGlyph("arrow-up")
         }
         setNeedsLayout()
     }
@@ -1272,7 +1323,8 @@ final class AIPane: Widget {
 
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
-        let pad: CGFloat = 10
+        let pad: CGFloat = isWide ? max(10, ((bounds.width - Self.wideWidth) / 2).rounded()) : 10
+        let edge: CGFloat = isWide ? 14 : 10
         let w = max(0, bounds.width)
 
         var banner = connectionStatusText
@@ -1289,25 +1341,38 @@ final class AIPane: Widget {
         let row1H: CGFloat = banner.isEmpty ? 40 : wraps ? 46 + min(48, ceil(statusBanner.layoutSize(bannerSize).height)) : 60
 
         let dotSize: CGFloat = 7
-        statusDot.frame = CGRect(x: pad, y: ((40 - dotSize) / 2).rounded(), width: dotSize, height: dotSize)
+        statusDot.frame = CGRect(x: edge, y: ((40 - dotSize) / 2).rounded(), width: dotSize, height: dotSize)
         statusDot.cornerRadius = 3.5
         statusDot.color = switch connectionOK {
         case true?: palette.success
         case false?: palette.danger
         case nil: palette.accent
         }
-        var ax = w - pad - 24
-        for btn in [settingsButton, editButton, historyButton, newChatButton] {
-            btn.frame = CGRect(x: ax, y: 8, width: 24, height: 24)
+        var ax = w - 34
+        let buttons = isWide ? [modeButton, settingsButton] + (hiddenChanges == nil ? [] : [changesButton])
+            : [modeButton, settingsButton, editButton, historyButton, newChatButton]
+        for btn in [modeButton, settingsButton, changesButton, editButton, historyButton, newChatButton] {
+            let isUsed = buttons.contains { $0 === btn }
+            btn.frame = isUsed ? CGRect(x: ax, y: 8, width: 24, height: 24) : .zero
             btn.layout()
-            ax -= 28
+            if isUsed { ax -= 28 }
         }
-        let statusX = pad + dotSize + 7
+        var statusX = edge + dotSize + 7
+        if isWide {
+            projectLabel.setString(ChatListRow.name(of: chat.summary.project), truncatingTo: max(0, (w / 3).rounded()))
+            projectLabel.string += "  /  "
+            let width = ceil(projectLabel.layoutSize(CGSize(width: 1000, height: 40)).width)
+            projectLabel.frame = CGRect(x: statusX, y: 0, width: width, height: 40)
+            statusX += width
+        } else {
+            projectLabel.frame = .zero
+        }
+        projectLabel.layout()
         let titleW = max(0, ax + 18 - statusX)
         chatTitle.setString(topic, truncatingTo: titleW)
         chatTitle.frame = CGRect(x: statusX, y: 0, width: titleW, height: 40)
         chatTitle.layout()
-        statusBanner.frame = CGRect(x: pad, y: 37, width: max(0, w - 2 * pad), height: row1H - 40)
+        statusBanner.frame = CGRect(x: isWide ? edge : pad, y: 37, width: max(40, w - 2 * pad), height: row1H - 40)
 
         statusBanner.layout()
         topDivider.frame = CGRect(x: 0, y: row1H, width: w, height: 1)
@@ -1721,6 +1786,12 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
     var onDragPast: (CGFloat) -> Void = { _ in }
     var viewport: () -> CGRect = { .zero }
     var imageStore: UIImageStore?
+    /// Lines longer than this are hard to read; the messages stay in the middle.
+    var maxWidth: CGFloat = .infinity { didSet { if maxWidth != oldValue { setNeedsLayout() } } }
+
+    private func margin(_ width: CGFloat) -> CGFloat {
+        max(10, maxWidth.isFinite ? ((width - maxWidth) / 2).rounded() : 0)
+    }
 
     private let renderer: TextRenderer
     private let boldRenderer: TextRenderer
@@ -2007,12 +2078,11 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        let pad: CGFloat = 10
-        let cardW = max(100, proposed.width - pad * 2)
+        let cardW = max(100, proposed.width - margin(proposed.width) * 2)
         if cards.isEmpty {
             return CGSize(width: proposed.width, height: 140)
         }
-        var y: CGFloat = pad
+        var y: CGFloat = 10
         for card in cards {
             let s = card.sizeThatFits(CGSize(width: cardW, height: .greatestFiniteMagnitude))
             y += s.height + 16
@@ -2021,7 +2091,7 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
     }
 
     override func layoutSubviews() {
-        let pad: CGFloat = 10
+        let pad = margin(bounds.width)
         let w = max(100, bounds.width - pad * 2)
         if cards.isEmpty {
             emptyTitle.frame = CGRect(x: pad, y: 26, width: w, height: 20)
@@ -2034,7 +2104,7 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
         emptyTitle.frame = .zero
         emptyDetail.frame = .zero
 
-        var y: CGFloat = pad
+        var y: CGFloat = 10
         for card in cards {
             let s = card.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude))
             card.frame = CGRect(x: pad + w - s.width, y: y, width: s.width, height: s.height)

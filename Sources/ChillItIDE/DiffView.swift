@@ -65,13 +65,14 @@ final class DiffViewerWidget: Widget {
 
     /// What the two sides are.
     enum Comparison {
-        case workingTree, preview, history
+        case workingTree, preview, history, chat
 
         var titles: (before: String, after: String) {
             switch self {
             case .workingTree: (L("HEAD (Before)"), L("Working Tree (After)"))
             case .preview: (L("Now"), L("After the change"))
             case .history: (L("This version"), L("Current file"))
+            case .chat: (L("Before the chat"), L("After the chat"))
             }
         }
     }
@@ -89,7 +90,8 @@ final class DiffViewerWidget: Widget {
     private let boldRenderer: TextRenderer
 
     private var parsed = ParsedDiff.parse("")
-    private var mode: Mode = .split
+    private var mode: Mode
+    private let isCompact: Bool
     private var unifiedRows: [ParsedDiff.UnifiedRow] = []
     private var splitRows: [ParsedDiff.SplitRow] = []
     private var hunkRowIndices: [Int] = []
@@ -133,7 +135,10 @@ final class DiffViewerWidget: Widget {
     private let emptyTitle: TextWidget
     private let emptySubtitle: Label
 
-    init(renderer: TextRenderer, path: String, rawDiff: String, comparison: Comparison = .workingTree) {
+    /// `isCompact` is for a narrow column: one side below the other and no choice of it.
+    init(renderer: TextRenderer, path: String, rawDiff: String, comparison: Comparison = .workingTree, isCompact: Bool = false) {
+        self.isCompact = isCompact
+        mode = isCompact ? .unified : .split
         self.renderer = renderer
         self.comparison = comparison
         self.monoRenderer = FontRegistry.shared.renderer(for: .mono) ?? renderer
@@ -496,9 +501,13 @@ final class DiffViewerWidget: Widget {
         var rightX = bounds.width - 10
 
         // In a dialog there is nothing to refresh, and the file would open behind it.
-        if comparison == .workingTree {
-            refreshButton.frame = CGRect(x: rightX - 24, y: 9, width: 24, height: 24)
-            rightX -= 30
+        if comparison == .workingTree || comparison == .chat {
+            if comparison == .workingTree {
+                refreshButton.frame = CGRect(x: rightX - 24, y: 9, width: 24, height: 24)
+                rightX -= 30
+            } else {
+                refreshButton.frame = .zero
+            }
             let openSize = openFileButton.sizeThatFits(CGSize(width: 120, height: 26))
             openFileButton.frame = CGRect(x: rightX - openSize.width, y: 8, width: openSize.width, height: 26)
             rightX -= openSize.width + 8
@@ -509,10 +518,10 @@ final class DiffViewerWidget: Widget {
         refreshButton.layout()
         openFileButton.layout()
 
-        let modeSize = modeControl.sizeThatFits(CGSize(width: 160, height: 26))
-        modeControl.frame = CGRect(x: rightX - modeSize.width, y: 8, width: modeSize.width, height: 26)
+        let modeSize = isCompact ? .zero : modeControl.sizeThatFits(CGSize(width: 160, height: 26))
+        modeControl.frame = isCompact ? .zero : CGRect(x: rightX - modeSize.width, y: 8, width: modeSize.width, height: 26)
         modeControl.layout()
-        rightX -= modeSize.width + 10
+        if !isCompact { rightX -= modeSize.width + 10 }
 
         if !parsed.hunks.isEmpty {
             nextChangeButton.frame = CGRect(x: rightX - 24, y: 9, width: 24, height: 24)

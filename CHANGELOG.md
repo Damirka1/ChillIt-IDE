@@ -6,6 +6,7 @@
 
 - **Chats are kept**: every project has its own chats with the AI Assistant, and they are still there after a restart, with the draft, the changed files and what the agent remembers. The history menu opens, renames and deletes them.
 - **Chats work in the background**: open another chat or project while the agent works. A notification says when an answer is ready or the agent asks something; two agents never change the same project at once.
+- **Chat mode** (`Cmd+3` on macOS, `Alt+3` elsewhere): a large chat in place of the editor, your chats by project on the left with a search through what was said, and the files a chat changed on the right with their diff and an undo for each. Opening a file brings the editor back.
 - **The agent uses the language servers**: it goes to definitions, finds usages and reads the errors of a file, and runs the project's tests (Swift, pytest, .NET, Gradle, CTest). Before it says it is done it checks the files it changed for errors and, when it may start programs, runs the tests.
 - **Git conflicts**: a bar above a conflicted file goes through the conflicts and takes your version, theirs or both; the Commit window continues, skips or aborts a merge, rebase, cherry-pick or revert. Pull with Merge or Rebase says when it stopped at conflicts.
 - **Replace in files**: Find in Files has whole words, regular expressions and a replacement with a preview; the bar in the editor has the same options. Files such as `.github/workflows/ci.yml` are searched too.
@@ -25,6 +26,7 @@
 
 ### Fixed
 
+- A folder given with a slash at its end no longer freezes the window.
 - Swift tools start when the IDE itself was started with `swift run`.
 - Rolling back or staging a file such as `[id].tsx` no longer touches files its name matches as a pattern.
 - A merge can be committed after its conflicts are resolved, and Git works before the first commit.

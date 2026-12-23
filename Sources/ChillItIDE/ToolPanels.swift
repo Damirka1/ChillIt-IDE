@@ -462,6 +462,13 @@ final class RightToolPanel: Widget {
         return mib >= 1024 ? String(format: L("%.2f GiB"), mib / 1024) : String(format: L("%.1f MiB"), mib)
     }
 
+    /// The chat was in the middle of the window and comes back.
+    func takeBack(_ pane: AIPane) {
+        pane.removeFromParent()
+        addChild(pane)
+        setNeedsLayout()
+    }
+
     private func syncTool() {
         titleLabel.string = tool.title
         switch tool {
@@ -521,12 +528,16 @@ final class RightToolPanel: Widget {
             for card in metricCards + appCards { card.frame = .zero }
             for w in [appDivider, appTitle, appSub, appHint] as [Widget] { w.frame = .zero }
 
-            aiPane.isHitTestVisible = tool == .ai
-            aiPane.frame = tool == .ai ? CGRect(x: 0, y: contentTop, width: bounds.width, height: contentH) : .zero
-            aiPane.layout()
+            if aiPane.parent === self {
+                aiPane.isHitTestVisible = tool == .ai
+                aiPane.frame = tool == .ai ? CGRect(x: 0, y: contentTop, width: bounds.width, height: contentH) : .zero
+                aiPane.layout()
+            }
         } else if tool == .monitoring {
-            aiPane.isHitTestVisible = false
-            aiPane.frame = .zero
+            if aiPane.parent === self {
+                aiPane.isHitTestVisible = false
+                aiPane.frame = .zero
+            }
             emptyIcon.frame = .zero
             emptyTitle.frame = .zero
             emptyDetail.frame = .zero
@@ -567,8 +578,10 @@ final class RightToolPanel: Widget {
             appSub.layout()
             appHint.layout()
         } else {
-            aiPane.isHitTestVisible = false
-            aiPane.frame = .zero
+            if aiPane.parent === self {
+                aiPane.isHitTestVisible = false
+                aiPane.frame = .zero
+            }
             monitoringMessage.frame = .zero
             monitoringSub.frame = .zero
             for card in metricCards + appCards { card.frame = .zero }

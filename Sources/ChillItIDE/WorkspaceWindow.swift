@@ -51,6 +51,7 @@ final class WorkspaceWindow {
     private let logcatStripeButton: ToolStripeButton
     let logcatPane: LogcatPane
     private let aiStripeButton: ToolStripeButton
+    private let chatsStripeButton: ToolStripeButton
     private let databaseStripeButton: ToolStripeButton
     private let openProjectButton = ToolStripeButton(.check, glyph: "check", accessibility: "OpenProject") {}
     private static let openProjectTabID = "openproject:workspace"
@@ -230,6 +231,11 @@ final class WorkspaceWindow {
     /// Every command's shortcut as registered, before the keymap's scheme and the user's changes.
     private var defaultShortcuts: [String: KeyChord?] = [:]
     private var keymapSettings = KeymapSettings.load()
+    /// The chat is in the middle of the window and the editor is put away.
+    private(set) var isChatMode = false
+    private(set) lazy var chatMode = makeChatMode()
+    /// The project of the opened chat while its folder is being read.
+    private var followedProject: String?
     /// Set when a menu closes; the editor gets focus back unless an action focused a field.
     private var refocusEditor = false
     private lazy var quickDocumentation: QuickDocumentationController = {
@@ -352,6 +358,7 @@ final class WorkspaceWindow {
         logcatPane = LogcatPane(renderer: renderer)
         androidStripeButton = ToolStripeButton(.play, glyph: "tool-device", accessibility: "Android", isActive: false) {}
         aiStripeButton = ToolStripeButton(.code, glyph: "bulb", accessibility: L("AI Assistant"), isActive: false) {}
+        chatsStripeButton = ToolStripeButton(.sidebar, glyph: "tool-chats", accessibility: L("Chats (\(KeyHint.toolWindow("3")))"), isActive: false) {}
         databaseStripeButton = ToolStripeButton(.sidebar, glyph: "tool-database", accessibility: L("Database"), isActive: false) {}
         terminalPane = TerminalPane(renderer: renderer)
         runPane = RunPane(renderer: renderer)
@@ -465,7 +472,7 @@ final class WorkspaceWindow {
         verticalSplit.dividerColor = .zero
 
         self.leftStripe = ToolStripe(
-            top: [projectStripeButton, commitStripeButton],
+            top: [projectStripeButton, commitStripeButton, chatsStripeButton],
             bottom: [logcatStripeButton, runStripeButton, debugStripeButton, testsStripeButton, packagesStripeButton, gitLogStripeButton,
                      terminalStripeButton, problemsStripeButton]
         )
@@ -550,6 +557,7 @@ final class WorkspaceWindow {
         androidStripeButton.onPress = { [weak self] in self?.showRightTool(.android) }
         connectAndroidPane()
         aiStripeButton.onPress = { [weak self] in self?.showRightTool(.ai) }
+        chatsStripeButton.onPress = { [weak self] in self.map { $0.setChatMode(!$0.isChatMode) } }
         databaseStripeButton.onPress = { [weak self] in self?.showRightTool(.database) }
         connectDatabasePane()
         rightPanel.onCollapse = { [weak self] in self?.setRightPanel(visible: false) }
@@ -1051,6 +1059,7 @@ final class WorkspaceWindow {
         let toolWindows: [(String, String, Character, () -> Void)] = [
             ("sidebar", L("Project"), "1", { [weak self] in self?.showSidebarTool(.project) }),
             ("commitTool", L("Commit"), "0", { [weak self] in self?.showSidebarTool(.commit) }),
+            ("chatMode", L("Chats"), "3", { [weak self] in self.map { $0.setChatMode(!$0.isChatMode) } }),
             ("runTool", L("Run"), "4", { [weak self] in self?.showBottomTool(.run) }),
             ("debugTool", L("Debug"), "5", { [weak self] in self?.showBottomTool(.debug) }),
             ("problemsTool", L("Problems"), "6", { [weak self] in self?.showBottomTool(.problems) }),
@@ -1191,6 +1200,7 @@ final class WorkspaceWindow {
                 question.handleKey(event)
                 return true
             }
+            self?.keepFocusInChats()
             // Recording a new shortcut in Settings: the keys go to the recorder, not to commands.
             if self?.input.focusedWidget is KeyCaptureButton { return false }
             // Before a copy or cut replaces the clipboard, keep what it held for Paste from History.
@@ -1324,9 +1334,9 @@ final class WorkspaceWindow {
                 if event.key == .up { overlay.moveSelection(-1); return true }
                 if event.key == .down { overlay.moveSelection(1); return true }
             }
-            if let self, let matched = shortcuts.commands.first(where: { $0.shortcut?.matches(event) == true }),
-               self.editorOnlyIDs.contains(matched.id), !(self.input.focusedWidget is CodeEditorWidget) {
-                return false
+            if let self, let matched = shortcuts.commands.first(where: { $0.shortcut?.matches(event) == true }) {
+                if self.editorOnlyIDs.contains(matched.id), !(self.input.focusedWidget is CodeEditorWidget) { return false }
+                if self.isChatMode, event.phase == .down, self.handleInChatMode(matched.id) { return true }
             }
             return shortcuts.handleKey(event)
         }
@@ -1505,6 +1515,7 @@ final class WorkspaceWindow {
             renderer: renderer
         )
         rightPanel.aiPane.tick()
+        if isChatMode { updateChatMode() }
         rightPanel.androidPane.tick()
         database.events.drain()
         logcatPane.tick()
@@ -1608,6 +1619,7 @@ final class WorkspaceWindow {
                     expandPendingFolders(in: entries)
                 case .failure(let error):
                     if !asRoot && url == treeDirectory { selectTreeView(.workspace) }
+                    if asRoot { followedProject = nil }
                     bottomPanel.recordProblem(error.localizedDescription)
                     notifications.post(
                         kind: .error,
@@ -1861,7 +1873,8 @@ final class WorkspaceWindow {
 
     // MARK: - Opening
 
-    private func open(_ url: URL) {
+    private func open(_ url: URL, leavingChats: Bool = true) {
+        if leavingChats, isChatMode, (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory != true { setChatMode(false) }
         nextOpenRequest += 1
         opening = true
         status.setMessage(L("Opening \(url.lastPathComponent)…"))
@@ -1910,8 +1923,9 @@ final class WorkspaceWindow {
             dismissDropdown()
             return
         }
-        let hasDirty = displayedID.flatMap { documents[$0]?.isDirty } ?? false
-        let hasLanguageServer = displayedID.map { analyzedDocuments.contains($0) } ?? false
+        let shownID = isChatMode ? nil : displayedID
+        let hasDirty = shownID.flatMap { documents[$0]?.isDirty } ?? false
+        let hasLanguageServer = shownID.map { analyzedDocuments.contains($0) } ?? false
         var items: [DropdownMenuOverlay.Item] = [
             .action(icon: .folder, title: L("Open Folder…")) { [weak self] in self?.openFolderDialog() },
             .action(icon: .file, title: L("Open File…")) { [weak self] in self?.openFileDialog() },
@@ -1921,10 +1935,10 @@ final class WorkspaceWindow {
             },
             .action(icon: .check, title: L("Save"), shortcut: ShortcutLabel.text("Ctrl+S"), enabled: hasDirty) { [weak self] in self?.saveSelected() },
             .separator,
-            .action(icon: .search, title: L("Find…"), shortcut: ShortcutLabel.text("Ctrl+F"), enabled: displayedID != nil) { [weak self] in
+            .action(icon: .search, title: L("Find…"), shortcut: ShortcutLabel.text("Ctrl+F"), enabled: shownID != nil) { [weak self] in
                 self?.openFind(replace: false)
             },
-            .action(icon: .pencil, title: L("Replace…"), shortcut: ShortcutLabel.text("Ctrl+H"), enabled: displayedID != nil) { [weak self] in
+            .action(icon: .pencil, title: L("Replace…"), shortcut: ShortcutLabel.text("Ctrl+H"), enabled: shownID != nil) { [weak self] in
                 self?.openFind(replace: true)
             },
             .separator,
@@ -1946,10 +1960,10 @@ final class WorkspaceWindow {
             .action(icon: .file, title: L("Recent Files…"), shortcut: ShortcutLabel.text("Ctrl+E")) {
                 [weak self] in self?.presentSearchEverywhere(.recent)
             },
-            .action(icon: .chevronRight, title: L("Go to Line…"), shortcut: ShortcutLabel.text("Ctrl+L"), enabled: displayedID != nil) {
+            .action(icon: .chevronRight, title: L("Go to Line…"), shortcut: ShortcutLabel.text("Ctrl+L"), enabled: shownID != nil) {
                 [weak self] in self?.promptGoToLine()
             },
-            .action(icon: .code, title: L("Comment Line"), shortcut: ShortcutLabel.text("Ctrl+/"), enabled: displayedID != nil) {
+            .action(icon: .code, title: L("Comment Line"), shortcut: ShortcutLabel.text("Ctrl+/"), enabled: shownID != nil) {
                 [weak self] in self?.toggleLineComment()
             },
             .action(icon: .search, title: L("Go to Symbol…"), shortcut: ShortcutLabel.text("Ctrl+Alt+O")) {
@@ -1961,6 +1975,9 @@ final class WorkspaceWindow {
             .separator,
             .action(icon: .sidebar, title: sidebarVisible ? L("Hide Project Panel") : L("Show Project Panel"), shortcut: KeyHint.toolWindow("1")) { [weak self] in
                 self?.toggleSidebar()
+            },
+            .action(icon: isChatMode ? .check : nil, title: L("Chat Mode"), shortcut: KeyHint.toolWindow("3")) { [weak self] in
+                self.map { $0.setChatMode(!$0.isChatMode) }
             },
             .action(icon: .warning, title: bottomVisible ? L("Hide Problems Panel") : L("Show Problems Panel")) { [weak self] in
                 self?.toggleBottomPanel()
@@ -2043,6 +2060,7 @@ final class WorkspaceWindow {
     }
 
     func openOpenProjectTab() {
+        setChatMode(false)
         let id = Self.openProjectTabID
         if tabs.tabs.contains(where: { $0.id == id }) {
             tabs.selectTab(id: id)
@@ -2304,7 +2322,7 @@ final class WorkspaceWindow {
     #endif
 
     private var shownEditor: CodeEditorWidget? {
-        displayedID.flatMap { documents[$0]?.editor }
+        isChatMode ? nil : displayedID.flatMap { documents[$0]?.editor }
     }
 
     /// The lines the caret or selection covers; a selection ending at a line's start leaves that line out.
@@ -2453,7 +2471,8 @@ final class WorkspaceWindow {
     /// Commands whose title contains every word typed, one row per title with all its keys.
     private func showActions(filter: String) {
         guard let overlay = searchOverlay else { return }
-        let all = commandManager?.commands ?? []
+        // In the chat mode there is no editor to act on.
+        let all = (commandManager?.commands ?? []).filter { !isChatMode || !(editorOnlyIDs.contains($0.id) || Self.editorCommands.contains($0.id)) }
         var keys: [String: [String]] = [:]
         var unique: [CommandAction] = []
         for command in all {
@@ -2533,6 +2552,7 @@ final class WorkspaceWindow {
     private func reopenClosedTab() {
         while let last = closedTabs.popLast() {
             if documents[last.id] != nil {
+                setChatMode(false)
                 tabs.selectTab(id: last.id)
                 return
             }
@@ -2576,6 +2596,7 @@ final class WorkspaceWindow {
 
     /// Opens `url` (or switches to its tab) and selects the given range.
     private func reveal(_ url: URL, line: Int, column: Int, length: Int) {
+        setChatMode(false)
         if navigatingToID == nil, let here = currentLocation { navigation.record(here) }
         let url = url.standardizedFileURL.resolvingSymlinksInPath()
         let id = url.path(percentEncoded: false)
@@ -2646,8 +2667,15 @@ final class WorkspaceWindow {
         projectWidget.projectName = name
         if workspaceChanged {
             let saved = ProjectStateStore.load(from: UserDefaults.standard.data(forKey: Self.projectsKey)).state(for: WorkspacePaths.display(url))
-            rightPanel.aiPane.projectChanged(to: url, chat: saved?.chat)
+            // A folder opened for a chat keeps that chat; one that comes too late changes nothing.
+            if followedProject == nil {
+                rightPanel.aiPane.projectChanged(to: url, chat: saved?.chat)
+            } else if followedProject == ChatLibrary.key(url) {
+                rightPanel.aiPane.projectChanged(to: url, chat: nil)
+            }
+            if isChatMode { chatMode.sidebar.changed() }
         }
+        if followedProject == ChatLibrary.key(url) { followedProject = nil }
         // Foundation on Windows cannot abbreviate the home folder.
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         projectWidget.hoverHint = url.path.hasPrefix(home + "/") ? "~" + url.path.dropFirst(home.count) : url.path
@@ -3585,6 +3613,8 @@ final class WorkspaceWindow {
         logcatStripeButton.isHidden = !showAndroid
         rightPanel.androidPane.hidesEmulator = settings.showAndroidInIDE
         aiStripeButton.isHidden = !settings.showAIPanelButton
+        chatsStripeButton.isHidden = !settings.showAIPanelButton
+        if isChatMode && !settings.showAIPanelButton { setChatMode(false) }
         databaseStripeButton.isHidden = !settings.showDatabasePanelButton
 
         if sidebarVisible && sidebarHost.tool == .commit && !showGit {
@@ -3795,7 +3825,11 @@ final class WorkspaceWindow {
         pane.imageStore = context.renderer.imageStore
         pane.makeCodeService = { [agentQuestions] in AgentCodeBridge(agentQuestions) }
         pane.onRenameChat = { [weak self] chat in self?.promptChatName(chat) }
-        pane.onShowChat = { [weak self] in self?.markSessionDirty() }
+        pane.onShowChat = { [weak self] in
+            guard let self else { return }
+            self.markSessionDirty()
+            if self.isChatMode { self.chatMode.sidebar.changed() }
+        }
         pane.onChatNeedsAttention = { [weak self] chat, asks in self?.announce(chat, asks: asks) }
         if !Preferences.isReadOnly {
             pane.library.store = ChatStore()
@@ -3817,9 +3851,15 @@ final class WorkspaceWindow {
             if ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(ext) {
                 self.input.platform.openURL(url)
             } else {
-                self.open(url)
+                // The agent shows a file: it waits in the editor, the chat stays where it is.
+                self.open(url, leavingChats: false)
             }
         }
+        pane.library.onChange = { [weak self] in
+            guard let self, self.isChatMode else { return }
+            self.chatMode.sidebar.changed()
+        }
+        pane.onToggleMode = { [weak self] in self.map { $0.setChatMode(!$0.isChatMode) } }
         pane.syncSettings(settings.ai)
 
         aiCompletion.wake = wake
@@ -3862,8 +3902,9 @@ final class WorkspaceWindow {
                                : failed ? chat.entries.last?.error ?? "" : L("The answer is ready."),
                            actions: [.init(title: L("Open Chat")) { [weak self] in
                                guard let self else { return }
+                               if self.isChatMode { return self.openChat(chat.id) }
                                self.rightPanel.aiPane.openChat(chat.id)
-                               if !(self.rightVisible && self.rightPanel.tool == .ai) { self.showRightTool(.ai) }
+                               self.revealAI()
                            }])
     }
 
@@ -4248,6 +4289,7 @@ final class WorkspaceWindow {
     }
 
     private func updateRightStripe() {
+        let rightVisible = rightVisible && !isChatMode
         aiStripeButton.isActive = rightVisible && rightPanel.tool == .ai
         databaseStripeButton.isActive = rightVisible && rightPanel.tool == .database
         notificationsStripeButton.isActive = rightVisible && rightPanel.tool == .notifications
@@ -4259,6 +4301,10 @@ final class WorkspaceWindow {
 
     /// Shows a right tool window; clicking the active one hides the panel.
     func showRightTool(_ tool: RightToolPanel.Tool) {
+        if isChatMode {
+            setChatMode(false)
+            if rightVisible && rightPanel.tool == tool { return }
+        }
         if rightVisible && rightPanel.tool == tool {
             setRightPanel(visible: false)
             return
@@ -4267,6 +4313,205 @@ final class WorkspaceWindow {
         setRightPanel(visible: true)
         updateRightStripe()
         updateMonitoring()
+    }
+
+    // MARK: Chat mode
+
+    /// The chat in the middle and the chats by project in place of the editor and its panels. The editor keeps
+    /// everything as it is and comes back with the first file that is opened.
+    func setChatMode(_ on: Bool) {
+        guard on != isChatMode else { return }
+        isChatMode = on
+        let pane = rightPanel.aiPane
+        if on {
+            dismissCompletion()
+            quickDocumentation.dismiss()
+            chatMode.attach(pane)
+            verticalSplit.setFirst(chatMode)
+            chatMode.sidebar.changed()
+        } else {
+            rightPanel.takeBack(pane)
+            verticalSplit.setFirst(rightSplit)
+        }
+        pane.isWide = on
+        if !on { pane.hiddenChanges = nil }
+        updateLeftStripe()
+        updateRightStripe()
+        updateMonitoring()
+        updateChatStatus()
+        markSessionDirty()
+        if on {
+            input.becomeFirstResponder(pane.promptField)
+        } else if let id = displayedID, let document = documents[id] {
+            showStatus(for: document.saved)
+            updatePosition(line: document.editor.cursorLine, column: document.editor.cursorColumn)
+            input.becomeFirstResponder(document.editor)
+        } else {
+            input.resignFirstResponder()
+        }
+        root.requestAnimationTick()
+    }
+
+    private func makeChatMode() -> ChatModeView {
+        let pane = rightPanel.aiPane
+        let view = ChatModeView(renderer: renderer, library: pane.library)
+        view.sidebar.wake = pane.wake
+        view.sidebar.openPath = { [weak self] in self?.folder.map(WorkspacePaths.display) }
+        view.sidebar.shownChat = { [weak self] in self?.rightPanel.aiPane.chat.id }
+        view.sidebar.onOpen = { [weak self] in self?.openChat($0) }
+        view.sidebar.onNewChat = { [weak self] in self?.newChat(in: $0) }
+        view.sidebar.onChooseProject = { [weak self] in self?.showNewChatMenu(anchor: $0, anchorTop: $1) }
+        view.sidebar.onChatMenu = { [weak self] in self?.showChatMenu($0, at: $1) }
+        view.sidebar.onLeave = { [weak self] in self?.setChatMode(false) }
+        view.sidebar.onEscape = { [weak self] in
+            guard let self else { return }
+            self.input.becomeFirstResponder(self.rightPanel.aiPane.promptField)
+        }
+        view.changes.onOpenFile = { [weak self] path, line in
+            guard let self, let root = self.rightPanel.aiPane.chat.root else { return }
+            self.followProject(of: self.rightPanel.aiPane.chat)
+            let url = root.appendingPathComponent(path)
+            if let line { self.reveal(url, line: max(0, line - 1), column: 0, length: 0) } else { self.open(url) }
+        }
+        view.changes.onUndo = { [weak self] in self?.rightPanel.aiPane.undo($0) }
+        view.changes.onFileMenu = { [weak self] file, point in
+            guard let self else { return }
+            var items: [DropdownMenuOverlay.Item] = []
+            if file.kind != .deleted {
+                items.append(.action(icon: .file, title: L("Open File")) { [weak view] in view?.changes.onOpenFile(file.path, nil) })
+            }
+            items += [
+                .action(icon: .refresh, title: L("Undo the changes in this file"), enabled: !self.rightPanel.aiPane.isStreaming) { [weak self] in
+                    self?.rightPanel.aiPane.undo(file)
+                },
+                .action(title: L("Copy Path")) { [weak self] in self?.input.platform.clipboardString = file.path }
+            ]
+            self.presentDropdown(anchor: point, width: 260, items: items)
+        }
+        pane.onToggleMode = { [weak self] in self.map { $0.setChatMode(!$0.isChatMode) } }
+        pane.onShowChanges = { [weak view] in view?.showChanges(true) }
+        return view
+    }
+
+    private func updateChatMode() {
+        let pane = rightPanel.aiPane
+        chatMode.update(pane.chat)
+        pane.hiddenChanges = chatMode.hidesChanges && !chatMode.changes.files.isEmpty ? chatMode.changes.files.count : nil
+        keepFocusInChats()
+    }
+
+    /// Keys must not go to an editor nobody sees: opening a project or closing a menu gives it the focus.
+    private func keepFocusInChats() {
+        guard isChatMode, let focused = input.focusedWidget else { return }
+        var next: Widget? = focused
+        while let widget = next {
+            if widget === root { return }
+            next = widget.parent
+        }
+        input.becomeFirstResponder(rightPanel.aiPane.promptField)
+    }
+
+    /// Shows a chat and opens the project it is about.
+    private func openChat(_ id: UUID) {
+        let pane = rightPanel.aiPane
+        guard pane.openChat(id) else { return }
+        followProject(of: pane.chat)
+        if !(input.focusedWidget === chatMode.sidebar.field) { input.becomeFirstResponder(pane.promptField) }
+    }
+
+    private func newChat(in path: String?) {
+        let pane = rightPanel.aiPane
+        pane.newChat(in: path.map { URL(fileURLWithPath: $0, isDirectory: true) }, withoutProject: path == nil)
+        followProject(of: pane.chat)
+        input.becomeFirstResponder(pane.promptField)
+    }
+
+    /// The branch, the tree and the files offered with @ are those of the chat's project.
+    private func followProject(of chat: ChatSession) {
+        guard let project = chat.root, followedProject != nil || ChatLibrary.key(project) != ChatLibrary.key(folder),
+              FileManager.default.fileExists(atPath: project.path) else { return }
+        followedProject = ChatLibrary.key(project)
+        io.list(URL(fileURLWithPath: WorkspacePaths.display(project)), asRoot: true)
+        root.requestAnimationTick()
+    }
+
+    private func showNewChatMenu(anchor: CGPoint, anchorTop: CGFloat) {
+        var items: [DropdownMenuOverlay.Item] = recentWorkspaces.prefix(12).map { path in
+            let name = ChatListRow.name(of: path)
+            return .action(badgeProject: name, title: name) { [weak self] in
+                self?.newChat(in: (path as NSString).expandingTildeInPath)
+            }
+        }
+        if !items.isEmpty { items.append(.separator) }
+        items += [
+            .action(icon: .folder, title: L("Choose Folder…")) { [weak self] in
+                guard let self, let path = self.context.pickFolder() else { return }
+                self.newChat(in: path)
+            },
+            .action(icon: .minus, title: L("Without a project")) { [weak self] in self?.newChat(in: nil) }
+        ]
+        presentDropdown(anchor: anchor, width: 264, items: items, anchorTop: anchorTop)
+    }
+
+    private func showChatMenu(_ id: UUID, at point: CGPoint) {
+        let pane = rightPanel.aiPane, library = pane.library
+        guard let summary = library.summaries.first(where: { $0.id == id }) else { return }
+        var items: [DropdownMenuOverlay.Item] = []
+        if let session = library.opened(id), session.isStreaming {
+            items = [.action(icon: .stop, title: L("Stop")) { [weak pane] in
+                if session === pane?.chat { pane?.stopStreaming() } else { session.stop() }
+                library.onChange()
+            }, .separator]
+        }
+        items += [
+            .action(title: summary.isPinned ? L("Unpin") : L("Pin")) { library.setPinned(!summary.isPinned, id) },
+            .action(icon: .pencil, title: L("Rename chat…")) { [weak self] in self?.promptChatName(summary) },
+            .action(icon: .trash, title: L("Delete chat")) { [weak self] in self?.confirmDeletingChat(summary) }
+        ]
+        presentDropdown(anchor: point, width: 220, items: items)
+    }
+
+    private func confirmDeletingChat(_ chat: ChatSummary) {
+        ask(L("Delete this chat?"),
+            items: [String(chat.title.prefix(60)), L("The files it changed stay as they are.")], confirm: nil,
+            discard: (L("Delete"), { [weak self] in
+                guard let self else { return }
+                self.rightPanel.aiPane.deleteChat(chat.id)
+                self.followProject(of: self.rightPanel.aiPane.chat)
+            }))
+    }
+
+    /// Commands that act on the file in the editor, which the chat mode does not show.
+    private static let editorCommands: Set<String> = [
+        "save", "complete", "definition", "definitionF12", "implementation", "typeDeclaration", "findUsages", "findUsagesF12", "rename",
+        "nextProblem", "previousProblem", "reformat", "quickDoc", "quickDocF1", "goToLine", "goToLineG", "parameterInfo", "fileStructure",
+        "contextActions", "find", "replace", "findNext", "findPrevious", "nextGitChange", "prevGitChange", "toggleBreakpoint",
+        "editBreakpoint", "runToCursor", "rollbackFile", "closeTab", "closeAllTabs", "nextTab", "previousTab", "back", "forward",
+        "aiInlineEdit", "aiComplete", "hideAllPanels", "selectInTree"
+    ]
+
+    /// True when the command has its own meaning in the chat mode, or none.
+    private func handleInChatMode(_ id: String) -> Bool {
+        guard Self.editorCommands.contains(id) else { return false }
+        if terminalHasFocus || input.focusedWidget is TerminalView || input.focusedWidget is TerminalFindField { return false }
+        switch id {
+        case "find":
+            input.becomeFirstResponder(chatMode.sidebar.field)
+            chatMode.sidebar.field.selectAll()
+        case "nextTab": chatMode.sidebar.step(1)
+        case "previousTab": chatMode.sidebar.step(-1)
+        case "closeTab": setChatMode(false)
+        default: break
+        }
+        return true
+    }
+
+    private func updateChatStatus() {
+        guard isChatMode else { return }
+        status.setBreadcrumbs([L("Chats")] + (folder.map { [$0.lastPathComponent] } ?? []))
+        status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "")
+        status.setPosition(line: 0, column: 0)
+        status.setMessage("")
     }
 
     // MARK: Commit message by AI
@@ -4321,6 +4566,7 @@ final class WorkspaceWindow {
 
     /// Shows the AI chat; unlike its button, never hides it.
     private func revealAI() {
+        if isChatMode { return }
         if !rightVisible || rightPanel.tool != .ai { showRightTool(.ai) }
     }
 
@@ -4371,6 +4617,8 @@ final class WorkspaceWindow {
     }
 
     private func toggleSidebar() {
+        if isChatMode, sidebarVisible { return setChatMode(false) }
+        setChatMode(false)
         if sidebarVisible {
             sidebarVisible = false
             sidebarFraction = split.fraction
@@ -4542,6 +4790,10 @@ final class WorkspaceWindow {
     }
 
     func showSidebarTool(_ tool: SidebarHost.Tool) {
+        if isChatMode {
+            setChatMode(false)
+            if sidebarVisible && sidebarHost.tool == tool { return }
+        }
         if sidebarVisible && sidebarHost.tool == tool {
             toggleSidebar()
         } else {
@@ -4549,8 +4801,13 @@ final class WorkspaceWindow {
             if !sidebarVisible { toggleSidebar() }
             if tool == .commit { refreshGit() }
         }
-        projectStripeButton.isActive = sidebarVisible && sidebarHost.tool == .project
-        commitStripeButton.isActive = sidebarVisible && sidebarHost.tool == .commit
+        updateLeftStripe()
+    }
+
+    private func updateLeftStripe() {
+        projectStripeButton.isActive = !isChatMode && sidebarVisible && sidebarHost.tool == .project
+        commitStripeButton.isActive = !isChatMode && sidebarVisible && sidebarHost.tool == .commit
+        chatsStripeButton.isActive = isChatMode
     }
 
     private func toggleBranchMenu() {
@@ -4846,6 +5103,7 @@ final class WorkspaceWindow {
 
     private func openDiff(_ path: String) {
         guard let snapshot = gitSnapshot else { return }
+        setChatMode(false)
         let id = "diff:" + path
         if diffViews[id] != nil {
             tabs.selectTab(id: id)
@@ -5944,6 +6202,7 @@ final class WorkspaceWindow {
         }
         database.openTab = { [weak self] id, title, _ in
             guard let self else { return }
+            self.setChatMode(false)
             self.databaseTabTitles[id] = title
             let iconTex = ChillIcons.shared.uiGlyph("tool-terminal")
             self.tabs.openTab(EditorTabItem(id: id, title: title, icon: .terminal, iconTexture: iconTex))
@@ -5960,7 +6219,7 @@ final class WorkspaceWindow {
         }
         database.askAI = { [weak self] draft in
             guard let self else { return }
-            if !(self.rightVisible && self.rightPanel.tool == .ai) { self.showRightTool(.ai) }
+            self.revealAI()
             if self.rightPanel.aiPane.prepareDatabasePrompt(draft) {
                 self.input.becomeFirstResponder(self.rightPanel.aiPane.promptField)
             } else {
@@ -7207,7 +7466,8 @@ final class WorkspaceWindow {
             sidebarVisible: sidebarVisible,
             sidebarFraction: Double(sidebarVisible ? split.fraction : sidebarFraction),
             bottomPanelVisible: bottomVisible,
-            bottomPanelFraction: Double(bottomVisible ? verticalSplit.fraction : bottomFraction))
+            bottomPanelFraction: Double(bottomVisible ? verticalSplit.fraction : bottomFraction),
+            chatMode: isChatMode)
         Preferences.set(session.encoded(), forKey: Self.sessionKey)
     }
 
@@ -7223,6 +7483,7 @@ final class WorkspaceWindow {
         if sidebarVisible { split.fraction = sidebarFraction }
         bottomFraction = CGFloat(saved.bottomPanelFraction)
         setBottomPanel(visible: saved.bottomPanelVisible)
+        if saved.chatMode { setChatMode(true) }
         if let folder = saved.folder {
             io.list(URL(fileURLWithPath: folder), asRoot: true)
         }

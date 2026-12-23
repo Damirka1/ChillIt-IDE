@@ -125,6 +125,7 @@ The pictures show made-up projects and tasks.
 - Chat panel (`Ctrl+Shift+I`) about the open file or selection. Answers stream with the model's thinking and Markdown; code blocks have Copy, Insert and Apply, and Apply shows a diff first.
 - **Agent** mode changes files itself, with an undo for every answer. It finds definitions, usages and errors through the language servers and runs the project's tests before it says it is done.
 - Every project keeps its chats, also after a restart. They work in the background: a notification says when an answer is ready or the agent asks something.
+- Chat mode (`Cmd+3` / `Alt+3`) puts the chat in place of the editor, with all chats by project on the left and the changed files with their diff on the right.
 - Inline completions as ghost text: `Tab` accepts, `Alt+Right` takes the next word, `Alt+\` asks right away.
 - `Ctrl+K` edits the selection from a prompt, with a preview before it is applied.
 - Server addresses and API keys are set in Settings → AI. Keys are kept in the macOS Keychain or Windows Credential Manager, not in the settings file. For a self-hosted server the model is picked by its context length. The same page has profiles, the context size sent with chat, and a thinking switch.

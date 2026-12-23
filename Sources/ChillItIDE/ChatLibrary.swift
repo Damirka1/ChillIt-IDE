@@ -41,6 +41,7 @@ final class ChatLibrary {
     }
 
     func take() {
+        takeFound()
         guard let summaries = inbox.take() else { return }
         isLoading = false
         isLoaded = true
@@ -143,6 +144,51 @@ final class ChatLibrary {
             save(session)
         }
         store?.flush()
+    }
+
+    // MARK: - Search
+
+    /// Where the words of the last search were found in what was said, by chat.
+    private(set) var found: [UUID: String] = [:]
+    private let finder = Finder()
+
+    private final class Finder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var number = 0
+        private var result: [UUID: String]?
+        func start() -> Int { lock.withLock { number += 1; result = nil; return number } }
+        func isCurrent(_ number: Int) -> Bool { lock.withLock { number == self.number } }
+        func put(_ found: [UUID: String], _ number: Int) { lock.withLock { if number == self.number { result = found } } }
+        func take() -> [UUID: String]? { lock.withLock { defer { result = nil }; return result } }
+    }
+
+    /// Looks for chats that say all these words. Opened ones are found at once, the ones on disk a little later.
+    func find(_ query: String, wake: @escaping @Sendable () -> Void) {
+        let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        let number = finder.start()
+        found = [:]
+        guard !words.isEmpty else { return }
+        for session in sessions.values {
+            guard let text = session.entries.lazy.map(\.content).first(where: { text in
+                let text = text.lowercased()
+                return words.allSatisfy(text.contains)
+            }) else { continue }
+            found[session.id] = ChatStore.line(of: text, with: words[0])
+        }
+        let ids = summaries.map(\.id).filter { sessions[$0] == nil }
+        guard let store, !ids.isEmpty else { return }
+        let finder = finder
+        DispatchQueue.global(qos: .userInitiated).async {
+            let matches = store.search(query, in: ids) { !finder.isCurrent(number) }
+            finder.put(Dictionary(matches.map { ($0.id, $0.line) }) { first, _ in first }, number)
+            wake()
+        }
+    }
+
+    private func takeFound() {
+        guard let more = finder.take() else { return }
+        found.merge(more) { first, _ in first }
+        onChange()
     }
 
     // MARK: - Running

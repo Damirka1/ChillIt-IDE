@@ -43,10 +43,12 @@ public struct WorkspaceSession: Codable, Equatable, Sendable {
     public var sidebarFraction: Double
     public var bottomPanelVisible: Bool
     public var bottomPanelFraction: Double
+    /// The chat was in the middle of the window instead of the editor.
+    public var chatMode: Bool
 
     public init(folder: String? = nil, openFiles: [OpenFile] = [], activeFile: String? = nil,
                 sidebarVisible: Bool = true, sidebarFraction: Double = 0.24,
-                bottomPanelVisible: Bool = false, bottomPanelFraction: Double = 0.72) {
+                bottomPanelVisible: Bool = false, bottomPanelFraction: Double = 0.72, chatMode: Bool = false) {
         self.folder = folder
         self.openFiles = openFiles
         self.activeFile = activeFile
@@ -54,7 +56,21 @@ public struct WorkspaceSession: Codable, Equatable, Sendable {
         self.sidebarFraction = sidebarFraction
         self.bottomPanelVisible = bottomPanelVisible
         self.bottomPanelFraction = bottomPanelFraction
+        self.chatMode = chatMode
         normalize()
+    }
+
+    /// Tolerates fields added later: a session of an earlier version still opens.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(folder: try c.decodeIfPresent(String.self, forKey: .folder),
+                  openFiles: try c.decodeIfPresent([OpenFile].self, forKey: .openFiles) ?? [],
+                  activeFile: try c.decodeIfPresent(String.self, forKey: .activeFile),
+                  sidebarVisible: try c.decodeIfPresent(Bool.self, forKey: .sidebarVisible) ?? true,
+                  sidebarFraction: try c.decodeIfPresent(Double.self, forKey: .sidebarFraction) ?? 0.24,
+                  bottomPanelVisible: try c.decodeIfPresent(Bool.self, forKey: .bottomPanelVisible) ?? false,
+                  bottomPanelFraction: try c.decodeIfPresent(Double.self, forKey: .bottomPanelFraction) ?? 0.72,
+                  chatMode: try c.decodeIfPresent(Bool.self, forKey: .chatMode) ?? false)
     }
 
     public static let maxOpenFiles = 30
