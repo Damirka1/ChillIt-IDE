@@ -71,6 +71,8 @@ public enum GitPullStrategy: Sendable, Equatable {
 public enum GitPullOutcome: Sendable, Equatable {
     case updated
     case diverged(String)
+    /// The merge or rebase stopped at conflicts.
+    case conflicts
 }
 
 /// Git operations through the `git` command line, rooted at a repository.
@@ -108,13 +110,15 @@ public struct GitClient: Sendable {
     }
 
     @discardableResult
-    func git(_ arguments: [String]) throws -> String { try output(of: arguments).stdoutText }
+    func git(_ arguments: [String], environment: [String: String] = [:]) throws -> String {
+        try output(of: arguments, environment: environment).stdoutText
+    }
 
     /// Paths are names, never patterns: rolling back `[id].tsx` must not touch `i.tsx`.
     private static let baseArguments = ["-c", "core.quotepath=off", "--literal-pathspecs"]
 
-    private func output(of arguments: [String]) throws -> ProcessRunner.Output {
-        var output = try ProcessRunner.run("git", Self.baseArguments + arguments, in: root)
+    private func output(of arguments: [String], environment: [String: String] = [:]) throws -> ProcessRunner.Output {
+        var output = try ProcessRunner.run("git", Self.baseArguments + arguments, in: root, environment: environment)
         // Git before 2.38 (Ubuntu 22.04 has 2.34) does not know --clear-decorations; without it
         // log.excludeDecoration may hide some refs, which is all it changes.
         if !output.succeeded, arguments.contains("--clear-decorations"),
@@ -289,24 +293,19 @@ public struct GitClient: Sendable {
             throw GitError(message: L("Resolve the conflicts first: \(marked.joined(separator: ", "))"))
         }
         try git(["add", "-A", "--"] + paths)
-        if isCombiningCommits {
-            // Git takes no part of a merge or cherry-pick: the commit holds everything it brought in.
+        if operation() != nil {
+            // Git takes no part of a merge, rebase or cherry-pick: the commit holds everything it brought in.
             try git(["commit", "-m", trimmed])
         } else {
             try git(["commit", "-m", trimmed, "--only", "--"] + paths)
         }
     }
 
-    /// A merge or cherry-pick waits for its commit.
-    private var isCombiningCommits: Bool {
-        ["MERGE_HEAD", "CHERRY_PICK_HEAD"].contains { (try? git(["rev-parse", "--verify", "--quiet", $0])) != nil }
-    }
-
     private func conflictedPaths() throws -> [String] {
         try git(["diff", "--name-only", "--diff-filter=U", "-z"]).split(separator: "\0").map(String.init)
     }
 
-    private func hasConflictMarkers(_ path: String) -> Bool {
+    func hasConflictMarkers(_ path: String) -> Bool {
         guard let data = try? FileIOGate.read(root.appendingPathComponent(path)) else { return false }
         let lines = data.split(separator: 0x0A)
         return lines.contains { $0.starts(with: "<<<<<<< ".utf8) } && lines.contains { $0.starts(with: ">>>>>>> ".utf8) }
@@ -400,11 +399,20 @@ public struct GitClient: Sendable {
                 throw error
             }
         case .merge:
-            try git(["pull", "--no-rebase"])
-            return .updated
+            return try pullStoppingAtConflicts(["pull", "--no-rebase"])
         case .rebase:
-            try git(["pull", "--rebase"])
+            return try pullStoppingAtConflicts(["pull", "--rebase"])
+        }
+    }
+
+    private func pullStoppingAtConflicts(_ arguments: [String]) throws -> GitPullOutcome {
+        do {
+            // A merge prepares its message; there is no terminal to edit it in.
+            try git(arguments, environment: ["GIT_EDITOR": ":"])
             return .updated
+        } catch let error as GitError {
+            guard try !conflicts().isEmpty else { throw error }
+            return .conflicts
         }
     }
 
@@ -565,20 +573,22 @@ public struct GitSnapshot: Sendable {
     public let branches: [String]
     public let changes: [GitFileStatus]
     public let tracking: GitAheadBehind
+    public let operation: GitOperation?
 
     public init(root: URL, branch: String, branches: [String],
-                changes: [GitFileStatus], tracking: GitAheadBehind = GitAheadBehind()) {
+                changes: [GitFileStatus], tracking: GitAheadBehind = GitAheadBehind(), operation: GitOperation? = nil) {
         self.root = root
         self.branch = branch
         self.branches = branches
         self.changes = changes
         self.tracking = tracking
+        self.operation = operation
     }
 }
 
 extension GitClient {
     public func snapshot() throws -> GitSnapshot {
         GitSnapshot(root: root, branch: try currentBranch(), branches: (try? localBranches()) ?? [],
-                    changes: try status(), tracking: aheadBehind())
+                    changes: try status(), tracking: aheadBehind(), operation: operation())
     }
 }

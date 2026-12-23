@@ -36,6 +36,8 @@ final class WorkspaceIO: Sendable {
         case gitDone(action: String, Result<Void, any Error>)
         /// A git pull finished (may report `.diverged` when `--ff-only` cannot fast-forward).
         case gitPull(root: URL, Result<GitPullOutcome, any Error>)
+        /// A rebase or the like went on; it holds where it stopped again, nil when it is finished.
+        case gitContinued(Result<GitOperation?, any Error>)
         /// Find-in-files results for the query of request `generation`.
         case filesChanged(folder: URL, FolderWatcher.Change)
         case textSearched(generation: Int, hits: [TextSearchHit], isTruncated: Bool)
@@ -337,6 +339,14 @@ final class WorkspaceIO: Sendable {
         queue.async {
             let result = Result { try body(GitClient(root: root)) }
             self.deliver(.gitDone(action: action, result))
+        }
+    }
+
+    /// On the file queue like `git`, so files saved just before are on disk.
+    func gitContinue(_ root: URL, skipping: Bool) {
+        queue.async {
+            let client = GitClient(root: root)
+            self.deliver(.gitContinued(Result { try skipping ? client.skipCommit() : client.continueOperation() }))
         }
     }
 

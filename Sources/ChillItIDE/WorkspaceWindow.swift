@@ -132,6 +132,9 @@ final class WorkspaceWindow {
     private let bottomPanel: BottomToolPanel
     private let editorPane: EditorPane
     private let findBar: FindReplaceBar
+    private let conflictBar: ConflictBar
+    /// A conflicted file on its way into a tab; its first conflict is shown then.
+    private var pendingConflict: String?
     private var languageServices: LanguageServices!
     private let usageLenses = UsageLenses()
     private let inlayHints = InlayHintsController()
@@ -424,7 +427,8 @@ final class WorkspaceWindow {
         let host = SidebarHost(project: sidebarContent, commit: commitPane)
         let sidebarIsland = Island(host, cornerRadius: 10)
         findBar = FindReplaceBar(renderer: renderer)
-        editorPane = EditorPane(renderer: renderer, tabs: tabs, findBar: findBar, content: editorArea)
+        conflictBar = ConflictBar(renderer: renderer)
+        editorPane = EditorPane(renderer: renderer, tabs: tabs, findBar: findBar, conflictBar: conflictBar, content: editorArea)
         let editorIsland = Island(editorPane, cornerRadius: 10)
         split = SplitViewWidget(axis: .horizontal, fraction: sidebarFraction, first: sidebarIsland, second: editorIsland)
         split.minFirst = 180
@@ -491,7 +495,15 @@ final class WorkspaceWindow {
         commitStripeButton.onPress = { [weak self] in self?.showSidebarTool(.commit) }
         branchWidget.onPress = { [weak self] in self?.toggleBranchMenu() }
         commitPane.onRefresh = { [weak self] in self?.refreshGit() }
-        commitPane.onOpenDiff = { [weak self] in self?.openDiff($0) }
+        commitPane.onOpenDiff = { [weak self] path in
+            guard let self else { return }
+            let isConflicted = self.gitSnapshot?.changes.contains { $0.path == path && $0.kind == .conflicted } == true
+            if isConflicted { self.openConflict(path) } else { self.openDiff(path) }
+        }
+        commitPane.operationCard.onContinue = { [weak self] in self?.continueGitOperation(skipping: false) }
+        commitPane.operationCard.onSkip = { [weak self] in self?.confirmSkippingCommit() }
+        commitPane.operationCard.onAbort = { [weak self] in self?.confirmAbortingGitOperation() }
+        conflictBar.onResolved = { [weak self] in self?.markShownFileResolved() }
         commitPane.onFileMenu = { [weak self] change, point in self?.presentCommitFileMenu(change, at: point) }
         commitPane.onCommit = { [weak self] message, paths in self?.commit(message: message, paths: paths, pushAfter: false) }
         commitPane.onCommitAndPush = { [weak self] message, paths in self?.commit(message: message, paths: paths, pushAfter: true) }
@@ -1475,7 +1487,7 @@ final class WorkspaceWindow {
         let activeEditor = source?.editor ?? displayedID.flatMap { metadataPanes[$0]?.editor }
         editorHighlights.update(editor: activeEditor,
                                 language: source.map { SourceLanguage(fileName: $0.saved.url.lastPathComponent) } ?? .csharp,
-                                settings: settings, wake: { [weak context] in context?.wakeFromBackground() })
+                                settings: settings, conflicts: conflictBar.blocks, swapsSides: conflictBar.swapsSides, wake: { [weak context] in context?.wakeFromBackground() })
         if settings.showUsageCounts, let id = displayedID, let document = documents[id] {
             usageLenses.update(id: id, editor: document.editor, services: languageServices, renderer: renderer)
         }
@@ -1756,6 +1768,10 @@ final class WorkspaceWindow {
                     bottomPanel.recordLog(L("Pulled latest changes"))
                     status.setMessage(L("Pulled latest changes"))
                     if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
+                case .success(.conflicts):
+                    bottomPanel.recordProblem(L("Pull stopped at conflicts"))
+                    status.setMessage(L("Pull stopped at conflicts"))
+                    announceConflicts(title: L("Pull stopped at conflicts"))
                 case .success(.diverged(let details)):
                     bottomPanel.recordProblem(L("Pull diverged: \(details)"))
                     notifications.post(
@@ -1773,6 +1789,25 @@ final class WorkspaceWindow {
                     notifications.post(kind: .error, title: L("Pull failed"), message: error.localizedDescription,
                                        actions: [.init(title: L("Dismiss")) {}])
                 }
+                refreshGit()
+                checkOpenDocuments()
+            case .gitContinued(let result):
+                switch result {
+                case .success(let operation?):
+                    let title = GitOperationCard.title(operation)
+                    bottomPanel.recordLog(title)
+                    status.setMessage(title)
+                    announceConflicts(title: title)
+                case .success(.none):
+                    bottomPanel.recordLog(L("Finished; no conflicts left"))
+                    status.setMessage(L("Finished; no conflicts left"))
+                case .failure(let error):
+                    bottomPanel.recordProblem("Git: \(error.localizedDescription)")
+                    status.setMessage(L("Cannot continue"))
+                    notifications.post(kind: .error, title: L("Cannot continue"), message: error.localizedDescription,
+                                       actions: [.init(title: L("Dismiss")) {}])
+                }
+                if bottomVisible && bottomHost.tool == .git { gitLogPane.reload() }
                 refreshGit()
                 checkOpenDocuments()
             case .saved(let id, let result):
@@ -3064,7 +3099,10 @@ final class WorkspaceWindow {
                 self.moveBreakpoints(in: id)
                 self.updateTab(id)
                 self.languageServices.change(id: id) { [weak editor] in editor?.text ?? "" }
-                if self.displayedID == id { self.usageLenses.reset() }
+                if self.displayedID == id {
+                    self.usageLenses.reset()
+                    if self.conflictBar.isOpen { self.conflictBar.refresh() }
+                }
                 guard !self.isReloading else { return }
                 self.completionAfterEdit(in: id)
                 self.signatureHelpAfterEdit(in: id)
@@ -3093,6 +3131,7 @@ final class WorkspaceWindow {
                 if let self, self.signaturePopup != nil, self.signatureLine != line { self.dismissSignatureHelp() }
                 self?.updatePosition(line: line, column: column)
                 self?.markSessionDirty()
+                if let self, self.displayedID == id, self.conflictBar.isOpen { self.conflictBar.updateLabel() }
             }
             documents[id] = OpenDocument(saved: document, editor: editor, cleanRevision: editor.textRevision)
             if document.url.pathExtension.lowercased() == "md" {
@@ -3242,6 +3281,7 @@ final class WorkspaceWindow {
             status.setDocumentMeta(lineEnding: "", encoding: "", indent: "", language: "")
             status.setPosition(line: 0, column: 0)
         }
+        updateConflictBar()
         updateTitle()
     }
 
@@ -4340,11 +4380,114 @@ final class WorkspaceWindow {
             let task = snapshot.flatMap { OPTaskBranch.taskID(in: $0.branch) }
             openProject.branchTask = task
             commitPane.taskID = OpenProjectConnection.saved == nil ? nil : task
-            commitPane.update(snapshot?.changes)
+            commitPane.update(snapshot?.changes, operation: snapshot?.operation)
+            updateConflictBar()
             rebuildTree()
         case .failure(let error):
             bottomPanel.recordProblem("Git: \(error.localizedDescription)")
         }
+    }
+
+    // MARK: - Conflicts
+
+    /// The conflicted path of the repository that `id` shows, if it is one.
+    private func conflictedPath(_ id: String?) -> String? {
+        guard let id, let snapshot = gitSnapshot, let url = documents[id]?.saved.url else { return nil }
+        let shown = WorkspacePaths.display(url).lowercased()
+        return snapshot.changes.first {
+            $0.kind == .conflicted && WorkspacePaths.display(snapshot.root.appendingPathComponent($0.path)).lowercased() == shown
+        }?.path
+    }
+
+    private func updateConflictBar() {
+        let path = conflictedPath(displayedID)
+        conflictBar.attach(path == nil ? nil : displayedID.flatMap { documents[$0]?.editor },
+                           swapsSides: gitSnapshot?.operation?.swapsSides ?? false)
+        editorPane.setNeedsLayout()
+        if let path, path == pendingConflict {
+            pendingConflict = nil
+            conflictBar.showFirst()
+        }
+    }
+
+    private func openConflict(_ path: String) {
+        guard let root = gitSnapshot?.root else { return }
+        let url = root.appendingPathComponent(path)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            status.setMessage(L("One side deleted this file: right-click it to choose a version"))
+            return
+        }
+        pendingConflict = path
+        open(url)
+        // Nothing is switched when the file is shown already.
+        if conflictedPath(displayedID) == path { updateConflictBar() }
+    }
+
+    private func announceConflicts(title: String) {
+        notifications.post(kind: .warning, title: title,
+                           message: L("Resolve the conflicts in the Commit window, then press Continue."),
+                           actions: [.init(title: L("Show Conflicts")) { [weak self] in self?.showSidebarTool(.commit) },
+                                     .init(title: L("Dismiss")) {}])
+    }
+
+    /// Writes open edits of `paths` before Git reads them. False while an older save is still running.
+    private func saveBeforeGit(_ paths: [String], root: URL) -> Bool {
+        let ids = documents.filter { $0.value.isDirty && WorkspacePaths.relative($0.value.saved.url, to: root).map(paths.contains) == true }.keys
+        guard !ids.contains(where: saving.contains) else {
+            status.setMessage(L("Still saving, try again"))
+            return false
+        }
+        for id in ids { save(id) }
+        return true
+    }
+
+    private var conflictedPaths: [String] { gitSnapshot?.changes.filter { $0.kind == .conflicted }.map(\.path) ?? [] }
+
+    private func markShownFileResolved() {
+        guard let path = conflictedPath(displayedID) else { return }
+        markResolved(path)
+    }
+
+    private func markResolved(_ path: String) {
+        guard let root = gitSnapshot?.root, saveBeforeGit([path], root: root) else { return }
+        io.git(root, action: L("Resolved \((path as NSString).lastPathComponent)")) { try $0.markResolved(path) }
+    }
+
+    private func resolveConflict(_ path: String, keeping side: GitConflictSide) {
+        guard let root = gitSnapshot?.root, saveBeforeGit([path], root: root) else { return }
+        recordLocalHistoryFile(url: root.appendingPathComponent(path), label: L("Before resolving the conflict"))
+        io.git(root, action: L("Resolved \((path as NSString).lastPathComponent)")) { try $0.resolveConflict(path, keeping: side) }
+    }
+
+    private func continueGitOperation(skipping: Bool) {
+        guard let root = gitSnapshot?.root, saveBeforeGit(conflictedPaths, root: root) else { return }
+        status.setMessage(L("Git is working…"))
+        io.gitContinue(root, skipping: skipping)
+        self.root.requestAnimationTick()
+    }
+
+    private func confirmSkippingCommit() {
+        notifications.post(kind: .warning, title: L("Skip this commit?"),
+                           message: L("Its changes will not be in the branch."),
+                           actions: [.init(title: L("Skip Commit")) { [weak self] in self?.continueGitOperation(skipping: true) },
+                                     .init(title: L("Cancel")) {}])
+    }
+
+    private func confirmAbortingGitOperation() {
+        guard let snapshot = gitSnapshot, snapshot.operation != nil else { return }
+        notifications.post(
+            kind: .warning, title: L("Abort and go back?"),
+            message: L("The branch and the files return to how they were before. Conflicts resolved so far are lost."),
+            actions: [
+                .init(title: L("Abort")) { [weak self] in
+                    guard let self else { return }
+                    for path in self.conflictedPaths {
+                        self.recordLocalHistoryFile(url: snapshot.root.appendingPathComponent(path), label: L("Before git abort"))
+                    }
+                    self.io.git(snapshot.root, action: L("Aborted; the branch is as before")) { try $0.abortOperation() }
+                },
+                .init(title: L("Cancel")) {}
+            ])
     }
 
     private func gitTitleColor(_ url: URL) -> SIMD4<Float>? {
@@ -4537,13 +4680,25 @@ final class WorkspaceWindow {
         if change.kind != .deleted {
             items.append(.action(icon: .code, title: L("Open in Editor")) { [weak self] in self?.open(url) })
         }
-        items += [
-            .separator,
-            .action(icon: .refresh, title: untracked ? L("Delete…") : L("Rollback…")) { [weak self] in
-                self?.confirmRollback(change, root: root)
-            }
-        ]
-        if untracked {
+        if change.kind == .conflicted {
+            items = [
+                .action(icon: .code, title: L("Resolve in Editor")) { [weak self] in self?.openConflict(change.path) },
+                .separator,
+                .action(icon: .check, title: L("Take My Version")) { [weak self] in self?.resolveConflict(change.path, keeping: .mine) },
+                .action(icon: .check, title: L("Take Their Version")) { [weak self] in self?.resolveConflict(change.path, keeping: .theirs) },
+                .action(icon: .check, title: L("Mark as Resolved")) { [weak self] in self?.markResolved(change.path) }
+            ]
+        } else {
+            items += [
+                .separator,
+                .action(icon: .refresh, title: untracked ? L("Delete…") : L("Rollback…")) { [weak self] in
+                    self?.confirmRollback(change, root: root)
+                }
+            ]
+        }
+        if change.kind == .conflicted {
+            // Staging would mean "resolved" without a look at the markers.
+        } else if untracked {
             items.append(.action(icon: .plus, title: L("Add to VCS")) { [weak self] in
                 self?.io.git(root, action: L("Added \(name) to Git")) { try $0.stage([change.path]) }
             })
@@ -7408,6 +7563,7 @@ private final class EditorPane: Widget {
     }
     private let tabs: EditorTabBar
     private let findBar: FindReplaceBar
+    private let conflictBar: ConflictBar
     private let content: Widget
     private let inspectionCheck = AssetIcon(.status("inspection-ok"), size: 16, fallbackSymbol: .check)
     private let errorIcon = AssetIcon(.status("error"), size: 14, fallbackSymbol: .error)
@@ -7415,9 +7571,10 @@ private final class EditorPane: Widget {
     private let errorCount: Label
     private let warningCount: Label
 
-    init(renderer: TextRenderer, tabs: EditorTabBar, findBar: FindReplaceBar, content: Widget) {
+    init(renderer: TextRenderer, tabs: EditorTabBar, findBar: FindReplaceBar, conflictBar: ConflictBar, content: Widget) {
         self.tabs = tabs
         self.findBar = findBar
+        self.conflictBar = conflictBar
         self.content = content
         errorCount = Label(renderer, "", size: 12, role: .secondary)
         warningCount = Label(renderer, "", size: 12, role: .secondary)
@@ -7427,6 +7584,7 @@ private final class EditorPane: Widget {
         addChild(tabs)
         addChild(content)
         addChild(findBar)
+        addChild(conflictBar)
         for w in [inspectionCheck, errorIcon, warningIcon, errorCount, warningCount] as [Widget] { addChild(w) }
     }
 
@@ -7455,7 +7613,10 @@ private final class EditorPane: Widget {
         let tabsBottom = tabHeight > 0 ? tabHeight + 2 : 0
         findBar.frame = CGRect(x: 0, y: tabsBottom, width: bounds.width, height: findHeight)
         findBar.layout()
-        let top = tabsBottom + findHeight
+        let conflictHeight = conflictBar.preferredHeight
+        conflictBar.frame = CGRect(x: 0, y: tabsBottom + findHeight, width: bounds.width, height: conflictHeight)
+        conflictBar.layout()
+        let top = tabsBottom + findHeight + conflictHeight
         content.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top - (contentFillsBottom ? 0 : 4)))
         content.layout()
         for w in [inspectionCheck, errorIcon, warningIcon, errorCount, warningCount] as [Widget] { w.frame = .zero }

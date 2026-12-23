@@ -449,6 +449,8 @@ final class CommitPane: Widget {
         }
     }
     var onRefresh: () -> Void = {}
+    /// Shown while a merge, rebase, cherry-pick or revert waits.
+    let operationCard: GitOperationCard
 
     let messageField: TextField
     private let renderer: TextRenderer
@@ -479,6 +481,7 @@ final class CommitPane: Widget {
         self.renderer = renderer
         title = Label(renderer, L("Commit"), size: 13, role: .primary)
         refresh = IconButton(.refresh, side: 24, iconSize: 14, accessibility: L("Refresh changes")) {}
+        operationCard = GitOperationCard(renderer: renderer)
         groupHeader = CommitGroupHeader(renderer: renderer) {}
         list = VirtualListWidget(itemCount: 0, rowHeight: 26, rowSpacing: 1) { _ in Widget() }
         emptyLabel = Label(renderer, "", size: 12, role: .muted)
@@ -503,7 +506,7 @@ final class CommitPane: Widget {
         messageBorder.isHitTestVisible = false
         messageBg.isHitTestVisible = false
         hintLabel.isHitTestVisible = false
-        for w in [title, refresh, groupHeader, list, emptyIcon, emptyLabel, initRepoButton, divider,
+        for w in [title, refresh, operationCard, groupHeader, list, emptyIcon, emptyLabel, initRepoButton, divider,
                   messageBorder, messageBg, messageField, commitButton, commitAndPushButton, writeButton, hintLabel] as [Widget] {
             addChild(w)
         }
@@ -528,7 +531,12 @@ final class CommitPane: Widget {
     var selectedPaths: [String] { changes.map(\.path).filter { !excluded.contains($0) } }
 
     /// nil: the folder is not in a Git repository.
-    func update(_ changes: [GitFileStatus]?) {
+    func update(_ changes: [GitFileStatus]?, operation: GitOperation?) {
+        operationCard.update(operation, conflicts: changes?.count { $0.kind == .conflicted } ?? 0)
+        update(changes)
+    }
+
+    private func update(_ changes: [GitFileStatus]?) {
         isRepository = changes != nil
         self.changes = changes ?? []
         excluded = excluded.filter { path in self.changes.contains { $0.path == path } }
@@ -589,12 +597,16 @@ final class CommitPane: Widget {
 
     override func layoutSubviews() {
         let palette = ChillPalette.of(theme)
-        let header: CGFloat = 38
-        let titleSize = title.layoutSize(CGSize(width: 200, height: header))
-        title.frame = CGRect(x: 12, y: 0, width: titleSize.width, height: header)
+        let titleHeight: CGFloat = 38
+        let titleSize = title.layoutSize(CGSize(width: 200, height: titleHeight))
+        title.frame = CGRect(x: 12, y: 0, width: titleSize.width, height: titleHeight)
         title.layout()
         refresh.frame = CGRect(x: bounds.width - 34, y: 7, width: 24, height: 24)
         refresh.layout()
+        let cardWidth = max(0, bounds.width - 20), cardHeight = operationCard.preferredHeight(forWidth: cardWidth)
+        operationCard.frame = CGRect(x: 10, y: titleHeight, width: cardWidth, height: cardHeight)
+        operationCard.layout()
+        let header = titleHeight + (cardHeight > 0 ? cardHeight + 8 : 0)
 
         let groupH: CGFloat = changes.isEmpty ? 0 : 28
         if groupH > 0 {

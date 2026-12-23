@@ -20,7 +20,11 @@ final class EditorHighlights {
 
     private struct Options: Equatable {
         let rainbow, pairs, words, tasks: Bool
-        init(_ settings: EditorSettings) {
+        let conflicts: [ConflictBlock]
+        let swapsSides: Bool
+        init(_ settings: EditorSettings, conflicts: [ConflictBlock], swapsSides: Bool) {
+            self.conflicts = conflicts
+            self.swapsSides = swapsSides
             rainbow = settings.rainbowBrackets
             pairs = settings.highlightBracketPair
             words = settings.highlightOccurrences
@@ -29,9 +33,10 @@ final class EditorHighlights {
     }
 
     func update(editor: CodeEditorWidget?, language: SourceLanguage, settings: EditorSettings,
+                conflicts: [ConflictBlock] = [], swapsSides: Bool = false,
                 wake: @escaping @Sendable () -> Void) {
-        let options = Options(settings)
-        let enabled = options.rainbow || options.pairs || options.words || options.tasks
+        let options = Options(settings, conflicts: conflicts, swapsSides: swapsSides)
+        let enabled = options.rainbow || options.pairs || options.words || options.tasks || !conflicts.isEmpty
         let target = enabled ? editor : nil
         if target !== active || revision != (target?.textRevision ?? 0) {
             let editing = target === active
@@ -90,10 +95,18 @@ final class EditorHighlights {
                 }
             }
             var backgrounds: [EditorHighlight] = []
+            if let conflict = options.conflicts.first(where: { $0.lines.contains(row) }) {
+                let palette = ChillPalette.of(theme), length = editor.lines[row].count
+                var tint = conflict.ours.contains(row) != options.swapsSides ? palette.info : palette.success
+                // The markers and the common ancestor belong to neither side.
+                if !conflict.ours.contains(row) && !conflict.theirs.contains(row) { tint = palette.textMuted }
+                tint.w = 0.16
+                backgrounds.append(EditorHighlight(0..<length, color: tint))
+            }
             if let word {
                 var tint = theme.accent
                 tint.w = 0.17
-                backgrounds = snapshot.occurrences(of: word, in: editor.lines[row], row: row)
+                backgrounds += snapshot.occurrences(of: word, in: editor.lines[row], row: row)
                     .map { EditorHighlight($0, color: tint) }
             }
             for end in pair where end.line == row {
