@@ -14,10 +14,13 @@ public struct ProjectState: Codable, Equatable, Sendable {
     public var bottomPanelVisible: Bool
     /// Bottom tool window: "run", "debug", "terminal", "git", "tests", "packages", "problems".
     public var bottomTool: String?
+    /// Breakpoints by file (absolute path).
+    public var breakpoints: [String: [SourceBreakpoint]]
 
     public init(openFiles: [WorkspaceSession.OpenFile] = [], activeFile: String? = nil, runConfiguration: String? = nil,
                 expandedFolders: [String] = [], treeView: ProjectTreeView = .workspace,
-                bottomPanelVisible: Bool = false, bottomTool: String? = nil, androidDevice: String? = nil) {
+                bottomPanelVisible: Bool = false, bottomTool: String? = nil, androidDevice: String? = nil,
+                breakpoints: [String: [SourceBreakpoint]] = [:]) {
         self.openFiles = openFiles
         self.activeFile = activeFile
         self.runConfiguration = runConfiguration
@@ -26,10 +29,11 @@ public struct ProjectState: Codable, Equatable, Sendable {
         self.bottomPanelVisible = bottomPanelVisible
         self.bottomTool = bottomTool
         self.androidDevice = androidDevice
+        self.breakpoints = breakpoints
     }
 
     private enum CodingKeys: String, CodingKey {
-        case openFiles, activeFile, runConfiguration, expandedFolders, treeView, bottomPanelVisible, bottomTool, androidDevice
+        case openFiles, activeFile, runConfiguration, expandedFolders, treeView, bottomPanelVisible, bottomTool, androidDevice, breakpoints
     }
 
     /// Tolerates fields added later.
@@ -43,6 +47,7 @@ public struct ProjectState: Codable, Equatable, Sendable {
         bottomPanelVisible = try c.decodeIfPresent(Bool.self, forKey: .bottomPanelVisible) ?? false
         bottomTool = try c.decodeIfPresent(String.self, forKey: .bottomTool)
         androidDevice = try c.decodeIfPresent(String.self, forKey: .androidDevice)
+        breakpoints = (try? c.decodeIfPresent([String: [SourceBreakpoint]].self, forKey: .breakpoints)) ?? [:]
     }
 
     /// The state without files and folders that no longer exist.
@@ -50,6 +55,7 @@ public struct ProjectState: Codable, Equatable, Sendable {
         var copy = self
         copy.openFiles = copy.openFiles.filter { fileExists($0.path) }
         copy.expandedFolders = copy.expandedFolders.filter(fileExists)
+        copy.breakpoints = copy.breakpoints.filter { fileExists($0.key) }
         if let active = copy.activeFile, !copy.openFiles.contains(where: { $0.path == active }) {
             copy.activeFile = copy.openFiles.last?.path
         }

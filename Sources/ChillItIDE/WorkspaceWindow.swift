@@ -96,6 +96,10 @@ final class WorkspaceWindow {
     private var debugController: DebugController!
     /// Breakpoints per lowercased display path.
     private var breakpointsByPath: [String: (url: URL, lines: [Int: SourceBreakpoint])] = [:]
+    /// Text of the open documents with breakpoints as of the last edit, to move them with their lines.
+    private var breakpointLines: [String: [String]] = [:]
+    /// The text is being replaced with the version on disk; nobody typed it.
+    private var isReloading = false
     /// Where the debugger stopped: lowercased display path and line.
     private var executionLocation: (key: String, line: Int)?
     private let gitLogPane: GitLogPane
@@ -754,6 +758,7 @@ final class WorkspaceWindow {
             }
             self.pdfPanes[id] = nil
             self.largeFilePanes[id] = nil
+            self.breakpointLines[id] = nil
             self.metadataPanes[id] = nil
             self.markdownPanes[id] = nil
             self.documents.removeValue(forKey: id)
@@ -2522,7 +2527,9 @@ final class WorkspaceWindow {
         if let previous {
             // Leave the old project as it was, to come back to it later.
             saveProjectState(for: previous)
+            breakpointsByPath.removeAll()
             closeCleanDocuments()
+            for id in documents.keys { showBreakpoints(in: id) }
         }
         if workspaceChanged {
             fileIndex = nil
@@ -2707,7 +2714,10 @@ final class WorkspaceWindow {
             treeView: treeView,
             bottomPanelVisible: bottomVisible,
             bottomTool: Self.bottomToolName(bottomHost.tool),
-            androidDevice: androidDeviceID)
+            androidDevice: androidDeviceID,
+            breakpoints: Dictionary(breakpointsByPath.values.map { entry in
+                (WorkspacePaths.display(entry.url), entry.lines.values.sorted { $0.line < $1.line })
+            }) { first, _ in first })
         var store = ProjectStateStore.load(from: UserDefaults.standard.data(forKey: Self.projectsKey))
         store.set(state, for: WorkspacePaths.display(project))
         Preferences.set(store.encoded(), forKey: Self.projectsKey)
@@ -2800,6 +2810,11 @@ final class WorkspaceWindow {
         guard let state = ProjectStateStore.load(from: UserDefaults.standard.data(forKey: Self.projectsKey))
             .state(for: WorkspacePaths.display(project))?.existingOnly(fileExists: { Self.isWorthReopening($0, in: project) }) else { return }
         androidDeviceID = state.androidDevice
+        for (path, items) in state.breakpoints {
+            let url = URL(fileURLWithPath: path)
+            breakpointsByPath[Self.debugSourceKey(url)] = (url, Dictionary(items.map { ($0.line, $0) }) { first, _ in first })
+        }
+        for id in documents.keys { showBreakpoints(in: id) }
         if let run = state.runConfiguration {
             awaitedRunName = run
             refreshRunConfigurations()
@@ -3010,6 +3025,7 @@ final class WorkspaceWindow {
                 guard let self, let editor else { return }
                 self.lastEditAt = Date()
                 if let pane = self.markdownPanes[id] { pane.update(editor.text) }
+                self.moveBreakpoints(in: id)
                 self.updateTab(id)
                 self.languageServices.change(id: id) { [weak editor] in editor?.text ?? "" }
                 if self.displayedID == id { self.usageLenses.reset() }
@@ -3029,6 +3045,7 @@ final class WorkspaceWindow {
             }
             editor.conditionalBreakpointGlyph = ChillIcons.shared.uiGlyph("breakpoint-conditional")
             editor.breakpoints = editorBreakpoints(for: document.url)
+            breakpointLines[id] = editor.breakpoints.isEmpty ? nil : editor.lines
             if let location = executionLocation, location.key == Self.debugSourceKey(document.url) {
                 editor.executionLine = location.line
             }
@@ -5288,6 +5305,27 @@ final class WorkspaceWindow {
         return lines.mapValues { EditorBreakpoint(isConditional: $0.hasSettings, isEnabled: $0.isEnabled) }
     }
 
+    private func showBreakpoints(in id: String) {
+        guard let document = documents[id] else { return }
+        document.editor.breakpoints = editorBreakpoints(for: document.saved.url)
+        breakpointLines[id] = document.editor.breakpoints.isEmpty ? nil : document.editor.lines
+    }
+
+    /// After an edit. A running program keeps its own lines, so the debugger is not told.
+    private func moveBreakpoints(in id: String) {
+        guard let document = documents[id], let before = breakpointLines[id] else { return }
+        let lines = document.editor.lines
+        breakpointLines[id] = lines
+        let key = Self.debugSourceKey(document.saved.url)
+        guard lines.count != before.count, var entry = breakpointsByPath[key] else { return }
+        let moved = SourceBreakpoint.moved(entry.lines, from: before, to: lines)
+        guard moved != entry.lines else { return }
+        entry.lines = moved
+        breakpointsByPath[key] = moved.isEmpty ? nil : entry
+        showBreakpoints(in: id)
+        markSessionDirty()
+    }
+
     func toggleBreakpoint(url: URL, line: Int, askCondition: Bool) {
         let key = Self.debugSourceKey(url)
         if askCondition {
@@ -5338,9 +5376,8 @@ final class WorkspaceWindow {
         var entry = breakpointsByPath[key] ?? (url, [:])
         entry.lines[line] = breakpoint
         breakpointsByPath[key] = entry.lines.isEmpty ? nil : entry
-        for document in documents.values where Self.debugSourceKey(document.saved.url) == key {
-            document.editor.breakpoints = editorBreakpoints(for: url)
-        }
+        for (id, document) in documents where Self.debugSourceKey(document.saved.url) == key { showBreakpoints(in: id) }
+        markSessionDirty()
         debugController.setBreakpoints(url, Array(entry.lines.values))
     }
 

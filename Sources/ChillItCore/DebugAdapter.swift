@@ -7,7 +7,7 @@ import WinSDK
 #endif
 
 /// A line breakpoint, optionally conditional.
-public struct SourceBreakpoint: Sendable, Equatable, Hashable {
+public struct SourceBreakpoint: Sendable, Equatable, Hashable, Codable {
     /// Zero-based line.
     public var line: Int
     public var condition: String?
@@ -33,6 +33,35 @@ public struct SourceBreakpoint: Sendable, Equatable, Hashable {
 
     /// Has a condition, hit count or log message: drawn with a mark in the gutter.
     public var hasSettings: Bool { condition != nil || hitCondition != nil || logMessage != nil }
+
+    /// The breakpoints by line after an edit: each stays with its line of code. The ones on
+    /// deleted lines go away; a line joined with others keeps its own.
+    public static func moved(_ breakpoints: [Int: SourceBreakpoint], from old: [String], to new: [String]) -> [Int: SourceBreakpoint] {
+        guard old.count != new.count else { return breakpoints }
+        let shorter = min(old.count, new.count)
+        var same = 0
+        while same < shorter, old[same] == new[same] { same += 1 }
+        var sameEnd = 0
+        while sameEnd < shorter - same, old[old.count - 1 - sameEnd] == new[new.count - 1 - sameEnd] { sameEnd += 1 }
+        let lastChanged = new.count - sameEnd - 1
+        var result: [Int: SourceBreakpoint] = [:]
+        for (line, breakpoint) in breakpoints.sorted(by: { $0.key < $1.key }) {
+            let target: Int
+            if line < same {
+                target = line
+            } else if line >= old.count - sameEnd {
+                target = line + new.count - old.count
+            } else {
+                guard lastChanged >= same else { continue }
+                target = min(line, lastChanged)
+            }
+            guard result[target] == nil else { continue }
+            var moved = breakpoint
+            moved.line = target
+            result[target] = moved
+        }
+        return result
+    }
 
     /// The `breakpoints` array of a DAP `setBreakpoints` request: enabled ones only.
     public static func dapItems(_ breakpoints: [SourceBreakpoint]) -> [JSONValue] {

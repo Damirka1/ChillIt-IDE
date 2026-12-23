@@ -11,6 +11,26 @@ struct SourceBreakpointTests {
         #expect(SourceBreakpoint(line: 4, logMessage: "x = {x}").hasSettings)
     }
 
+    @Test func staysWithItsLineOfCode() {
+        func moved(_ lines: [Int], _ old: String, _ new: String) -> [Int] {
+            func split(_ text: String) -> [String] { text.split(separator: ",", omittingEmptySubsequences: false).map(String.init) }
+            let items = Dictionary(uniqueKeysWithValues: lines.map { ($0, SourceBreakpoint(line: $0, condition: "c\($0)")) })
+            let result = SourceBreakpoint.moved(items, from: split(old), to: split(new))
+            #expect(result.allSatisfy { $0.key == $0.value.line })
+            return result.keys.sorted()
+        }
+        #expect(moved([0, 2], "a,b,c", "a,x,y,b,c") == [0, 4])
+        // Enter at the start of a line, in its middle and at its end.
+        #expect(moved([1], "a,b,c", "a,,b,c") == [2])
+        #expect(moved([1], "a,foobar,c", "a,foo,bar,c") == [1])
+        #expect(moved([1], "a,b,c", "a,b,,c") == [1])
+        // A deleted line takes its breakpoint along; joining two lines keeps one.
+        #expect(moved([1, 2], "a,b,c", "a,c") == [1])
+        #expect(moved([1, 2], "a,b,c", "a,bc") == [1])
+        #expect(moved([1], "a,b,c", "a,x,c") == [1])
+        #expect(moved([0, 1, 2], "a,b,c", "") == [0])
+    }
+
     @Test func sendsOnlyEnabledBreakpointsWithTheirSettings() {
         let items = SourceBreakpoint.dapItems([
             SourceBreakpoint(line: 9, logMessage: "count = {count}"),
