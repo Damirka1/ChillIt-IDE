@@ -42,7 +42,8 @@ import Testing
         project.expect(window.isChatMode)
         project.expect(project.openTabs.isEmpty, "The editor is still there")
         project.expect(project.isShown("Back to the editor"))
-        project.expect(pane.absoluteFrame.maxY - pane.promptField.absoluteFrame.maxY < 60, "The prompt is not at the bottom")
+        // Below it are only the options, for the agent in two lines.
+        project.expect(pane.absoluteFrame.maxY - pane.promptField.absoluteFrame.maxY < 130, "The prompt is not at the bottom")
 
         // Keys go to the chat even when something gives the hidden editor the focus.
         let input = project.harness.context.inputHandler
