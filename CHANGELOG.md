@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.1 — 2026-12-24
+
 ### Changed
 
 - **The chat looks new**: answers have headings, bold text, nested lists, quotes and tables, and their code has the colors of the editor. A long line of code goes on below its beginning.
