@@ -188,10 +188,11 @@ public enum WorkspaceTextSearch {
             for range in matcher.ranges(in: line) {
                 let column = line.distance(from: line.startIndex, to: range.lowerBound)
                 let indent = line.prefix { $0 == " " || $0 == "\t" }.count
+                let (preview, start) = preview(of: line[...], around: max(0, column - indent))
                 hits.append(TextSearchHit(
                     url: entry.url, relativePath: entry.relativePath, line: number, column: column,
                     length: line.distance(from: range.lowerBound, to: range.upperBound),
-                    preview: preview(of: line[...]), previewColumn: max(0, column - indent)))
+                    preview: preview, previewColumn: start))
                 if hits.count >= limit { return false }
             }
             return true
@@ -245,6 +246,14 @@ public enum WorkspaceTextSearch {
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= maxFileSize,
               let data = try? FileIOGate.read(url), !data.contains(0) else { return nil }
         return WorkspaceDocument.text(of: data)
+    }
+
+    /// The part of a long line with the match at `column`, and where the match is in it.
+    static func preview(of line: Substring, around column: Int) -> (String, Int) {
+        let text = preview(of: line)
+        guard column > 120, text.count > 160 else { return (text, column) }
+        let rest = line.drop { $0 == " " || $0 == "\t" }.dropFirst(column - 40)
+        return ("…" + rest.prefix(160) + (rest.count > 160 ? "…" : ""), 41)
     }
 
     static func preview(of line: Substring) -> String {

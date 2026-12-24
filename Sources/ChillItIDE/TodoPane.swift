@@ -156,7 +156,13 @@ private final class TodoRow: Widget {
         // The word itself stands out: a TODO is for later, a FIXME is wrong now.
         let words = [("FIXME", palette.danger), ("TODO", palette.warning)]
         if !mark.isBookmark, let (range, color) = words.lazy.compactMap({ word, color in self.mark.text.range(of: word).map { ($0, color) } }).first {
-            text.spans = [TextSpan(String(mark.text[..<range.lowerBound]), color: palette.textMuted), TextSpan(String(mark.text[range]), color: color),
+            var before = String(mark.text[..<range.lowerBound])
+            // The comment counts: code before it gives way when the line is too long.
+            if text.width(of: mark.text) > bounds.width - lineWidth - 38,
+               let comment = ["//", "#", "/*", "--", "<!--"].compactMap({ before.range(of: $0, options: .backwards)?.lowerBound }).max(), comment > before.startIndex {
+                before = "… " + before[comment...]
+            }
+            text.spans = [TextSpan(before, color: palette.textMuted), TextSpan(String(mark.text[range]), color: color),
                           TextSpan(String(mark.text[range.upperBound...]), color: palette.text)]
         } else { text.string = mark.text }
         text.frame = CGRect(x: line.frame.maxX + 8, y: 0, width: max(0, bounds.width - line.frame.maxX - 16), height: bounds.height)

@@ -15,8 +15,8 @@ import Testing
     var root: Widget { harness.window.root }
 
     /// nil without a Metal device. `prepare` fills the folder before it is opened.
-    init?(_ prepare: (URL) throws -> Void) throws {
-        guard let harness = try WindowHarness(size: Self.size) else { return nil }
+    init?(size: CGSize = WindowProject.size, appearance: Appearance = .dark, _ prepare: (URL) throws -> Void) throws {
+        guard let harness = try WindowHarness(size: size, appearance: appearance) else { return nil }
         self.harness = harness
         // macOS spells this folder in two ways, `/var` and `/private/var`; the window must not care.
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("ChillItIDETests-" + UUID().uuidString)

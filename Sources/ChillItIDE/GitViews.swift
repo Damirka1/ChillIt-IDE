@@ -144,6 +144,12 @@ final class PrimaryButton: Widget {
             background.color = pressed ? palette.pressed : (hoverAmount > 0.5 ? palette.hover : palette.island)
             label.spans = [TextSpan(title, color: palette.text)]
         }
+        // A narrow row of buttons cuts the title instead of drawing over the next one.
+        let room = max(1, bounds.width - 12 - iconSpace)
+        if label.width(of: title) > room, let color = label.spans.first?.color {
+            label.setString(title, truncatingTo: room)
+            label.spans = [TextSpan(label.string, color: color)]
+        }
         let size = label.layoutSize(bounds.size)
         // Icon and title are centred together.
         let left = ((bounds.width - size.width - iconSpace) / 2).rounded()
@@ -802,7 +808,8 @@ private final class CommitFileRow: Widget {
         statusBadge.layout()
 
         let rightLimit = bounds.width - 20 - bSize.width
-        name.spans = [TextSpan(fileName, color: statusColor)]
+        name.setString(fileName, truncatingTo: max(1, rightLimit - 54))
+        name.spans = [TextSpan(name.string, color: statusColor)]
         let nameSize = name.layoutSize(CGSize(width: max(0, rightLimit - 54), height: bounds.height))
         name.frame = CGRect(x: 54, y: 0, width: min(nameSize.width, max(0, rightLimit - 54)), height: bounds.height)
         name.layout()
@@ -1146,9 +1153,10 @@ final class GitLogPane: Widget {
         let bodyHeight = max(0, height - header)
         let statusHeight: CGFloat = status.string.isEmpty ? 0 : 24
         let pickerWidth = min(180, floor(width * 0.27))
-        let searchX = 74 + pickerWidth
-        title.frame = CGRect(x: 10, y: 0, width: 60, height: header)
-        branchPicker?.frame = CGRect(x: 70, y: 4, width: pickerWidth, height: 28)
+        let titleWidth = ceil(title.width(of: title.string)) + 2
+        let searchX = 26 + titleWidth + pickerWidth
+        title.frame = CGRect(x: 10, y: 0, width: titleWidth, height: header)
+        branchPicker?.frame = CGRect(x: 20 + titleWidth, y: 4, width: pickerWidth, height: 28)
         search.frame = CGRect(x: searchX, y: 4, width: min(300, max(0, width - searchX - 64)), height: 28)
         if pathFilter != nil {
             let chipX = search.frame.maxX + 10
@@ -1262,6 +1270,7 @@ private final class GitLogRow: Widget {
     private let background = RectangleWidget()
     private let title: Label
     private let subtitle: Label?
+    private let texts: (title: String, subtitle: String)
     private let graph: GitHistoryGraphRow?
     private let selected: Bool
     private let onPress: () -> Void
@@ -1277,7 +1286,8 @@ private final class GitLogRow: Widget {
     init(renderer: TextRenderer, title: String, subtitle: String? = nil, selected: Bool = false,
          graph: GitHistoryGraphRow? = nil,
          onPress: @escaping () -> Void) {
-        self.title = Label(renderer, title.isEmpty ? L("(No subject)") : title, size: 12)
+        texts = (title.isEmpty ? L("(No subject)") : title, subtitle ?? "")
+        self.title = Label(renderer, texts.title, size: 12)
         self.subtitle = subtitle.map { Label(renderer, $0, size: 11, role: .muted) }
         self.selected = selected
         self.graph = graph
@@ -1307,6 +1317,8 @@ private final class GitLogRow: Widget {
         graph?.layout()
         let textX = graphWidth + (graph == nil ? 10 : 4)
         let width = max(0, bounds.width - textX - 10)
+        title.setString(texts.title, truncatingTo: max(1, width))
+        subtitle?.setString(texts.subtitle, truncatingTo: max(1, width))
         title.frame = CGRect(x: textX, y: subtitle == nil ? 0 : 4, width: width,
                              height: subtitle == nil ? bounds.height : 20)
         title.layout()

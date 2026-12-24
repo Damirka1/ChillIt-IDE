@@ -12,6 +12,7 @@ final class HTTPPane: Widget {
     private(set) var isSending = false
     private var failure: String?
     private let titleLabel: Label
+    private var title = L("HTTP Client")
     private let statusLabel: Label
     private let bodyToggle: TextToggle
     private let headersToggle: TextToggle
@@ -54,7 +55,7 @@ final class HTTPPane: Widget {
     }
 
     func begin(_ title: String) {
-        titleLabel.string = String(title.prefix(90))
+        self.title = title
         isSending = true
         response = nil
         failure = nil
@@ -79,7 +80,9 @@ final class HTTPPane: Widget {
             statusLabel.string = L("Waiting for the answer…")
             statusLabel.role = .muted
         } else if let failure {
-            statusLabel.string = failure
+            // The reason may be long, so it stands below.
+            statusLabel.string = L("No answer")
+            text = failure
             statusLabel.role = .danger
         } else if let response {
             let size = response.body.count < 1024 ? "\(response.body.count) B" : String(format: "%.1f KB", Double(response.body.count) / 1024)
@@ -87,7 +90,9 @@ final class HTTPPane: Widget {
             statusLabel.role = response.status < 300 ? .accent : response.status < 400 ? .warning : .danger
             text = showsHeaders ? response.headers.map { "\($0.name): \($0.value)" }.joined(separator: "\n") : response.text
         }
-        content.highlighter = showsHeaders ? HTTPHighlighter.make() : ChillHighlighter.make(for: response?.isJSON == true ? .json : response?.type.contains("html") == true ? .html : .plainText)
+        content.showsLineNumbers = failure == nil
+        content.gutterWidth = failure == nil ? 46 : 4
+        content.highlighter = failure != nil ? ChillHighlighter.make(for: .plainText) : showsHeaders ? HTTPHighlighter.make() : ChillHighlighter.make(for: response?.isJSON == true ? .json : response?.type.contains("html") == true ? .html : .plainText)
         if content.text != text { content.text = text }
         setNeedsLayout()
     }
@@ -103,8 +108,6 @@ final class HTTPPane: Widget {
 
     override func layoutSubviews() {
         let header: CGFloat = 36, width = bounds.width
-        let titleWidth = min(ceil(titleLabel.layoutSize(CGSize(width: 2000, height: header)).width), width * 0.4)
-        titleLabel.frame = CGRect(x: 12, y: 0, width: titleWidth, height: header)
         collapseButton.frame = CGRect(x: width - 32, y: 6, width: 24, height: 24)
         stopButton.frame = CGRect(x: width - 60, y: 6, width: 24, height: 24)
         var x = width - 68
@@ -114,6 +117,10 @@ final class HTTPPane: Widget {
             item.frame = CGRect(x: x, y: 6, width: wanted, height: 24)
             x -= 4
         }
+        // The name of the request gives way to the status.
+        let statusWidth = ceil(statusLabel.width(of: statusLabel.string)) + 2
+        titleLabel.setString(title, truncatingTo: max(60, x - 12 - 14 - statusWidth - 6))
+        titleLabel.frame = CGRect(x: 12, y: 0, width: ceil(titleLabel.width(of: titleLabel.string)) + 1, height: header)
         statusLabel.frame = CGRect(x: titleLabel.frame.maxX + 14, y: 0, width: max(0, x - titleLabel.frame.maxX - 20), height: header)
         content.frame = content.text.isEmpty ? .zero : CGRect(x: 6, y: header, width: max(0, width - 12), height: max(0, bounds.height - header - 4))
         for child in children { child.layout() }

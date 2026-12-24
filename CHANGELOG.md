@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Changed
+
+- The prompt in the side panel looks like the one in the chat mode: the text first, then the options with icons, in as few
+  lines as they need. A long file name no longer pushes the options onto lines of their own.
+- The description of a pull request is shown as formatted text with code blocks.
+
+### Fixed
+
+- Long names of projects and branches no longer cover the run buttons, and long paths no longer cover the status bar.
+- Search results show the text around the match, TODO shows the comment of a long line, and the hierarchy shows the file
+  and line first.
+- The HTTP client shows the whole reason when there is no answer, and a long request name no longer hides the status.
+- The buttons and results in the Tests panel, the title of the Git log and the number of problems are no longer cut or covered.
+- A project without a repository on GitHub gets a clear message in Pull Requests.
+
 ## 0.9.1 — 2026-12-24
 
 ### Changed

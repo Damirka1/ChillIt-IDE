@@ -67,14 +67,16 @@ final class ConflictBar: Widget {
         if let first = blocks.first { reveal(first) }
     }
 
+    private var text = "" { didSet { if text != oldValue { label.string = text; setNeedsLayout() } } }
+
     func updateLabel() {
         guard let index = current else {
-            label.string = L("No conflicts left in this file")
+            text = L("No conflicts left in this file")
             return
         }
         let block = blocks[index]
         let names = swapsSides ? (block.theirsLabel, block.oursLabel) : (block.oursLabel, block.theirsLabel)
-        label.string = L("Conflict \(index + 1) of \(blocks.count)  ·  mine: \(names.0)  ·  theirs: \(names.1)")
+        text = L("Conflict \(index + 1) of \(blocks.count)  ·  mine: \(names.0)  ·  theirs: \(names.1)")
     }
 
     /// The conflict at the caret, or the next one below it.
@@ -143,6 +145,7 @@ final class ConflictBar: Widget {
             button.layout()
             x -= button === previous ? 10 : 6
         }
+        label.setString(text, truncatingTo: max(1, x - 40))
         label.frame = CGRect(x: 34, y: 6, width: max(0, x - 40), height: 26)
         label.layout()
     }

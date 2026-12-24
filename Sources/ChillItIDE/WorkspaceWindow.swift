@@ -2511,8 +2511,9 @@ final class WorkspaceWindow {
         textResults = hits
         let palette = ChillPalette.of(appearance)
         overlay.setItems(hits.map { hit in
-            let rest = hit.preview.dropFirst(hit.previewColumn)
-            let spans = [TextSpan(String(hit.preview.prefix(hit.previewColumn))),
+            let rest = hit.preview.dropFirst(hit.previewColumn), before = hit.preview.prefix(hit.previewColumn)
+            // A match far to the right would be cut off.
+            let spans = [TextSpan(before.count > 44 ? "…" + before.suffix(24) : String(before)),
                          TextSpan(String(rest.prefix(hit.length)), color: palette.accent),
                          TextSpan(String(rest.dropFirst(hit.length)))]
             let name = hit.url.lastPathComponent
@@ -8471,17 +8472,6 @@ private final class TopBar: Widget {
         gradient.endColor = palette.frame
         gradient.frame = bounds
 
-        var x: CGFloat = 10 + leadingInset
-        for child in leading {
-            let size = child.layoutSize(CGSize(width: 260, height: bounds.height))
-            if size.width <= 0 {
-                child.frame = .zero
-                continue
-            }
-            child.frame = CGRect(x: x, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
-            child.layout()
-            x += size.width + 6
-        }
         var right = bounds.width
         if let captionButtons {
             let size = captionButtons.sizeThatFits(bounds.size)
@@ -8502,6 +8492,25 @@ private final class TopBar: Widget {
             child.frame = CGRect(x: right, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
             child.layout()
             right -= 4
+        }
+        // The project and the branch share what is left; the longer name gives way first.
+        var x: CGFloat = 10 + leadingInset
+        var sizes = leading.map { $0.layoutSize(CGSize(width: 2000, height: bounds.height)) }
+        var excess = sizes.reduce(x) { $0 + ($1.width > 0 ? $1.width + 6 : 0) } - right
+        while excess > 0, let widest = sizes.indices.max(by: { sizes[$0].width < sizes[$1].width }), sizes[widest].width > 80 {
+            let second = sizes.indices.filter { $0 != widest }.map { sizes[$0].width }.max() ?? 0
+            let cut = min(excess, sizes[widest].width - 80, max(1, sizes[widest].width - second))
+            sizes[widest].width -= cut
+            excess -= cut
+        }
+        for (child, size) in zip(leading, sizes) {
+            if size.width <= 0 {
+                child.frame = .zero
+                continue
+            }
+            child.frame = CGRect(x: x, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+            child.layout()
+            x += size.width + 6
         }
     }
 }
@@ -8637,6 +8646,8 @@ private final class EditorPane: Widget {
     private let warningIcon = AssetIcon(.status("warning"), size: 14, fallbackSymbol: .warning)
     private let errorCount: Label
     private let warningCount: Label
+    /// The numbers stand on the minimap.
+    private let countsBackground = RectangleWidget()
 
     init(renderer: TextRenderer, tabs: EditorTabBar, findBar: FindReplaceBar, conflictBar: ConflictBar, content: Widget) {
         self.tabs = tabs
@@ -8647,11 +8658,13 @@ private final class EditorPane: Widget {
         warningCount = Label(renderer, "", size: 12, role: .secondary)
         super.init()
         clipsToBounds = true
+        countsBackground.isHitTestVisible = false
         for w in [inspectionCheck, errorIcon, warningIcon, errorCount, warningCount] as [Widget] { w.isHitTestVisible = false }
         addChild(tabs)
         addChild(content)
         addChild(findBar)
         addChild(conflictBar)
+        addChild(countsBackground)
         for w in [inspectionCheck, errorIcon, warningIcon, errorCount, warningCount] as [Widget] { addChild(w) }
     }
 
@@ -8686,7 +8699,7 @@ private final class EditorPane: Widget {
         let top = tabsBottom + findHeight + conflictHeight
         content.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top - (contentFillsBottom ? 0 : 4)))
         content.layout()
-        for w in [inspectionCheck, errorIcon, warningIcon, errorCount, warningCount] as [Widget] { w.frame = .zero }
+        for w in [countsBackground, inspectionCheck, errorIcon, warningIcon, errorCount, warningCount] as [Widget] { w.frame = .zero }
         guard showInspectionCheck && bounds.width > 40 else { return }
         // Right-aligned before the scrollbar: "⛔ 2  ⚠ 1", or a check when clean.
         let half = (content as? EditorSplit)?.activeContent ?? CGRect(origin: .zero, size: content.frame.size)
@@ -8710,6 +8723,9 @@ private final class EditorPane: Widget {
             icon.layout()
             x -= 10
         }
+        countsBackground.frame = CGRect(x: x + 4, y: y + 3, width: half.maxX - 20 - x - 4, height: 22)
+        countsBackground.cornerRadius = 5
+        countsBackground.color = palette.island
     }
 }
 

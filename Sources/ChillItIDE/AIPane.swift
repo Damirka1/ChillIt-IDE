@@ -429,14 +429,13 @@ final class AIPane: Widget {
         updateAgentPills()
     }
 
-    /// In the middle of the window the options are larger and carry an icon.
     private func updatePills() {
         let options: [(AIActionPill, AssetIcon.Source)] = [
             (addFilePill, .glyph("plus")), (thinkingPill, .glyph("bulb")), (contextPill, .file(editorContext?.fileName ?? "")),
             (planPill, .glyph("edit")), (processPill, .glyph("tool-terminal")), (webPill, .glyph("fetch"))
         ]
-        for (pill, icon) in options { pill.icon = isWide && !(pill === contextPill && editorContext == nil) ? icon : nil }
-        addFilePill.title = isWide ? "" : L("@ File")
+        for (pill, icon) in options { pill.icon = pill === contextPill && editorContext == nil ? nil : icon }
+        addFilePill.title = ""
         addFilePill.accessibilityLabel = L("@ File")
         updateAgentPills()
     }
@@ -597,16 +596,56 @@ final class AIPane: Widget {
         updateAgentPills()
     }
 
+    private typealias ToolLine = [(AIActionPill, x: CGFloat, width: CGFloat)]
+
+    /// The options below the prompt, in as few lines as they need: one, two, two where some show only their icon, or three
+    /// in a very narrow panel. The names of the file and the model are cut before that. The send button follows the last line.
+    private func toolLines(width: CGFloat, sendSide: CGFloat) -> [ToolLine] {
+        let permissions = agentMode ? [planPill, processPill, webPill] : []
+        let first = (databaseOnly ? [] : [addFilePill]) + [contextPill], room = width - sendSide - 8
+        func line(_ left: [AIActionPill], _ right: [AIActionPill], _ width: CGFloat, least: [(AIActionPill, CGFloat)], isForced: Bool = false) -> ToolLine? {
+            let pills = left + right
+            var widths = pills.map { min($0 === contextPill ? 240 : .infinity, $0.sizeThatFits(CGSize(width: 1000, height: 28)).width) }
+            var excess = widths.reduce(0, +) + CGFloat(max(0, pills.count - 1)) * 4 - width
+            for (pill, least) in least where excess > 0 {
+                guard let index = pills.firstIndex(where: { $0 === pill }) else { continue }
+                let cut = min(excess, max(0, widths[index] - least))
+                widths[index] -= cut
+                excess -= cut
+            }
+            guard excess <= 0 || isForced else { return nil }
+            var x: CGFloat = 0, result: ToolLine = []
+            for (index, pill) in pills.enumerated() {
+                if index == left.count { x = max(x, width - widths[index...].reduce(0, +) - CGFloat(right.count - 1) * 4) }
+                result.append((pill, x, widths[index]))
+                x += widths[index] + 4
+            }
+            return result
+        }
+        func showIcons(_ only: Bool) { for pill in permissions + [thinkingPill] { pill.showsOnlyIcon = only } }
+        showIcons(false)
+        if let one = line(first + [modePill] + permissions, [thinkingPill, modelPill], room, least: []) { return [one] }
+        let top = agentMode ? first + [modePill] : first, bottom = agentMode ? permissions : [modePill]
+        for only in [false, true] {
+            showIcons(only)
+            if let one = line(top, [], width, least: [(contextPill, 80)]),
+               let two = line(bottom, [thinkingPill, modelPill], room, least: only ? [(modelPill, 70)] : []) { return [one, two] }
+        }
+        return [line(first, [], width, least: [(contextPill, 40)], isForced: true) ?? [],
+                line([modePill], [modelPill], width, least: [(modelPill, 40)], isForced: true) ?? [],
+                line(permissions + [thinkingPill], [], room, least: [], isForced: true) ?? []]
+    }
+
     private func updateAgentPills() {
         modePill.title = !agentMode ? L("Ask") : chat.summary.copy == nil && !chat.isCopyBusy ? L("Agent") : L("Agent in a copy")
         modePill.isActiveTint = agentMode
         // Next to each other in one line the options are short: their background tells whether they are on.
-        planPill.title = agentPermissions.mode == .plan ? L("Plan only") : isWide ? L("Edits") : L("Can edit files")
+        planPill.title = agentPermissions.mode == .plan ? L("Plan only") : L("Edits")
         planPill.isActiveTint = agentPermissions.mode == .changes
         processPill.isActiveTint = agentPermissions.allowProcesses
-        processPill.title = isWide ? L("Programs") : agentPermissions.allowProcesses ? L("Programs: on") : L("Programs: off")
+        processPill.title = L("Programs")
         webPill.isActiveTint = agentPermissions.allowNetwork
-        webPill.title = isWide ? L("Web") : agentPermissions.allowNetwork ? L("Web: on") : L("Web: off")
+        webPill.title = L("Web")
         setNeedsLayout()
     }
 
@@ -725,7 +764,7 @@ final class AIPane: Widget {
         let profile = settings.activeChatProfile
         modelPill.title = profile.name
         thinkingPill.isActiveTint = settings.chatThinking
-        thinkingPill.title = settings.chatThinking ? L("Thinking") : L("No thinking")
+        thinkingPill.title = L("Thinking")
         let hasKey = !profile.resolvedAPIKey().isEmpty || !profile.baseURL.contains("deepseek.com")
         if connectionOK == nil {
             connectionStatusText = hasKey ? "" : L("API key missing (set it in Settings)")
@@ -1445,51 +1484,25 @@ final class AIPane: Widget {
                 let s = pill.sizeThatFits(CGSize(width: width, height: 28))
                 if x > 0 && x + s.width > width { x = 0; y += s.height + 4 }
                 placed.append((pill, CGRect(x: x, y: y, width: min(s.width, width), height: s.height)))
-                x += min(s.width, width) + (isWide ? 4 : 6)
+                x += min(s.width, width) + 4
             }
             return placed
         }
         let all = [contextPill, previewPill, addFilePill, modePill, modelPill, thinkingPill, planPill, processPill, webPill]
             + [editingPill, taskPill].compactMap { $0 } + attachedFilePills
         for pill in all { pill.isLarge = isWide }
-        let extras = (hasSelection && !databaseOnly ? [previewPill] : []) + [editingPill, databaseOnly ? nil : taskPill].compactMap { $0 }
-        let files = databaseOnly ? [] : attachedFilePills
-        let permissionPills = agentMode ? [planPill, processPill, webPill] : []
-        var attachPills: [AIActionPill], toolPills: [AIActionPill], trailing: [AIActionPill] = []
-        if isWide {
-            attachPills = extras + files
-            toolPills = (databaseOnly ? [] : [addFilePill]) + [contextPill, modePill] + permissionPills
-            trailing = [thinkingPill, modelPill]
-        } else {
-            attachPills = [contextPill] + extras + (databaseOnly ? [] : [addFilePill]) + files
-            toolPills = [modePill, thinkingPill, modelPill]
-        }
+        let attachPills = (hasSelection && !databaseOnly ? [previewPill] : []) + [editingPill, databaseOnly ? nil : taskPill].compactMap { $0 }
+            + (databaseOnly ? [] : attachedFilePills)
         let sendSide: CGFloat = isWide ? 32 : 28
-        var trailingW = trailing.reduce(0) { $0 + $1.sizeThatFits(CGSize(width: inner, height: 28)).width + 4 }
-        if trailingW > inner * 0.5 {
-            // Not enough room for two groups.
-            toolPills += trailing
-            trailing = []
-            trailingW = 0
-        }
-        let permissions = isWide ? [] : flow(permissionPills, width: inner)
-        let permissionH = (permissions.last?.1.maxY ?? -4) + 4
+        let tools = toolLines(width: inner + 4, sendSide: sendSide)
         let previewH: CGFloat = showingSelection ? min(136, selectionPreview.layoutSize(CGSize(width: inner, height: 136)).height + 8) : 0
         let attached = flow(attachPills, width: inner)
-        let toolsW = inner - sendSide - 8 - trailingW
-        var tools = flow(toolPills, width: toolsW)
-        if isWide, agentMode, let bottom = tools.last?.1.minY, bottom > 0 {
-            // What the agent may do gets a line of its own.
-            let rest = flow(toolPills.filter { pill in !permissionPills.contains { $0 === pill } }, width: toolsW)
-            let top = (rest.last?.1.maxY ?? 0) + 4
-            tools = rest + flow(permissionPills, width: toolsW).map { ($0, $1.offsetBy(dx: 0, dy: top)) }
-        }
         let attachH = attached.map(\.1.maxY).max() ?? 0
-        let optionsH = tools.map(\.1.maxY).max() ?? 0
-        let toolsH = max(sendSide, optionsH + (isWide ? 2 : 0))
+        let lineH: CGFloat = isWide ? 32 : 26
+        let toolsH = CGFloat(tools.count - 1) * lineH + sendSide
         let fieldW = max(40, column - 12)
         let fieldH = min(isWide ? 220 : 120, max(isWide ? 40 : 32, ceil(promptField.sizeThatFits(CGSize(width: fieldW, height: isWide ? 220 : 120)).height)))
-        let cardH = attachH + fieldH + toolsH + permissionH + previewH + (isWide ? 2 * gap + 4 : 16)
+        let cardH = attachH + fieldH + toolsH + previewH + 2 * gap + 4
         // `pad` is the space at the sides, which grows with the window in the chat mode.
         let cardTop = max(row1H + 60, bounds.height - (isWide ? 18 : 10) - cardH)
         card = CGRect(x: ((w - column) / 2).rounded(), y: cardTop, width: column, height: cardH)
@@ -1506,11 +1519,11 @@ final class AIPane: Widget {
         composerBg.cornerRadius = composerBorder.cornerRadius - 1
         composerBg.color = palette.island
 
-        let shown = attachPills + toolPills + trailing + permissions.map(\.0)
+        let shown = attachPills + tools.flatMap { $0.map(\.0) }
         for pill in all where !shown.contains(where: { $0 === pill }) { pill.frame = .zero }
-        var y = card.minY + (isWide ? gap : 6)
+        var y = card.minY + gap
         // The icon of the first option stands below the text of the prompt.
-        let optionsX = card.minX + (isWide ? 5 : 8)
+        let optionsX = card.minX + (isWide ? 5 : 4)
         func place(_ pills: [(AIActionPill, CGRect)], _ dy: CGFloat = 0) {
             for (pill, frame) in pills {
                 pill.frame = frame.offsetBy(dx: optionsX, dy: y + dy)
@@ -1522,27 +1535,25 @@ final class AIPane: Widget {
         selectionPreview.frame = CGRect(x: card.minX + gap + 2, y: y, width: inner - 4, height: previewH)
         selectionPreview.layout()
         y += previewH
-        place(permissions)
-        y += permissionH
         promptField.frame = CGRect(x: card.minX + 6, y: y, width: fieldW, height: fieldH)
         promptField.layout()
         y += fieldH + 2
         // The last line of options is level with the send button.
-        place(tools, toolsH > sendSide ? toolsH - optionsH - (isWide ? 2 : 0) : ((sendSide - optionsH) / 2).rounded())
-        let sendY = card.maxY - (isWide ? gap : 6) - sendSide
+        let sendY = card.maxY - gap - sendSide
+        for (index, line) in tools.enumerated() {
+            let middle = sendY + sendSide / 2 - CGFloat(tools.count - 1 - index) * lineH
+            for (pill, x, width) in line {
+                let height = pill.sizeThatFits(CGSize(width: inner, height: 28)).height
+                pill.frame = CGRect(x: optionsX + x, y: (middle - height / 2).rounded(), width: width, height: height)
+                pill.layout()
+            }
+        }
         sendButton.frame = CGRect(x: card.maxX - gap - sendSide, y: sendY, width: sendSide, height: sendSide)
         sendSurface.frame = sendButton.frame
         sendSurface.cornerRadius = Float(sendSide / 2)
         sendSurface.color = palette.accent
         sendButton.iconTint = palette.onAccent
         sendButton.layout()
-        var trailingX = sendButton.frame.minX - 4 - trailingW
-        for pill in trailing {
-            let size = pill.sizeThatFits(CGSize(width: inner, height: 28))
-            pill.frame = CGRect(x: trailingX, y: sendY + ((sendSide - size.height) / 2).rounded(), width: size.width, height: size.height)
-            pill.layout()
-            trailingX += size.width + 4
-        }
 
         let listTop = row1H + 1
         let opCardH: CGFloat = opDraftCard.isVisible ? OpenProjectDraftCard.preferredHeight + 6 : 0
@@ -1774,6 +1785,9 @@ final class AIActionPill: Widget {
             setNeedsLayout()
         }
     }
+    /// The title stays away for want of room; the hint has it.
+    var showsOnlyIcon = false { didSet { if showsOnlyIcon != oldValue { setNeedsLayout() } } }
+    private var shownTitle: String { showsOnlyIcon && icon != nil ? "" : title }
     /// The size of the chat in the middle of the window.
     var isLarge = false {
         didSet {
@@ -1819,11 +1833,11 @@ final class AIActionPill: Widget {
     }
 
     private var side: CGFloat { isLarge ? 9 : 7 }
-    private var iconRoom: CGFloat { icon == nil ? 0 : title.isEmpty ? 14 : 19 }
+    private var iconRoom: CGFloat { icon == nil ? 0 : shownTitle.isEmpty ? 14 : 19 }
     private var chevronRoom: CGFloat { showsChevron ? 15 : 0 }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        CGSize(width: min(proposed.width, ceil(label.width(of: title)) + 1 + 2 * side + iconRoom + chevronRoom),
+        CGSize(width: min(proposed.width, (shownTitle.isEmpty ? 0 : ceil(label.width(of: shownTitle)) + 1) + 2 * side + iconRoom + chevronRoom),
                height: isLarge ? 28 : prominent ? 24 : 22)
     }
 
@@ -1844,7 +1858,7 @@ final class AIActionPill: Widget {
             iconWidget.layout()
         }
         let room = max(0, bounds.width - 2 * side - iconRoom - chevronRoom)
-        label.setString(title, truncatingTo: room + 1)
+        label.setString(shownTitle, truncatingTo: room + 1)
         label.frame = CGRect(x: side + iconRoom, y: 0, width: room, height: bounds.height)
         label.layout()
         if showsChevron {

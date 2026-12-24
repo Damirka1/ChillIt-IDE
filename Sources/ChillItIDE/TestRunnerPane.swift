@@ -61,6 +61,7 @@ final class TestRunnerPane: Widget {
         ChillIcons.shared.style(tree)
         details = CodeEditorWidget(textRenderer: renderer, text: "")
         detailsPlaceholder = Label(renderer, L("Select a test to see its result and output"), size: 12, role: .muted)
+        details.gutterWidth = 4
         discover = PrimaryButton(renderer, title: L("Discover"), style: .secondary) {}
         runAll = PrimaryButton(renderer, title: L("Run All")) {}
         cover = PrimaryButton(renderer, title: L("With Coverage"), style: .secondary) {}
@@ -236,7 +237,7 @@ final class TestRunnerPane: Widget {
         }
         let grouped = Dictionary(grouping: state.tests, by: \.status)
         summary.string = [TestCaseResult.Status.passed, .failed, .skipped, .notRun].compactMap { value in
-            grouped[value].map { "\($0.count) \(value.rawValue.lowercased())" }
+            grouped[value].map { Self.name(value) + ": \($0.count)" }
         }.joined(separator: " · ")
         if let firstFailure = state.tests.first(where: { $0.status == .failed }), state.error == nil {
             tree.selectedID = AnyHashable(firstFailure.id)
@@ -288,7 +289,7 @@ final class TestRunnerPane: Widget {
         guard let test else { return }
         selectedTest = test
         openSource.isEnabled = test.location != nil
-        var lines = [test.suite + " / " + test.name, test.status.rawValue]
+        var lines = [test.suite + " / " + test.name, Self.name(test.status)]
         if let duration = test.duration { lines[1] += " · " + Self.duration(duration) }
         if let location = test.location { lines.append("\(location.path):\(location.line)") }
         if !test.output.isEmpty { lines += ["", test.output] }
@@ -305,6 +306,15 @@ final class TestRunnerPane: Widget {
         details.text = text.replacingOccurrences(of: "\r\n", with: "\n")
         let start = CodePosition(line: 0, column: 0)
         details.select(from: start, to: start)
+    }
+
+    private static func name(_ status: TestCaseResult.Status) -> String {
+        switch status {
+        case .notRun: L("Not run")
+        case .passed: L("Passed")
+        case .failed: L("Failed")
+        case .skipped: L("Skipped")
+        }
     }
 
     private static func percent(_ share: Double) -> String { "\(Int((share * 100).rounded(.down)))%" }
@@ -327,18 +337,23 @@ final class TestRunnerPane: Widget {
         let column = floor(width * 0.48)
         let header: CGFloat = 72
         let statusHeight: CGFloat = status.string.isEmpty ? 0 : 22
-        title.frame = CGRect(x: 10, y: 0, width: 80, height: 35)
-        let pickerWidth = min(picker == nil ? 135 : 220, max(0, width - 132))
-        picker?.frame = CGRect(x: 94, y: 4, width: pickerWidth, height: 28)
-        singleTarget.frame = CGRect(x: 94, y: 0, width: pickerWidth, height: 35)
-        summary.frame = CGRect(x: 102 + pickerWidth, y: 0, width: max(0, width - 142 - pickerWidth), height: 35)
+        let titleWidth = ceil(title.width(of: title.string)) + 2
+        title.frame = CGRect(x: 10, y: 0, width: titleWidth, height: 35)
+        let pickerX = 24 + titleWidth
+        let pickerWidth = min(picker == nil ? ceil(singleTarget.width(of: singleTarget.string)) + 2 : 220, max(0, width - pickerX - 40))
+        picker?.frame = CGRect(x: pickerX, y: 4, width: pickerWidth, height: 28)
+        singleTarget.frame = CGRect(x: pickerX, y: 0, width: pickerWidth, height: 35)
+        summary.frame = CGRect(x: pickerX + 14 + pickerWidth, y: 0, width: max(0, width - 54 - pickerX - pickerWidth), height: 35)
         collapse.frame = CGRect(x: width - 32, y: 6, width: 24, height: 24)
         let buttons = [discover, runAll, cover, rerunFailed, runOutput, openSource]
         let gap: CGFloat = 5
         let available = max(0, width - 20 - gap * CGFloat(buttons.count - 1))
-        let buttonWidth = min(112, floor(available / CGFloat(buttons.count)))
-        for (index, button) in buttons.enumerated() {
-            button.frame = CGRect(x: 10 + CGFloat(index) * (buttonWidth + gap), y: 37, width: buttonWidth, height: 28)
+        let wanted = buttons.map { ceil($0.sizeThatFits(.zero).width) }
+        let scale = min(1, available / max(1, wanted.reduce(0, +)))
+        var buttonX: CGFloat = 10
+        for (button, wanted) in zip(buttons, wanted) {
+            button.frame = CGRect(x: buttonX, y: 37, width: floor(wanted * scale), height: 28)
+            buttonX += button.frame.width + gap
         }
         headerDivider.frame = CGRect(x: 0, y: header - 1, width: width, height: 1)
         status.frame = CGRect(x: 10, y: header, width: max(0, width - 20), height: statusHeight)

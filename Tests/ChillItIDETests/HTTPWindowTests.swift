@@ -43,7 +43,7 @@ struct HTTPWindowTests {
         editor.onGutterIconClick?(3, "http", false, .zero)
         let isRefused = project.run(until: { !pane.isSending })
         #expect(isRefused)
-        let reason = project.texts(in: pane).contains { $0.contains("has no value") }
+        let reason = pane.content.text.contains("has no value")
         #expect(reason)
 
         try project.click("No environment", in: pane)

@@ -21,7 +21,7 @@ final class PullRequestsPane: Widget {
     let tree: TreeViewWidget
     private let titleLabel: Label
     private let note: Label
-    private let details: CodeEditorWidget
+    private let details: MarkdownPage
     private let create: PrimaryButton
     private let checkOut: PrimaryButton
     private let browse: PrimaryButton
@@ -34,7 +34,8 @@ final class PullRequestsPane: Widget {
         titleLabel = Label(renderer, L("Pull Requests"), size: 13)
         note = Label(renderer, "", size: 12, role: .muted)
         tree = TreeViewWidget(textRenderer: renderer, rowHeight: 24)
-        details = CodeEditorWidget(textRenderer: renderer, text: "")
+        details = MarkdownPage(renderer: renderer)
+        note.wrapsContent = true
         create = PrimaryButton(renderer, title: L("New Pull Request…")) {}
         checkOut = PrimaryButton(renderer, title: L("Check Out"), style: .secondary) {}
         browse = PrimaryButton(renderer, title: L("Open on GitHub"), style: .secondary) {}
@@ -43,16 +44,6 @@ final class PullRequestsPane: Widget {
         super.init()
         clipsToBounds = true
         ChillIcons.shared.style(tree)
-        details.isEditable = false
-        details.showsLineNumbers = false
-        details.showIndentGuides = false
-        details.highlightsCurrentLine = false
-        details.rightMarginColumn = nil
-        details.wrapsLines = true
-        details.fontSize = 12
-        details.lineHeight = 18
-        details.backgroundCornerRadius = 0
-        details.highlighter = { line, theme in [TextSpan(line, color: ChillPalette.of(theme).text)] }
         for w in [titleLabel, note] as [Widget] { w.isHitTestVisible = false }
         for w in [titleLabel, tree, note, details, create, checkOut, browse, refreshButton, collapseButton, divider, headerDivider] as [Widget] { addChild(w) }
         refreshButton.onPress = { [weak self] in self?.onRefresh() }
@@ -128,7 +119,7 @@ final class PullRequestsPane: Widget {
         note.string = message
         var lines: [String] = []
         if let selected {
-            lines = [selected.title, "\(selected.branch) → \(selected.base)"]
+            lines = ["## " + selected.title, "`\(selected.branch)` → `\(selected.base)`"]
             switch selected.review {
             case "APPROVED": lines.append(L("Approved"))
             case "CHANGES_REQUESTED": lines.append(L("Changes requested"))
@@ -137,9 +128,10 @@ final class PullRequestsPane: Widget {
             }
             if !selected.failed.isEmpty { lines.append(L("Failed checks: \(selected.failed.joined(separator: ", "))")) }
             if selected.checks == .running { lines.append(L("Checks are running")) }
-            if !selected.body.isEmpty { lines += ["", selected.body] }
+            if !selected.body.isEmpty { lines += ["", "---", "", selected.body] }
         }
-        details.text = lines.joined(separator: "\n")
+        // A line of its own for each: Markdown would join them.
+        details.show(lines.joined(separator: "\n"))
         checkOut.isEnabled = selected != nil && selected?.branch != branch
         browse.isEnabled = selected != nil
         setNeedsLayout()
@@ -165,7 +157,7 @@ final class PullRequestsPane: Widget {
         tree.frame = isEmpty ? .zero : CGRect(x: 6, y: header, width: max(0, column - 6), height: body)
         divider.frame = isEmpty ? .zero : CGRect(x: column, y: header, width: 1, height: body)
         details.frame = isEmpty ? .zero : CGRect(x: column + 1, y: header, width: max(0, width - column - 1), height: body)
-        note.frame = isEmpty ? CGRect(x: 12, y: header + 8, width: max(0, width - 24), height: 60) : .zero
+        note.frame = isEmpty ? CGRect(x: 12, y: header + 8, width: max(0, width - 24), height: max(0, body - 16)) : .zero
         for child in children { child.layout() }
     }
 }

@@ -136,7 +136,7 @@ final class ProjectWidget: Widget {
     }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        let nameW = nameLabel.layoutSize(CGSize(width: 220, height: 28)).width
+        let nameW = ceil(nameLabel.width(of: projectName))
         return CGSize(width: 6 + 20 + 8 + nameW + 2 + 16 + 4, height: 28)
     }
 
@@ -187,6 +187,7 @@ final class ProjectWidget: Widget {
         )
         badgeLetter.layout()
 
+        nameLabel.setString(projectName, truncatingTo: max(1, bounds.width - 56))
         let nameSize = nameLabel.layoutSize(CGSize(width: max(0, bounds.width - 56), height: bounds.height))
         nameLabel.frame = CGRect(x: 34, y: 0, width: nameSize.width, height: bounds.height)
         nameLabel.layout()
@@ -271,7 +272,7 @@ final class BranchWidget: Widget {
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
         guard !branch.isEmpty else { return .zero }
-        let labelW = ceil(label.layoutSize(CGSize(width: 180, height: 28)).width)
+        let labelW = ceil(label.width(of: branch)) + 2
         let trackW: CGFloat = trackingLabel.string.isEmpty ? 0 : (6 + ceil(trackingLabel.layoutSize(CGSize(width: 80, height: 28)).width))
         return CGSize(width: 6 + 16 + 5 + labelW + trackW + 2 + 16 + 4, height: 28)
     }
@@ -291,7 +292,9 @@ final class BranchWidget: Widget {
         icon.frame = CGRect(x: 6, y: ((bounds.height - 16) / 2).rounded(), width: 16, height: 16)
         icon.layout()
 
-        let labelW = ceil(label.layoutSize(CGSize(width: 180, height: bounds.height)).width) + 2
+        let tracking = trackingLabel.string.isEmpty ? 0 : 8 + ceil(trackingLabel.width(of: trackingLabel.string))
+        label.setString(branch, truncatingTo: max(1, bounds.width - 49 - tracking))
+        let labelW = ceil(label.width(of: label.string)) + 2
         label.frame = CGRect(x: 27, y: 0, width: labelW, height: bounds.height)
         label.layout()
 
@@ -854,18 +857,49 @@ final class ChillStatusBar: Widget {
     }
 
     private func show(_ parts: [String], fileBadge: (badge: String?, color: SIMD4<Float>?)?) {
+        shown = (parts, fileBadge != nil)
+        fitted = nil
+        setNeedsLayout()
+    }
+
+    private var shown: (parts: [String], hasIcon: Bool) = ([], false)
+    /// The parts in the row now, and for which width.
+    private var fitted: (parts: [String], width: CGFloat)?
+    private lazy var ruler = Label(renderer, "", size: 12)
+
+    /// The folders after the project give way to "…" when there is no room, then the project, then the end of the file's name.
+    private func fit(_ width: CGFloat) {
+        guard fitted?.width != width else { return }
+        let parts = shown.parts
+        func length(_ parts: [String]) -> CGFloat {
+            parts.reduce(shown.hasIcon ? 20 : 0) { $0 + ceil(ruler.width(of: $1)) } + CGFloat(max(0, parts.count - 1)) * (12 + ceil(ruler.width(of: "›")))
+        }
+        var fitting = parts
+        if length(parts) > width, parts.count > 1 {
+            let shorter = (1..<parts.count).map { Array(parts.prefix(1)) + ["…"] + parts.dropFirst($0 + 1) }.dropLast() + [["…", parts[parts.count - 1]]]
+            fitting = shorter.first { length($0) <= width } ?? [parts[parts.count - 1]]
+        }
+        if let last = fitting.last, fitting.count == 1 {
+            ruler.setString(last, truncatingTo: max(1, width - (shown.hasIcon ? 20 : 0)))
+            fitting = [ruler.string]
+        }
+        let isSame = fitted?.parts == fitting
+        fitted = (fitting, width)
+        if !isSame { build(fitting) }
+    }
+
+    private func build(_ parts: [String]) {
         breadcrumbRow.removeAllChildren()
         for (idx, part) in parts.enumerated() {
             if idx > 0 {
                 breadcrumbRow.addChild(Label(renderer, "›", size: 12, role: .muted))
             }
             let isLast = idx == parts.count - 1
-            if isLast && fileBadge != nil {
-                breadcrumbRow.addChild(AssetIcon(.file(part), size: 14, fallbackSymbol: .file))
+            if isLast && shown.hasIcon {
+                breadcrumbRow.addChild(AssetIcon(.file(shown.parts.last ?? part), size: 14, fallbackSymbol: .file))
             }
             breadcrumbRow.addChild(Label(renderer, part, size: 12, role: .secondary))
         }
-        setNeedsLayout()
     }
 
     /// Shown in place of the breadcrumbs until they change; an empty text brings them back.
@@ -904,6 +938,7 @@ final class ChillStatusBar: Widget {
             right -= 4
         }
         let leftW = max(0, right - 14)
+        fit(leftW)
         breadcrumbRow.frame = CGRect(x: 12, y: 0, width: leftW, height: bounds.height)
         breadcrumbRow.setNeedsLayout()
         breadcrumbRow.layout()

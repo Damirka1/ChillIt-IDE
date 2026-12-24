@@ -71,6 +71,9 @@ public struct GitHubCLI: Sendable {
         }
         guard output.succeeded else {
             let text = output.stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.contains("no git remotes") || text.contains("none of the git remotes") {
+                throw Failure(errorDescription: L("This project has no repository on GitHub: add a remote and refresh."))
+            }
             throw Failure(errorDescription: text.isEmpty ? L("gh exited with code \(output.status)") : text)
         }
         return output

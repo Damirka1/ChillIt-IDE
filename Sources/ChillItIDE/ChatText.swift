@@ -487,7 +487,7 @@ final class ChatCodeBlock: Widget {
     private let metrics: ChatMetrics
     private var coloredDark: Bool?
 
-    init(fonts: ChatFonts, metrics: ChatMetrics, language fence: String, code: String) {
+    init(fonts: ChatFonts, metrics: ChatMetrics, language fence: String, code: String, isOnlyCopied: Bool = false) {
         self.metrics = metrics
         self.code = code
         language = SourceLanguage(fence: fence)
@@ -496,7 +496,7 @@ final class ChatCodeBlock: Widget {
         let copy = AIActionPill(renderer: fonts.text, title: L("Copy"), prominent: false)
         let insert = AIActionPill(renderer: fonts.text, title: L("Insert"), prominent: false)
         let replace = AIActionPill(renderer: fonts.text, title: L("Apply"), prominent: false)
-        buttons = [copy, insert, replace]
+        buttons = isOnlyCopied ? [copy] : [copy, insert, replace]
         super.init()
         for w in [border, fill, divider, name, text] as [Widget] {
             w.isHitTestVisible = false

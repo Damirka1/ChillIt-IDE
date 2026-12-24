@@ -15,6 +15,7 @@ final class HierarchyPane: Widget {
     private var top: [Int] = []
     let tree: TreeViewWidget
     private let titleLabel: Label
+    private var title = ""
     private let first: TextToggle
     private let second: TextToggle
     private let collapseButton: IconButton
@@ -54,7 +55,7 @@ final class HierarchyPane: Widget {
         second.setTitle(kind.isCalls ? L("Callees") : L("Subtypes"))
         first.setOn(isFirst)
         second.setOn(!isFirst)
-        titleLabel.string = roots?.first.map { $0.name } ?? L("Hierarchy")
+        title = roots?.first.map { $0.name } ?? L("Hierarchy")
         setNeedsLayout()
     }
 
@@ -84,8 +85,9 @@ final class HierarchyPane: Widget {
         func node(_ index: Int) -> TreeViewWidget.Node {
             let entry = entries[index], item = entry.item
             var spans = [TextSpan(item.name + (item.count > 1 ? " ×\(item.count)" : ""), color: palette.text)]
+            // The place first: what it belongs to may be long.
+            spans.append(TextSpan("  \(item.place.url.lastPathComponent):\(item.place.line + 1)", color: palette.textSecondary))
             if let detail = item.detail, !detail.isEmpty { spans.append(TextSpan("  " + detail, color: palette.textMuted)) }
-            spans.append(TextSpan("  \(item.place.url.lastPathComponent):\(item.place.line + 1)", color: palette.textMuted))
             return .init(id: index, title: spans.map(\.text).joined(), isExpandable: entry.children?.isEmpty != true,
                          isExpandedByDefault: false, children: (entry.children ?? []).map(node), titleSpans: spans)
         }
@@ -97,7 +99,8 @@ final class HierarchyPane: Widget {
 
     override func layoutSubviews() {
         let header: CGFloat = 36
-        let width = min(ceil(titleLabel.layoutSize(CGSize(width: 1000, height: header)).width), bounds.width * 0.4)
+        titleLabel.setString(title, truncatingTo: max(1, bounds.width * 0.45))
+        let width = ceil(titleLabel.width(of: titleLabel.string)) + 1
         titleLabel.frame = CGRect(x: 12, y: 0, width: width, height: header)
         let one = first.sizeThatFits(.zero).width, two = second.sizeThatFits(.zero).width
         first.frame = CGRect(x: titleLabel.frame.maxX + 14, y: 6, width: one, height: 24)
