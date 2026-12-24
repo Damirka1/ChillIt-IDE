@@ -134,11 +134,13 @@ final class AIPane: Widget {
             modeButton.setGlyph(isWide ? "window-restore" : "tool-chats")
             modeButton.accessibilityLabel = isWide ? L("Back to the editor") : L("Open in the chat mode")
             for button in [newChatButton, historyButton, editButton] { button.isHitTestVisible = !isWide }
+            promptField.fontSize = isWide ? 14 : 13
+            updatePills()
             layoutTranscript(scrollToBottom: followsEnd)
             setNeedsLayout()
         }
     }
-    private static let wideWidth: CGFloat = 820
+    fileprivate static let wideWidth: CGFloat = 760
     /// Changed files the button above the chat brings back; nil hides it.
     var hiddenChanges: Int? {
         didSet {
@@ -171,6 +173,7 @@ final class AIPane: Widget {
     }
 
     // Bottom composer
+    private let composerShadow = ShadowWidget()
     private let composerBg = RectangleWidget()
     private let composerBorder = RectangleWidget()
     private let composerField: ComposerTextField
@@ -298,7 +301,7 @@ final class AIPane: Widget {
             statusDot, projectLabel, chatTitle, statusBanner, newChatButton, historyButton, editButton, settingsButton,
             modeButton, changesButton, topDivider,
             scroll,
-            composerBorder, composerBg, composerField, sendSurface, sendButton,
+            composerShadow, composerBorder, composerBg, composerField, sendSurface, sendButton,
             contextPill, previewPill, selectionPreview, addFilePill, modePill, modelPill, thinkingPill, planPill, processPill, webPill
         ] as [Widget] {
             addChild(w)
@@ -423,6 +426,18 @@ final class AIPane: Widget {
         transcript.onReplace = { [weak self] code in self?.onReplaceSelection(code) }
 
         syncSettings(aiSettings)
+        updateAgentPills()
+    }
+
+    /// In the middle of the window the options are larger and carry an icon.
+    private func updatePills() {
+        let options: [(AIActionPill, AssetIcon.Source)] = [
+            (addFilePill, .glyph("plus")), (thinkingPill, .glyph("bulb")), (contextPill, .file(editorContext?.fileName ?? "")),
+            (planPill, .glyph("edit")), (processPill, .glyph("tool-terminal")), (webPill, .glyph("fetch"))
+        ]
+        for (pill, icon) in options { pill.icon = isWide && !(pill === contextPill && editorContext == nil) ? icon : nil }
+        addFilePill.title = isWide ? "" : L("@ File")
+        addFilePill.accessibilityLabel = L("@ File")
         updateAgentPills()
     }
 
@@ -585,12 +600,13 @@ final class AIPane: Widget {
     private func updateAgentPills() {
         modePill.title = !agentMode ? L("Ask") : chat.summary.copy == nil && !chat.isCopyBusy ? L("Agent") : L("Agent in a copy")
         modePill.isActiveTint = agentMode
-        planPill.title = agentPermissions.mode == .plan ? L("Plan only") : L("Can edit files")
+        // Next to each other in one line the options are short: their background tells whether they are on.
+        planPill.title = agentPermissions.mode == .plan ? L("Plan only") : isWide ? L("Edits") : L("Can edit files")
         planPill.isActiveTint = agentPermissions.mode == .changes
         processPill.isActiveTint = agentPermissions.allowProcesses
-        processPill.title = agentPermissions.allowProcesses ? L("Programs: on") : L("Programs: off")
+        processPill.title = isWide ? L("Programs") : agentPermissions.allowProcesses ? L("Programs: on") : L("Programs: off")
         webPill.isActiveTint = agentPermissions.allowNetwork
-        webPill.title = agentPermissions.allowNetwork ? L("Web: on") : L("Web: off")
+        webPill.title = isWide ? L("Web") : agentPermissions.allowNetwork ? L("Web: on") : L("Web: off")
         setNeedsLayout()
     }
 
@@ -751,7 +767,7 @@ final class AIPane: Widget {
             lastContextBadge = nextTitle
             contextPill.title = nextTitle
             contextPill.isActiveTint = aiSettings.includeActiveFileContext && ctx != nil
-            setNeedsLayout()
+            updatePills()
         }
     }
 
@@ -1276,6 +1292,7 @@ final class AIPane: Widget {
                 waitingSeconds: !entry.isAgent && live && entry.content.isEmpty && entry.reasoning.isEmpty && !entry.isUser
                     && entry.error == nil ? max(0, chat.lastWaitSecond) : nil
             )
+            model.isLast = index == entries.count - 1
             if !live, !entry.content.isEmpty { model.actions.insert(.copy) }
             if !isStreaming {
                 let question = isQuestion(index)
@@ -1416,83 +1433,121 @@ final class AIPane: Widget {
         statusBanner.layout()
         topDivider.frame = CGRect(x: 0, y: row1H, width: w, height: 1)
         topDivider.layout()
-        previewPill.frame = .zero
 
         // Composer card at the bottom: what is attached, the prompt, then mode, model and options.
-        let inner = max(40, w - pad * 2 - 16)
+        let column = isWide ? min(w - 2 * edge, Self.wideWidth + 32) : w - 20
+        let card: CGRect, gap: CGFloat = isWide ? 10 : 8
+        let inner = max(40, column - 2 * gap)
         func flow(_ pills: [AIActionPill], width: CGFloat) -> [(AIActionPill, CGRect)] {
             var placed: [(AIActionPill, CGRect)] = []
             var x: CGFloat = 0, y: CGFloat = 0
             for pill in pills {
-                let s = pill.sizeThatFits(CGSize(width: width, height: 22))
-                if x > 0 && x + s.width > width { x = 0; y += 26 }
-                placed.append((pill, CGRect(x: x, y: y, width: min(s.width, width), height: 22)))
-                x += min(s.width, width) + 6
+                let s = pill.sizeThatFits(CGSize(width: width, height: 28))
+                if x > 0 && x + s.width > width { x = 0; y += s.height + 4 }
+                placed.append((pill, CGRect(x: x, y: y, width: min(s.width, width), height: s.height)))
+                x += min(s.width, width) + (isWide ? 4 : 6)
             }
             return placed
         }
-        let attachPills = databaseOnly
-            ? [contextPill, editingPill].compactMap { $0 }
-            : [contextPill] + (hasSelection ? [previewPill] : []) + [editingPill, taskPill].compactMap { $0 } + [addFilePill] + attachedFilePills
-        if databaseOnly {
-            addFilePill.frame = .zero
-            taskPill?.frame = .zero
+        let all = [contextPill, previewPill, addFilePill, modePill, modelPill, thinkingPill, planPill, processPill, webPill]
+            + [editingPill, taskPill].compactMap { $0 } + attachedFilePills
+        for pill in all { pill.isLarge = isWide }
+        let extras = (hasSelection && !databaseOnly ? [previewPill] : []) + [editingPill, databaseOnly ? nil : taskPill].compactMap { $0 }
+        let files = databaseOnly ? [] : attachedFilePills
+        let permissionPills = agentMode ? [planPill, processPill, webPill] : []
+        var attachPills: [AIActionPill], toolPills: [AIActionPill], trailing: [AIActionPill] = []
+        if isWide {
+            attachPills = extras + files
+            toolPills = (databaseOnly ? [] : [addFilePill]) + [contextPill, modePill] + permissionPills
+            trailing = [thinkingPill, modelPill]
+        } else {
+            attachPills = [contextPill] + extras + (databaseOnly ? [] : [addFilePill]) + files
+            toolPills = [modePill, thinkingPill, modelPill]
         }
-        let permissions = agentMode ? flow([planPill, processPill, webPill], width: inner) : []
+        let sendSide: CGFloat = isWide ? 32 : 28
+        var trailingW = trailing.reduce(0) { $0 + $1.sizeThatFits(CGSize(width: inner, height: 28)).width + 4 }
+        if trailingW > inner * 0.5 {
+            // Not enough room for two groups.
+            toolPills += trailing
+            trailing = []
+            trailingW = 0
+        }
+        let permissions = isWide ? [] : flow(permissionPills, width: inner)
         let permissionH = (permissions.last?.1.maxY ?? -4) + 4
         let previewH: CGFloat = showingSelection ? min(136, selectionPreview.layoutSize(CGSize(width: inner, height: 136)).height + 8) : 0
-        let toolPills: [AIActionPill] = [modePill, thinkingPill, modelPill]
         let attached = flow(attachPills, width: inner)
-        let tools = flow(toolPills, width: inner - 36)
-        let attachH = (attached.map(\.1.maxY).max() ?? 0)
-        let toolsH = max(28, tools.map(\.1.maxY).max() ?? 0)
-        let fieldW = max(40, w - pad * 2 - 12)
-        let fieldH = min(120, max(32, ceil(promptField.sizeThatFits(CGSize(width: fieldW, height: 120)).height)))
-        let cardH = attachH + fieldH + toolsH + 16 + permissionH + previewH
+        let toolsW = inner - sendSide - 8 - trailingW
+        var tools = flow(toolPills, width: toolsW)
+        if isWide, agentMode, let bottom = tools.last?.1.minY, bottom > 0 {
+            // What the agent may do gets a line of its own.
+            let rest = flow(toolPills.filter { pill in !permissionPills.contains { $0 === pill } }, width: toolsW)
+            let top = (rest.last?.1.maxY ?? 0) + 4
+            tools = rest + flow(permissionPills, width: toolsW).map { ($0, $1.offsetBy(dx: 0, dy: top)) }
+        }
+        let attachH = attached.map(\.1.maxY).max() ?? 0
+        let optionsH = tools.map(\.1.maxY).max() ?? 0
+        let toolsH = max(sendSide, optionsH + (isWide ? 2 : 0))
+        let fieldW = max(40, column - 12)
+        let fieldH = min(isWide ? 220 : 120, max(isWide ? 40 : 32, ceil(promptField.sizeThatFits(CGSize(width: fieldW, height: isWide ? 220 : 120)).height)))
+        let cardH = attachH + fieldH + toolsH + permissionH + previewH + (isWide ? 2 * gap + 4 : 16)
         // `pad` is the space at the sides, which grows with the window in the chat mode.
-        let cardTop = max(row1H + 60, bounds.height - edge - cardH)
-        let card = CGRect(x: pad, y: cardTop, width: w - pad * 2, height: cardH)
+        let cardTop = max(row1H + 60, bounds.height - (isWide ? 18 : 10) - cardH)
+        card = CGRect(x: ((w - column) / 2).rounded(), y: cardTop, width: column, height: cardH)
 
+        composerShadow.frame = isWide ? card : .zero
+        composerShadow.cornerRadius = 16
+        composerShadow.blurRadius = 18
+        composerShadow.offsetY = 3
+        composerShadow.color = SIMD4(0, 0, 0, palette.isDark ? 0.3 : 0.08)
         composerBorder.frame = card
-        composerBorder.cornerRadius = 14
+        composerBorder.cornerRadius = isWide ? 16 : 14
         composerBorder.color = promptFocused ? palette.tabSelectedBorder : palette.border
         composerBg.frame = card.insetBy(dx: 1, dy: 1)
-        composerBg.cornerRadius = 13
+        composerBg.cornerRadius = composerBorder.cornerRadius - 1
         composerBg.color = palette.island
 
-        for pill in [contextPill, planPill, processPill, webPill] where !attachPills.contains(where: { $0 === pill }) { pill.frame = .zero }
-        var y = card.minY + 6
-        for (pill, frame) in attached {
-            pill.frame = frame.offsetBy(dx: card.minX + 8, dy: y)
-            pill.layout()
+        let shown = attachPills + toolPills + trailing + permissions.map(\.0)
+        for pill in all where !shown.contains(where: { $0 === pill }) { pill.frame = .zero }
+        var y = card.minY + (isWide ? gap : 6)
+        // The icon of the first option stands below the text of the prompt.
+        let optionsX = card.minX + (isWide ? 5 : 8)
+        func place(_ pills: [(AIActionPill, CGRect)], _ dy: CGFloat = 0) {
+            for (pill, frame) in pills {
+                pill.frame = frame.offsetBy(dx: optionsX, dy: y + dy)
+                pill.layout()
+            }
         }
+        place(attached)
         y += attachH + 2
-        selectionPreview.frame = CGRect(x: card.minX + 10, y: y, width: inner - 4, height: previewH)
+        selectionPreview.frame = CGRect(x: card.minX + gap + 2, y: y, width: inner - 4, height: previewH)
         selectionPreview.layout()
         y += previewH
-        for (pill, frame) in permissions {
-            pill.frame = frame.offsetBy(dx: card.minX + 8, dy: y)
-            pill.layout()
-        }
+        place(permissions)
         y += permissionH
-        promptField.frame = CGRect(x: card.minX + 6, y: y, width: card.width - 12, height: fieldH)
+        promptField.frame = CGRect(x: card.minX + 6, y: y, width: fieldW, height: fieldH)
         promptField.layout()
         y += fieldH + 2
-        for (pill, frame) in tools {
-            pill.frame = frame.offsetBy(dx: card.minX + 8, dy: y + (toolsH > 28 ? 0 : 3))
-            pill.layout()
-        }
-        sendButton.frame = CGRect(x: card.maxX - 8 - 28, y: card.maxY - 6 - 28, width: 28, height: 28)
+        // The last line of options is level with the send button.
+        place(tools, toolsH > sendSide ? toolsH - optionsH - (isWide ? 2 : 0) : ((sendSide - optionsH) / 2).rounded())
+        let sendY = card.maxY - (isWide ? gap : 6) - sendSide
+        sendButton.frame = CGRect(x: card.maxX - gap - sendSide, y: sendY, width: sendSide, height: sendSide)
         sendSurface.frame = sendButton.frame
-        sendSurface.cornerRadius = 14
+        sendSurface.cornerRadius = Float(sendSide / 2)
         sendSurface.color = palette.accent
         sendButton.iconTint = palette.onAccent
         sendButton.layout()
+        var trailingX = sendButton.frame.minX - 4 - trailingW
+        for pill in trailing {
+            let size = pill.sizeThatFits(CGSize(width: inner, height: 28))
+            pill.frame = CGRect(x: trailingX, y: sendY + ((sendSide - size.height) / 2).rounded(), width: size.width, height: size.height)
+            pill.layout()
+            trailingX += size.width + 4
+        }
 
         let listTop = row1H + 1
         let opCardH: CGFloat = opDraftCard.isVisible ? OpenProjectDraftCard.preferredHeight + 6 : 0
         if opDraftCard.isVisible {
-            opDraftCard.frame = CGRect(x: pad, y: max(listTop + 2, cardTop - opCardH), width: w - pad * 2, height: OpenProjectDraftCard.preferredHeight)
+            opDraftCard.frame = CGRect(x: card.minX, y: max(listTop + 2, cardTop - opCardH), width: card.width, height: OpenProjectDraftCard.preferredHeight)
             opDraftCard.layout()
         } else {
             opDraftCard.frame = .zero
@@ -1505,12 +1560,12 @@ final class AIPane: Widget {
             mentionPopup.isHitTestVisible = false
             mentionPopup.frame = .zero
         } else {
-            let popupW = max(120, w - pad * 2)
+            let popupW = max(120, card.width)
             let popupH = min(196, mentionPopup.sizeThatFits(CGSize(width: popupW, height: 196)).height)
             let popupY = max(row1H + 4, cardTop - popupH - 4)
             mentionPopup.opacity = 1
             mentionPopup.isHitTestVisible = true
-            mentionPopup.frame = CGRect(x: pad, y: popupY, width: popupW, height: popupH)
+            mentionPopup.frame = CGRect(x: card.minX, y: popupY, width: popupW, height: popupH)
             mentionPopup.layout()
         }
     }
@@ -1698,7 +1753,8 @@ private final class AIFileMentionPopup: Widget {
     }
 }
 
-private final class AIActionPill: Widget {
+/// A small button with a title, and an icon or a chevron when it is an option.
+final class AIActionPill: Widget {
     var onPress: () -> Void = {}
     var title: String {
         didSet {
@@ -1708,8 +1764,9 @@ private final class AIActionPill: Widget {
             setNeedsLayout()
         }
     }
+    /// On, e.g. for an option.
     var isActiveTint = false { didSet { if isActiveTint != oldValue { setNeedsLayout() } } }
-    /// A menu opens on press: a chevron follows the title.
+    /// Opens a menu: a chevron follows the title.
     var showsChevron = false {
         didSet {
             guard showsChevron != oldValue else { return }
@@ -1717,8 +1774,31 @@ private final class AIActionPill: Widget {
             setNeedsLayout()
         }
     }
-    private let chevron = AssetIcon(.chevronDown, size: 12)
+    /// The size of the chat in the middle of the window.
+    var isLarge = false {
+        didSet {
+            guard isLarge != oldValue else { return }
+            label.fontSize = isLarge ? 12.5 : prominent ? 12 : 11
+            setNeedsLayout()
+        }
+    }
+    var icon: AssetIcon.Source? {
+        didSet {
+            iconWidget?.removeFromParent()
+            iconWidget = icon.map { source in
+                let widget = AssetIcon(source, size: 14)
+                widget.isHitTestVisible = false
+                addChild(widget)
+                return widget
+            }
+            if case .file = icon { hasOwnColors = true } else { hasOwnColors = false }
+            setNeedsLayout()
+        }
+    }
 
+    private let chevron = AssetIcon(.glyph("chevron-down"), size: 12)
+    private var iconWidget: AssetIcon?
+    private var hasOwnColors = false
     private let prominent: Bool
     private let bg = RectangleWidget()
     private let label: Label
@@ -1727,7 +1807,7 @@ private final class AIActionPill: Widget {
     init(renderer: TextRenderer, title: String, prominent: Bool) {
         self.title = title
         self.prominent = prominent
-        self.label = Label(renderer, title, size: prominent ? 12 : 11, role: prominent ? .primary : .secondary)
+        label = Label(renderer, title, size: prominent ? 12 : 11, role: prominent ? .primary : .secondary)
         super.init()
         clipsToBounds = true
         cursor = .pointingHand
@@ -1738,9 +1818,13 @@ private final class AIActionPill: Widget {
         }
     }
 
+    private var side: CGFloat { isLarge ? 9 : 7 }
+    private var iconRoom: CGFloat { icon == nil ? 0 : title.isEmpty ? 14 : 19 }
+    private var chevronRoom: CGFloat { showsChevron ? 15 : 0 }
+
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        let textW = ceil(label.width(of: title)) + 2
-        return CGSize(width: min(proposed.width, textW + 16 + (showsChevron ? 13 : 0)), height: prominent ? 24 : 22)
+        CGSize(width: min(proposed.width, ceil(label.width(of: title)) + 1 + 2 * side + iconRoom + chevronRoom),
+               height: isLarge ? 28 : prominent ? 24 : 22)
     }
 
     override func environmentDidChange() {
@@ -1749,27 +1833,26 @@ private final class AIActionPill: Widget {
     }
 
     override func layoutSubviews() {
-        let palette = ChillPalette.of(theme)
+        let palette = ChillPalette.of(theme), isOn = prominent || isActiveTint
         bg.frame = bounds
-        bg.cornerRadius = 5
-        bg.color = if hovered {
-            palette.hover
-        } else if prominent || isActiveTint {
-            palette.islandAlt
-        } else {
-            .zero
+        bg.cornerRadius = isLarge ? 8 : 5
+        bg.color = hovered ? palette.hover : isOn ? palette.chip : .zero
+        label.role = isOn || hovered ? .primary : .secondary
+        if let iconWidget {
+            if !hasOwnColors { iconWidget.color = isOn || hovered ? palette.text : palette.textSecondary }
+            iconWidget.frame = CGRect(x: side, y: ((bounds.height - 14) / 2).rounded(), width: 14, height: 14)
+            iconWidget.layout()
         }
-        label.role = (prominent || isActiveTint) ? .primary : .secondary
-        let maxTextW = max(0, bounds.width - 12 - (showsChevron ? 13 : 0))
-        label.setString(title, truncatingTo: maxTextW)
+        let room = max(0, bounds.width - 2 * side - iconRoom - chevronRoom)
+        label.setString(title, truncatingTo: room + 1)
+        label.frame = CGRect(x: side + iconRoom, y: 0, width: room, height: bounds.height)
+        label.layout()
         if showsChevron {
             chevron.isHitTestVisible = false
             chevron.color = palette.textSecondary
-            chevron.frame = CGRect(x: bounds.width - 6 - 12, y: ((bounds.height - 12) / 2).rounded(), width: 12, height: 12)
+            chevron.frame = CGRect(x: bounds.width - side - 11, y: ((bounds.height - 12) / 2).rounded(), width: 12, height: 12)
             chevron.layout()
         }
-        label.frame = CGRect(x: 6, y: 0, width: maxTextW, height: bounds.height)
-        label.layout()
     }
 
     override var wantsHover: Bool { true }
@@ -1794,6 +1877,8 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
         var waitingSeconds: Int? = nil
         var agent: AgentModel? = nil
         var actions: Set<Action> = []
+        /// The buttons of the last message are always there, the others come under the pointer.
+        var isLast = false
     }
 
     enum Action { case copy, edit, again, delete }
@@ -1830,10 +1915,22 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
     var viewport: () -> CGRect = { .zero }
     var imageStore: UIImageStore?
     /// Lines longer than this are hard to read; the messages stay in the middle.
-    var maxWidth: CGFloat = .infinity { didSet { if maxWidth != oldValue { setNeedsLayout() } } }
+    var maxWidth: CGFloat = .infinity {
+        didSet {
+            guard maxWidth != oldValue else { return }
+            clearSelection()
+            for card in cards { card.metrics = metrics }
+            setNeedsLayout()
+        }
+    }
 
     private func margin(_ width: CGFloat) -> CGFloat {
-        max(10, maxWidth.isFinite ? ((width - maxWidth) / 2).rounded() : 0)
+        max(maxWidth.isFinite ? 20 : 10, maxWidth.isFinite ? ((width - maxWidth) / 2).rounded() : 0)
+    }
+    private var metrics: ChatMetrics { maxWidth.isFinite ? .wide : .panel }
+    /// Below a card. A question stands closer to its answer than to the one before.
+    private func space(below card: AIMessageCard) -> CGFloat {
+        card.isUser ? (metrics == .wide ? 8 : 4) : (metrics == .wide ? 22 : 12)
     }
 
     private let renderer: TextRenderer
@@ -1896,11 +1993,17 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
     }
 
     private func place(at point: CGPoint) -> Place? {
-        let all = texts()
-        guard let (card, text) = all.first(where: { frame(of: $0.text).maxY >= point.y }) ?? all.last else { return nil }
-        let origin = frame(of: text).origin
-        let offset = TextGeometry(text.widget).offset(at: CGPoint(x: point.x - origin.x, y: point.y - origin.y))
-        return Place(card: card, key: text.key, offset: offset)
+        for index in cards.indices where cards[index].frame.maxY >= point.y {
+            let texts = cards[index].texts.map { ($0, frame(of: $0)) }
+            guard let (first, top) = texts.first(where: { $0.1.maxY >= point.y }) else { continue }
+            guard point.y >= top.minY else { return Place(card: index, key: first.key, offset: 0) }
+            // The pieces of one line, from left to right.
+            let line = texts.filter { abs($0.1.midY - top.midY) < 6 }
+            let (text, frame) = line.last { $0.1.minX <= point.x } ?? line.first ?? (first, top)
+            let y = text.isLine ? frame.height / 2 : point.y - frame.minY
+            return Place(card: index, key: text.key, offset: TextGeometry(text.widget).offset(at: CGPoint(x: point.x - frame.minX, y: y)))
+        }
+        return texts().last.map { Place(card: $0.card, key: $0.text.key, offset: $0.text.widget.string.count) }
     }
 
     /// The part of a piece of text inside the selection.
@@ -1917,7 +2020,9 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
         var result = "", lastCard = -1
         for (card, text) in texts() {
             guard let range = selectedRange(card, text) else { continue }
-            if !result.isEmpty { result += card != lastCard || text.startsParagraph ? "\n\n" : "\n" }
+            if !result.isEmpty {
+                result += card != lastCard ? "\n\n" : text.separator ?? (text.startsParagraph ? "\n\n" : "\n")
+            }
             if range.lowerBound == 0 { result += text.prefix }
             result += String(Array(text.widget.string)[range])
             lastCard = card
@@ -1946,7 +2051,10 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
             for (card, text) in texts() {
                 guard let range = selectedRange(card, text) else { continue }
                 let origin = frame(of: text).origin
-                rects += TextGeometry(text.widget).rects(for: range).map { $0.offsetBy(dx: origin.x, dy: origin.y) }
+                let height = text.isLine ? text.widget.frame.height : nil
+                rects += TextGeometry(text.widget).rects(for: range).map {
+                    CGRect(x: origin.x + $0.minX, y: origin.y + (height == nil ? $0.minY : 0), width: $0.width, height: height ?? $0.height)
+                }
             }
         }
         var color = ChillPalette.of(theme).accent
@@ -1966,7 +2074,9 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
     override var preventsScrollSteal: Bool { true }
 
     override func cursor(at localPoint: CGPoint) -> UICursor? {
-        isSelecting || texts().contains { frame(of: $0.text).contains(localPoint) } ? .iBeam : nil
+        if isSelecting { return .iBeam }
+        guard let card = cards.first(where: { $0.frame.contains(localPoint) }) else { return nil }
+        return card.texts.contains { frame(of: $0).contains(localPoint) } ? .iBeam : nil
     }
 
     override func pointerDown(_ event: PointerEvent) -> Bool {
@@ -1982,11 +2092,18 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
         guard let place = place(at: event.position) else { return true }
         if event.modifiers.contains(.shift), anchorPlace != nil {
             headPlace = place
-        } else if event.clickCount >= 2, let text = texts().first(where: { $0.card == place.card && $0.text.key == place.key }) {
-            let string = text.text.widget.string
-            let range = event.clickCount == 2 ? TextGeometry.word(in: string, at: place.offset) : 0..<string.count
-            anchorPlace = Place(card: place.card, key: place.key, offset: range.lowerBound)
-            headPlace = Place(card: place.card, key: place.key, offset: range.upperBound)
+        } else if event.clickCount >= 2, let index = cards[place.card].texts.firstIndex(where: { $0.key == place.key }) {
+            let texts = cards[place.card].texts
+            var first = index, last = index
+            var range = TextGeometry.word(in: texts[index].widget.string, at: place.offset)
+            if event.clickCount > 2 {
+                // The paragraph with all its lines and fonts.
+                while first > 0, texts[first].separator == "" { first -= 1 }
+                while last + 1 < texts.count, texts[last + 1].separator == "" { last += 1 }
+                range = 0..<texts[last].widget.string.count
+            }
+            anchorPlace = Place(card: place.card, key: texts[first].key, offset: range.lowerBound)
+            headPlace = Place(card: place.card, key: texts[last].key, offset: range.upperBound)
             showSelection()
             return true
         } else {
@@ -2096,6 +2213,7 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
         }
         while cards.count < models.count {
             let card = AIMessageCard(renderer: renderer, boldRenderer: boldRenderer, monoRenderer: monoRenderer)
+            card.metrics = metrics
             card.onCopy = { [weak self] in self?.onCopy($0) }
             card.onInsert = { [weak self] in self?.onInsert($0) }
             card.onReplace = { [weak self] in self?.onReplace($0) }
@@ -2121,15 +2239,17 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
         setNeedsLayout()
     }
 
+    private var topSpace: CGFloat { metrics == .wide ? 24 : 10 }
+    private var laidOutWidth: CGFloat = 0
+
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
         let cardW = max(100, proposed.width - margin(proposed.width) * 2)
         if cards.isEmpty {
-            return CGSize(width: proposed.width, height: 140)
+            return CGSize(width: proposed.width, height: max(140, metrics == .wide ? viewport().height - 1 : 0))
         }
-        var y: CGFloat = 10
+        var y = topSpace
         for card in cards {
-            let s = card.sizeThatFits(CGSize(width: cardW, height: .greatestFiniteMagnitude))
-            y += s.height + 16
+            y += card.sizeThatFits(CGSize(width: cardW, height: .greatestFiniteMagnitude)).height + space(below: card)
         }
         return CGSize(width: proposed.width, height: y + 4)
     }
@@ -2138,24 +2258,34 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
         let pad = margin(bounds.width)
         let w = max(100, bounds.width - pad * 2)
         if cards.isEmpty {
-            emptyTitle.frame = CGRect(x: pad, y: 26, width: w, height: 20)
+            let isWide = metrics == .wide
+            emptyTitle.fontSize = isWide ? 24 : 17
+            emptyDetail.fontSize = isWide ? 14 : 12
+            let titleW = isWide ? ceil(emptyTitle.width(of: emptyTitle.string)) + 1 : w
+            let detailW = isWide ? min(w, ceil(emptyDetail.width(of: emptyDetail.string)) + 2) : w
+            let top = isWide ? max(26, (bounds.height * 0.42).rounded()) : 26
+            emptyTitle.frame = CGRect(x: isWide ? ((bounds.width - titleW) / 2).rounded() : pad, y: top, width: titleW, height: isWide ? 30 : 20)
             emptyTitle.layout()
-            let detailSize = emptyDetail.layoutSize(CGSize(width: w, height: 120))
-            emptyDetail.frame = CGRect(x: pad, y: 50, width: w, height: detailSize.height)
+            let detailSize = emptyDetail.layoutSize(CGSize(width: detailW, height: 120))
+            emptyDetail.frame = CGRect(x: isWide ? ((bounds.width - detailW) / 2).rounded() : pad, y: emptyTitle.frame.maxY + (isWide ? 10 : 4),
+                                       width: detailW, height: detailSize.height)
             emptyDetail.layout()
             return
         }
         emptyTitle.frame = .zero
         emptyDetail.frame = .zero
 
-        var y: CGFloat = 10
+        var y = topSpace
         for card in cards {
             let s = card.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude))
-            card.frame = CGRect(x: pad + w - s.width, y: y, width: s.width, height: s.height)
+            card.frame = CGRect(x: pad, y: y, width: w, height: s.height)
             card.layout()
-            y += s.height + 16
+            y += s.height + space(below: card)
         }
         selectionLayer.frame = bounds
+        // The lines broke anew: the places of a selection are in other pieces now.
+        if laidOutWidth != w, anchorPlace != nil, !isSelecting { anchorPlace = nil; headPlace = nil }
+        laidOutWidth = w
         showSelection()
     }
 }
@@ -2181,8 +2311,20 @@ private final class AIMessageCard: Widget {
     private let metricsLabel: Label
     private let reasoningLabel: Label
     private var bodyWidgets: [Widget] = []
-    private var isUser = false
+    /// What the body widgets show, one for one.
+    private var segments: [AIResponseSegment] = []
+    private(set) var isUser = false
+    private var isLast = false
     private var lastContentSignature = ""
+    private var lastModel: AITranscriptContent.MessageModel?
+    private var fonts: ChatFonts { ChatFonts(text: renderer, strong: boldRenderer, code: monoRenderer) }
+    var metrics = ChatMetrics.panel {
+        didSet {
+            guard metrics != oldValue else { return }
+            applyMetrics()
+            if let lastModel { configure(lastModel) }
+        }
+    }
     // Agent sections: above the answer the plan and steps, below it the changed files, images and undo.
     private let planLabel: Label
     private let stepsLabel: Label
@@ -2238,6 +2380,40 @@ private final class AIMessageCard: Widget {
         addChild(takePill)
         takePill.onPress = { [weak self] in self?.onTake() }
         takePill.isActiveTint = true
+        for button in [copyReply, edit, again, details, delete] {
+            button.onHover = { [weak self] in
+                self?.overButton = $0
+                self?.showButtons()
+            }
+        }
+    }
+
+    private var hovered = false
+    private var overButton = false
+
+    override var wantsHover: Bool { true }
+    override func hoverBegan() { hovered = true; showButtons() }
+    override func hoverEnded() { hovered = false; showButtons() }
+
+    private func showButtons() {
+        let shown: Float = isLast || hovered || overButton || expanded ? 1 : 0
+        for button in [copyReply, edit, again, details, delete] where button.opacity != shown {
+            button.opacity = shown
+            setNeedsLayout()
+        }
+    }
+
+    private func applyMetrics() {
+        let isWide = metrics == .wide
+        for label in [reasoningLabel, planLabel, stepsLabel, changesLabel] { label.fontSize = isWide ? 12.5 : 11 }
+        stepsLabel.fontSize = isWide ? 12 : 11
+        metricsLabel.fontSize = isWide ? 11.5 : 10
+        questionLabel.fontSize = isWide ? 14 : 12
+        for pill in [undoPill, takePill] { pill.isLarge = isWide }
+        lastContentSignature = ""
+        for w in bodyWidgets { w.removeFromParent() }
+        bodyWidgets = []
+        segments = []
     }
 
     private let details = IconButton(.info, side: 24, iconSize: 14, accessibility: L("Response details")) {}
@@ -2258,10 +2434,10 @@ private final class AIMessageCard: Widget {
         var result = [SelectableText(widget: planLabel, key: 0)]
         if !hasDetails { result.append(SelectableText(widget: stepsLabel, key: 1)) }
         for (index, widget) in bodyWidgets.enumerated() {
-            let key = 1000 * (index + 1)
+            let key = 1_000_000 * (index + 1)
             switch widget {
-            case let prose as AIMarkdownTextWidget: result += prose.texts(from: key)
-            case let block as AICodeBlockWidget: result.append(SelectableText(widget: block.codeLabel, key: key, startsParagraph: true))
+            case let prose as ChatProse: result += prose.texts(from: key)
+            case let block as ChatCodeBlock: result += block.texts(from: key)
             case let label as Label: result.append(SelectableText(widget: label, key: key))
             default: break
             }
@@ -2274,7 +2450,6 @@ private final class AIMessageCard: Widget {
     private var expanded = false
     private var hasDetails = false
     private(set) var bodyTop: CGFloat = 0
-    private var bubbleWidth: CGFloat = 0
     var onResize: () -> Void = {}
 
     private func configureAgent(_ model: AITranscriptContent.AgentModel?) {
@@ -2312,8 +2487,11 @@ private final class AIMessageCard: Widget {
     }
 
     func configure(_ model: AITranscriptContent.MessageModel) {
+        lastModel = model
         isUser = model.isUser
+        isLast = model.isLast
         configureAgent(model.agent)
+        defer { showButtons() }
         if let status = model.agent?.status {
             metricsLabel.string = status
         } else if !model.isStreaming, let m = model.metrics {
@@ -2345,77 +2523,50 @@ private final class AIMessageCard: Widget {
         }
         lastContentSignature = sig
 
-        for w in bodyWidgets { w.removeFromParent() }
-        bodyWidgets.removeAll(keepingCapacity: true)
-
-        if model.isUser {
-            let label = Label(renderer, displayBody, size: 13, role: .primary)
-            label.wrapsContent = true
-            label.isHitTestVisible = false
-            bodyWidgets.append(label)
-            addChild(label)
-        } else {
-            let segments = AIContextBuilder.parseResponseSegments(displayBody)
-            for seg in segments {
-                switch seg {
-                case .text(let text) where model.error == nil && model.waitingSeconds == nil:
-                    let prose = AIMarkdownTextWidget(renderer: renderer, text: text)
-                    bodyWidgets.append(prose)
-                    addChild(prose)
-                case .text(let text):
-                    let label = Label(renderer, text, size: 12, role: model.error == nil ? .primary : .secondary)
-                    label.wrapsContent = true
-                    label.isHitTestVisible = false
-                    bodyWidgets.append(label)
-                    addChild(label)
-                case .code(let language, let code):
-                    let block = AICodeBlockWidget(
-                        renderer: renderer,
-                        monoRenderer: monoRenderer,
-                        language: language,
-                        code: code
-                    )
-                    block.onCopy = { [weak self] in self?.onCopy(code) }
-                    block.onInsert = { [weak self] in self?.onInsert(code) }
-                    block.onReplace = { [weak self] in self?.onReplace(code) }
-                    bodyWidgets.append(block)
-                    addChild(block)
-                }
-            }
+        let isPlain = model.isUser || model.error != nil || model.waitingSeconds != nil
+        let next = isPlain ? [AIResponseSegment.text(displayBody)] : AIContextBuilder.parseResponseSegments(displayBody)
+        // An answer grows at its end: what comes before the changed part stays as it is.
+        let canKeep = !isPlain && !showsPlain
+        var kept = canKeep ? zip(segments, next).prefix { $0 == $1 }.count : 0
+        showsPlain = isPlain
+        if canKeep, kept < min(next.count, bodyWidgets.count), let prose = bodyWidgets[kept] as? ChatProse, case .text(let text) = next[kept] {
+            prose.show(text)
+            kept += 1
         }
+        for w in bodyWidgets.dropFirst(kept) { w.removeFromParent() }
+        bodyWidgets = Array(bodyWidgets.prefix(kept))
+        for segment in next.dropFirst(bodyWidgets.count) {
+            let widget: Widget
+            switch segment {
+            case .text(let text) where model.isUser:
+                widget = ChatProse(plain: text, fonts: fonts, metrics: metrics)
+            case .text(let text) where isPlain:
+                let label = Label(renderer, text, size: metrics.text, role: model.error == nil ? .muted : .secondary)
+                label.wrapsContent = true
+                label.isHitTestVisible = false
+                widget = label
+            case .text(let text):
+                let prose = ChatProse(fonts: fonts, metrics: metrics)
+                prose.show(text)
+                widget = prose
+            case .code(let language, let code):
+                let block = ChatCodeBlock(fonts: fonts, metrics: metrics, language: language, code: code)
+                block.onCopy = { [weak self] in self?.onCopy(code) }
+                block.onInsert = { [weak self] in self?.onInsert(code) }
+                block.onReplace = { [weak self] in self?.onReplace(code) }
+                widget = block
+            }
+            bodyWidgets.append(widget)
+            addChild(widget)
+        }
+        segments = next
         setNeedsLayout()
     }
 
+    private var showsPlain = false
+
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        let pad: CGFloat = isUser ? 12 : 5
-        var width = proposed.width
-        if isUser, let label = bodyWidgets.first as? Label {
-            width = min(width - 24, max(40, ceil(label.width(of: label.string)) + 26))
-            bubbleWidth = width
-        }
-        let innerW = max(1, width - pad * 2)
-        var y: CGFloat = isUser ? 8 : 0
-        let row = CGFloat(buttons.count) * 26
-        if row > 0 { y += isUser ? 28 : 24 }
-        if !metricsLabel.string.isEmpty && (!hasDetails || expanded) { y += 22 }
-        if expanded && hasDetails {
-            for label in [stepsLabel, reasoningLabel] where !label.string.isEmpty {
-                y += label.layoutSize(CGSize(width: innerW, height: .greatestFiniteMagnitude)).height + 6
-            }
-        }
-        let sections = agentSections(width: innerW)
-        for (_, h) in sections.before + sections.after { y += h + 6 }
-        for w in bodyWidgets {
-            let s: CGSize
-            if let label = w as? Label {
-                s = label.layoutSize(CGSize(width: innerW, height: .greatestFiniteMagnitude))
-            } else {
-                s = w.sizeThatFits(CGSize(width: innerW, height: .greatestFiniteMagnitude))
-            }
-            y += s.height + 6
-        }
-        // The buttons below a short question are wider than it.
-        return CGSize(width: isUser ? max(width, row) : width, height: y + (isUser ? 2 : 0))
+        CGSize(width: proposed.width, height: arrange(proposed.width) { _, _ in })
     }
 
     override func environmentDidChange() {
@@ -2423,257 +2574,85 @@ private final class AIMessageCard: Widget {
         setNeedsLayout()
     }
 
-    override func layoutSubviews() {
-        let palette = ChillPalette.of(theme)
-        let buttons = buttons
-        let bubble = CGRect(x: bounds.width - bubbleWidth, y: 0, width: bubbleWidth,
-                            height: bounds.height - (buttons.isEmpty ? 0 : 28))
-        let pad: CGFloat = isUser ? bubble.minX + 12 : 5
-        let innerW = max(1, isUser ? bubble.width - 24 : bounds.width - pad * 2)
-        bg.frame = isUser ? bubble : .zero
-        bg.cornerRadius = 15
-        bg.color = palette.tabSelected
-        var y: CGFloat = isUser ? 8 : 0
-        metricsLabel.frame = .zero
-        reasoningLabel.frame = .zero
-        if !hasDetails && !metricsLabel.string.isEmpty {
-            metricsLabel.frame = CGRect(x: pad, y: y, width: innerW, height: 16)
-            metricsLabel.layout()
-            y += 22
-        }
-        let sections = agentSections(width: innerW)
-        for w in [planLabel, stepsLabel, questionLabel, changesLabel, undoPill, takePill] as [Widget] { w.frame = .zero }
-        for item in imageWidgets { item.widget.frame = .zero }
-        func place(_ w: Widget, _ h: CGFloat) {
-            var width = innerW
-            if let pill = w as? AIActionPill { width = pill.sizeThatFits(CGSize(width: innerW, height: 22)).width }
-            w.frame = CGRect(x: pad, y: y, width: width, height: h)
-            w.layout()
-            y += h + 6
-        }
-        for (w, h) in sections.before { place(w, h) }
-        bodyTop = y
-
-        for w in bodyWidgets {
-            let h: CGFloat
-            if let label = w as? Label {
-                h = label.layoutSize(CGSize(width: innerW, height: .greatestFiniteMagnitude)).height
-            } else {
-                h = w.sizeThatFits(CGSize(width: innerW, height: .greatestFiniteMagnitude)).height
-            }
-            w.frame = CGRect(x: pad, y: y, width: innerW, height: h)
-            w.layout()
-            y += h + 6
-        }
-        for (w, h) in sections.after { place(w, h) }
-        for button in [copyReply, edit, again, details, delete] where !buttons.contains(where: { $0 === button }) { button.frame = .zero }
-        var x = isUser ? bounds.width - CGFloat(buttons.count) * 26 + 2 : pad - 4
-        for button in buttons {
-            button.frame = CGRect(x: x, y: isUser ? bounds.height - 24 : y, width: 24, height: 24)
-            button.layout()
-            x += 26
-        }
-        if hasDetails {
-            y += 24
-            if expanded {
-                if !metricsLabel.string.isEmpty { place(metricsLabel, 16) }
-                for label in [stepsLabel, reasoningLabel] where !label.string.isEmpty {
-                    let size = label.layoutSize(CGSize(width: innerW, height: .greatestFiniteMagnitude))
-                    place(label, size.height)
-                }
-            }
-        }
-    }
-}
-
-private final class AICodeBlockWidget: Widget {
-    var onCopy: () -> Void = {}
-    var onInsert: () -> Void = {}
-    var onReplace: () -> Void = {}
-
-    private let border = RectangleWidget()
-    private let bg = RectangleWidget()
-    private let headerBg = RectangleWidget()
-    private let langLabel: Label
-    private let copyBtn: AIActionPill
-    private let insertBtn: AIActionPill
-    private let replaceBtn: AIActionPill
-    let codeLabel: Label
-
-    init(renderer: TextRenderer, monoRenderer: TextRenderer, language: String, code: String) {
-        langLabel = Label(renderer, language.isEmpty ? "code" : language, size: 10, role: .muted)
-        copyBtn = AIActionPill(renderer: renderer, title: L("Copy"), prominent: false)
-        insertBtn = AIActionPill(renderer: renderer, title: L("Insert"), prominent: false)
-        replaceBtn = AIActionPill(renderer: renderer, title: L("Apply"), prominent: false)
-        codeLabel = Label(monoRenderer, code, size: 11.5, role: .primary)
-        codeLabel.wrapsContent = true
-        super.init()
-        clipsToBounds = true
-        for w in [border, bg, headerBg, langLabel, codeLabel] as [Widget] {
-            w.isHitTestVisible = false
-            addChild(w)
-        }
-        for b in [copyBtn, insertBtn, replaceBtn] { addChild(b) }
-        insertBtn.hoverHint = L("Insert at the caret")
-        replaceBtn.hoverHint = L("Review the change and apply it to the file")
-        copyBtn.onPress = { [weak self] in self?.onCopy() }
-        insertBtn.onPress = { [weak self] in self?.onInsert() }
-        replaceBtn.onPress = { [weak self] in self?.onReplace() }
-    }
-
-    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        let codeW = max(60, proposed.width - 16)
-        let codeSize = codeLabel.layoutSize(CGSize(width: codeW, height: .greatestFiniteMagnitude))
-        return CGSize(width: proposed.width, height: 28 + codeSize.height + 14)
-    }
-
-    override func environmentDidChange() {
-        super.environmentDidChange()
-        setNeedsLayout()
-    }
-
-    override func layoutSubviews() {
-        let palette = ChillPalette.of(theme)
-        bg.frame = bounds
-        bg.cornerRadius = 5
-        bg.color = palette.island
-
-        headerBg.frame = CGRect(x: 1, y: 1, width: max(0, bounds.width - 2), height: 26)
-        headerBg.color = palette.frame
-
-        langLabel.frame = CGRect(x: 8, y: 4, width: 80, height: 18)
-        langLabel.layout()
-
-        var rx = bounds.width - 4
-        for btn in [replaceBtn, insertBtn, copyBtn] {
-            let s = btn.sizeThatFits(CGSize(width: 120, height: 20))
-            rx -= s.width
-            btn.frame = CGRect(x: rx, y: 3, width: s.width, height: 20)
-            btn.layout()
-            rx -= 4
-        }
-
-        let codeW = max(60, bounds.width - 16)
-        let codeH = max(0, bounds.height - 34)
-        codeLabel.frame = CGRect(x: 8, y: 31, width: codeW, height: codeH)
-        codeLabel.layout()
-    }
-}
-
-/// Markdown prose of an answer: headings, paragraphs and list items stacked, with strong and
-/// inline code using the paragraph color. Fenced code blocks are separate widgets.
-private final class AIMarkdownTextWidget: Widget {
-    private struct Row {
-        let label: TextWidget
-        let marker: TextWidget?
-        let indent: CGFloat
-        let spacingBefore: CGFloat
-    }
-
-    private let blocks: [AIMarkdown.Block]
-    private let renderer: TextRenderer
-    private var rows: [Row] = []
-
-    init(renderer: TextRenderer, text: String) {
-        self.renderer = renderer
-        self.blocks = AIMarkdown.blocks(text)
-        super.init()
-        isHitTestVisible = false
-        var pendingGap = false
-        for block in blocks {
-            switch block {
-            case .gap:
-                pendingGap = true
-            case .heading(let runs):
-                let label = TextWidget(textRenderer: FontRegistry.shared.renderer(for: .custom("semibold")) ?? renderer)
-                label.fontSize = 15
-                addRow(label, runs: runs, heading: true, marker: nil, indent: 0, gap: pendingGap ? 8 : 4)
-                pendingGap = false
-            case .paragraph(let runs):
-                addRow(TextWidget(textRenderer: renderer), runs: runs, heading: false, marker: nil, indent: 0,
-                       gap: pendingGap ? 11 : 6)
-                pendingGap = false
-            case .listItem(let marker, let level, let runs):
-                let markerLabel = TextWidget(textRenderer: renderer)
-                markerLabel.string = marker
-                markerLabel.fontSize = 12
-                addRow(TextWidget(textRenderer: renderer), runs: runs, heading: false, marker: markerLabel,
-                       indent: CGFloat(level) * 14 + (marker == "•" ? 14 : 20), gap: pendingGap ? 11 : 6)
-                pendingGap = false
-            }
-        }
-    }
-
-    private var runsByLabel: [ObjectIdentifier: (runs: [AIMarkdown.Run], heading: Bool)] = [:]
-
-    private func addRow(_ label: TextWidget, runs: [AIMarkdown.Run], heading: Bool, marker: TextWidget?,
-                        indent: CGFloat, gap: CGFloat) {
-        if !heading { label.fontSize = 13 }
-        label.wrapsContent = true
-        label.isHitTestVisible = false
-        runsByLabel[ObjectIdentifier(label)] = (runs, heading)
-        addChild(label)
-        if let marker {
-            marker.isHitTestVisible = false
-            addChild(marker)
-        }
-        rows.append(Row(label: label, marker: marker, indent: indent, spacingBefore: rows.isEmpty ? 0 : gap))
-    }
-
-    func texts(from key: Int) -> [SelectableText] {
-        rows.enumerated().map { index, row in
-            let indent = String(repeating: "  ", count: max(0, Int((row.indent - 14) / 14)))
-            return SelectableText(widget: row.label, key: key + index, prefix: row.marker.map { indent + $0.string + " " } ?? "",
-                                  startsParagraph: index == 0 || row.spacingBefore >= 8)
-        }
-    }
-
-    private func applyColors() {
-        let palette = ChillPalette.of(theme)
-        for row in rows {
-            guard let entry = runsByLabel[ObjectIdentifier(row.label)] else { continue }
-            let base = entry.heading ? palette.textHeading : palette.text
-            row.label.spans = entry.runs.map { run in
-                switch run {
-                case .plain(let text): TextSpan(text, color: base)
-                case .strong(let text): TextSpan(text, color: palette.textHeading)
-                case .code(let text): TextSpan(text, color: base)
-                }
-            }
-            row.marker?.color = palette.textSecondary
-        }
-    }
-
-    override func environmentDidChange() {
-        super.environmentDidChange()
-        setNeedsLayout()
-    }
-
-    override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        applyColors()
-        var height: CGFloat = 0
-        for row in rows {
-            let width = max(40, proposed.width - row.indent)
-            height += row.spacingBefore + row.label.layoutSize(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        }
-        return CGSize(width: proposed.width, height: height)
-    }
-
-    override func layoutSubviews() {
-        applyColors()
+    /// Goes through the parts of the message from top to bottom and returns its height.
+    private func arrange(_ width: CGFloat, _ place: (Widget, CGRect) -> Void) -> CGFloat {
+        let isWide = metrics == .wide
+        let side: CGFloat = isUser ? (isWide ? 16 : 12) : (isWide ? 0 : 5)
+        var room = max(1, width - 2 * side), left = side
         var y: CGFloat = 0
-        for row in rows {
-            y += row.spacingBefore
-            let width = max(40, bounds.width - row.indent)
-            let height = row.label.layoutSize(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-            row.label.frame = CGRect(x: row.indent, y: y, width: width, height: height)
-            row.label.layout()
-            if let marker = row.marker {
-                let markerWidth = marker.layoutSize(CGSize(width: 40, height: 20)).width
-                marker.frame = CGRect(x: row.indent - markerWidth - 5, y: y, width: markerWidth, height: min(height, 18))
-                marker.layout()
+        func add(_ widget: Widget, _ height: CGFloat, below gap: CGFloat) {
+            var size = CGSize(width: room, height: height)
+            if let pill = widget as? AIActionPill { size = pill.sizeThatFits(CGSize(width: room, height: 28)) }
+            place(widget, CGRect(x: left, y: y, width: size.width, height: size.height))
+            y += size.height + gap
+        }
+        func height(_ widget: Widget) -> CGFloat {
+            let size = CGSize(width: room, height: .greatestFiniteMagnitude)
+            return (widget is Label ? widget.layoutSize(size) : widget.sizeThatFits(size)).height
+        }
+
+        if isUser {
+            let edge: CGFloat = isWide ? 10 : 8
+            if let prose = bodyWidgets.first as? ChatProse {
+                room = prose.naturalWidth(isWide ? (width * 0.8).rounded() - 2 * side : width - 24 - 2 * side)
+                left = width - side - room
             }
-            y += height
+            y = edge
+            for widget in bodyWidgets { add(widget, height(widget), below: 0) }
+            y += edge
+            place(bg, CGRect(x: left - side, y: 0, width: room + 2 * side, height: y))
+            if !buttons.isEmpty {
+                y += 4
+                var x = width - CGFloat(buttons.count) * 26 + 2
+                for button in buttons {
+                    place(button, CGRect(x: x, y: y, width: 24, height: 24))
+                    x += 26
+                }
+                y += 24
+            }
+            return y
+        }
+
+        if !hasDetails, !metricsLabel.string.isEmpty { add(metricsLabel, 16, below: 6) }
+        let sections = agentSections(width: room)
+        for (widget, height) in sections.before { add(widget, height, below: metrics.gap) }
+        place(bodyMark, CGRect(x: 0, y: y, width: 0, height: 0))
+        for widget in bodyWidgets { add(widget, height(widget), below: metrics.gap) }
+        for (widget, height) in sections.after { add(widget, height, below: 8) }
+        if !buttons.isEmpty {
+            y -= isWide ? 3 : 4
+            var x = left - 5
+            for button in buttons {
+                place(button, CGRect(x: x, y: y, width: 24, height: 24))
+                x += 26
+            }
+            y += 24
+        }
+        if hasDetails, expanded {
+            y += 6
+            if !metricsLabel.string.isEmpty { add(metricsLabel, 16, below: 6) }
+            for label in [stepsLabel, reasoningLabel] where !label.string.isEmpty { add(label, height(label), below: 6) }
+        }
+        return y
+    }
+
+    /// Stands where the answer begins, to find it when the message is laid out.
+    private let bodyMark = Widget()
+
+    override func layoutSubviews() {
+        let palette = ChillPalette.of(theme)
+        bg.cornerRadius = metrics == .wide ? 18 : 14
+        bg.color = palette.tabSelected
+        let parts = [bg, metricsLabel, reasoningLabel, planLabel, stepsLabel, questionLabel, changesLabel, undoPill, takePill,
+                     copyReply, edit, again, details, delete] + imageWidgets.map(\.widget) as [Widget]
+        for part in parts { part.frame = .zero }
+        for button in [copyReply, edit, again, details, delete] { button.iconTint = palette.textSecondary }
+        var placed: [(Widget, CGRect)] = []
+        _ = arrange(bounds.width) { placed.append(($0, $1)) }
+        for (widget, frame) in placed {
+            if widget === bodyMark { bodyTop = frame.minY; continue }
+            widget.frame = frame
+            widget.layout()
         }
     }
 }

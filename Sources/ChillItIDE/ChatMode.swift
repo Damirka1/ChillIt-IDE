@@ -17,14 +17,14 @@ final class ChatModeView: Widget {
         sidebar = ChatSidebar(renderer: renderer, library: library)
         changes = ChatChangesPane(renderer: renderer)
         inner = SplitViewWidget(axis: .horizontal, fraction: 1, first: Island(host, cornerRadius: 10), second: Island(changes, cornerRadius: 10))
-        columns = SplitViewWidget(axis: .horizontal, fraction: 0.2, first: Island(sidebar, cornerRadius: 10), second: inner)
+        columns = SplitViewWidget(axis: .horizontal, fraction: 0.16, first: Island(sidebar, cornerRadius: 10), second: inner)
         super.init()
         for split in [columns, inner] {
             split.dividerThickness = 6
             split.dividerLineThickness = 0
             split.dividerColor = .zero
         }
-        columns.minFirst = 200
+        columns.minFirst = 230
         columns.minSecond = 380
         inner.minFirst = 360
         changes.onClose = { [weak self] in self?.showChanges(false) }

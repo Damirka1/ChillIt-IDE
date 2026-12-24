@@ -1529,7 +1529,15 @@ final class IconButton: Widget {
     private let vectorIcon: IconWidget?
     private let side: CGFloat
     private let iconSize: CGFloat
-    private var hovered = false { didSet { if hovered != oldValue { requestAnimationTick() } } }
+    /// Tells a parent that shows its buttons only under the pointer.
+    var onHover: ((Bool) -> Void)?
+    private var hovered = false {
+        didSet {
+            guard hovered != oldValue else { return }
+            requestAnimationTick()
+            onHover?(hovered)
+        }
+    }
     private var pressed = false { didSet { setNeedsLayout() } }
     private var hoverAmount: Float = 0
 

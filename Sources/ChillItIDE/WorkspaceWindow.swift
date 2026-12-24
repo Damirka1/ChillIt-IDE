@@ -3676,6 +3676,7 @@ final class WorkspaceWindow {
     }
 
     private func showStatus(for document: WorkspaceDocument) {
+        guard !isChatMode else { return }
         let url = document.url
         let fileName = url.lastPathComponent
         let language = SourceLanguage(fileName: fileName)

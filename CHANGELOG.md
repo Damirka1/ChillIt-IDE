@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+
+- **The chat looks new**: answers have headings, bold text, nested lists, quotes and tables, and their code has the colors of the editor. A long line of code goes on below its beginning.
+- The prompt of the chat mode is one box with everything about the question below the text: files, Ask or Agent, what the agent may do, thinking and the model.
+- The buttons of a message show under the pointer and below the last answer only.
+
 ### Fixed
 
 - The prompt of the chat mode is at the bottom of a wide window instead of in its middle.

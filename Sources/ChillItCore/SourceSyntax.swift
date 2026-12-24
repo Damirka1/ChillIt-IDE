@@ -25,6 +25,19 @@ public enum SourceLanguage: String, Sendable, CaseIterable {
         }
     }
 
+    /// The language named after the ``` of a block of code: a file extension or the name itself.
+    public init(fence: String) {
+        let name = fence.lowercased().prefix { !$0.isWhitespace && $0 != "{" && $0 != ":" }
+        switch name {
+        case "c#", "csharp": self = .csharp
+        case "c++", "objc", "objective-c": self = .cpp
+        case "jsonc", "json5": self = .json
+        case "xml", "xaml", "svg": self = .html
+        case "postgres", "postgresql", "mysql", "sqlite", "tsql", "plsql": self = .sql
+        default: self = SourceLanguage(rawValue: String(name)) ?? SourceLanguage(fileName: "code." + name)
+        }
+    }
+
     public var displayName: String {
         switch self {
         case .swift: "Swift"

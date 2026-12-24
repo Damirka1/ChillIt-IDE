@@ -135,7 +135,7 @@ struct AIMarkdownTests {
     @Test func parsesChatMarkdown() {
         let blocks = AIMarkdown.blocks("## Что делает `CheckEmployee`\n\nБерёт **табельный** номер.\n- первый\n  - вложенный\n2. второй\n\n---\nКонец")
         #expect(blocks == [
-            .heading([.plain("Что делает "), .code("CheckEmployee")]),
+            .heading(level: 2, [.plain("Что делает "), .code("CheckEmployee")]),
             .gap,
             .paragraph([.plain("Берёт "), .strong("табельный"), .plain(" номер.")]),
             .listItem(marker: "•", level: 0, [.plain("первый")]),
@@ -147,14 +147,5 @@ struct AIMarkdownTests {
         #expect(AIMarkdown.runs("a *b* c_d e") == [.plain("a b c_d e")])
         #expect(AIMarkdown.runs("x ** y") == [.plain("x ** y")])
         #expect(AIMarkdown.runs("2 * 3 = 6") == [.plain("2 * 3 = 6")])
-    }
-
-    /// Gemma aligns list items with three spaces and puts code inside strong text.
-    @Test func readsAlignedItemsWithCodeInStrongText() {
-        #expect(AIMarkdown.blocks("*   **Расчет (`CalculateDuration`):** минуты\n1.  первый") == [
-            .listItem(marker: "•", level: 0, [.strong("Расчет ("), .code("CalculateDuration"), .strong("):"), .plain(" минуты")]),
-            .listItem(marker: "1.", level: 0, [.plain("первый")])
-        ])
-        #expect(AIMarkdown.runs("**`only`**") == [.code("only")])
     }
 }

@@ -10,6 +10,10 @@ struct SelectableText {
     var prefix = ""
     /// Starts a new paragraph when copied.
     var startsParagraph = false
+    /// What stands between this piece and the one before it in the same message; nil leaves it to `startsParagraph`.
+    var separator: String?
+    /// One line of text, selected in its whole height.
+    var isLine: Bool { !widget.wrapsContent && !widget.string.contains("\n") }
 }
 
 /// Where the characters of a text widget are, in its own coordinates.
