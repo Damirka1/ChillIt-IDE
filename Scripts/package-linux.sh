@@ -39,6 +39,8 @@ step "Assembling $STAGE"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/lib"
 cp "$BIN/ChillItIDE" "$STAGE/ChillItIDE"
+# The IDE compares it with the latest release (AppUpdate.swift).
+echo "$VERSION" > "$STAGE/VERSION"
 # SwiftPM resource bundles (fonts, shaders) are found next to the executable. The native build
 # system names them Module_Target.resources, Swift Build (default since Swift 6.4) Module_Target.bundle.
 for bundle in "$BIN"/*.resources "$BIN"/*.bundle; do

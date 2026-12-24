@@ -82,6 +82,9 @@ final class WorkspaceWindow {
     private var databaseTabTitles: [String: String] = [:]
     let openProject: OpenProjectOverlay
     private let accountButton: OpenProjectAccountButton
+    let updates: UpdateController
+    /// Started when the IDE has quit.
+    private(set) var installerAfterQuit: URL?
     private let terminalPane: TerminalPane
     /// Each project's terminal tabs (keyed by `sessionPath`); the hidden ones keep running.
     private var projectTerminals: [String: TerminalGroup] = [:]
@@ -359,6 +362,7 @@ final class WorkspaceWindow {
     init(context: AlloyAppContext, renderer: TextRenderer, appearance: Appearance) {
         openProject = OpenProjectOverlay(renderer)
         accountButton = OpenProjectAccountButton(renderer)
+        updates = UpdateController(wake: { [weak context] in context?.wakeFromBackground() })
         Toolchain.configure(SDKSettings.load(from: UserDefaults.standard.data(forKey: WorkspaceWindow.sdkSettingsKey)))
         Toolchain.loadLoginShellPath()
         self.context = context
@@ -447,7 +451,7 @@ final class WorkspaceWindow {
         let topBar = TopBar(
             leadingInset: topBarLeadingInset,
             leading: [menuButton, projectWidget, branchWidget],
-            trailing: [runToolbarGroup, searchButton, accountButton],
+            trailing: [runToolbarGroup, updates.button, searchButton, accountButton],
             captionButtons: windowControls
         )
         self.topBar = topBar
@@ -663,6 +667,7 @@ final class WorkspaceWindow {
         }
         openProject.onAccountChange = { [weak self] in self?.accountButton.name = $0 }
         accountButton.onPress = { [weak self] in self?.showOpenProjectAccount() }
+        connectUpdates()
         openProject.consent = { [weak self] in self?.rightPanel.aiPane.openProjectAgent = $0 }
         openProject.onDiscussWithAI = { [weak self] task in
             guard let self else { return }
@@ -1611,6 +1616,7 @@ final class WorkspaceWindow {
         for pane in pdfPanes.values where pane.update() { root.requestAnimationTick() }
         for pane in largeFilePanes.values where pane.update() { root.requestAnimationTick() }
         newProjectOverlay?.update()
+        updates.tick()
         for terminal in allTerminals { terminal.drain() }
         runPane.terminal.drain()
         drainAndroidRun()
@@ -2262,6 +2268,9 @@ final class WorkspaceWindow {
             .separator,
             .action(icon: .close, title: L("Exit")) { [weak self] in self?.context.closeWindow() }
         ]
+        if updates.isRelease {
+            items.insert(.action(icon: .refresh, title: L("Check for Updates…")) { [weak self] in self?.updates.check(isAsked: true) }, at: items.count - 2)
+        }
         if folder != nil && gitSnapshot == nil {
             items.insert(.action(icon: .gitBranch, title: L("Initialize Git Repository (master)")) { [weak self] in
                 self?.initializeGitRepository()
@@ -6273,6 +6282,24 @@ final class WorkspaceWindow {
     /// Set by `restart()`: the app starts itself again when it has shut down.
     private(set) var restartsAfterQuit = false
 
+    private func connectUpdates() {
+        updates.isEnabled = { [weak self] in self?.settings.checksForUpdates == true }
+        updates.onMessage = { [weak self] message in
+            self?.notifications.post(kind: message.kind, title: message.title, message: message.text, actions: message.actions, staysOpen: message.staysOpen)
+        }
+        updates.onOpenPage = { [weak self] in self?.input.platform.openURL($0) }
+        updates.onReveal = { [weak self] in self?.revealInFileManager($0) }
+        updates.onInstall = { [weak self] file in self?.quit { [weak self] in self?.installerAfterQuit = file } }
+        updates.onDownloadMenu = { [weak self] in
+            guard let self else { return }
+            let frame = updates.button.absoluteFrame
+            presentDropdown(anchor: CGPoint(x: frame.maxX - 220, y: frame.maxY + 4), width: 220, items: [
+                .action(icon: .close, title: L("Cancel Download")) { [weak self] in self?.updates.cancelDownload() },
+                .action(icon: .info, title: L("What’s New")) { [weak self] in self?.updates.openPage() }
+            ])
+        }
+    }
+
     private func restart() {
         quit { [weak self] in self?.restartsAfterQuit = true }
     }
@@ -6369,6 +6396,7 @@ final class WorkspaceWindow {
     }
 
     func shutdown() {
+        updates.shutdown()
         io.monitor(ide: nil, app: nil, id: UUID())
         if sessionDirtySince != nil { saveSession() }
         openProject.saveFocus()

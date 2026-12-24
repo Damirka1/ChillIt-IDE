@@ -1319,10 +1319,10 @@ final class NotificationBalloon: Widget {
     private let actionButtons: [BalloonLinkButton]
 
     init(renderer: TextRenderer, kind: Kind, title: String, message: String,
-         actions: [Action] = [], onDismiss: @escaping () -> Void) {
+         actions: [Action] = [], staysOpen: Bool = false, onDismiss: @escaping () -> Void) {
         self.kind = kind
         // Errors stay until explicitly dismissed; info/warning auto-hide after ~8 s.
-        self.autoDismissSeconds = (kind == .error) ? nil : 8.0
+        self.autoDismissSeconds = (kind == .error || staysOpen) ? nil : 8.0
         self.onDismiss = onDismiss
         let (statusName, sym): (String, IconSymbol) = switch kind {
         case .info: ("info", .info)
@@ -1443,10 +1443,10 @@ final class NotificationStack: Widget {
     }
 
     func post(kind: NotificationBalloon.Kind, title: String, message: String,
-              actions: [NotificationBalloon.Action] = []) {
+              actions: [NotificationBalloon.Action] = [], staysOpen: Bool = false) {
         var balloonRef: NotificationBalloon?
         let balloon = NotificationBalloon(renderer: renderer, kind: kind, title: title, message: message,
-                                          actions: actions) { [weak self] in
+                                          actions: actions, staysOpen: staysOpen) { [weak self] in
             if let b = balloonRef { self?.dismiss(b) }
         }
         balloonRef = balloon

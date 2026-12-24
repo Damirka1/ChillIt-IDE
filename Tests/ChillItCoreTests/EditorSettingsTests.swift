@@ -85,6 +85,7 @@ struct EditorSettingsCategoriesTests {
         settings.showStructurePanelButton = false
         settings.showMonitoringPanelButton = false
         settings.showNotificationsPanelButton = false
+        settings.checksForUpdates = false
         #expect(EditorSettings.load(from: settings.encoded()) == settings)
     }
 
@@ -101,6 +102,7 @@ struct EditorSettingsCategoriesTests {
         #expect(defaults.showStructurePanelButton)
         #expect(defaults.showMonitoringPanelButton)
         #expect(defaults.showNotificationsPanelButton)
+        #expect(defaults.checksForUpdates)
 
         #expect(defaults.isNuGetVisible(in: [.dotnet]))
         #expect(!defaults.isNuGetVisible(in: [.swift]))

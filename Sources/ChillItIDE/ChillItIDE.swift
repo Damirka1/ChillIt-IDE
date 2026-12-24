@@ -106,6 +106,7 @@ struct ChillItIDE {
                     workspace.restoreSession()
                 }
                 if capturePath == nil && benchmark == nil { workspace.restoreSecrets() }
+                if capturePath == nil && benchmark == nil && !Preferences.isReadOnly { workspace.updates.start() }
                 StartupProfile.mark("project opened")
                 return workspace.root
             },
@@ -153,6 +154,7 @@ struct ChillItIDE {
                 MainActor.assumeIsolated {
                     window?.shutdown()
                     if window?.restartsAfterQuit == true { WorkspaceWindow.launchAgain() }
+                    if let installer = window?.installerAfterQuit { UpdateController.launch(installer) }
                 }
             }
         )

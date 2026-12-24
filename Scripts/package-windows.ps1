@@ -93,6 +93,8 @@ if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 
 Copy-Item (Join-Path $BinPath "ChillItIDE.exe") -Destination $Stage
+# The IDE compares it with the latest release (AppUpdate.swift).
+Set-Content -Path (Join-Path $Stage "VERSION") -Value $Version -Encoding ascii
 Get-ChildItem -Path $BinPath -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
     Copy-Item $_.FullName -Destination $Stage
 }

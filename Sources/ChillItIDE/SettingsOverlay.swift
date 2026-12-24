@@ -619,6 +619,8 @@ final class SettingsOverlay: Widget {
             row(L("Restart to change the language"), L("The project opens again. Terminals and running programs stop."),
                 PrimaryButton(renderer, title: L("Restart ChillIt"), style: .primary, onPress: onRestart))
         }
+        section(L("Updates"))
+        toggle(L("Check for updates"), L("At start and once a day; nothing about you or your projects is sent"), \.checksForUpdates)
 
         // View
         page(L("View"))

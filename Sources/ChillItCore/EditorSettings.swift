@@ -155,6 +155,9 @@ public struct EditorSettings: Codable, Equatable, Sendable {
     public var showAIPanelButton = true
     public var showDatabasePanelButton = true
 
+    /// Ask once a day whether there is a newer version of the IDE.
+    public var checksForUpdates = true
+
     // AI Assistant & Inline Completion
     public var ai = AISettings()
 
@@ -290,6 +293,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         showNotificationsPanelButton = value(.showNotificationsPanelButton, d.showNotificationsPanelButton)
         showAIPanelButton = value(.showAIPanelButton, d.showAIPanelButton)
         showDatabasePanelButton = value(.showDatabasePanelButton, d.showDatabasePanelButton)
+        checksForUpdates = value(.checksForUpdates, d.checksForUpdates)
         ai = value(.ai, d.ai)
         proxy = value(.proxy, d.proxy)
         normalize()
@@ -308,7 +312,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         case showDebugPanelButton, showTestsPanelButton, showProblemsPanelButton
         case showTerminalPanelButton, showRunPanelButton
         case showStructurePanelButton, showMonitoringPanelButton, showNotificationsPanelButton, showAIPanelButton, showDatabasePanelButton
-        case ai, proxy
+        case checksForUpdates, ai, proxy
     }
 
     // A hidden right margin is stored as an explicit null: a missing key means "default".
@@ -376,6 +380,7 @@ public struct EditorSettings: Codable, Equatable, Sendable {
         try c.encode(showMonitoringPanelButton, forKey: .showMonitoringPanelButton)
         try c.encode(androidPanels, forKey: .androidPanels)
         try c.encode(showNotificationsPanelButton, forKey: .showNotificationsPanelButton)
+        try c.encode(checksForUpdates, forKey: .checksForUpdates)
         try c.encode(showAIPanelButton, forKey: .showAIPanelButton)
         try c.encode(showDatabasePanelButton, forKey: .showDatabasePanelButton)
         try c.encode(ai, forKey: .ai)

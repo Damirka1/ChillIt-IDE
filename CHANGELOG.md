@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- **The IDE tells about new versions.** It looks for one when it starts and once a day, shows one notification, and keeps
+  a button in the title bar. The button downloads the update, checks it and opens the installer. Check for Updates… is in
+  the main menu, and the automatic check can be turned off in Settings → Appearance.
+
 ### Changed
 
 - The prompt in the side panel looks like the one in the chat mode: the text first, then the options with icons, in as few
