@@ -10,6 +10,10 @@ on:
         description: "Release version (e.g. 0.1.0)"
         required: true
         default: "0.1.0"
+      files_only:
+        description: "Build nothing: put the files of this published release on dl.damirka.space"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -17,6 +21,7 @@ permissions:
 jobs:
   macos-arm64:
     name: Build macOS (arm64)
+    if: ${{ !inputs.files_only }}
     runs-on: macos-26
     steps:
       - name: Checkout ChillIt IDE
@@ -101,6 +106,7 @@ jobs:
 
   windows-x64:
     name: Build Windows (x64)
+    if: ${{ !inputs.files_only }}
     runs-on: windows-latest
     env:
       VULKAN_SDK_VERSION: "1.4.363.1"
@@ -235,6 +241,7 @@ jobs:
   # Ubuntu 22.04 (glibc 2.35) as the oldest base, so the build runs on that and on newer systems.
   linux-x64:
     name: Build Linux (x64)
+    if: ${{ !inputs.files_only }}
     runs-on: ubuntu-24.04
     container: swift:6.4.3-jammy
     env:
@@ -376,3 +383,29 @@ jobs:
         with:
           files: artifacts/*
           generate_release_notes: true
+
+  # The sites and the IDE take the latest version from there. See Scripts/publish-files.py.
+  publish-files:
+    name: Publish files on dl.damirka.space
+    if: ${{ !cancelled() && (inputs.files_only || needs.publish-release.result == 'success') }}
+    needs: publish-release
+    runs-on: ubuntu-latest
+    concurrency: publish-files
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Upload the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          R2_BUCKET: downloads
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          # Only the checksums that S3 itself requires, for R2.
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          VERSION="${INPUT_VERSION:-${GITHUB_REF_NAME#v}}"
+          gh release download "v$VERSION" --dir files
+          python3 Scripts/publish-files.py "$VERSION" files
