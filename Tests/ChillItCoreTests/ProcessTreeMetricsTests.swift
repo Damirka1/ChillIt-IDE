@@ -51,9 +51,14 @@ struct ProcessTreeMetricsTests {
         process.arguments = ["/d", "/c", "ping -n 4 127.0.0.1 > nul"]
         try process.run()
         defer { if process.isRunning { process.terminate() } }
-        Thread.sleep(forTimeInterval: 0.5)
         var sampler = ProcessTreeSampler(root: UInt32(process.processIdentifier))
-        let sample = sampler.sample()
+        var sample = sampler.sample()
+        // A busy computer takes a while to start the child.
+        let deadline = Date(timeIntervalSinceNow: 2.5)
+        while (sample?.processCount ?? 0) < 2, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+            sample = sampler.sample()
+        }
         let metrics = try #require(sample)
         #expect(metrics.processCount >= 2)
         #expect(metrics.residentBytes > 0)
