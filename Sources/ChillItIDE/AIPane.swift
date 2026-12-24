@@ -1449,7 +1449,8 @@ final class AIPane: Widget {
         let fieldW = max(40, w - pad * 2 - 12)
         let fieldH = min(120, max(32, ceil(promptField.sizeThatFits(CGSize(width: fieldW, height: 120)).height)))
         let cardH = attachH + fieldH + toolsH + 16 + permissionH + previewH
-        let cardTop = max(row1H + 60, bounds.height - pad - cardH)
+        // `pad` is the space at the sides, which grows with the window in the chat mode.
+        let cardTop = max(row1H + 60, bounds.height - edge - cardH)
         let card = CGRect(x: pad, y: cardTop, width: w - pad * 2, height: cardH)
 
         composerBorder.frame = card

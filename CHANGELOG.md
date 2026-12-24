@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- The prompt of the chat mode is at the bottom of a wide window instead of in its middle.
+- Answers of the AI Assistant show code inside bold text without its backticks, and the first line of a list item lines up with the others.
+- The status bar no longer shows the position in the hidden editor in the chat mode.
+
 ## 0.9.0 — 2026-12-23
 
 ### Added

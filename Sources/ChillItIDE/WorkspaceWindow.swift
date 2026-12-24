@@ -3699,6 +3699,7 @@ final class WorkspaceWindow {
     }
 
     private func updatePosition(line: Int, column: Int) {
+        guard !isChatMode else { return }
         status.setPosition(line: line + 1, column: column + 1)
     }
 

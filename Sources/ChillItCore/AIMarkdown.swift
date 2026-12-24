@@ -40,14 +40,14 @@ public enum AIMarkdown {
                 result.append(.heading(runs(String(trimmed[trimmed.index(after: space)...]))))
             } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
                 flush()
-                result.append(.listItem(marker: "•", level: indent / 2, runs(String(trimmed.dropFirst(2)))))
+                result.append(.listItem(marker: "•", level: indent / 2, runs(String(trimmed.dropFirst(2).drop(while: \.isWhitespace)))))
             } else if let dot = trimmed.firstIndex(where: { $0 == "." || $0 == ")" }),
                       !trimmed[..<dot].isEmpty, trimmed[..<dot].allSatisfy(\.isNumber),
                       trimmed[dot...].dropFirst().first == " " {
                 flush()
                 let marker = String(trimmed[...dot])
                 result.append(.listItem(marker: marker, level: indent / 2,
-                                        runs(String(trimmed[trimmed.index(dot, offsetBy: 2)...]))))
+                                        runs(String(trimmed[trimmed.index(dot, offsetBy: 2)...].drop(while: \.isWhitespace)))))
             } else if trimmed == "---" || trimmed == "***" {
                 flush()
                 if let last = result.last, last != .gap { result.append(.gap) }
@@ -60,7 +60,8 @@ public enum AIMarkdown {
         return result
     }
 
-    /// `**strong**`, `__strong__` and `` `code` `` runs; single `*`/`_` emphasis loses its markers.
+    /// `**strong**`, `__strong__` and `` `code` `` runs, also code inside strong text; single `*`/`_` emphasis
+    /// loses its markers.
     public static func runs(_ text: String) -> [Run] {
         var result: [Run] = []
         var current = ""
@@ -78,7 +79,9 @@ public enum AIMarkdown {
                       let close = rest.dropFirst(2).range(of: String(rest.prefix(2))) {
                 let inner = String(rest[rest.index(rest.startIndex, offsetBy: 2)..<close.lowerBound])
                 if inner.isEmpty { current += String(rest.prefix(2)); index = text.index(index, offsetBy: 2); continue }
-                emit(.strong(inner))
+                for run in runs(inner) {
+                    if case .plain(let text) = run { emit(.strong(text)) } else { emit(run) }
+                }
                 index = close.upperBound
             } else if (rest.hasPrefix("*") || rest.hasPrefix("_")), rest.count > 2,
                       let next = rest.dropFirst().first, !next.isWhitespace,
