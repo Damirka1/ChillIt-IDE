@@ -2,23 +2,21 @@
 
 ## Unreleased
 
+## 0.9.2 — 2026-12-24
+
 ### Added
 
-- **The IDE tells about new versions.** It looks for one when it starts and once a day, shows one notification, and keeps
-  a button in the title bar. The button downloads the update, checks it and opens the installer. Check for Updates… is in
-  the main menu, and the automatic check can be turned off in Settings → Appearance.
+- **The IDE tells about new versions.** It looks for one when it starts and once a day, shows one notification, and keeps a button in the title bar. The button downloads the update, checks it and opens the installer. Check for Updates… is in the main menu, and the automatic check can be turned off in Settings → Appearance.
 
 ### Changed
 
-- The prompt in the side panel looks like the one in the chat mode: the text first, then the options with icons, in as few
-  lines as they need. A long file name no longer pushes the options onto lines of their own.
+- The prompt in the side panel looks like the one in the chat mode: the text first, then the options with icons, in as few lines as they need. A long file name no longer pushes the options onto lines of their own.
 - The description of a pull request is shown as formatted text with code blocks.
 
 ### Fixed
 
 - Long names of projects and branches no longer cover the run buttons, and long paths no longer cover the status bar.
-- Search results show the text around the match, TODO shows the comment of a long line, and the hierarchy shows the file
-  and line first.
+- Search results show the text around the match, TODO shows the comment of a long line, and the hierarchy shows the file and line first.
 - The HTTP client shows the whole reason when there is no answer, and a long request name no longer hides the status.
 - The buttons and results in the Tests panel, the title of the Git log and the number of problems are no longer cut or covered.
 - A project without a repository on GitHub gets a clear message in Pull Requests.

@@ -372,6 +372,12 @@ jobs:
     needs: [macos-arm64, windows-x64, linux-x64]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
+      # The IDE opens this page to show what is new.
+      - name: Take the notes from the changelog
+        run: awk -v version="${GITHUB_REF_NAME#v}" '/^## /{on = $2 == version; next} on' CHANGELOG.md > notes.md
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -382,6 +388,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*
+          body_path: notes.md
           generate_release_notes: true
 
   # The sites and the IDE take the latest version from there. See Scripts/publish-files.py.
