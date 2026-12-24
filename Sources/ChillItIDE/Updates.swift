@@ -233,12 +233,12 @@ import Synchronization
     }
 }
 
-/// An arrow in the title bar while there is a newer version. The line below it is how much has arrived.
+/// In the title bar while there is a newer version. During the download the tray below the arrow is a line that fills up.
 final class UpdateButton: Widget {
     override var hoverHintText: String? { HoverHint.of(accessibilityLabel) }
     var onPress: () -> Void = {}
     private let background = RectangleWidget()
-    private let icon = AssetIcon(.glyph("arrow-down"), size: 16, fallbackSymbol: .chevronDown)
+    private let icon = AssetIcon(.glyph("download"), size: 16, fallbackSymbol: .chevronDown)
     private let track = RectangleWidget()
     private let bar = RectangleWidget()
     private var progress: Double?
@@ -292,6 +292,7 @@ final class UpdateButton: Widget {
         background.cornerRadius = 7
         background.color = SIMD4(color.x, color.y, color.z, hovered ? 0.28 : 0.16)
         let isLoading = progress != nil && !isReady
+        icon.source = .glyph(isLoading ? "arrow-down" : "download")
         icon.color = color
         icon.frame = CGRect(x: (bounds.width - 16) / 2, y: (bounds.height - 16) / 2 - (isLoading ? 3 : 0), width: 16, height: 16)
         icon.layout()

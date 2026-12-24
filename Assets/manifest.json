@@ -451,6 +451,17 @@
       }
     },
     {
+      "name": "download",
+      "type": "template",
+      "baseSize": 16,
+      "svg": "Icons/svg/download.svg",
+      "png": {
+        "1x": "Icons/png/download.png",
+        "1.5x": "Icons/png/download@1.5x.png",
+        "2x": "Icons/png/download@2x.png"
+      }
+    },
+    {
       "name": "edit",
       "type": "template",
       "baseSize": 16,
