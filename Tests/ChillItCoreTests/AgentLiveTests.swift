@@ -95,3 +95,30 @@ extension LiveLLMTests {
         #expect(result.changes.contains { $0.path == "assets/icon.png" })
     }
 }
+
+extension LiveLLMTests {
+    /// The value is wrong three calls away from the assertion, and the code that makes it looks right at first sight.
+    static let shopProject = [
+        "pytest.ini": "[pytest]\n",
+        "shop/__init__.py": "",
+        "shop/rates.py": "RATES = {'standard': 20, 'reduced': 5}\n\n\ndef rate(kind):\n    return RATES.get(kind.strip(), 0)\n",
+        "shop/catalog.py": "ITEMS = {\n    'book': {'price': 100, 'tax': 'Reduced'},\n    'lamp': {'price': 200, 'tax': 'standard'},\n}\n\n\ndef find(name):\n    return ITEMS[name]\n",
+        "shop/order.py": "from shop.catalog import find\nfrom shop.rates import rate\n\n\ndef total(names):\n    result = 0\n    for name in names:\n        item = find(name)\n        result += item['price'] + item['price'] * rate(item['tax']) // 100\n    return result\n",
+        "test_order.py": "from shop.order import total\n\n\ndef test_lamp():\n    assert total(['lamp']) == 240\n\n\ndef test_both():\n    assert total(['book', 'lamp']) == 345\n"
+    ]
+
+    @Test(.enabled(if: LiveLLMTests.configured), arguments: ["qwen4-35b-a3b", "gemma4-27b-a4b"])
+    func agentFindsTheCauseWithTheDebugger(profileID: String) async throws {
+        let test = TestCaseResult(suite: "test_order", name: "test_both", selector: "test_order.py::test_both", status: .failed, output: "assert 340 == 345")
+        let request = TestInvestigation.prompt(for: test, in: TestTarget(kind: .pytest, directory: URL(fileURLWithPath: "/p"), project: nil))
+        let (result, root, log) = try await runAgent(profileID, files: Self.shopProject, request: request,
+                                                     permissions: AgentPermissions(mode: .changes, allowProcesses: true))
+        defer { try? FileManager.default.removeItem(at: root) }
+        print("[\(profileID)] rounds \(result.rounds): \(log)\n\(result.answer)")
+        #expect(result.stop == .answered, "\(result.stop) \(result.error ?? "") \(log)")
+        #expect(log.contains("debug_start: ok"), "\(log)")
+        let check = try ProcessRunner.run(Toolchain.python(), ["-m", "pytest", "-q"], in: root)
+        #expect(check.succeeded, "\(check.stdoutText)\n\(log)")
+        #expect(!result.changes.contains { $0.path.hasPrefix("test_") })
+    }
+}

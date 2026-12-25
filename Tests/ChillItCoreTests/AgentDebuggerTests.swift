@@ -96,6 +96,15 @@ import Testing
         #expect(line("read_file", ["state": "stopped"]) == nil)
     }
 
+    @Test func asksForTheCauseOfAFailedTest() {
+        let folder = URL(fileURLWithPath: "/p")
+        let test = TestCaseResult(suite: "test_cart", name: "test_discount", selector: "test_cart.py::test_discount", status: .failed, output: "assert 110 == 90\n")
+        let pytest = TestInvestigation.prompt(for: test, in: TestTarget(kind: .pytest, directory: folder, project: nil))
+        #expect(pytest.hasPrefix("The test test_cart.py::test_discount fails.") && pytest.contains("debugger") && pytest.hasSuffix("```\nassert 110 == 90\n```"))
+        let swift = TestInvestigation.prompt(for: TestCaseResult(suite: "Cart", name: "adds", selector: nil), in: TestTarget(kind: .swift, directory: folder, project: nil))
+        #expect(swift.hasPrefix("The test Cart.adds fails.") && !swift.contains("debugger") && !swift.contains("```"))
+    }
+
     /// The way an agent takes: see the failure, go where the value is made, follow it, let the test end.
     @Test(.timeLimit(.minutes(3)), .enabled(if: hasPytest)) func findsWhereAValueGoesWrong() async throws {
         try await withProject(Self.shop) { tools in

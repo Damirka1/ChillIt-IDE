@@ -117,7 +117,7 @@ final class WorkspaceWindow {
     private var showsDeviceMenu = false
     /// nil: under the toolbar's device button.
     private var deviceMenuAnchor: CGPoint?
-    private var debugAfterSaving: RunConfiguration?
+    private var debugAfterSaving: (() -> Void)?
     private var preparingRun: (id: UUID, configuration: RunConfiguration)?
     let debugPane: DebugPane
     private var debugController: DebugController!
@@ -725,13 +725,20 @@ final class WorkspaceWindow {
         testsPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         testsPane.onAction = { [weak self] target, action in self?.runTests(action, on: target) }
         testGutter.onRunTest = { [weak self] symbol in self?.runGutterTest(symbol) }
-        testGutter.onDebugTest = { [weak self] _ in self?.startDebugging() }
+        testsPane.onFindCause = { [weak self] target, test in self?.findCause(of: test, in: target) }
+        testGutter.onDebugTest = { [weak self] symbol in self?.debugGutterTest(symbol) }
         testGutter.onShowMenu = { [weak self] symbol, point in
             guard let self else { return }
-            self.presentDropdown(anchor: point, width: 200, items: [
+            var items: [DropdownMenuOverlay.Item] = [
                 .action(icon: .play, title: L("Run '\(symbol.name)'")) { [weak self] in self?.runGutterTest(symbol) },
-                .action(icon: .bug, title: L("Debug Tests")) { [weak self] in self?.startDebugging() }
-            ])
+                .action(icon: .bug, title: L("Debug Tests")) { [weak self] in self?.debugGutterTest(symbol) }
+            ]
+            if settings.ai.enabled, let target = testsPane.activeTarget,
+               let failed = TestGutterDetector.matchingResults(for: symbol, in: testsPane.results).first(where: { $0.status == .failed }) {
+                items.append(.action(icon: .code, title: L("Find the Cause with AI")) { [weak self] in self?.findCause(of: failed, in: target) })
+            }
+            let width = DropdownMenuOverlay.fittingWidth(renderer: renderer, items: items, minimum: 200, maximum: max(200, min(480, root.bounds.width - 16)))
+            self.presentDropdown(anchor: point, width: width, items: items)
         }
         testsPane.onOpenSource = { [weak self] target, location in self?.openTestSource(location, in: target) }
         packagesPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
@@ -1639,7 +1646,7 @@ final class WorkspaceWindow {
         }
         if let pending = debugAfterSaving, saving.isEmpty {
             debugAfterSaving = nil
-            beginDebugging(pending)
+            pending()
         }
         agentQuestions.serve(languageServices)
         for event in languageServices.drain(activeID: displayedID) {
@@ -2369,6 +2376,7 @@ final class WorkspaceWindow {
             // Saving again drops the keys an earlier version left in the settings file.
             if legacyAIKeys, loaded.migrated { Preferences.set(settings.encoded(), forKey: Self.settingsKey) }
             rightPanel.aiPane.syncSettings(settings.ai)
+            testsPane.findsCauses = settings.ai.enabled
             rebuildSettings(scrollToEnd: false)
         }
         if aiKeys.takeFailure() {
@@ -3939,6 +3947,7 @@ final class WorkspaceWindow {
         if old.ai != new.ai {
             storeAIKeys(old.ai, new.ai)
             rightPanel.aiPane.syncSettings(new.ai)
+            testsPane.findsCauses = new.ai.enabled
             if !new.ai.enabled || !new.ai.inlineCompletionEnabled {
                 aiCompletion.dismiss()
             }
@@ -6508,20 +6517,41 @@ final class WorkspaceWindow {
                                actions: [.init(title: L("Dismiss")) {}])
             return
         }
-        if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id, automatic: true) } }
-        if saving.isEmpty { beginDebugging(config) } else { debugAfterSaving = config }
+        debugOnceSaved { [weak self] in self?.beginDebugging(config) }
     }
 
-    private func beginDebugging(_ config: RunConfiguration) {
-        let breakpoints = breakpointsByPath.values.map { ($0.url, Array($0.lines.values)) }
+    private func debugOnceSaved(_ start: @escaping () -> Void) {
+        if settings.saveBeforeRun { for (id, document) in documents where document.isDirty { save(id, automatic: true) } }
+        if saving.isEmpty { start() } else { debugAfterSaving = start }
+    }
+
+    /// Debugs the test itself where its test tool allows that, else the selected run configuration.
+    private func debugGutterTest(_ symbol: DetectedTestSymbol) {
+        let isPython = displayedID.flatMap { documents[$0] }?.saved.url.pathExtension.lowercased() == "py"
+        guard isPython, let target = testsPane.availableTargets.first(where: DebugPreparation.supports) else { return startDebugging() }
+        debugOnceSaved { [weak self] in
+            guard let self else { return }
+            showDebugging(symbol.name)
+            debugController.start(breakpoints: breakpoints) { try DebugPreparation.prepareTest(symbol.filter, in: target) }
+        }
+    }
+
+    private var breakpoints: [(URL, [SourceBreakpoint])] { breakpointsByPath.values.map { ($0.url, Array($0.lines.values)) } }
+
+    /// Makes the Debug window ready for a new program.
+    private func showDebugging(_ name: String) {
         if runPane.isRunning { stopRun() }
-        debugPane.title = L("Debug: \(config.name)")
+        debugPane.title = L("Debug: \(name)")
         debugPane.console.clear()
         debugPane.clearState()
         debugPane.isActive = true
         debugPane.isPaused = false
         runToolbarGroup.isRunning = true
         if settings.showDebugPanelOnStart && (!bottomVisible || bottomHost.tool != .debug) { showBottomTool(.debug) }
+    }
+
+    private func beginDebugging(_ config: RunConfiguration) {
+        showDebugging(config.name)
         if config.kind != .python { debugPane.console.appendOutput(L("Preparing \(config.name)…\n")) }
         if config.kind == .android {
             let deviceID = selectedAndroidDevice?.id ?? androidDeviceID, hidden = settings.showAndroidInIDE
@@ -7116,17 +7146,40 @@ final class WorkspaceWindow {
     }
 
     private func runTests(_ action: TestAction, on target: TestTarget) {
-        guard target.directory == folder else { return }
-        if documents.values.contains(where: {
-            $0.isDirty && WorkspacePaths.relative($0.saved.url, to: target.directory) != nil
-        }) {
-            notifications.post(kind: .warning, title: L("Save files before testing"),
-                               message: L("The test runner reads files from disk."),
-                               actions: [.init(title: L("Dismiss")) {}])
-            return
-        }
+        guard target.directory == folder, isSaved(for: target) else { return }
         let id = testsPane.begin(action, target: target)
         io.runTests(action, on: target, id: id)
+    }
+
+    /// False, with a notification, when tests would read other files than the editor shows.
+    private func isSaved(for target: TestTarget) -> Bool {
+        guard documents.values.contains(where: {
+            $0.isDirty && WorkspacePaths.relative($0.saved.url, to: target.directory) != nil
+        }) else { return true }
+        notifications.post(kind: .warning, title: L("Save files before testing"),
+                           message: L("The test runner reads files from disk."),
+                           actions: [.init(title: L("Dismiss")) {}])
+        return false
+    }
+
+    /// Gives a failed test to the agent. Without leave to run programs it can only read the code, so that is asked first.
+    private func findCause(of test: TestCaseResult, in target: TestTarget) {
+        guard target.directory == folder, isSaved(for: target) else { return }
+        let start = { [weak self] in
+            guard let self else { return }
+            revealAI()
+            rightPanel.aiPane.runAgent(TestInvestigation.prompt(for: test, in: target), inNewChat: true)
+        }
+        guard !settings.ai.agentAllowProcesses else { return start() }
+        ask(L("Let the agent run programs?"),
+            items: [L("It runs the test and looks at its values in the debugger."), L("The Programs button below the prompt turns this off again.")],
+            confirm: (L("Allow"), { [weak self] in
+                guard let self else { return }
+                var updated = settings
+                updated.ai.agentAllowProcesses = true
+                updateSettings(updated)
+                start()
+            }), discard: (L("Only Read the Code"), start))
     }
 
     private func openTestSource(_ location: TestSourceLocation, in target: TestTarget) {

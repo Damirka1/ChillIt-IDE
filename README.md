@@ -129,6 +129,7 @@ The pictures show made-up projects and tasks.
 **AI assistant** for any OpenAI-compatible server (vLLM, llama.cpp, Ollama, LM Studio, DeepSeek):
 - Chat panel (`Ctrl+Shift+I`) about the open file or selection. Answers stream with the model's thinking and Markdown; code blocks have Copy, Insert and Apply, and Apply shows a diff first.
 - **Agent** mode changes files itself, with an undo for every answer. It finds definitions, usages and errors through the language servers and runs the project's tests before it says it is done.
+- **The agent has a debugger.** For a failed test, **Find the Cause with AI** runs it under the debugger, looks at the real values where they go wrong, fixes the code and runs the test again. It sets breakpoints, steps and evaluates expressions; tests with pytest, and programs with every debugger of the IDE.
 - Every project keeps its chats, also after a restart. They work in the background: a notification says when an answer is ready or the agent asks something.
 - Chat mode (`Cmd+3` / `Alt+3`) puts the chat in place of the editor, with all chats by project on the left and the changed files with their diff on the right.
 - Inline completions as ghost text: `Tab` accepts, `Alt+Right` takes the next word, `Alt+\` asks right away.
@@ -144,7 +145,7 @@ The pictures show made-up projects and tasks.
 - Debug a JavaScript file or an npm script with the bundled `vscode-js-debug` adapter. Debugging uses DAP with ordinary and conditional breakpoints, a call stack, variables, and a debug console.
 - While paused, values appear at the end of source lines; hover a variable or click its value to inspect it as a tree, text, JSON or hex, pin it in a window that follows each step, add it to Watches, or set a new value.
 - Breakpoint settings next to the gutter dot (right-click): condition, hit count, log message (logpoint), enable or disable.
-- Run or debug a single test from the ▶ icon next to it; failures appear under the test.
+- Run or debug (pytest) a single test from the ▶ icon next to it; failures appear under the test.
 
 **Tool windows**
 - Integrated terminal for each project (POSIX PTY on macOS, ConPTY on Windows).

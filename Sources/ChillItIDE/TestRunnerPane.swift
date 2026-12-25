@@ -6,6 +6,9 @@ final class TestRunnerPane: Widget {
     var onCollapse: () -> Void = {}
     var onAction: (TestTarget, TestAction) -> Void = { _, _ in }
     var onOpenSource: (TestTarget, TestSourceLocation) -> Void = { _, _ in }
+    var onFindCause: (TestTarget, TestCaseResult) -> Void = { _, _ in }
+    /// The AI Assistant is on, so a failed test can be given to the agent.
+    var findsCauses = true { didSet { if findsCauses != oldValue { setNeedsLayout() } } }
 
     private struct State {
         var tests: [TestCaseResult] = []
@@ -38,6 +41,8 @@ final class TestRunnerPane: Widget {
     private let rerunFailed: PrimaryButton
     private let runOutput: PrimaryButton
     private let openSource: PrimaryButton
+    /// Above the output of a failed test.
+    private let findCause: PrimaryButton
     private let collapse = IconButton(.minus, side: 24, iconSize: 14, accessibility: L("Hide Test Runner")) {}
     private let headerDivider = Surface(.divider)
     private let detailsDivider = Surface(.divider)
@@ -68,6 +73,7 @@ final class TestRunnerPane: Widget {
         rerunFailed = PrimaryButton(renderer, title: L("Rerun Failed"), style: .secondary) {}
         runOutput = PrimaryButton(renderer, title: L("Run Output"), style: .secondary) {}
         openSource = PrimaryButton(renderer, title: L("Go to Source"), style: .secondary) {}
+        findCause = PrimaryButton(renderer, title: L("Find the Cause with AI")) {}
         super.init()
         clipsToBounds = true
         tree.fontSize = 12
@@ -82,7 +88,7 @@ final class TestRunnerPane: Widget {
         details.backgroundCornerRadius = 0
         details.highlighter = { line, theme in [TextSpan(line, color: ChillPalette.of(theme).text)] }
         for item in [title, summary, singleTarget, status, tree, details, discover, runAll, cover, rerunFailed, runOutput, openSource,
-                     collapse, headerDivider, detailsDivider, detailsPlaceholder] as [Widget] {
+                     findCause, collapse, headerDivider, detailsDivider, detailsPlaceholder] as [Widget] {
             addChild(item)
         }
         collapse.onPress = { [weak self] in self?.onCollapse() }
@@ -104,6 +110,10 @@ final class TestRunnerPane: Widget {
             guard let self, let target = self.target, let location = self.selectedTest?.location else { return }
             self.onOpenSource(target, location)
         }
+        findCause.onPress = { [weak self] in
+            guard let self, let target = self.target, let test = self.selectedTest else { return }
+            self.onFindCause(target, test)
+        }
         tree.onActivate = { [weak self] id in
             guard let self else { return }
             if let file = id.base as? CoverageID {
@@ -122,6 +132,8 @@ final class TestRunnerPane: Widget {
     var allResults: [TestCaseResult] { states.values.flatMap(\.tests) }
     var availableTargets: [TestTarget] { targets }
     var activeTarget: TestTarget? { target }
+    /// The tests of the shown target.
+    var results: [TestCaseResult] { state.tests }
 
     func workspaceChanged() {
         workspaceAvailable = true
@@ -306,6 +318,7 @@ final class TestRunnerPane: Widget {
         details.text = text.replacingOccurrences(of: "\r\n", with: "\n")
         let start = CodePosition(line: 0, column: 0)
         details.select(from: start, to: start)
+        setNeedsLayout()
     }
 
     private static func name(_ status: TestCaseResult.Status) -> String {
@@ -364,7 +377,11 @@ final class TestRunnerPane: Widget {
         let detailsFrame = CGRect(x: column + 1, y: bodyY, width: max(0, width - column - 1), height: bodyHeight)
         // An empty read-only editor showed a lone line number "1"; a hint reads better.
         let isEmpty = details.text.isEmpty
-        details.frame = isEmpty ? .zero : detailsFrame
+        let barHeight: CGFloat = findsCauses && selectedTest?.status == .failed ? min(38, bodyHeight) : 0
+        findCause.frame = barHeight == 0 ? .zero : CGRect(x: detailsFrame.minX + 8, y: detailsFrame.minY + 6,
+                                                          width: min(ceil(findCause.sizeThatFits(.zero).width), max(0, detailsFrame.width - 16)), height: 28)
+        details.frame = isEmpty ? .zero : CGRect(x: detailsFrame.minX, y: detailsFrame.minY + barHeight,
+                                                 width: detailsFrame.width, height: detailsFrame.height - barHeight)
         detailsPlaceholder.frame = isEmpty ? CGRect(x: detailsFrame.minX + 14, y: detailsFrame.minY + 10,
                                                     width: max(0, detailsFrame.width - 28), height: 20) : .zero
         for child in children { child.layout() }

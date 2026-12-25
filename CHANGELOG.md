@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- **Find the Cause with AI** for a failed test, in the Tests panel and in the menu of the test's icon. The agent runs the test under the debugger, looks at the real values, finds where they go wrong, fixes the code and runs the test again. The chat shows each stop and value.
+- The agent can debug: it sets breakpoints, also conditional ones, steps, evaluates expressions and pauses a program that hangs. It works with pytest tests and with the programs the IDE can debug, and needs the permission to run programs.
+
+### Fixed
+
+- Python tests run again on Windows: without coverage pytest got its arguments in the wrong places and ended with code 4.
+- **Debug Tests** next to a pytest test debugs that test and not the selected run configuration.
+- A click on the icon of a test runs it and no longer folds its code.
+- A pull request without a description can be created on Windows, and as a draft it stays a draft.
+
 ## 0.9.2 — 2026-12-24
 
 ### Added

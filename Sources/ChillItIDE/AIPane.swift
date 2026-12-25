@@ -457,8 +457,9 @@ final class AIPane: Widget {
     }
 
     /// Gives the agent a task started from another panel. While an answer is being written the
-    /// prompt waits in the composer instead.
-    func runAgent(_ prompt: String) {
+    /// prompt waits in the composer instead. A task of its own gets a new chat; the shown one goes on working.
+    func runAgent(_ prompt: String, inNewChat: Bool = false) {
+        if inNewChat { newChat() }
         if databaseOnly {
             guard !isStreaming else { return }
             newChat()

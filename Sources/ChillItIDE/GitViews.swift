@@ -100,7 +100,8 @@ final class PrimaryButton: Widget {
     private var iconSpace: CGFloat { icon == nil ? 0 : 22 }
 
     override func sizeThatFits(_ proposed: CGSize) -> CGSize {
-        CGSize(width: max(84, label.layoutSize(CGSize(width: 300, height: 28)).width + 28 + iconSpace), height: 28)
+        // The title itself: the label holds a cut one after a layout without room, such as while the button was hidden.
+        CGSize(width: max(84, min(300, label.width(of: title)) + 28 + iconSpace), height: 28)
     }
 
     override func environmentDidChange() {
