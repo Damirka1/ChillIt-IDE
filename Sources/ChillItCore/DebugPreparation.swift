@@ -26,8 +26,20 @@ public enum DebugPreparation {
         }
     }
 
-    /// Builds or resolves the debuggee. Call from a background thread.
-    public static func prepare(_ config: RunConfiguration) throws -> DebugLaunch {
+    /// Test tools whose tests run under the debugger.
+    public static func supports(_ target: TestTarget) -> Bool { target.kind == .pytest }
+
+    /// The tests that `filter` matches, run under the debugger: a name as the test tool filters by it, or the full id of one test.
+    public static func prepareTest(_ filter: String, in target: TestTarget) throws -> DebugLaunch {
+        guard supports(target) else { throw Failure(L("Only pytest tests can be debugged so far.")) }
+        let selection = filter.contains("::") || filter.hasSuffix(".py") ? ["--", filter] : ["-k", filter]
+        return DebugLaunch(pythonModule: "pytest", arguments: selection, directory: target.directory,
+                           interpreter: Toolchain.python(for: target.directory))
+    }
+
+    /// Builds or resolves the debuggee. Call from a background thread. `onStart` gets every program the preparation
+    /// starts, to end it from another thread.
+    public static func prepare(_ config: RunConfiguration, onStart: ((Process) -> Void)? = nil) throws -> DebugLaunch {
         guard supports(config) else { throw Failure(L("Select a runnable configuration to debug.")) }
         let root = config.directory
         switch config.kind {
@@ -52,7 +64,7 @@ public enum DebugPreparation {
             return DebugLaunch(adapter: .debugpy, program: file, directory: root)
         case .swiftPackage:
             let product = config.command[2]
-            try command("swift", ["build", "--product", product], in: root)
+            try command("swift", ["build", "--product", product], in: root, onStart: onStart)
             let output = try command("swift", ["build", "--show-bin-path"], in: root)
             var executable = URL(fileURLWithPath: output.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines))
                 .appendingPathComponent(product)
@@ -61,9 +73,9 @@ public enum DebugPreparation {
             #endif
             return DebugLaunch(adapter: .lldb, program: try existing(executable), directory: root)
         case .cmake:
-            return DebugLaunch(adapter: .lldb, program: try cmakeExecutable(in: root), directory: root)
+            return DebugLaunch(adapter: .lldb, program: try cmakeExecutable(in: root, onStart: onStart), directory: root)
         case .dotnet:
-            return try dotnetLaunch(config, in: root)
+            return try dotnetLaunch(config, in: root, onStart: onStart)
         case .gradle:
             let kotlin = config.file.map { SourceLanguage(fileName: $0.lastPathComponent) == .kotlin }
                 ?? FileManager.default.fileExists(atPath: root.appendingPathComponent("src/main/kotlin").path)
@@ -81,8 +93,8 @@ public enum DebugPreparation {
     }
 
     @discardableResult
-    static func command(_ tool: String, _ args: [String], in directory: URL) throws -> ProcessRunner.Output {
-        let result = try ProcessRunner.run(tool, args, in: directory)
+    static func command(_ tool: String, _ args: [String], in directory: URL, onStart: ((Process) -> Void)? = nil) throws -> ProcessRunner.Output {
+        let result = try ProcessRunner.run(tool, args, in: directory, onStart: onStart)
         guard result.succeeded else {
             let output = result.stdoutText + "\n" + result.stderrText
             throw Failure("\(tool) \(args.first ?? "") failed (\(result.status)).\n" + output.suffix(6_000))
@@ -90,14 +102,14 @@ public enum DebugPreparation {
         return result
     }
 
-    public static func cmakeExecutable(in root: URL) throws -> URL {
+    public static func cmakeExecutable(in root: URL, onStart: ((Process) -> Void)? = nil) throws -> URL {
         let build = root.appendingPathComponent("build", isDirectory: true)
         let api = build.appendingPathComponent(".cmake/api/v1", isDirectory: true)
         let query = api.appendingPathComponent("query", isDirectory: true)
         try FileManager.default.createDirectory(at: query, withIntermediateDirectories: true)
         try FileIOGate.write(Data(), to: query.appendingPathComponent("codemodel-v2"))
-        try command("cmake", ["-S", WorkspacePaths.display(root), "-B", WorkspacePaths.display(build), "-DCMAKE_BUILD_TYPE=Debug"], in: root)
-        try command("cmake", ["--build", WorkspacePaths.display(build), "--config", "Debug"], in: root)
+        try command("cmake", ["-S", WorkspacePaths.display(root), "-B", WorkspacePaths.display(build), "-DCMAKE_BUILD_TYPE=Debug"], in: root, onStart: onStart)
+        try command("cmake", ["--build", WorkspacePaths.display(build), "--config", "Debug"], in: root, onStart: onStart)
         return try cmakeArtifact(in: build, preferredName: root.lastPathComponent)
     }
 
@@ -129,7 +141,7 @@ public enum DebugPreparation {
     /// Matches `dotnet run`: the program runs from the project folder with the launch profile's
     /// environment, URLs and arguments. Without them an ASP.NET app starts as Production with the
     /// solution folder as content root, misses appsettings.Development.json and often exits at once.
-    static func dotnetLaunch(_ config: RunConfiguration, in root: URL) throws -> DebugLaunch {
+    static func dotnetLaunch(_ config: RunConfiguration, in root: URL, onStart: ((Process) -> Void)? = nil) throws -> DebugLaunch {
         let projectPath = config.command[3]
         let project = URL(fileURLWithPath: projectPath, relativeTo: root).standardizedFileURL
         let profileName = config.command.firstIndex(of: "--launch-profile")
@@ -142,17 +154,17 @@ public enum DebugPreparation {
         environment.merge(config.environment) { _, override in override }
         // `dotnet run -- a b` passes everything after `--` to the program.
         let extra = config.command.firstIndex(of: "--").map { Array(config.command[($0 + 1)...]) } ?? []
-        return DebugLaunch(adapter: .netcoredbg, program: try dotnetExecutable(projectPath, in: root),
+        return DebugLaunch(adapter: .netcoredbg, program: try dotnetExecutable(projectPath, in: root, onStart: onStart),
                            arguments: (profile?.arguments ?? []) + extra,
                            directory: project.deletingLastPathComponent(), environment: environment)
     }
 
-    private static func dotnetExecutable(_ project: String, in root: URL) throws -> URL {
+    private static func dotnetExecutable(_ project: String, in root: URL, onStart: ((Process) -> Void)?) throws -> URL {
         func properties(_ framework: String?) throws -> JSONValue {
             var args = ["msbuild", project, "-nologo", "-property:Configuration=Debug",
                         "-getProperty:TargetPath,TargetFramework,TargetFrameworks,OutputType"]
             if let framework { args.append("-property:TargetFramework=" + framework) }
-            let out = try command("dotnet", args, in: root).stdout
+            let out = try command("dotnet", args, in: root, onStart: onStart).stdout
             guard let start = out.firstIndex(of: UInt8(ascii: "{")),
                   let props = JSONValue.decode(out[start...])?["Properties"] else {
                 throw Failure(L("MSBuild did not report the assembly path for \(project)."))
@@ -171,7 +183,7 @@ public enum DebugPreparation {
             throw Failure(L("\(project) does not produce a launchable .NET assembly."))
         }
         let parameters = ["build", project, "-c", "Debug"]
-        try command("dotnet", parameters + (framework.flatMap { $0.isEmpty ? nil : ["-f", $0] } ?? []), in: root)
+        try command("dotnet", parameters + (framework.flatMap { $0.isEmpty ? nil : ["-f", $0] } ?? []), in: root, onStart: onStart)
         return try existing(URL(fileURLWithPath: path, relativeTo: root).standardizedFileURL)
     }
 

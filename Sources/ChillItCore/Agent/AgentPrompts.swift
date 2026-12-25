@@ -101,7 +101,8 @@ public enum AgentPrompts {
         "run_process", "read_process", "update_plan", "ask_user", "git_diff",
         "append_file", "delete_file", "move_file", "create_directory", "write_file",
         "read_artifact", "show_file", "generate_image", "web_search", "web_fetch",
-        "find_usages", "get_problems", "run_tests"
+        "find_usages", "get_problems", "run_tests",
+        "debug_start", "debug_step", "debug_evaluate", "debug_stop"
     ]
 
     /// Project file changes that wait for the task's plan; a created folder or a generated image does not.
@@ -168,6 +169,7 @@ public enum AgentPrompts {
         if tools.contains("generate_image") { abilities.append("generate and edit images (generate_image)") }
         if tools.contains("web_search") { abilities.append("search the web and read pages (web_search, web_fetch)") }
         if tools.contains("run_tests") { abilities.append("run the project's tests (run_tests)") }
+        if tools.contains("debug_start") { abilities.append("run a test or program under the debugger and see real values (debug_start, debug_step, debug_evaluate)") }
         if tools.contains("find_usages") { abilities.append("ask the language server about names and errors (find_usages, get_problems)") }
         if tools.contains("run_process") { abilities.append("run programs on the user's computer (run_process)") }
         if !tools.isDisjoint(with: ["create_file", "replace_text", "edit_file"]) { abilities.append("create and edit project files") }

@@ -34,6 +34,7 @@ public final class AgentToolbox: @unchecked Sendable {
     public let workspace: AgentWorkspace
     public let project: AgentProject
     public let processes: AgentProcesses
+    let debugger: AgentDebugger
     public let web: AgentWeb
     /// The server's image model; generate_image is offered only with one. Set it before a run, not during one.
     public var images: AgentImageService? {
@@ -80,6 +81,7 @@ public final class AgentToolbox: @unchecked Sendable {
         workspace = AgentWorkspace(root: root, limits: limits)
         project = AgentProject(root: root)
         processes = AgentProcesses(workspace: workspace)
+        debugger = AgentDebugger(workspace: workspace)
         self.web = web
         self.imageService = images
     }
@@ -96,6 +98,7 @@ public final class AgentToolbox: @unchecked Sendable {
 
     public func finishRun() {
         processes.stopAll()
+        debugger.stop()
         code?.finishRun()
     }
 
@@ -168,9 +171,11 @@ public final class AgentToolbox: @unchecked Sendable {
                  [("steps", S.array(planItem, maxItems: 20))], "steps"),
             spec("ask_user", "Ask the user a necessary question, optionally with choices.", .userInteraction, [("question", S.string()), ("options", S.array(S.string()))], "question")
         ]
-        if codeService != nil {
-            list += codeSpecs { AgentToolSpec(name: $0, description: $1, parameters: S.object($3, required: $4), effect: $2) }
+        func make(_ name: String, _ description: String, _ effect: AgentToolEffect, _ properties: [(String, JSONValue)], _ required: [String]) -> AgentToolSpec {
+            AgentToolSpec(name: name, description: description, parameters: S.object(properties, required: required), effect: effect)
         }
+        list += debugSpecs(make)
+        if codeService != nil { list += codeSpecs(make) }
         if let images = imageService {
             var properties: [(String, JSONValue)] = [("prompt", S.boundedString(4000)), ("path", S.string()), ("size", S.boundedString(16))]
             if images.supportsEditing { properties.append(("reference_image", S.string())) }
@@ -355,6 +360,8 @@ public final class AgentToolbox: @unchecked Sendable {
             return .success(["answer": .string(answer)])
         case "go_to_definition", "find_usages", "get_problems", "run_tests":
             return try await runCodeTool(name, args)
+        case "debug_start", "debug_step", "debug_evaluate", "debug_stop":
+            return try await runDebugTool(name, args)
         case "generate_image":
             return try await generateImage(args)
         default:

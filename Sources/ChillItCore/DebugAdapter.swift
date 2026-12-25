@@ -222,6 +222,9 @@ public struct DebugLaunch: Sendable {
 
     let runtimeLaunch: Bool
     let android: Android?
+    /// A Python module to run instead of `program`, such as `pytest`, and the interpreter of the project.
+    let module: String?
+    let interpreter: String?
 
     struct Android: Sendable {
         let config: RunConfiguration
@@ -237,6 +240,8 @@ public struct DebugLaunch: Sendable {
         directory = config.directory
         environment = [:]
         runtimeLaunch = false
+        module = nil
+        interpreter = nil
         android = Android(config: config, deviceID: deviceID, hidesEmulator: hidesEmulator)
     }
 
@@ -244,11 +249,26 @@ public struct DebugLaunch: Sendable {
                 environment: [String: String] = [:], runtimeLaunch: Bool = false) {
         self.runtimeLaunch = runtimeLaunch
         android = nil
+        module = nil
+        interpreter = nil
         self.adapter = adapter
         self.program = program
         self.arguments = arguments
         self.directory = directory
         self.environment = environment
+    }
+
+    /// Runs a Python module (`python -m module`) with the project's own interpreter.
+    init(pythonModule module: String, arguments: [String], directory: URL, interpreter: String) {
+        adapter = .debugpy
+        program = directory
+        self.arguments = arguments
+        self.directory = directory
+        environment = [:]
+        runtimeLaunch = false
+        android = nil
+        self.module = module
+        self.interpreter = interpreter
     }
 
     /// Adapter command line, or nil when the adapter is not installed.
@@ -301,8 +321,12 @@ public struct DebugLaunch: Sendable {
             }
             return .object(config)
         case .debugpy:
-            return ["type": "python", "request": "launch", "program": program, "cwd": cwd, "args": args,
-                    "console": "internalConsole", "justMyCode": true, "redirectOutput": true]
+            // Programs the script starts are not debugged: nobody would attach to them, and they would wait for that.
+            var config: [String: JSONValue] = ["type": "python", "request": "launch", "cwd": cwd, "args": args, "subProcess": false,
+                                               "console": "internalConsole", "justMyCode": true, "redirectOutput": true]
+            if let module { config["module"] = .string(module) } else { config["program"] = program }
+            if let interpreter { config["python"] = [.string(interpreter)] }
+            return .object(config)
         case .lldb:
             return ["program": program, "cwd": cwd, "args": args, "stopOnEntry": false]
         case .netcoredbg:
@@ -574,12 +598,20 @@ public final class DebugSession: @unchecked Sendable {
 
     /// Writes to the console what was thrown.
     private func explainException(thread: Int) {
-        guard state.withLock({ $0.explainsExceptions }) else { return }
-        request("exceptionInfo", ["threadId": .number(Double(thread))]) { [weak self] ok, body in
-            guard ok, let body else { return }
+        exception(thread: thread) { [weak self] text in
+            if let text { self?.onEvent?(.output(category: "stderr", text: text + "\n")) }
+        }
+    }
+
+    /// The type and message of the exception a thread stopped at; nil when the adapter does not tell.
+    public func exception(thread: Int, completion: @escaping @Sendable (String?) -> Void) {
+        if let child = focused.withLock({ $0 }) { return child.exception(thread: thread, completion: completion) }
+        guard state.withLock({ $0.explainsExceptions }) else { return completion(nil) }
+        request("exceptionInfo", ["threadId": .number(Double(thread))]) { ok, body in
+            guard ok, let body else { return completion(nil) }
             let parts = [body["exceptionId"]?.stringValue, body["description"]?.stringValue ?? body["details"]?["message"]?.stringValue]
             let text = parts.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: ": ")
-            if !text.isEmpty { self?.onEvent?(.output(category: "stderr", text: text + "\n")) }
+            completion(text.isEmpty ? nil : text)
         }
     }
 
@@ -773,6 +805,11 @@ public final class DebugSession: @unchecked Sendable {
     public func stepOut(thread: Int) { request("stepOut", ["threadId": .number(Double(thread))]) }
     public func pause(thread: Int) { request("pause", ["threadId": .number(Double(thread))]) }
 
+    /// The threads of the running program, the main one first.
+    public func threads(completion: @escaping @Sendable ([Int]) -> Void) {
+        request("threads") { _, body in completion(body?["threads"]?.arrayValue?.compactMap { $0["id"]?.intValue } ?? []) }
+    }
+
     public func stop() {
         let alreadyEnded = state.withLock { state -> Bool in
             defer { state.ended = true }
@@ -809,7 +846,7 @@ public final class DebugSession: @unchecked Sendable {
 
     private func request(_ command: String, _ arguments: JSONValue? = nil,
                          reply: (@Sendable (Bool, JSONValue?) -> Void)? = nil) {
-        if ["stackTrace", "scopes", "variables", "evaluate", "setVariable", "setExpression", "continue", "next", "stepIn", "stepOut", "pause"].contains(command),
+        if ["stackTrace", "scopes", "variables", "evaluate", "setVariable", "setExpression", "continue", "next", "stepIn", "stepOut", "pause", "threads"].contains(command),
            let child = focused.withLock({ $0 }) {
             child.request(command, arguments, reply: reply)
             return

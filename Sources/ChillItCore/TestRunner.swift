@@ -277,7 +277,7 @@ private struct TestRunSession {
                 if !names.isEmpty { args += ["--"] + Array(Set(names)).sorted() }
             }
         }
-        let result = try run(python(), args)
+        let result = try run(Toolchain.python(for: target.directory), args)
         if action.measuresCoverage {
             guard let data = try? FileIOGate.read(covered) else {
                 let tests = try TestReportParser.junit(junit, kind: .pytest, collection: TestReportParser.pytestCollection(collected))
@@ -290,17 +290,6 @@ private struct TestRunSession {
             ? discovery
             : try TestReportParser.junit(junit, kind: .pytest, collection: discovery)
         return report(tests, output: result, allowsNoTests: result.status == 5)
-    }
-
-    private func python() -> String {
-        #if os(Windows)
-        let candidates = [".venv/Scripts/python.exe", "venv/Scripts/python.exe"]
-        #else
-        let candidates = [".venv/bin/python", "venv/bin/python"]
-        #endif
-        let installed = Toolchain.python()
-        return candidates.map { WorkspacePaths.display(target.directory.appendingPathComponent($0)) }
-            .first(where: FileManager.default.isExecutableFile(atPath:)) ?? installed
     }
 
     private static let pytestBridge = """

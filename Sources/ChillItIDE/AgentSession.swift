@@ -104,6 +104,15 @@ struct AgentStepRow: Equatable {
             target = args["path"]?.stringValue ?? ""
         case "go_to_definition", "find_usages":
             target = [args["symbol"]?.stringValue, args["path"]?.stringValue].compactMap { $0 }.joined(separator: " · ")
+        case "debug_start":
+            let places = (args["breakpoints"]?.arrayValue ?? []).compactMap { item in
+                item["path"]?.stringValue.map { "\($0):\(item["line"]?.intValue ?? 0)" }
+            }
+            target = ([args["test"]?.stringValue ?? args["program"]?.stringValue].compactMap { $0 } + places).joined(separator: " · ")
+        case "debug_step":
+            target = args["action"]?.stringValue ?? ""
+        case "debug_evaluate":
+            target = (args["expressions"]?.arrayValue ?? []).compactMap(\.stringValue).joined(separator: ", ")
         case "run_tests":
             target = [args["target"]?.stringValue, args["filter"]?.stringValue].compactMap { $0 }.joined(separator: " · ")
         default:

@@ -149,6 +149,7 @@ public final class AgentRunner: @unchecked Sendable {
         var text = profile.systemPrompt
         if configuration.requirePlan && offered.contains(where: { $0.name == "update_plan" }) { text += "\n" + AgentPrompts.planFirstRule }
         if offered.contains(where: { $0.name == "find_usages" }) { text += "\n" + AgentToolbox.codeRule }
+        if offered.contains(where: { $0.name == "debug_start" }) { text += "\n" + AgentToolbox.debugRule }
         text += "\n" + AgentPrompts.todayLine() + "\n" + AgentPrompts.hostEnvironment
         if let map = toolbox.project.projectMap() { text += "\n\nProject map:\n" + map }
         let message = AgentMessage(role: .system, content: text)

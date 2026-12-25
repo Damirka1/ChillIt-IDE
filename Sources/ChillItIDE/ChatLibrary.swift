@@ -144,7 +144,7 @@ final class ChatLibrary {
     func shutdown() {
         for session in sessions.values {
             if session.isStreaming { session.stop() }
-            session.runner?.toolbox.processes.stopAll()
+            session.runner?.toolbox.finishRun()
             save(session)
         }
         store?.flush()

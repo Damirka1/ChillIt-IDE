@@ -284,6 +284,7 @@ final class ChatSession {
         case .toolFinished(let id, let name, let result):
             if let row = entry.steps.lastIndex(where: { $0.id == id && $0.state == .running }) {
                 entry.steps[row].state = result.ok ? .ok : .failed(result.errorCode ?? "error")
+                if result.ok, let outcome = AgentDebugSummary.outcome(of: name, result.data) { entry.steps[row].text += " → " + outcome }
             }
             if name == "ask_user" { entry.question = nil }
             if let change = result.change {

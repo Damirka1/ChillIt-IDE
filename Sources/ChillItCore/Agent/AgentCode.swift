@@ -255,6 +255,8 @@ extension AgentToolbox {
             }
             target = fitting[0]
         }
+        // A program that stands in the debugger keeps its files from being built again.
+        debugger.stop()
         let action: TestAction = filter.flatMap { $0.isEmpty ? nil : .runFilter($0) } ?? .runAll
         let run = TestRunStop()
         let timer = DispatchWorkItem { run.stop(timedOut: true) }

@@ -176,6 +176,17 @@ public enum Toolchain {
         #endif
     }
 
+    /// The interpreter of the project's virtual environment, or the usual one.
+    static func python(for project: URL) -> String {
+        #if os(Windows)
+        let candidates = [".venv/Scripts/python.exe", "venv/Scripts/python.exe"]
+        #else
+        let candidates = [".venv/bin/python", "venv/bin/python"]
+        #endif
+        return candidates.map { WorkspacePaths.display(project.appendingPathComponent($0)) }
+            .first(where: FileManager.default.isExecutableFile(atPath:)) ?? python()
+    }
+
     /// The JDK's `java` used to run Gradle tooling and the debug relay.
     public static func javaCommand() -> String {
         let env = environment()
