@@ -10,14 +10,7 @@ public final class TestHistory: Sendable {
         public let passed: Date
         public let failed: Date
         /// Empty: the test passed and failed with the same code.
-        public let files: [File]
-    }
-
-    public struct File: Sendable, Equatable {
-        public let path: String
-        public let diff: String
-        public let added: Int
-        public let removed: Int
+        public let files: [FileDiff]
     }
 
     private struct Log: Codable {
@@ -160,13 +153,10 @@ public final class TestHistory: Sendable {
         }
     }
 
-    private func files(from old: String, to new: String) -> [File]? {
+    private func files(from old: String, to new: String) -> [FileDiff]? {
         guard old != new else { return [] }
         guard let output = git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--src-prefix=a/", "--dst-prefix=b/", old, new, "--"]) else { return nil }
-        return GitHubCLI.split(String(decoding: output, as: UTF8.self)).map { file in
-            let parsed = ParsedDiff.parse(file.diff)
-            return File(path: file.path, diff: file.diff, added: parsed.addedCount, removed: parsed.removedCount)
-        }
+        return FileDiff.list(String(decoding: output, as: UTF8.self))
     }
 
     // MARK: - Code
@@ -209,10 +199,8 @@ public final class TestHistory: Sendable {
             // The bytes as they are: no line ends changed and no filter programs of the project started.
             try? FileIOGate.write(Data("* -text -filter -ident -working-tree-encoding\n".utf8), to: info.appendingPathComponent("attributes"))
         }
-        // Caches and keys. A project that has its own list knows better whether `build` holds results or scripts.
-        let names = WorkspaceFileIndex.skippedFolders
-            .subtracting(FileManager.default.fileExists(atPath: project.appendingPathComponent(".gitignore").path) ? ["bin", "obj", "build"] : [])
-        let ignored = (names.sorted().map { $0 + "/" } + [".pytest_cache/", ".mypy_cache/", ".env", ".env.*", "*.pem", "*.key", "*.pfx"]).joined(separator: "\n") + "\n"
+        // Caches and keys.
+        let ignored = (WorkspaceFileIndex.cacheFolders(of: project).sorted().map { $0 + "/" } + [".env", ".env.*", "*.pem", "*.key", "*.pfx"]).joined(separator: "\n") + "\n"
         let list = info.appendingPathComponent("exclude")
         if (try? FileIOGate.read(list)) != Data(ignored.utf8) { try? FileIOGate.write(Data(ignored.utf8), to: list) }
         return true

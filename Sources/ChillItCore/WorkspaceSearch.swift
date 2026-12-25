@@ -15,6 +15,13 @@ public struct WorkspaceFileIndex: Sendable {
         "bin", "obj", "build", ".venv", "venv"
     ]
 
+    /// Folders that only hold what tools made. A project with a list of ignored files knows better whether `build` holds
+    /// results or scripts.
+    static func cacheFolders(of root: URL) -> Set<String> {
+        let hasList = FileManager.default.fileExists(atPath: root.appendingPathComponent(".gitignore").path)
+        return skippedFolders.subtracting(hasList ? ["bin", "obj", "build"] : []).union([".pytest_cache", ".mypy_cache", ".ruff_cache"])
+    }
+
     /// Folders with a dot that hold a project's own files, unlike the caches of its tools.
     static let projectDotFolders: Set<String> = [
         ".github", ".gitlab", ".gitea", ".forgejo", ".circleci", ".azuredevops", ".devcontainer", ".vscode", ".config",

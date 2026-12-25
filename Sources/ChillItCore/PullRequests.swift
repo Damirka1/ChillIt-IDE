@@ -104,14 +104,15 @@ public struct GitHubCLI: Sendable {
 
     public func checkOut(_ number: Int) throws { try run(["pr", "checkout", String(number)]) }
 
-    /// Pushes the current branch and asks to merge it into the default one. Returns the address.
-    public func create(title: String, body: String, isDraft: Bool) throws -> String {
+    /// Pushes the current branch and asks to merge it into `base`, or into the default one. Returns the address.
+    public func create(title: String, body: String, isDraft: Bool, base: String? = nil) throws -> String {
         let git = GitClient(root: root)
         let branch = try git.git(["rev-parse", "--abbrev-ref", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
         guard branch != "HEAD" else { throw Failure(errorDescription: L("Check out a branch first.")) }
         _ = try git.git(["push", "-u", "origin", "HEAD"])
         // One argument with its value: Foundation drops an empty one on Windows, and gh would take "--draft" for the text.
-        let output = try run(["pr", "create", "--head", branch, "--title=\(title)", "--body=\(body)"] + (isDraft ? ["--draft"] : []))
+        let output = try run(["pr", "create", "--head", branch, "--title=\(title)", "--body=\(body)"]
+            + (base.map { ["--base=\($0)"] } ?? []) + (isDraft ? ["--draft"] : []))
         return output.stdoutText.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
     }
 

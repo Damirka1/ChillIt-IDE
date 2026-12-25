@@ -105,6 +105,7 @@ The pictures show made-up projects and tasks.
 - HTTP client: requests in `.http` files with variables and environments.
 - Pull requests of a GitHub repository through the GitHub CLI: checks, changes by file, check out, create.
 - Agents work in parallel in their own copies of a project (`git worktree`) and use the tools of MCP servers from `mcp.json`.
+- **From a task to a pull request**: **Give to the agent** on an OpenProject task makes a branch and a copy of the project, and the agent does the task there and runs the tests. You look at the changes, edit the text and open the pull request; until then nothing is pushed. After a review the agent goes on in the same chat and **Update the pull request** adds a commit.
 - Split editor (`Cmd+\` / `Ctrl+\`), code templates with Tab, bookmarks (`F11`) and a window with the TODO and FIXME comments of the project.
 - Git in the editor: change bars in the gutter with Rollback and Stage Hunk, inline blame of the current line, Annotate, and the author of the last change next to the usage count.
 - Local History: snapshots on save, rename, delete, rollback and refactoring, with a diff and restore, also for deleted files.

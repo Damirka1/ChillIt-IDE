@@ -349,6 +349,8 @@ final class AIPane: Widget {
             self.onAgentSettingsChange(self.agentMode, self.agentPermissions)
         }
         transcript.onTake = { [weak self] in self.map { $0.onTakeCopy($0.chat) } }
+        transcript.onReview = { [weak self] point in self.map { $0.onReviewCopy($0.chat, point) } }
+        transcript.onRequest = { [weak self] in self.map { $0.onRequestCopy($0.chat) } }
         transcript.onUndo = { [weak self] index in self?.undoAgentChanges(at: index) }
         transcript.onOpenImage = { [weak self] url in self?.onOpenAgentFile(url) }
         transcript.onCopyMessage = { [weak self] index in self?.copyMessage(at: index) }
@@ -661,18 +663,55 @@ final class AIPane: Widget {
         setNeedsLayout()
     }
 
-    private func sendAgentPrompt(_ text: String, files: [AIFileCandidate], task: AIAttachedTask?) {
-        guard let root = chat.workRoot else { return refuse(L("Open a project folder to use the agent."), text, files: files) }
-        guard !chat.isCopyBusy else { return refuse(L("The copy of the project is not ready yet."), text, files: files) }
-        guard FileManager.default.fileExists(atPath: root.path) else {
-            return refuse(L("The project folder was not found: \(WorkspacePaths.display(root))"), text, files: files)
+    /// Gives a task to an agent of its own: a new chat, which starts as soon as its copy of the project is made.
+    /// Nil when that is not possible.
+    func assign(_ task: AIAttachedTask, title: String, prompt: String, branch: String) -> ChatSession? {
+        newChat()
+        guard chat.root != nil, !chat.isCopyBusy, chat.summary.copy == nil else { return nil }
+        agentPermissions.mode = .changes
+        agentMode = true
+        updateAgentPills()
+        onAgentSettingsChange(true, agentPermissions)
+        chat.summary.title = title
+        chat.summary.isRenamed = true
+        topic = title
+        chat.assignment = (task, prompt, branch)
+        onMakeCopy(chat)
+        return chat
+    }
+
+    /// The copy is ready. The user may look at another chat by now.
+    func begin(_ session: ChatSession) {
+        guard let work = session.assignment else { return }
+        session.assignment = nil
+        sendAgentPrompt(work.prompt, files: [], task: work.task, in: session)
+    }
+
+    /// `session`: a chat that starts by itself, on the screen or not; without one the shown chat got the text from the user.
+    private func sendAgentPrompt(_ text: String, files: [AIFileCandidate], task: AIAttachedTask?, in session: ChatSession? = nil) {
+        let chat = session ?? self.chat, isShown = chat === self.chat
+        func refuse(_ reason: String) {
+            guard session != nil else { return self.refuse(reason, text, files: files) }
+            // An answer that failed can be asked for again.
+            let turn = UUID()
+            var reply = AIMessageEntry(isUser: false, turn: turn, content: "")
+            reply.isAgent = true
+            reply.error = reason
+            chat.entries += [AIMessageEntry(isUser: true, turn: turn, task: task, content: text), reply]
+            chat.touch()
+            if isShown { rebuildTranscript(scrollToBottom: true) } else { onChatNeedsAttention(chat, false) }
         }
-        if let reason = library.refusal(for: chat, writes: agentPermissions.mode == .changes) { return refuse(reason, text, files: files) }
+        guard let root = chat.workRoot else { return refuse(L("Open a project folder to use the agent.")) }
+        guard !chat.isCopyBusy else { return refuse(L("The copy of the project is not ready yet.")) }
+        guard FileManager.default.fileExists(atPath: root.path) else {
+            return refuse(L("The project folder was not found: \(WorkspacePaths.display(root))"))
+        }
+        if let reason = library.refusal(for: chat, writes: agentPermissions.mode == .changes) { return refuse(reason) }
         let profile = aiSettings.activeChatProfile
         guard let runner = chat.makeRunner(configuration: AgentConfiguration(profile: profile, thinking: aiSettings.chatThinking),
                                            limits: AgentReadLimits.forContextWindow(profile.contextWindow)) else { return }
         let discoverImages = runner.toolbox.images == nil
-        // The language servers and the test runner know the open project, not its copies.
+        // The language servers know the open project, not its copies.
         if runner.toolbox.code == nil, chat.summary.copy == nil { runner.toolbox.code = makeCodeService() }
         if chat.summary.copy == nil {
             let history = testHistory(root), report = onAgentTests
@@ -684,20 +723,23 @@ final class AIPane: Widget {
         let questions = chat.questions
         runner.toolbox.askUser = { _, _ in await questions.wait() }
 
-        connectionStatusText = ""
         let turn = UUID()
-        entries.append(AIMessageEntry(isUser: true, turn: turn, files: files, task: task, content: text))
+        chat.entries.append(AIMessageEntry(isUser: true, turn: turn, files: files, task: task, content: text))
         var reply = AIMessageEntry(isUser: false, turn: turn, content: "")
         reply.isAgent = true
-        entries.append(reply)
+        chat.entries.append(reply)
         chat.writesFiles = agentPermissions.mode == .changes
         chat.beginAnswer()
-        updateSendButton()
-        rebuildTranscript(scrollToBottom: true)
+        if isShown {
+            connectionStatusText = ""
+            updateSendButton()
+            rebuildTranscript(scrollToBottom: true)
+        }
 
         let missingRefs = files.map(\.relativePath).filter { !text.contains($0) }
         var agentInput = missingRefs.isEmpty ? text : "Referenced files: \(missingRefs.joined(separator: ", "))\n\n\(text)"
-        if aiSettings.includeActiveFileContext, let ctx = editorContext {
+        // A task from elsewhere is not about the file that happens to be open.
+        if session == nil, aiSettings.includeActiveFileContext, let ctx = editorContext {
             let budget = min(48_000, max(2048, min(aiSettings.fileContextKB * 1024, profile.contextWindow - profile.maxOutputTokens)))
             agentInput = ctx.agentContext(maxBytes: budget) + "\n\nUser request:\n" + agentInput
         }
@@ -834,6 +876,11 @@ final class AIPane: Widget {
     var onEditServers: () -> Void = {}
     var onTakeCopy: (ChatSession) -> Void = { _ in }
     var onOpenCopy: (ChatSession) -> Void = { _ in }
+    /// Show what the copy changed; a list of files opens at the point.
+    var onReviewCopy: (ChatSession, CGPoint) -> Void = { _, _ in }
+    /// Open a pull request with the changes of the copy, or add them to the open one.
+    var onRequestCopy: (ChatSession) -> Void = { _ in }
+    var onBrowse: (URL) -> Void = { _ in }
 
     /// The copy of a chat came, went or got a note.
     func copyChanged(_ session: ChatSession, status: String) {
@@ -842,6 +889,8 @@ final class AIPane: Widget {
         connectionStatusText = status
         statusBanner.string = status
         updateAgentPills()
+        // The buttons below the answer depend on the copy.
+        rebuildTranscript(scrollToBottom: false)
         setNeedsLayout()
     }
 
@@ -1281,7 +1330,12 @@ final class AIPane: Widget {
         let copy = chat.summary.copy, isFree = !chat.isStreaming && !chat.isCopyBusy
         var extra: [DropdownMenuOverlay.Item] = []
         if copy != nil {
+            let address = copy?.request.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil }
             extra = [.separator,
+                     .action(icon: .file, title: L("Review the changes"), enabled: isFree) { [weak self] in self.map { $0.onReviewCopy($0.chat, anchor) } },
+                     .action(icon: .gitBranch, title: Self.requestTitle(copy), enabled: isFree) { [weak self] in self.map { $0.onRequestCopy($0.chat) } }]
+            if let address { extra.append(.action(title: L("Open the pull request on GitHub")) { [weak self] in self?.onBrowse(address) }) }
+            extra += [
                      .action(icon: .arrowDown, title: L("Take the changes into the project"), enabled: isFree) { [weak self] in self.map { $0.onTakeCopy($0.chat) } },
                      .action(icon: .folder, title: L("Open the copy as a project")) { [weak self] in self.map { $0.onOpenCopy($0.chat) } }]
         } else if chat.root != nil, !databaseOnly {
@@ -1298,6 +1352,10 @@ final class AIPane: Widget {
                 self?.setAgentMode(true)
             }
         ] + extra)
+    }
+
+    private static func requestTitle(_ copy: GitCopy?) -> String {
+        copy?.request == nil ? L("Open a pull request…") : L("Update the pull request…")
     }
 
     private func showModelMenu() {
@@ -1364,7 +1422,7 @@ final class AIPane: Widget {
                     changes: Self.changeSummary(entry.changes),
                     images: entry.images,
                     canUndo: !entry.changes.isEmpty && !entry.undone && !live,
-                    canTake: chat.summary.copy != nil && !entry.changes.isEmpty && !entry.undone && !isStreaming && index == entries.count - 1,
+                    requestTitle: chat.summary.copy != nil && chat.hasWork && !isStreaming && index == entries.count - 1 ? Self.requestTitle(chat.summary.copy) : nil,
                     question: entry.question,
                     status: live ? (entry.round > 0 ? L("Step \(entry.round) · \(max(0, chat.lastWaitSecond)) s") : L("Starting…")) : nil
                 )
@@ -1914,8 +1972,8 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
         var changes: [String]
         var images: [URL]
         var canUndo: Bool
-        /// The changes are in the chat's own copy of the project.
-        var canTake = false
+        /// The changes are in the chat's own copy of the project: what the button for a pull request says.
+        var requestTitle: String?
         var question: String?
         var status: String?
     }
@@ -1925,6 +1983,8 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
     var onReplace: (String) -> Void = { _ in }
     var onUndo: (Int) -> Void = { _ in }
     var onTake: () -> Void = {}
+    var onReview: (CGPoint) -> Void = { _ in }
+    var onRequest: () -> Void = {}
     var onOpenImage: (URL) -> Void = { _ in }
     var onCopyMessage: (Int) -> Void = { _ in }
     var onEdit: (Int) -> Void = { _ in }
@@ -2243,6 +2303,8 @@ private final class AITranscriptContent: Widget, KeyInputReceiver {
             card.onReplace = { [weak self] in self?.onReplace($0) }
             let position = cards.count
             card.onTake = { [weak self] in self?.onTake() }
+            card.onReview = { [weak self] in self?.onReview($0) }
+            card.onRequest = { [weak self] in self?.onRequest() }
             card.onUndo = { [weak self] in self?.onUndo(position) }
             card.onCopyMessage = { [weak self] in self?.onCopyMessage(position) }
             card.onEdit = { [weak self] in self?.onEdit(position) }
@@ -2320,6 +2382,8 @@ private final class AIMessageCard: Widget {
     var onReplace: (String) -> Void = { _ in }
     var onUndo: () -> Void = {}
     var onTake: () -> Void = {}
+    var onReview: (CGPoint) -> Void = { _ in }
+    var onRequest: () -> Void = {}
     var onCopyMessage: () -> Void = {}
     var onEdit: () -> Void = {}
     var onAgain: (Widget) -> Void = { _ in }
@@ -2356,6 +2420,8 @@ private final class AIMessageCard: Widget {
     private let changesLabel: Label
     private let undoPill: AIActionPill
     private let takePill: AIActionPill
+    private let reviewPill: AIActionPill
+    private let requestPill: AIActionPill
     private var imageWidgets: [(url: URL, widget: AIImagePreview)] = []
     private var agent: AITranscriptContent.AgentModel?
 
@@ -2375,6 +2441,8 @@ private final class AIMessageCard: Widget {
         changesLabel = Label(renderer, "", size: 11, role: .secondary)
         changesLabel.wrapsContent = true
         takePill = AIActionPill(renderer: renderer, title: L("Take the changes into the project"), prominent: false)
+        reviewPill = AIActionPill(renderer: renderer, title: L("Review the changes"), prominent: false)
+        requestPill = AIActionPill(renderer: renderer, title: "", prominent: false)
         undoPill = AIActionPill(renderer: renderer, title: L("Undo changes"), prominent: false)
         super.init()
         for w in [bg, metricsLabel, reasoningLabel, planLabel, stepsLabel, questionLabel, changesLabel] as [Widget] {
@@ -2403,7 +2471,14 @@ private final class AIMessageCard: Widget {
         undoPill.onPress = { [weak self] in self?.onUndo() }
         addChild(takePill)
         takePill.onPress = { [weak self] in self?.onTake() }
-        takePill.isActiveTint = true
+        addChild(reviewPill)
+        reviewPill.onPress = { [weak self] in
+            guard let frame = self?.reviewPill.absoluteFrame else { return }
+            self?.onReview(CGPoint(x: frame.minX, y: frame.maxY + 4))
+        }
+        addChild(requestPill)
+        requestPill.onPress = { [weak self] in self?.onRequest() }
+        for pill in [takePill, reviewPill, requestPill] { pill.isActiveTint = true }
         for button in [copyReply, edit, again, details, delete] {
             button.onHover = { [weak self] in
                 self?.overButton = $0
@@ -2433,7 +2508,7 @@ private final class AIMessageCard: Widget {
         stepsLabel.fontSize = isWide ? 12 : 11
         metricsLabel.fontSize = isWide ? 11.5 : 10
         questionLabel.fontSize = isWide ? 14 : 12
-        for pill in [undoPill, takePill] { pill.isLarge = isWide }
+        for pill in [undoPill, takePill, reviewPill, requestPill] { pill.isLarge = isWide }
         lastContentSignature = ""
         for w in bodyWidgets { w.removeFromParent() }
         bodyWidgets = []
@@ -2483,6 +2558,7 @@ private final class AIMessageCard: Widget {
         questionLabel.string = model?.question.map { L("Question: ") + $0 + L("\nAnswer in the box below.") } ?? ""
         changesLabel.string = model.map { $0.changes.isEmpty ? "" : L("Changed files\n") + $0.changes.joined(separator: "\n") } ?? ""
         undoPill.title = L("Undo changes")
+        if let title = model?.requestTitle { requestPill.title = title }
         let urls = model?.images ?? []
         if imageWidgets.map(\.url) != urls {
             for item in imageWidgets { item.widget.removeFromParent() }
@@ -2505,7 +2581,7 @@ private final class AIMessageCard: Widget {
         let before = [label(planLabel), !hasDetails ? label(stepsLabel) : nil].compactMap { $0 }
         var after = [label(questionLabel), label(changesLabel)].compactMap { $0 }
         for item in imageWidgets { after.append((item.widget, min(260, width / max(0.2, item.widget.ratio)))) }
-        if agent.canTake { after.append((takePill, 22)) }
+        if agent.requestTitle != nil { after += [(reviewPill, 22), (requestPill, 22), (takePill, 22)] }
         if agent.canUndo { after.append((undoPill, 22)) }
         return (before, after)
     }
@@ -2667,7 +2743,7 @@ private final class AIMessageCard: Widget {
         let palette = ChillPalette.of(theme)
         bg.cornerRadius = metrics == .wide ? 18 : 14
         bg.color = palette.tabSelected
-        let parts = [bg, metricsLabel, reasoningLabel, planLabel, stepsLabel, questionLabel, changesLabel, undoPill, takePill,
+        let parts = [bg, metricsLabel, reasoningLabel, planLabel, stepsLabel, questionLabel, changesLabel, undoPill, takePill, reviewPill, requestPill,
                      copyReply, edit, again, details, delete] + imageWidgets.map(\.widget) as [Widget]
         for part in parts { part.frame = .zero }
         for button in [copyReply, edit, again, details, delete] { button.iconTint = palette.textSecondary }

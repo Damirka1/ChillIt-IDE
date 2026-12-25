@@ -4,7 +4,8 @@ import Foundation
 
 /// Results of background work around a task: starting it, its commits and its time.
 enum OPWorkEvent: Sendable {
-    case plan(OPWorkPlan)
+    /// What starting the task would do; `forAgent`: an agent starts it, not the user.
+    case plan(OPWorkPlan, forAgent: Bool)
     case started(Int, changed: Bool)
     case notStarted(Int, String)
     case commits(Int, [GitCommit])
@@ -38,17 +39,17 @@ extension OpenProjectOverlay {
     }
 
     /// Asks the server what "Start work" would change; the window then shows the plan.
-    func prepareWork(on id: Int) {
+    func prepareWork(on id: Int, forAgent: Bool = false) {
         guard let api = client, !busy else { return }
         guard repository() != nil else {
             onNotice(L("Open the project of this task first"), L("Starting work creates a branch, and no Git repository is open."), true)
             return
         }
         #if DEBUG
-        if previewExtras, let draft { workInbox.put(.plan(OPWorkPlan(draft, user: nil))); wake(); return }
+        if previewExtras, let draft { workInbox.put(.plan(OPWorkPlan(draft, user: nil), forAgent: forAgent)); wake(); return }
         #endif
         post {
-            do { return .plan(try await api.workPlan(id)) }
+            do { return .plan(try await api.workPlan(id), forAgent: forAgent) }
             catch { return .notStarted(id, (error as? OPError ?? .network).rawValue) }
         }
     }
@@ -149,7 +150,7 @@ extension OpenProjectOverlay {
         standupView?.tick()
         for event in workInbox.take() {
             switch event {
-            case .plan(let plan): onStartWork(plan)
+            case let .plan(plan, forAgent): if forAgent { onAssign(plan) } else { onStartWork(plan) }
             case let .started(id, changed):
                 guard changed else { break }
                 planningStore.invalidate()

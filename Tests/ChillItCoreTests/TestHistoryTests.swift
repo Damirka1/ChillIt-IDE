@@ -107,7 +107,7 @@ import Testing
 
     @Test func tellsTheAgentWhatChanged() throws {
         let failed = TestCaseResult(suite: "cart", name: "adds", selector: nil, status: .failed, output: "110 != 90")
-        let file = TestHistory.File(path: "cart.py", diff: "diff --git a/cart.py b/cart.py\n-minus\n+plus\n", added: 1, removed: 1)
+        let file = FileDiff(path: "cart.py", diff: "diff --git a/cart.py b/cart.py\n-minus\n+plus\n", added: 1, removed: 1)
         let change = TestHistory.Change(passed: Date(), failed: Date(), files: [file])
         let report = TestRunReport(tests: [failed], output: "", error: nil)
         let text = AgentToolbox.describe(report, target: target, timedOut: false, changes: [failed.id: change]).modelText

@@ -143,6 +143,11 @@ final class OpenProjectOverlay: Widget {
     /// The open Git repository's root.
     var repository: () -> URL? = { nil }
     var onStartWork: (OPWorkPlan) -> Void = { _ in }
+    /// The user gives the task to the agent.
+    var onAssign: (OPWorkPlan) -> Void = { _ in }
+    /// The chat where the agent works on a task; nil when there is none.
+    var agentChat: (Int) -> UUID? = { _ in nil }
+    var onShowChat: (UUID) -> Void = { _ in }
     var onNotice: (_ title: String, _ message: String, _ isError: Bool) -> Void = { _, _, _ in }
     /// The task of the checked-out branch.
     var branchTask: Int?
@@ -188,6 +193,8 @@ final class OpenProjectOverlay: Widget {
             .action(title: L("Change status…"), enabled: !busy) { [weak self] in self?.askStatuses(of: id, at: point) },
             .separator,
             .action(icon: .play, title: L("Start work…")) { [weak self] in self?.prepareWork(on: id) },
+            agentChat(id).map { chat in .action(icon: .code, title: L("Show the agent's chat")) { [weak self] in self?.onShowChat(chat) } }
+                ?? .action(icon: .code, title: L("Give to the agent…")) { [weak self] in self?.prepareWork(on: id, forAgent: true) },
             .action(icon: .check, title: L("Log time…")) { [weak self] in self?.presentTimeCard(task) },
             .action(icon: .code, title: L("Break down with AI…")) { [weak self] in self?.breakDown(task) },
             .separator,
@@ -2035,6 +2042,11 @@ final class OpenProjectOverlay: Widget {
             var actions: [(title: String, width: CGFloat, primary: Bool, run: (OpenProjectOverlay) -> Void)] = []
             if branchTask != item.id {
                 actions.append((L("Start work"), 100, true, { $0.prepareWork(on: item.id) }))
+            }
+            if let chat = agentChat(item.id) {
+                actions.append((L("Show the agent's chat"), 150, false, { $0.onShowChat(chat) }))
+            } else {
+                actions.append((L("Give to the agent"), 140, false, { $0.prepareWork(on: item.id, forAgent: true) }))
             }
             let tracked = trackedDays(item.id).reduce(0) { $0 + $1.seconds }
             let timeTitle = tracked > 0 ? L("Log time · ") + OPFocusTime.text(tracked) : L("Log time")

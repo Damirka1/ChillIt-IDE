@@ -8,6 +8,9 @@
 - The agent can debug: it sets breakpoints, also conditional ones, steps, evaluates expressions and pauses a program that hangs. It works with pytest tests and with the programs the IDE can debug, and needs the permission to run programs.
 - **What broke the test?** A failed test says when it last passed and shows the files that changed between that run and its first failure, also without commits and without Git. When nothing changed, it says that the test is unstable. The agent gets the same changes. The setting for the local history turns this off too.
 - The Tests panel shows the results of the tests that the agent runs.
+- **From a task to a pull request.** **Give to the agent** on an OpenProject task makes a branch and a copy of the project, and the agent does the task there, asks when something is unclear and runs the tests. Your files stay as they are.
+- A chat with its own copy of the project shows its changes file by file and opens a pull request with them: one commit in your name and the agent's summary as the text, which you can edit, with a mention that OpenProject links to the task. The dialog says how the tests went and which unpushed commits would come along. Later changes go to the same pull request.
+- The agent runs the tests also in its own copy of the project.
 
 ### Fixed
 
@@ -15,6 +18,7 @@
 - **Debug Tests** next to a pytest test debugs that test and not the selected run configuration.
 - The mark on the line of a failed assertion appears and goes away with the result, not one run later.
 - A click on the icon of a test runs it and no longer folds its code.
+- Changes taken from an agent's copy leave out caches such as `__pycache__` that the project does not ignore.
 - Pull requests show all their files when some have Windows line ends.
 - Dates of commits are in the user's time zone on Windows.
 - A pull request without a description can be created on Windows, and as a draft it stays a draft.

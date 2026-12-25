@@ -23,6 +23,9 @@ struct AIMessageEntry {
     /// The call being written right now.
     var draft = ""
     var question: String?
+    /// The final answer when `content` also has what was said along the way.
+    var answer: String?
+    var check: AgentCheck?
     var date = Date()
 
     init(isUser: Bool, turn: UUID, files: [AIFileCandidate] = [], task: AIAttachedTask? = nil, content: String) {
@@ -48,6 +51,8 @@ struct AIMessageEntry {
         changes = saved.changes
         images = saved.images.map { URL(fileURLWithPath: $0) }
         undone = saved.undone
+        answer = saved.answer
+        check = saved.check
         date = saved.date ?? .distantPast
     }
 
@@ -65,6 +70,8 @@ struct AIMessageEntry {
         message.changes = changes
         message.images = images.map(WorkspacePaths.display)
         message.undone = undone
+        message.answer = answer
+        message.check = check
         return message
     }
 }
@@ -107,6 +114,8 @@ final class ChatSession {
     var summary: ChatSummary
     /// The agent's own copy of the project is being made or its changes are being taken.
     var isCopyBusy = false
+    /// The task to start with as soon as the copy is made.
+    var assignment: (task: AIAttachedTask, prompt: String, branch: String)?
     /// Where the agent works: the project or the chat's own copy of it.
     var workRoot: URL? { summary.copy?.url ?? root }
     var entries: [AIMessageEntry] = []
@@ -159,6 +168,22 @@ final class ChatSession {
 
     /// Nothing worth keeping yet.
     var isBlank: Bool { summary.copy == nil && !isCopyBusy && entries.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty }
+
+    /// Files were changed here and not changed back.
+    var hasWork: Bool { entries.contains { !$0.changes.isEmpty && !$0.undone } }
+    /// How the changes were tested last.
+    var check: AgentCheck? {
+        var last: AgentCheck?
+        for entry in entries where entry.isAgent {
+            if let check = entry.check { last = check } else if !entry.changes.isEmpty { last?.isOutdated = true }
+        }
+        return last
+    }
+    /// What the agent said about its changes.
+    var report: String {
+        let entry = entries.last { $0.isAgent && !$0.changes.isEmpty && !$0.undone } ?? entries.last(where: \.isAgent)
+        return entry.map { $0.answer ?? $0.content } ?? ""
+    }
 
     /// The agent asked something and cannot go on without an answer.
     var isWaiting: Bool { isStreaming && questions.isWaiting }
@@ -287,7 +312,9 @@ final class ChatSession {
                 if result.ok, let outcome = AgentDebugSummary.outcome(of: name, result.data) { entry.steps[row].text += " → " + outcome }
             }
             if name == "ask_user" { entry.question = nil }
+            if name == "run_tests", result.ok, let check = AgentCheck(result.data) { entry.check = check }
             if let change = result.change {
+                entry.check?.isOutdated = true
                 entry.changes.append(change)
                 effects.changed.append(change)
             }
@@ -312,6 +339,7 @@ final class ChatSession {
     private func finish(_ result: AgentTurnResult, _ entry: inout AIMessageEntry) {
         entry.draft = ""
         entry.question = nil
+        if result.stop == .answered, !result.answer.isEmpty, result.answer != entry.content { entry.answer = result.answer }
         for row in entry.steps.indices where entry.steps[row].state == .running { entry.steps[row].state = .failed("stopped") }
         switch result.stop {
         case .failed: entry.error = result.error ?? L("The request failed")

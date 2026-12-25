@@ -261,6 +261,7 @@ final class WorkspaceWindow {
     private(set) var isChatMode = false
     private(set) lazy var chatMode = makeChatMode()
     private(set) var rebaseOverlay: RebaseOverlay?
+    private(set) var pullRequestOverlay: PullRequestOverlay?
     private var stashMenu: (paths: [String], point: CGPoint)?
     /// The project of the opened chat while its folder is being read.
     private var followedProject: String?
@@ -347,6 +348,8 @@ final class WorkspaceWindow {
     private(set) var gitSnapshot: GitSnapshot?
     /// Work on a task that starts when its branch is checked out.
     private var startingWork: (action: String, plan: OPWorkPlan)?
+    /// Tasks given to the agent, by the chats whose copies are being made.
+    private var assignedWork: [UUID: OPWorkPlan] = [:]
     private var messageWriter: CommitMessageWriter?
     /// Status per lowercased display path, for files and the folders that contain them.
     private var gitStatusByPath: [String: GitFileStatus.Kind] = [:]
@@ -679,6 +682,16 @@ final class WorkspaceWindow {
         }
         openProject.repository = { [weak self] in self?.gitSnapshot?.root }
         openProject.onStartWork = { [weak self] in self?.promptStartWork($0) }
+        openProject.onAssign = { [weak self] in self?.promptAssignment($0) }
+        openProject.agentChat = { [weak self] task in
+            guard let self, let folder else { return nil }
+            return rightPanel.aiPane.library.summaries(of: folder).first { $0.copy?.task == task }?.id
+        }
+        openProject.onShowChat = { [weak self] id in
+            guard let self else { return }
+            rightPanel.aiPane.openChat(id)
+            revealAI()
+        }
         openProject.onBreakDown = { [weak self] task in
             self?.revealAI()
             self?.rightPanel.aiPane.runAgent(OpenProjectOverlay.breakdownPrompt(task))
@@ -1361,6 +1374,11 @@ final class WorkspaceWindow {
                 rebase.handleKey(event)
                 return true
             }
+            if let self, let request = self.pullRequestOverlay {
+                // What is not for the dialog goes to its fields, never to commands of the window behind it.
+                if request.handleKey(event, moveFocus: { self.input.becomeFirstResponder($0) }) { return true }
+                return !(self.input.focusedWidget === request.titleField || self.input.focusedWidget === request.bodyField)
+            }
             self?.keepFocusInChats()
             // Recording a new shortcut in Settings: the keys go to the recorder, not to commands.
             if self?.input.focusedWidget is KeyCaptureButton { return false }
@@ -2016,7 +2034,48 @@ final class WorkspaceWindow {
                 case .success(let copy):
                     chat.summary.copy = copy
                     pane.copyChanged(chat, status: L("The agent works in a copy made from the last commit, on the branch \(copy.branch)."))
-                case .failure(let error): pane.copyChanged(chat, status: error.localizedDescription)
+                    pane.begin(chat)
+                    if let plan = assignedWork.removeValue(forKey: id) {
+                        openProject.applyWork(plan)
+                        // The task offers the chat now.
+                        if openProject.parent != nil { openProject.render() }
+                    }
+                case .failure(let error):
+                    pane.copyChanged(chat, status: error.localizedDescription)
+                    guard let plan = assignedWork.removeValue(forKey: id) else { continue }
+                    pane.deleteChat(id)
+                    notifications.post(kind: .error, title: L("The agent did not start on #\(plan.task.id)"), message: error.localizedDescription, actions: [])
+                }
+                refreshGit()
+            case .copyChanges(let id, let point, let result):
+                guard let copy = rightPanel.aiPane.library.session(id)?.summary.copy else { continue }
+                switch result {
+                case .success(let files) where files.isEmpty: status.setMessage(L("The copy has nothing new."))
+                case .success(let files): showFiles(files, from: .copy(copy), at: point)
+                case .failure(let error): reportGit(L("Reading the changes of the copy"), error)
+                }
+            case .copyProposal(let id, let result):
+                guard let chat = rightPanel.aiPane.library.session(id), let copy = chat.summary.copy, !chat.isStreaming, !chat.isCopyBusy else { continue }
+                switch result {
+                case .success(let proposal) where proposal.isPublished:
+                    rightPanel.aiPane.copyChanged(chat, status: L("The pull request has all changes already."))
+                case .success(let proposal): presentPullRequest(proposal, of: copy, in: chat)
+                case .failure(let error): reportGit(L("New Pull Request"), error)
+                }
+            case .copyPublished(let id, let copy, let result):
+                let pane = rightPanel.aiPane, isUpdate = pane.library.session(id)?.summary.copy?.request != nil
+                if let chat = pane.library.session(id) {
+                    chat.isCopyBusy = false
+                    chat.summary.copy = copy
+                    pane.copyChanged(chat, status: "")
+                }
+                let overlay = pullRequestOverlay?.chat == id ? pullRequestOverlay : nil
+                switch result {
+                case .success(let address):
+                    if overlay != nil { dismissPullRequest() }
+                    announceRequest(address, title: isUpdate ? L("The pull request is updated") : L("The pull request is open"))
+                case .failure(let error):
+                    if let overlay { overlay.fail(error.localizedDescription) } else { reportGit(L("New Pull Request"), error) }
                 }
             case .copyTaken(let id, let copy, let result):
                 let pane = rightPanel.aiPane
@@ -2059,12 +2118,7 @@ final class WorkspaceWindow {
                 switch result {
                 case .success(let address):
                     status.setMessage("")
-                    let link = URL(string: address).flatMap { $0.scheme == "https" ? $0 : nil }
-                    notifications.post(kind: .info, title: L("The pull request is open"), message: address, actions: link.map { url in
-                        [.init(title: L("Open on GitHub")) { [weak self] in self?.input.platform.openURL(url) }]
-                    } ?? [])
-                    readPulls()
-                    refreshGit()
+                    announceRequest(address, title: L("The pull request is open"))
                 case .failure(let error): reportGit(L("New Pull Request"), error)
                 }
             case .http(let id, let result):
@@ -4230,8 +4284,16 @@ final class WorkspaceWindow {
             guard let self, let root = chat.root, !chat.isCopyBusy, chat.summary.copy == nil else { return }
             chat.isCopyBusy = true
             pane.copyChanged(chat, status: L("Making a copy of the project…"))
-            io.makeCopy(of: root, for: chat.id, in: GitCopy.folder(of: chat.id, in: copiesFolder))
+            io.makeCopy(of: root, for: chat.id, in: GitCopy.folder(of: chat.id, in: copiesFolder), branch: chat.assignment?.branch, task: chat.assignment?.task.id)
         }
+        pane.onReviewCopy = { [weak self] chat, point in
+            if let copy = chat.summary.copy { self?.io.readChanges(of: copy, in: chat.id, at: point) }
+        }
+        pane.onRequestCopy = { [weak self] chat in
+            guard let self, let copy = chat.summary.copy, !chat.isStreaming, !chat.isCopyBusy, pullRequestOverlay == nil else { return }
+            io.readProposal(of: copy, in: chat.id)
+        }
+        pane.onBrowse = { [weak self] in self?.input.platform.openURL($0) }
         pane.onTakeCopy = { [weak self] chat in
             guard let self, let copy = chat.summary.copy, !chat.isStreaming, !chat.isCopyBusy, let root = chat.root else { return }
             if ChatLibrary.key(root) == ChatLibrary.key(folder), !saveBeforeGit(documents.values.filter(\.isDirty).compactMap { WorkspacePaths.relative($0.saved.url, to: root) }, root: root) { return }
@@ -5435,6 +5497,83 @@ final class WorkspaceWindow {
         input.becomeFirstResponder(overlay.field)
     }
 
+    /// Shows what giving the task to the agent will do, with the branch name to edit.
+    private func promptAssignment(_ plan: OPWorkPlan) {
+        guard let snapshot = gitSnapshot, promptOverlay == nil else { return }
+        let id = plan.task.id
+        guard settings.ai.enabled else {
+            return notifications.post(kind: .warning, title: L("The agent did not start on #\(id)"), message: L("AI is disabled in Settings."), actions: [])
+        }
+        var name = plan.branch, number = 2
+        while snapshot.branches.contains(name) { name = plan.branch + "-\(number)"; number += 1 }
+        var steps = [L("Works in a copy of \(snapshot.branch), your files stay as they are")]
+        if !snapshot.changes.isEmpty { steps.append(L("Does not see your changes without a commit: \(snapshot.changes.count)")) }
+        if let status = plan.status { steps.append(L("Moves the task: \(plan.task.links["status"]?.name ?? "—") → \(status.name)")) }
+        if plan.assignsMe { steps.append(L("Assigns the task to you")) }
+        steps.append(L("Nothing is pushed until you open the pull request"))
+        let overlay = TextPromptOverlay(
+            renderer: renderer, title: L("Give #\(id) to the agent"), placeholder: "feature/name",
+            hint: steps.map { "•  " + $0 }.joined(separator: "\n") + L("\nEnter to start · Esc to cancel"),
+            submitIcon: .play,
+            onSubmit: { [weak self] name in
+                self?.dismissPrompt()
+                self?.letAgentRunPrograms([L("It runs the tests of its changes.")], otherwise: L("Without Programs")) { [weak self] in
+                    self?.assign(plan, branch: name)
+                }
+            },
+            onDismiss: { [weak self] in self?.dismissPrompt() })
+        overlay.field.text = name
+        overlay.field.moveCursor(by: Int.max)
+        promptOverlay = overlay
+        root.addChild(overlay)
+        root.setNeedsLayout()
+        input.becomeFirstResponder(overlay.field)
+    }
+
+    private func assign(_ plan: OPWorkPlan, branch: String) {
+        revealAI()
+        guard let chat = rightPanel.aiPane.assign(AIAttachedTask(plan.task), title: TaskAssignment.title(plan.task),
+                                                  prompt: TaskAssignment.prompt(for: plan.task), branch: branch) else { return }
+        assignedWork[chat.id] = plan
+    }
+
+    private func presentPullRequest(_ proposal: GitCopyProposal, of copy: GitCopy, in chat: ChatSession) {
+        guard pullRequestOverlay == nil else { return }
+        let number = copy.task.map { "#\($0) " } ?? "", name = chat.summary.title
+        let title = copy.request == nil ? (name.hasPrefix(number) ? String(name.dropFirst(number.count)) : name)
+            : AIPane.conversationTitle(chat.entries.last(where: \.isUser)?.content ?? "")
+        let id = chat.id
+        let overlay = PullRequestOverlay(
+            renderer: renderer, chat: id, copy: copy, proposal: proposal, title: String(title.prefix(72)),
+            body: TaskAssignment.requestBody(chat.report, task: copy.task), check: chat.check,
+            submit: { [weak self] title, body, isDraft, target in
+                guard let self, let chat = rightPanel.aiPane.library.session(id), let copy = chat.summary.copy else { return }
+                chat.isCopyBusy = true
+                io.publish(copy, in: id, title: title, body: body, isDraft: isDraft, into: target)
+            }, onCancel: { [weak self] in self?.dismissPullRequest() })
+        pullRequestOverlay = overlay
+        dismissDropdown()
+        root.addChild(overlay)
+        root.setNeedsLayout()
+        input.becomeFirstResponder(overlay.titleField)
+    }
+
+    private func dismissPullRequest() {
+        pullRequestOverlay?.removeFromParent()
+        pullRequestOverlay = nil
+        root.setNeedsLayout()
+        input.becomeFirstResponder(rightPanel.aiPane.promptField)
+    }
+
+    private func announceRequest(_ address: String, title: String) {
+        let link = URL(string: address).flatMap { $0.scheme == "https" ? $0 : nil }
+        notifications.post(kind: .info, title: title, message: address, actions: link.map { url in
+            [.init(title: L("Open on GitHub")) { [weak self] in self?.input.platform.openURL(url) }]
+        } ?? [])
+        readPulls()
+        refreshGit()
+    }
+
     private func workStarted(_ plan: OPWorkPlan) {
         openProject.applyWork(plan)
         rightPanel.aiPane.attachedTask = AIAttachedTask(plan.task)
@@ -5704,7 +5843,7 @@ final class WorkspaceWindow {
     }
 
     /// The uncommitted changes, those of a pull request, or those that broke a test since it passed at a date.
-    private enum DiffSource { case workingTree, pull(Int), testRun(Date, URL) }
+    private enum DiffSource { case workingTree, pull(Int), testRun(Date, URL), copy(GitCopy) }
 
     private func showDiff(_ diff: String, for path: String, from source: DiffSource = .workingTree) {
         let id: String, title: String, comparison: DiffViewerWidget.Comparison
@@ -5717,6 +5856,8 @@ final class WorkspaceWindow {
             setChatMode(false)
         case .testRun(let date, let root):
             (id, title, comparison, directory) = ("diff@\(date.timeIntervalSince1970):" + path, L("Changed: "), .testRun, root)
+        case .copy(let copy):
+            (id, title, comparison, directory) = ("diff@\(copy.branch):" + path, L("Agent: "), .copy, copy.url)
         }
         if let existing = diffViews[id] {
             existing.viewer.update(rawDiff: diff)
@@ -7192,13 +7333,18 @@ final class WorkspaceWindow {
 
     /// The files that changed between the last good run of a test and its first failure; one file opens right away.
     private func showTestChange(_ change: TestHistory.Change, in target: TestTarget, at point: CGPoint) {
-        let open = { [weak self] (file: TestHistory.File) in
+        showFiles(change.files, from: .testRun(change.passed, target.directory), at: point)
+    }
+
+    /// A list of changed files that opens their diffs; one file opens right away.
+    private func showFiles(_ files: [FileDiff], from source: DiffSource, at point: CGPoint) {
+        let open = { [weak self] (file: FileDiff) in
             guard let self else { return }
             setChatMode(false)
-            showDiff(file.diff, for: file.path, from: .testRun(change.passed, target.directory))
+            showDiff(file.diff, for: file.path, from: source)
         }
-        if change.files.count == 1 { return open(change.files[0]) }
-        let items = change.files.map { file in
+        if files.count == 1 { return open(files[0]) }
+        let items = files.map { file in
             DropdownMenuOverlay.Item.action(icon: .file, title: file.path, shortcut: "+\(file.added) −\(file.removed)") { open(file) }
         }
         let width = DropdownMenuOverlay.fittingWidth(renderer: renderer, items: items, minimum: 240, maximum: max(240, min(560, root.bounds.width - 16)))
@@ -7224,16 +7370,21 @@ final class WorkspaceWindow {
             revealAI()
             rightPanel.aiPane.runAgent(TestInvestigation.prompt(for: test, in: target, change: testsPane.change(of: test)), inNewChat: true)
         }
+        letAgentRunPrograms([L("It runs the test and looks at its values in the debugger.")], otherwise: L("Only Read the Code"), then: start)
+    }
+
+    /// Asks once for the leave to run programs; `then` goes on with it or without.
+    private func letAgentRunPrograms(_ reasons: [String], otherwise: String, then start: @escaping () -> Void) {
         guard !settings.ai.agentAllowProcesses else { return start() }
         ask(L("Let the agent run programs?"),
-            items: [L("It runs the test and looks at its values in the debugger."), L("The Programs button below the prompt turns this off again.")],
+            items: reasons + [L("The Programs button below the prompt turns this off again.")],
             confirm: (L("Allow"), { [weak self] in
                 guard let self else { return }
                 var updated = settings
                 updated.ai.agentAllowProcesses = true
                 updateSettings(updated)
                 start()
-            }), discard: (L("Only Read the Code"), start))
+            }), discard: (otherwise, start))
     }
 
     private func openTestSource(_ location: TestSourceLocation, in target: TestTarget) {

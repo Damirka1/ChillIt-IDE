@@ -34,6 +34,10 @@ public struct ChatMessage: Codable, Sendable, Equatable {
     public var images: [String] = []
     /// The changes were taken back, or their contents were too large to keep.
     public var undone = false
+    /// The final answer when `content` also has what was said along the way.
+    public var answer: String?
+    /// The last run of the tests.
+    public var check: AgentCheck?
 
     public init(isUser: Bool, turn: UUID, content: String) {
         self.isUser = isUser
@@ -59,6 +63,8 @@ public struct ChatMessage: Codable, Sendable, Equatable {
         changes = (try? c.decodeIfPresent([AgentFileChange].self, forKey: .changes)) ?? []
         images = (try? c.decodeIfPresent([String].self, forKey: .images)) ?? []
         undone = try c.decodeIfPresent(Bool.self, forKey: .undone) ?? false
+        answer = try? c.decodeIfPresent(String.self, forKey: .answer)
+        check = try? c.decodeIfPresent(AgentCheck.self, forKey: .check)
     }
 }
 

@@ -65,7 +65,7 @@ final class DiffViewerWidget: Widget {
 
     /// What the two sides are.
     enum Comparison {
-        case workingTree, preview, history, chat, pullRequest, testRun
+        case workingTree, preview, history, chat, pullRequest, testRun, copy
 
         var titles: (before: String, after: String) {
             switch self {
@@ -75,6 +75,7 @@ final class DiffViewerWidget: Widget {
             case .chat: (L("Before the chat"), L("After the chat"))
             case .pullRequest: (L("Before the pull request"), L("After the pull request"))
             case .testRun: (L("When the test passed"), L("When it failed"))
+            case .copy: (L("In the project"), L("In the agent's copy"))
             }
         }
     }
@@ -503,7 +504,7 @@ final class DiffViewerWidget: Widget {
         var rightX = bounds.width - 10
 
         // In a dialog there is nothing to refresh, and the file would open behind it.
-        if comparison == .workingTree || comparison == .chat || comparison == .testRun {
+        if comparison == .workingTree || comparison == .chat || comparison == .testRun || comparison == .copy {
             if comparison == .workingTree {
                 refreshButton.frame = CGRect(x: rightX - 24, y: 9, width: 24, height: 24)
                 rightX -= 30

@@ -53,6 +53,10 @@ final class WorkspaceIO: Sendable {
         case copyMade(UUID, Result<GitCopy, any Error>)
         case copyTaken(UUID, GitCopy, Result<[String], any Error>)
         case copyDropped(GitCopy, Result<Bool, any Error>)
+        case copyChanges(UUID, CGPoint, Result<[FileDiff], any Error>)
+        case copyProposal(UUID, Result<GitCopyProposal, any Error>)
+        /// The copy as it is now and the address of its pull request.
+        case copyPublished(UUID, GitCopy, Result<String, any Error>)
         case gitStashApplied(Result<Bool, any Error>)
         case gitRebase(first: GitCommit, isPushed: Bool, Result<[GitRebaseStep], any Error>)
         /// Find-in-files results for the query of request `generation`.
@@ -391,8 +395,25 @@ final class WorkspaceIO: Sendable {
         queue.async { self.deliver(.gitContinued(Result { try body(GitClient(root: root)) }, action: action)) }
     }
 
-    func makeCopy(of root: URL, for chat: UUID, in folder: URL) {
-        queue.async { self.deliver(.copyMade(chat, Result { try GitClient(root: root).makeCopy(for: chat, in: folder) })) }
+    func makeCopy(of root: URL, for chat: UUID, in folder: URL, branch: String?, task: Int?) {
+        queue.async { self.deliver(.copyMade(chat, Result { try GitClient(root: root).makeCopy(for: chat, in: folder, branch: branch, task: task) })) }
+    }
+
+    func readChanges(of copy: GitCopy, in chat: UUID, at point: CGPoint) {
+        DispatchQueue.global(qos: .userInitiated).async { self.deliver(.copyChanges(chat, point, Result { try GitClient.changes(of: copy) })) }
+    }
+
+    func readProposal(of copy: GitCopy, in chat: UUID) {
+        DispatchQueue.global(qos: .userInitiated).async { self.deliver(.copyProposal(chat, Result { try GitClient.proposal(of: copy) })) }
+    }
+
+    /// Runs the project's commit hooks and talks to GitHub, so it must not hold the queue of files.
+    func publish(_ copy: GitCopy, in chat: UUID, title: String, body: String, isDraft: Bool, into target: String?) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var copy = copy
+            let result = Result { try GitClient.publish(&copy, title: title, body: body, isDraft: isDraft, into: target) }
+            self.deliver(.copyPublished(chat, copy, result))
+        }
     }
 
     /// Talks to GitHub, so it must not hold the queue of files.

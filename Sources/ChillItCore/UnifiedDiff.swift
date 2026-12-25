@@ -568,3 +568,19 @@ public struct ParsedDiff: Sendable, Equatable {
         return result
     }
 }
+
+/// The changes of one file with their size, for lists.
+public struct FileDiff: Sendable, Equatable {
+    public let path: String
+    public let diff: String
+    public let added: Int
+    public let removed: Int
+
+    /// The files of what `git diff` printed.
+    static func list(_ output: String) -> [FileDiff] {
+        GitHubCLI.split(output).map { file in
+            let parsed = ParsedDiff.parse(file.diff)
+            return FileDiff(path: file.path, diff: file.diff, added: parsed.addedCount, removed: parsed.removedCount)
+        }
+    }
+}
