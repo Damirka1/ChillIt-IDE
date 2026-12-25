@@ -45,6 +45,18 @@ public enum Localization {
         date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, timeZone: LocalTimeZone.resolved))
     }
 
+    /// The time in a sentence: "at 14:20", "yesterday at 14:20", or the whole date.
+    public static func moment(_ date: Date, now: Date = Date()) -> String {
+        var calendar = Calendar.current
+        calendar.timeZone = LocalTimeZone.resolved
+        let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: calendar.timeZone))
+        if calendar.isDate(date, inSameDayAs: now) { return L("at \(time)") }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return L("yesterday at \(time)")
+        }
+        return dateAndTime(date)
+    }
+
     /// The translation of a whole text, e.g. the raw value of an enum.
     public static func text(_ key: String) -> String {
         storage.lock.withLock { storage.table[key] } ?? key

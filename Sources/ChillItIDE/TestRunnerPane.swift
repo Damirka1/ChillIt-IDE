@@ -7,6 +7,8 @@ final class TestRunnerPane: Widget {
     var onAction: (TestTarget, TestAction) -> Void = { _, _ in }
     var onOpenSource: (TestTarget, TestSourceLocation) -> Void = { _, _ in }
     var onFindCause: (TestTarget, TestCaseResult) -> Void = { _, _ in }
+    /// Asks for the changes that broke a test; the point is below the button.
+    var onShowChange: (TestTarget, TestHistory.Change, CGPoint) -> Void = { _, _, _ in }
     /// The AI Assistant is on, so a failed test can be given to the agent.
     var findsCauses = true { didSet { if findsCauses != oldValue { setNeedsLayout() } } }
 
@@ -16,6 +18,8 @@ final class TestRunnerPane: Widget {
         var error: String?
         var collected = false
         var coverage: TestCoverage?
+        /// What changed since a failed test passed.
+        var changes: [TestCaseResult.ID: TestHistory.Change] = [:]
     }
 
     private struct SuiteID: Hashable {
@@ -43,6 +47,8 @@ final class TestRunnerPane: Widget {
     private let openSource: PrimaryButton
     /// Above the output of a failed test.
     private let findCause: PrimaryButton
+    private let whatChanged: PrimaryButton
+    private let changeNote: Label
     private let collapse = IconButton(.minus, side: 24, iconSize: 14, accessibility: L("Hide Test Runner")) {}
     private let headerDivider = Surface(.divider)
     private let detailsDivider = Surface(.divider)
@@ -74,6 +80,9 @@ final class TestRunnerPane: Widget {
         runOutput = PrimaryButton(renderer, title: L("Run Output"), style: .secondary) {}
         openSource = PrimaryButton(renderer, title: L("Go to Source"), style: .secondary) {}
         findCause = PrimaryButton(renderer, title: L("Find the Cause with AI")) {}
+        whatChanged = PrimaryButton(renderer, title: L("What Changed"), style: .secondary) {}
+        changeNote = Label(renderer, "", size: 12, role: .secondary)
+        changeNote.isHitTestVisible = false
         super.init()
         clipsToBounds = true
         tree.fontSize = 12
@@ -88,7 +97,7 @@ final class TestRunnerPane: Widget {
         details.backgroundCornerRadius = 0
         details.highlighter = { line, theme in [TextSpan(line, color: ChillPalette.of(theme).text)] }
         for item in [title, summary, singleTarget, status, tree, details, discover, runAll, cover, rerunFailed, runOutput, openSource,
-                     findCause, collapse, headerDivider, detailsDivider, detailsPlaceholder] as [Widget] {
+                     findCause, whatChanged, changeNote, collapse, headerDivider, detailsDivider, detailsPlaceholder] as [Widget] {
             addChild(item)
         }
         collapse.onPress = { [weak self] in self?.onCollapse() }
@@ -114,6 +123,11 @@ final class TestRunnerPane: Widget {
             guard let self, let target = self.target, let test = self.selectedTest else { return }
             self.onFindCause(target, test)
         }
+        whatChanged.onPress = { [weak self] in
+            guard let self, let target = self.target, let test = self.selectedTest, let change = self.change(of: test) else { return }
+            let place = self.whatChanged.absoluteFrame
+            self.onShowChange(target, change, CGPoint(x: place.minX, y: place.maxY + 4))
+        }
         tree.onActivate = { [weak self] id in
             guard let self else { return }
             if let file = id.base as? CoverageID {
@@ -134,6 +148,24 @@ final class TestRunnerPane: Widget {
     var activeTarget: TestTarget? { target }
     /// The tests of the shown target.
     var results: [TestCaseResult] { state.tests }
+
+    /// What changed since a failed test of the shown target passed.
+    func change(of test: TestCaseResult) -> TestHistory.Change? { test.status == .failed ? state.changes[test.id] : nil }
+
+    func showChanges(_ changes: [TestCaseResult.ID: TestHistory.Change], in target: TestTarget) {
+        guard let own = ownTarget(for: target) else { return }
+        states[own, default: State()].changes.merge(changes) { $1 }
+        setNeedsLayout()
+    }
+
+    /// The agent knows the project by its real path, which can be written in another way.
+    private func ownTarget(for target: TestTarget) -> TestTarget? { targets.first { $0.kind == target.kind && $0.project == target.project } }
+
+    /// Tests somebody else ran, such as the agent.
+    func adopt(_ report: TestRunReport, of action: TestAction, on target: TestTarget) {
+        guard let own = ownTarget(for: target), pending?.target != own else { return }
+        apply(.success(report), of: action, to: own)
+    }
 
     func workspaceChanged() {
         workspaceAvailable = true
@@ -187,12 +219,17 @@ final class TestRunnerPane: Widget {
     func finish(_ id: UUID, _ result: Result<TestRunReport, any Error>) {
         guard let pending, pending.id == id else { return }
         self.pending = nil
-        var state = states[pending.target] ?? State()
+        apply(result, of: pending.action, to: pending.target)
+    }
+
+    private func apply(_ result: Result<TestRunReport, any Error>, of action: TestAction, to target: TestTarget) {
+        var state = states[target] ?? State()
         switch result {
         case .success(let report):
             state.output = report.output
             state.error = report.error
-            switch pending.action {
+            for test in report.tests { state.changes[test.id] = nil }
+            switch action {
             case .discover:
                 if report.error == nil {
                     state.collected = true
@@ -210,7 +247,7 @@ final class TestRunnerPane: Widget {
         case .failure(let error):
             state.error = error.localizedDescription
         }
-        states[pending.target] = state
+        states[target] = state
         updateView()
     }
 
@@ -377,13 +414,34 @@ final class TestRunnerPane: Widget {
         let detailsFrame = CGRect(x: column + 1, y: bodyY, width: max(0, width - column - 1), height: bodyHeight)
         // An empty read-only editor showed a lone line number "1"; a hint reads better.
         let isEmpty = details.text.isEmpty
-        let barHeight: CGFloat = findsCauses && selectedTest?.status == .failed ? min(38, bodyHeight) : 0
-        findCause.frame = barHeight == 0 ? .zero : CGRect(x: detailsFrame.minX + 8, y: detailsFrame.minY + 6,
-                                                          width: min(ceil(findCause.sizeThatFits(.zero).width), max(0, detailsFrame.width - 16)), height: 28)
+        let barHeight = min(layoutFailureBar(in: detailsFrame), bodyHeight)
         details.frame = isEmpty ? .zero : CGRect(x: detailsFrame.minX, y: detailsFrame.minY + barHeight,
                                                  width: detailsFrame.width, height: detailsFrame.height - barHeight)
         detailsPlaceholder.frame = isEmpty ? CGRect(x: detailsFrame.minX + 14, y: detailsFrame.minY + 10,
                                                     width: max(0, detailsFrame.width - 28), height: 20) : .zero
         for child in children { child.layout() }
+    }
+
+    /// The buttons for a failed test and what is known about its last good run. Returns the height it needs.
+    private func layoutFailureBar(in area: CGRect) -> CGFloat {
+        let failed = selectedTest.flatMap { $0.status == .failed ? $0 : nil }
+        let change = failed.flatMap(change(of:))
+        var x = area.minX + 8
+        for (button, isShown) in [(findCause, findsCauses && failed != nil), (whatChanged, change?.files.isEmpty == false)] {
+            let width = min(ceil(button.sizeThatFits(.zero).width), max(0, area.maxX - 8 - x))
+            button.frame = isShown && width > 40 ? CGRect(x: x, y: area.minY + 6, width: width, height: 28) : .zero
+            if button.frame.width > 0 { x += width + 6 }
+        }
+        let hasButtons = x > area.minX + 8
+        guard let change else {
+            changeNote.frame = .zero
+            return hasButtons ? 38 : 0
+        }
+        let summary = change.summary, wanted = ceil(changeNote.width(of: summary)) + 2
+        let isBeside = !hasButtons || wanted <= area.maxX - 12 - x - 4
+        let left = isBeside && hasButtons ? x + 4 : area.minX + 12, room = max(0, area.maxX - 12 - left)
+        changeNote.setString(summary, truncatingTo: room)
+        changeNote.frame = CGRect(x: left, y: area.minY + (isBeside ? 6 : 36), width: room, height: isBeside ? 28 : 20)
+        return isBeside ? 38 : 60
     }
 }

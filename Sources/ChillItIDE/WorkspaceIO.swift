@@ -11,6 +11,10 @@ final class WorkspaceIO: Sendable {
         case saved(String, Result<WorkspaceDocument, any Error>)
         case indexed(WorkspaceFileIndex, testTargets: [TestTarget], tree: ProjectTreeIndex)
         case tests(UUID, Result<TestRunReport, any Error>)
+        /// Tests that the agent ran in the project.
+        case agentTests(root: URL, TestTarget, TestAction, TestRunReport)
+        /// What changed since these failed tests passed.
+        case testChanges(TestTarget, [TestCaseResult.ID: TestHistory.Change])
         case runExecutable(UUID, Result<URL, any Error>)
         /// The IDE process, and the launched program with all of its child processes.
         case metrics(UUID, ProcessMetrics?, ProcessTreeMetrics?)
@@ -144,11 +148,25 @@ final class WorkspaceIO: Sendable {
         }
     }
 
-    func runTests(_ action: TestAction, on target: TestTarget, id: UUID) {
+    func runTests(_ action: TestAction, on target: TestTarget, id: UUID, history: TestHistory?) {
         testQueue.async {
-            let result = Result { try TestRunner.perform(action, on: target) }
+            let result = Result { try history?.perform(action, on: target) ?? TestRunner.perform(action, on: target) }
             self.deliver(.tests(id, result))
+            guard let history, case .success(let report) = result else { return }
+            self.findChanges(of: report.tests, in: target, history: history)
         }
+    }
+
+    /// The agent ran tests: its results are shown like those of the user's own runs.
+    func showAgentTests(_ report: TestRunReport, of action: TestAction, on target: TestTarget, in root: URL, history: TestHistory?) {
+        deliver(.agentTests(root: root, target, action, report))
+        guard let history else { return }
+        DispatchQueue.global(qos: .utility).async { self.findChanges(of: report.tests, in: target, history: history) }
+    }
+
+    private func findChanges(of tests: [TestCaseResult], in target: TestTarget, history: TestHistory) {
+        let changes = history.changes(of: tests, in: target)
+        if !changes.isEmpty { deliver(.testChanges(target, changes)) }
     }
 
     func prepareRun(_ config: RunConfiguration, id: UUID) {

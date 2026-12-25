@@ -579,7 +579,7 @@ final class WorkspaceWindow {
         pullsPane.onCollapse = { [weak self] in self?.setBottomPanel(visible: false) }
         pullsPane.onRefresh = { [weak self] in self?.readPulls() }
         pullsPane.onBrowse = { [weak self] in if let url = URL(string: $0.url), url.scheme == "https" { self?.input.platform.openURL(url) } }
-        pullsPane.onOpenFile = { [weak self] in self?.showDiff($2, for: $1, pull: $0.number) }
+        pullsPane.onOpenFile = { [weak self] in self?.showDiff($2, for: $1, from: .pull($0.number)) }
         pullsPane.onLoadFiles = { [weak self] request in
             guard let self, let root = gitSnapshot?.root else { return }
             io.pulls(root) { gh in .pullFiles(request.number, Result { try gh.diff(request.number) }) }
@@ -726,6 +726,7 @@ final class WorkspaceWindow {
         testsPane.onAction = { [weak self] target, action in self?.runTests(action, on: target) }
         testGutter.onRunTest = { [weak self] symbol in self?.runGutterTest(symbol) }
         testsPane.onFindCause = { [weak self] target, test in self?.findCause(of: test, in: target) }
+        testsPane.onShowChange = { [weak self] target, change, point in self?.showTestChange(change, in: target, at: point) }
         testGutter.onDebugTest = { [weak self] symbol in self?.debugGutterTest(symbol) }
         testGutter.onShowMenu = { [weak self] symbol, point in
             guard let self else { return }
@@ -733,9 +734,14 @@ final class WorkspaceWindow {
                 .action(icon: .play, title: L("Run '\(symbol.name)'")) { [weak self] in self?.runGutterTest(symbol) },
                 .action(icon: .bug, title: L("Debug Tests")) { [weak self] in self?.debugGutterTest(symbol) }
             ]
-            if settings.ai.enabled, let target = testsPane.activeTarget,
+            if let target = testsPane.activeTarget,
                let failed = TestGutterDetector.matchingResults(for: symbol, in: testsPane.results).first(where: { $0.status == .failed }) {
-                items.append(.action(icon: .code, title: L("Find the Cause with AI")) { [weak self] in self?.findCause(of: failed, in: target) })
+                if let change = testsPane.change(of: failed), !change.files.isEmpty {
+                    items.append(.action(icon: .gitBranch, title: L("What Changed")) { [weak self] in self?.showTestChange(change, in: target, at: point) })
+                }
+                if settings.ai.enabled {
+                    items.append(.action(icon: .code, title: L("Find the Cause with AI")) { [weak self] in self?.findCause(of: failed, in: target) })
+                }
             }
             let width = DropdownMenuOverlay.fittingWidth(renderer: renderer, items: items, minimum: 200, maximum: max(200, min(480, root.bounds.width - 16)))
             self.presentDropdown(anchor: point, width: width, items: items)
@@ -1859,9 +1865,13 @@ final class WorkspaceWindow {
                 if let overlay = searchOverlay { runQuickSearch(overlay.mode, overlay.field.text) }
             case .tests(let id, let result):
                 testsPane.finish(id, result)
-                testGutter.updateResults(testsPane.allResults)
-                showCoverage()
-                for shown in [displayedID, editorArea.otherID].compactMap(\.self) { applyMarkers(to: shown) }
+                showTestResults()
+            case .agentTests(let root, let target, let action, let report):
+                guard ChatLibrary.key(root) == ChatLibrary.key(folder) else { continue }
+                testsPane.adopt(report, of: action, on: target)
+                showTestResults()
+            case .testChanges(let target, let changes):
+                testsPane.showChanges(changes, in: target)
             case .metrics(let id, let ide, let app):
                 guard id == monitorRequest else { continue }
                 rightPanel.updateMetrics(ide: ide, app: app)
@@ -4213,6 +4223,8 @@ final class WorkspaceWindow {
         pane.workspaceRootProvider = { [weak self] in self?.folder }
         pane.imageStore = context.renderer.imageStore
         pane.makeCodeService = { [agentQuestions] in AgentCodeBridge(agentQuestions) }
+        pane.testHistory = { [weak self] in self?.testHistory(of: $0) }
+        pane.onAgentTests = { [io] in io.showAgentTests($3, of: $2, on: $1, in: $0, history: $4) }
         pane.onEditServers = { [weak self] in self?.editUserFile(MCPServerConfig.file, example: MCPServerConfig.example) }
         pane.onMakeCopy = { [weak self] chat in
             guard let self, let root = chat.root, !chat.isCopyBusy, chat.summary.copy == nil else { return }
@@ -5691,19 +5703,30 @@ final class WorkspaceWindow {
         io.gitDiff(snapshot.root, path: path)
     }
 
-    /// `pull`: the changes of a pull request instead of the uncommitted ones.
-    private func showDiff(_ diff: String, for path: String, pull: Int? = nil) {
-        if pull != nil { setChatMode(false) }
-        let id = pull.map { "diff#\($0):" + path } ?? "diff:" + path
+    /// The uncommitted changes, those of a pull request, or those that broke a test since it passed at a date.
+    private enum DiffSource { case workingTree, pull(Int), testRun(Date, URL) }
+
+    private func showDiff(_ diff: String, for path: String, from source: DiffSource = .workingTree) {
+        let id: String, title: String, comparison: DiffViewerWidget.Comparison
+        // Nil: the paths are those of the repository.
+        let directory: URL?
+        switch source {
+        case .workingTree: (id, title, comparison, directory) = ("diff:" + path, L("Diff: "), .workingTree, nil)
+        case .pull(let number):
+            (id, title, comparison, directory) = ("diff#\(number):" + path, "#\(number): ", .pullRequest, nil)
+            setChatMode(false)
+        case .testRun(let date, let root):
+            (id, title, comparison, directory) = ("diff@\(date.timeIntervalSince1970):" + path, L("Changed: "), .testRun, root)
+        }
         if let existing = diffViews[id] {
             existing.viewer.update(rawDiff: diff)
             tabs.selectTab(id: id)
             return
         }
-        let viewer = DiffViewerWidget(renderer: renderer, path: path, rawDiff: diff, comparison: pull == nil ? .workingTree : .pullRequest)
+        let viewer = DiffViewerWidget(renderer: renderer, path: path, rawDiff: diff, comparison: comparison)
         viewer.apply(settings: settings)
         viewer.onOpenFile = { [weak self] line in
-            guard let self, let root = self.gitSnapshot?.root else { return }
+            guard let self, let root = directory ?? self.gitSnapshot?.root else { return }
             let url = root.appendingPathComponent(path)
             guard FileManager.default.fileExists(atPath: url.path) else { return }
             if let line, line > 0 {
@@ -5712,11 +5735,11 @@ final class WorkspaceWindow {
                 self.open(url)
             }
         }
-        if pull == nil { viewer.onRefresh = { [weak self] in self?.openDiff(path) } }
+        if comparison == .workingTree { viewer.onRefresh = { [weak self] in self?.openDiff(path) } }
         diffViews[id] = (viewer, path)
         let name = path.split(separator: "/").last.map(String.init) ?? path
         let iconTex = ChillIcons.shared.fileIcon(forFileName: name, dark: appearance == .dark)
-        tabs.openTab(EditorTabItem(id: id, title: (pull.map { "#\($0): " } ?? L("Diff: ")) + name, icon: .gitBranch, iconTexture: iconTex))
+        tabs.openTab(EditorTabItem(id: id, title: title + name, icon: .gitBranch, iconTexture: iconTex))
     }
 
     // MARK: - Project tree actions
@@ -7151,7 +7174,35 @@ final class WorkspaceWindow {
     private func runTests(_ action: TestAction, on target: TestTarget) {
         guard target.directory == folder, isSaved(for: target) else { return }
         let id = testsPane.begin(action, target: target)
-        io.runTests(action, on: target, id: id)
+        io.runTests(action, on: target, id: id, history: testHistory(of: target.directory))
+    }
+
+    private func showTestResults() {
+        testGutter.updateResults(testsPane.allResults)
+        showCoverage()
+        for shown in [displayedID, editorArea.otherID].compactMap(\.self) { applyMarkers(to: shown) }
+    }
+
+    /// It keeps copies of the code like the local history, so one setting turns both off. A demo run leaves the user's own alone.
+    private func testHistory(of project: URL) -> TestHistory? {
+        guard settings.localHistoryEnabled else { return nil }
+        guard Preferences.isReadOnly else { return .of(project) }
+        return .of(project, in: FileManager.default.temporaryDirectory.appendingPathComponent("ChillItTestHistory", isDirectory: true))
+    }
+
+    /// The files that changed between the last good run of a test and its first failure; one file opens right away.
+    private func showTestChange(_ change: TestHistory.Change, in target: TestTarget, at point: CGPoint) {
+        let open = { [weak self] (file: TestHistory.File) in
+            guard let self else { return }
+            setChatMode(false)
+            showDiff(file.diff, for: file.path, from: .testRun(change.passed, target.directory))
+        }
+        if change.files.count == 1 { return open(change.files[0]) }
+        let items = change.files.map { file in
+            DropdownMenuOverlay.Item.action(icon: .file, title: file.path, shortcut: "+\(file.added) −\(file.removed)") { open(file) }
+        }
+        let width = DropdownMenuOverlay.fittingWidth(renderer: renderer, items: items, minimum: 240, maximum: max(240, min(560, root.bounds.width - 16)))
+        presentDropdown(anchor: point, width: width, items: items)
     }
 
     /// False, with a notification, when tests would read other files than the editor shows.
@@ -7171,7 +7222,7 @@ final class WorkspaceWindow {
         let start = { [weak self] in
             guard let self else { return }
             revealAI()
-            rightPanel.aiPane.runAgent(TestInvestigation.prompt(for: test, in: target), inNewChat: true)
+            rightPanel.aiPane.runAgent(TestInvestigation.prompt(for: test, in: target, change: testsPane.change(of: test)), inNewChat: true)
         }
         guard !settings.ai.agentAllowProcesses else { return start() }
         ask(L("Let the agent run programs?"),

@@ -151,6 +151,7 @@ The pictures show made-up projects and tasks.
 - Integrated terminal for each project (POSIX PTY on macOS, ConPTY on Windows).
 - Git: commit panel (with Commit & Push), Initialize Git Repository (`master` by default) for non-Git folders, Fetch / Pull (fast-forward with merge/rebase fallback) / Push, conflict resolution in the editor (mine, theirs or both) with Continue / Skip / Abort for merge, rebase, cherry-pick and revert (auto `-u` on first push), ahead/behind counters on the branch widget, Git Log with a branch graph, branch and text filters, commit details, and a visual diff viewer.
 - Test Runner for `swift test`, `pytest`, `dotnet test`, Gradle `test`, and `ctest`, with a tree of suites and tests, durations, failure output, jump to the failing line, and rerun of all or failed tests.
+- **What broke the test?** The IDE remembers the code of every test run, also without commits and without Git. A failed test says when it last passed, **What Changed** shows the files that changed before its first failure, and the agent gets them too. A test that fails with the same code is called unstable. The copies stay on the computer and go away after a month.
 - NuGet (shown automatically in C# / F# `.NET` projects, configurable in Settings → View): search, install, update, remove, and restore packages, including central package management through `Directory.Packages.props`.
 - Monitoring: live CPU, memory, and thread metrics of the running or debugged process.
 

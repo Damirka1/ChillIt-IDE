@@ -48,7 +48,7 @@ extension AgentToolbox {
                  place + [("limit", S.boundedInteger(1, Self.maxUsages))], ["path", "line", "symbol"]),
             spec("get_problems", "Errors and warnings the language server finds in a file as it is on disk now. Without path: in every file you changed in this request.", .read,
                  [("path", S.string())], []),
-            spec("run_tests", "Run the project's tests with its own test tool (swift test, pytest, dotnet test, Gradle or CTest) and get what failed and why. Prefer it to run_process for tests.", .process,
+            spec("run_tests", "Run the project's tests with its own test tool (swift test, pytest, dotnet test, Gradle or CTest) and get what failed and why, and for a test that passed before what changed since then. Prefer it to run_process for tests.", .process,
                  [("filter", S.string("Run only tests whose name matches; omit it to run all")),
                   ("target", S.string("Only when the project has several test tools: the one to use, as the error message lists them"))], [])
         ]
@@ -262,19 +262,26 @@ extension AgentToolbox {
         let timer = DispatchWorkItem { run.stop(timedOut: true) }
         DispatchQueue.global().asyncAfter(deadline: .now() + Self.testSeconds, execute: timer)
         defer { timer.cancel() }
-        let report = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (done: CheckedContinuation<TestRunReport, any Error>) in
+        let history = testHistory
+        let (report, changes) = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (done: CheckedContinuation<(TestRunReport, [TestCaseResult.ID: TestHistory.Change]), any Error>) in
                 // A thread of its own: a test run blocks for minutes.
                 Thread {
-                    done.resume(with: Result { try TestRunner.perform(action, on: target, onStart: run.add) })
+                    done.resume(with: Result {
+                        guard let history else { return (try TestRunner.perform(action, on: target, onStart: run.add), [:]) }
+                        let report = try history.perform(action, on: target, onStart: run.add)
+                        return (report, history.changes(of: report.tests, in: target))
+                    })
                 }.start()
             }
         } onCancel: { run.stop(timedOut: false) }
         try Task.checkCancellation()
-        return Self.describe(report, target: target, timedOut: run.timedOut)
+        if !run.timedOut { onTests?(target, action, report) }
+        return Self.describe(report, target: target, timedOut: run.timedOut, changes: changes)
     }
 
-    static func describe(_ report: TestRunReport, target: TestTarget, timedOut: Bool) -> AgentToolResult {
+    static func describe(_ report: TestRunReport, target: TestTarget, timedOut: Bool,
+                         changes: [TestCaseResult.ID: TestHistory.Change] = [:]) -> AgentToolResult {
         func count(_ status: TestCaseResult.Status) -> JSONValue { .number(Double(report.tests.filter { $0.status == status }.count)) }
         let failed = report.tests.filter { $0.status == .failed }
         var data: [String: JSONValue] = ["target": .string(target.title), "passed": count(.passed), "failed": count(.failed), "skipped": count(.skipped)]
@@ -283,8 +290,16 @@ extension AgentToolbox {
                 var item: [String: JSONValue] = ["test": .string(test.suite.isEmpty ? test.name : test.suite + "." + test.name),
                                                  "output": .string(String(test.output.suffix(1_500)))]
                 if let place = test.location { item["path"] = .string(place.path); item["line"] = .number(Double(place.line)) }
+                if let change = changes[test.id] {
+                    item["changed_since_it_passed"] = change.files.isEmpty ? .string("nothing: it passed before with the same code")
+                        : .array(change.files.prefix(20).map { .string("\($0.path) +\($0.added) -\($0.removed)") })
+                }
                 return .object(item)
             })
+            // The changes that broke the first test; the others mostly broke with it.
+            if let change = failed.lazy.compactMap({ changes[$0.id] }).first(where: { !$0.files.isEmpty }) {
+                data["breaking_diff"] = .string(change.text(limit: 4_000))
+            }
         }
         if timedOut { data["error"] = .string("The tests ran longer than \(Int(testSeconds / 60)) minutes and were stopped") } else if let error = report.error { data["error"] = .string(error) }
         // A build that failed has no tests to show, only its output.

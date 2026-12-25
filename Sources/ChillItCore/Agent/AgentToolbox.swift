@@ -59,6 +59,18 @@ public final class AgentToolbox: @unchecked Sendable {
         set { lock.locked { mcpHub = newValue } }
     }
     private var mcpHub: MCPHub?
+    /// Where runs of the project's tests are remembered; a copy of the project has none. Set it before a run, not during one.
+    public var testHistory: TestHistory? {
+        get { lock.locked { history } }
+        set { lock.locked { history = newValue } }
+    }
+    private var history: TestHistory?
+    /// Gets every finished run of tests, on any thread. Set it before a run, not during one.
+    public var onTests: (@Sendable (TestTarget, TestAction, TestRunReport) -> Void)? {
+        get { lock.locked { testsHandler } }
+        set { lock.locked { testsHandler = newValue } }
+    }
+    private var testsHandler: (@Sendable (TestTarget, TestAction, TestRunReport) -> Void)?
     /// Files the current run changed that are still there.
     var changedPaths: Set<String> { lock.locked { changedFiles } }
     private var changedFiles: Set<String> = []

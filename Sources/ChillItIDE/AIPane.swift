@@ -674,6 +674,11 @@ final class AIPane: Widget {
         let discoverImages = runner.toolbox.images == nil
         // The language servers and the test runner know the open project, not its copies.
         if runner.toolbox.code == nil, chat.summary.copy == nil { runner.toolbox.code = makeCodeService() }
+        if chat.summary.copy == nil {
+            let history = testHistory(root), report = onAgentTests
+            runner.toolbox.testHistory = history
+            runner.toolbox.onTests = { report(root, $0, $1, $2, history) }
+        }
         runner.toolbox.openProject = openProjectAgent
         runner.toolbox.mcp = mcp
         let questions = chat.questions
@@ -815,6 +820,10 @@ final class AIPane: Widget {
 
     /// The language servers for a new agent; nil leaves it with text search.
     var makeCodeService: () -> (any AgentCodeService)? = { nil }
+    /// Where the runs of a project's tests are remembered; nil when the user keeps no local history.
+    var testHistory: (URL) -> TestHistory? = { _ in nil }
+    /// The agent ran tests in the project itself. Called on any thread.
+    var onAgentTests: @Sendable (URL, TestTarget, TestAction, TestRunReport, TestHistory?) -> Void = { _, _, _, _, _ in }
     /// The user asked for a chat's new name.
     var onRenameChat: (ChatSummary) -> Void = { _ in }
     /// A chat that is not on the screen finished or asks something.
