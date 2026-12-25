@@ -134,6 +134,22 @@ struct TestRunnerTests {
         #expect(rerun.mergingRerun(into: all.tests).count == 3)
     }
 
+    /// Every kind of run gives pytest its arguments in the right places; one without coverage once lost them on Windows.
+    @Test(.enabled(if: (try? ProcessRunner.run(Toolchain.python(), ["-c", "import pytest"]))?.succeeded == true))
+    func runsPytest() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write("[pytest]\n", "pytest.ini", in: root)
+        try write("def test_adds():\n    assert 1 + 1 == 2\n\n\ndef test_fails():\n    assert 1 == 2\n", "test_sums.py", in: root)
+        let target = try #require(TestRunner.detect(in: WorkspaceFileIndex.build(root: root)).first)
+        #expect(try TestRunner.perform(.discover, on: target).tests.map(\.name) == ["test_adds", "test_fails"])
+        let all = try TestRunner.perform(.runAll, on: target)
+        #expect(all.error == nil, "\(all.error ?? "")")
+        #expect(all.tests.map(\.status) == [.passed, .failed])
+        #expect(try TestRunner.perform(.rerun(all.tests), on: target).tests.map(\.name) == ["test_fails"])
+        #expect(try TestRunner.perform(.runFilter("adds"), on: target).tests.map(\.name) == ["test_adds"])
+    }
+
     private func fixture() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("test-runner-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -264,7 +264,8 @@ private struct TestRunSession {
         let junit = scratch.appendingPathComponent("pytest.xml")
         let collected = scratch.appendingPathComponent("pytest-collected.json")
         let covered = scratch.appendingPathComponent("coverage.json")
-        var args = ["-c", Self.pytestBridge, WorkspacePaths.display(collected), action.measuresCoverage ? WorkspacePaths.display(covered) : ""]
+        // "-" and not "": Foundation drops empty arguments on Windows, and everything after it would move up.
+        var args = ["-c", Self.pytestBridge, WorkspacePaths.display(collected), action.measuresCoverage ? WorkspacePaths.display(covered) : "-"]
         if action.isDiscovery {
             args += ["--collect-only", "-q"]
         } else {
@@ -320,7 +321,7 @@ private struct TestRunSession {
                 ], output)
 
     measured = None
-    if sys.argv[2]:
+    if sys.argv[2] != "-":
         try:
             import coverage
             measured = coverage.Coverage(data_file=None, source=["."])
