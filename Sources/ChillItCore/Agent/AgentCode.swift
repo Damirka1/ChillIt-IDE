@@ -23,7 +23,7 @@ public protocol AgentCodeService: Sendable {
     func finishRun()
 }
 
-/// go_to_definition, find_usages, get_problems and run_tests.
+/// go_to_definition, find_usages and get_problems, which need the language servers, and run_tests, which does not.
 extension AgentToolbox {
     static let maxUsages = 200
     static let maxProblems = 40
@@ -31,8 +31,8 @@ extension AgentToolbox {
     static let testSeconds: Double = 600
 
     static let codeRule = "- go_to_definition and find_usages ask the project's language server, so they are exact where find_symbols and search_text guess: " +
-        "look at find_usages before you rename something or change its signature. After changing code call get_problems and fix the errors you caused; " +
-        "when process permission is on, run_tests runs the project's own tests (pass filter to run only the ones that matter)."
+        "look at find_usages before you rename something or change its signature. After changing code call get_problems and fix the errors you caused."
+    static let testRule = "- When process permission is on, run_tests runs the project's own tests (pass filter to run only the ones that matter)."
 
     func codeSpecs(_ spec: (String, String, AgentToolEffect, [(String, JSONValue)], [String]) -> AgentToolSpec) -> [AgentToolSpec] {
         typealias S = AgentSchema
@@ -47,7 +47,13 @@ extension AgentToolbox {
             spec("find_usages", "Find every use of a name in the project, including its declaration. Exact: answered by the language server, not a text search.", .read,
                  place + [("limit", S.boundedInteger(1, Self.maxUsages))], ["path", "line", "symbol"]),
             spec("get_problems", "Errors and warnings the language server finds in a file as it is on disk now. Without path: in every file you changed in this request.", .read,
-                 [("path", S.string())], []),
+                 [("path", S.string())], [])
+        ]
+    }
+
+    func testSpecs(_ spec: (String, String, AgentToolEffect, [(String, JSONValue)], [String]) -> AgentToolSpec) -> [AgentToolSpec] {
+        typealias S = AgentSchema
+        return [
             spec("run_tests", "Run the project's tests with its own test tool (swift test, pytest, dotnet test, Gradle or CTest) and get what failed and why, and for a test that passed before what changed since then. Prefer it to run_process for tests.", .process,
                  [("filter", S.string("Run only tests whose name matches; omit it to run all")),
                   ("target", S.string("Only when the project has several test tools: the one to use, as the error message lists them"))], [])
@@ -55,6 +61,7 @@ extension AgentToolbox {
     }
 
     func runCodeTool(_ name: String, _ args: AgentArguments) async throws -> AgentToolResult {
+        if name == "run_tests" { return try await runTests(filter: args.optionalString("filter"), target: args.optionalString("target")) }
         guard let code else { throw AgentToolError("UNSUPPORTED", "\(name) is not available here", recovery: "Use find_symbols and search_text") }
         switch name {
         case "go_to_definition":
@@ -65,10 +72,8 @@ extension AgentToolbox {
             let place = try place(args)
             guard let found = await code.usages(place) else { throw Self.noAnswer }
             return usages(found, limit: min(max(args.int("limit", 60), 1), Self.maxUsages))
-        case "get_problems":
-            return try await problems(code, path: args.optionalString("path"))
         default:
-            return try await runTests(filter: args.optionalString("filter"), target: args.optionalString("target"))
+            return try await problems(code, path: args.optionalString("path"))
         }
     }
 
@@ -277,14 +282,15 @@ extension AgentToolbox {
         } onCancel: { run.stop(timedOut: false) }
         try Task.checkCancellation()
         if !run.timedOut { onTests?(target, action, report) }
-        return Self.describe(report, target: target, timedOut: run.timedOut, changes: changes)
+        return Self.describe(report, target: target, timedOut: run.timedOut, filter: filter, changes: changes)
     }
 
-    static func describe(_ report: TestRunReport, target: TestTarget, timedOut: Bool,
+    static func describe(_ report: TestRunReport, target: TestTarget, timedOut: Bool, filter: String? = nil,
                          changes: [TestCaseResult.ID: TestHistory.Change] = [:]) -> AgentToolResult {
         func count(_ status: TestCaseResult.Status) -> JSONValue { .number(Double(report.tests.filter { $0.status == status }.count)) }
         let failed = report.tests.filter { $0.status == .failed }
         var data: [String: JSONValue] = ["target": .string(target.title), "passed": count(.passed), "failed": count(.failed), "skipped": count(.skipped)]
+        if let filter, !filter.isEmpty { data["filter"] = .string(filter) }
         if !failed.isEmpty {
             data["failures"] = .array(failed.prefix(20).map { test in
                 var item: [String: JSONValue] = ["test": .string(test.suite.isEmpty ? test.name : test.suite + "." + test.name),

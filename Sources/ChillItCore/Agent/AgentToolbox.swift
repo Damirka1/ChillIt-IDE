@@ -188,6 +188,7 @@ public final class AgentToolbox: @unchecked Sendable {
         }
         list += debugSpecs(make)
         if codeService != nil { list += codeSpecs(make) }
+        list += testSpecs(make)
         if let images = imageService {
             var properties: [(String, JSONValue)] = [("prompt", S.boundedString(4000)), ("path", S.string()), ("size", S.boundedString(16))]
             if images.supportsEditing { properties.append(("reference_image", S.string())) }

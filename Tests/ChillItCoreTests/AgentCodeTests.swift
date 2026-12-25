@@ -49,9 +49,9 @@ private struct FakeCode: AgentCodeService {
     @Test func offersThemOnlyWithLanguageServers() async throws {
         try await withProject(["a.swift": "let a = 1\n"]) { tools in
             #expect(!tools.specs.contains { $0.name == "find_usages" })
+            #expect(tools.specs.contains { $0.name == "run_tests" }, "a copy of the project has tests, but no language server")
             #expect(await call(tools, "get_problems", ["path": "a.swift"]).errorCode == "UNKNOWN_TOOL")
             tools.code = FakeCode()
-            #expect(tools.specs.contains { $0.name == "run_tests" })
             #expect(await call(tools, "find_usages", ["path": "a.swift", "line": 1, "symbol": "a"]).errorCode == "NO_LANGUAGE_SERVER")
             #expect(await call(tools, "find_usages", ["path": "a.swift", "line": 1, "symbol": "b"]).errorCode == "SYMBOL_NOT_FOUND")
             #expect(await call(tools, "find_usages", ["path": "../a.swift", "line": 1, "symbol": "a"]).errorCode == "OUTSIDE_WORKSPACE")

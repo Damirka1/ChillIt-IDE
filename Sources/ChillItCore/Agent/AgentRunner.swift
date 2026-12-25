@@ -149,6 +149,7 @@ public final class AgentRunner: @unchecked Sendable {
         var text = profile.systemPrompt
         if configuration.requirePlan && offered.contains(where: { $0.name == "update_plan" }) { text += "\n" + AgentPrompts.planFirstRule }
         if offered.contains(where: { $0.name == "find_usages" }) { text += "\n" + AgentToolbox.codeRule }
+        if offered.contains(where: { $0.name == "run_tests" }) { text += "\n" + AgentToolbox.testRule }
         if offered.contains(where: { $0.name == "debug_start" }) { text += "\n" + AgentToolbox.debugRule }
         text += "\n" + AgentPrompts.todayLine() + "\n" + AgentPrompts.hostEnvironment
         if let map = toolbox.project.projectMap() { text += "\n\nProject map:\n" + map }
@@ -273,8 +274,8 @@ public final class AgentRunner: @unchecked Sendable {
                     continue
                 }
                 // The change is checked before the user hears that it is done.
-                if !toolsOff, offeredNames.contains("get_problems"), !toolbox.changedPaths.isEmpty {
-                    if problemReminders < Self.maxProblemReminders, let errors = await toolbox.errorsInChangedFiles(), errors != reportedErrors {
+                if !toolsOff, !toolbox.changedPaths.isEmpty {
+                    if offeredNames.contains("get_problems"), problemReminders < Self.maxProblemReminders, let errors = await toolbox.errorsInChangedFiles(), errors != reportedErrors {
                         problemReminders += 1
                         reportedErrors = errors
                         transcript.append(AgentMessage(role: .user, content: AgentPrompts.problemsNotice(errors)))
