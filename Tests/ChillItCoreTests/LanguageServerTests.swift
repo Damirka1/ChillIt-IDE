@@ -165,9 +165,11 @@ struct LanguageServerTests {
     /// A completed name of another file comes with its `#include`.
     @Test(.enabled(if: ProcessRunner.locate("clangd") != nil))
     func clangdAddsTheIncludeOfACompletion() throws {
-        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lsp-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let made = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lsp-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: made) }
+        // The temporary folder of Windows can be a short path (USERNA~1); clangd knows the header by its long one and adds no include.
+        let folder = made.resolvingSymlinksInPath()
         let header = folder.appendingPathComponent("brew.h"), file = folder.appendingPathComponent("main.c")
         let declaration = "#pragma once\nint brew_coffee(void);\n", lines = ["int main(void) {", "    return brew_c", "}", ""]
         try FileIOGate.write(Data(declaration.utf8), to: header)
