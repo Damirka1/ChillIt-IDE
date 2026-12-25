@@ -42,7 +42,7 @@ public enum Localization {
     public static var locale: Locale { language == .russian ? Locale(identifier: "ru_RU") : .current }
 
     public static func dateAndTime(_ date: Date) -> String {
-        date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale))
+        date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, timeZone: LocalTimeZone.resolved))
     }
 
     /// The translation of a whole text, e.g. the raw value of an enum.
