@@ -108,7 +108,8 @@ public struct GitHubCLI: Sendable {
         let branch = try git.git(["rev-parse", "--abbrev-ref", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
         guard branch != "HEAD" else { throw Failure(errorDescription: L("Check out a branch first.")) }
         _ = try git.git(["push", "-u", "origin", "HEAD"])
-        let output = try run(["pr", "create", "--head", branch, "--title", title, "--body", body] + (isDraft ? ["--draft"] : []))
+        // One argument with its value: Foundation drops an empty one on Windows, and gh would take "--draft" for the text.
+        let output = try run(["pr", "create", "--head", branch, "--title=\(title)", "--body=\(body)"] + (isDraft ? ["--draft"] : []))
         return output.stdoutText.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
     }
 
