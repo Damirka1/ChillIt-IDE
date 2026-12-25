@@ -90,7 +90,9 @@ public struct GitHubCLI: Sendable {
 
     static func split(_ diff: String) -> [(path: String, diff: String)] {
         var files: [(path: String, diff: String)] = []
-        for line in diff.split(separator: "\n", omittingEmptySubsequences: false) {
+        // By bytes: "\r\n" is one character, and a file with such line ends would swallow the next one.
+        for bytes in diff.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) {
+            let line = Substring(bytes)
             if line.hasPrefix("diff --git ") {
                 let name = line.range(of: " b/", options: .backwards).map { String(line[$0.upperBound...]) } ?? String(line)
                 files.append((name.trimmingCharacters(in: CharacterSet(charactersIn: "\"\r")), ""))

@@ -18,6 +18,7 @@ import Testing
         #expect(all.map(\.checks) == [.passed, .failed] && all[1].failed == ["lint"] && all[0].body == "Adds a discount.\n\n- tests")
         let files = GitHubCLI.split("diff --git a/x b/x\n+1\ndiff --git a/имя b.txt b/имя b.txt\n-2\n")
         #expect(files.map(\.path) == ["x", "имя b.txt"] && files[0].diff == "diff --git a/x b/x\n+1\n")
+        #expect(GitHubCLI.split("diff --git a/x b/x\n+1\r\ndiff --git a/y b/y\n-2\r\n").map(\.path) == ["x", "y"], "files with Windows line ends stay apart")
     }
 
     @Test(.timeLimit(.minutes(2))) func showsAndOpensThem() throws {
