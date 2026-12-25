@@ -1705,6 +1705,7 @@ final class WorkspaceWindow {
         runToolbarGroup.showsRerun = runPane.isRunning && !debugController.isActive
         quickDocumentation.tick(displayedID: displayedID)
         for deadline in [debugValueInspector.deadline, quickDocumentation.deadline] { Widget.requestAnimationTick(at: deadline) }
+        let shownFailures = testGutter.assertionMarkers
         testGutter.update(
             editor: source?.editor,
             fileName: source?.saved.url.lastPathComponent,
@@ -1713,6 +1714,8 @@ final class WorkspaceWindow {
             renderer: renderer,
             wake: { [weak context] in context?.wakeFromBackground() }
         )
+        // The gutter knows the failed lines only now, after the results came.
+        if testGutter.assertionMarkers != shownFailures, let displayedID { applyMarkers(to: displayedID) }
         followFocusInSplit()
         updateRequestIcons()
         updateBookmarks()
